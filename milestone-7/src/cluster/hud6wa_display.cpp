@@ -323,7 +323,7 @@ bool Hud6waDisplay::nearDue(const NavView& v, double* m) const {
     bool has_m = !stale && distanceMetres(v, d);
     if (m && has_m) *m = d;
     if (has_m && d <= s_.near_m) return true;
-    if (stale || s_.approach != kApproachTime || s_.main_s <= 0) return false;
+    if (stale || !timedApproach(s_.approach) || s_.main_s <= 0) return false;
     if (v.has_step_s && v.step_s <= s_.main_s) return true;
     return has_m && motorwayTurn(v.aa_type) && d <= s_.mway_main_m;
 }

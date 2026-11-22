@@ -30,8 +30,10 @@ namespace kombinav {
 //                      seconds (and no motorway distance) falls back to kApproachDistance.
 //   kApproachDistance  shown within approach_mi miles, hidden again past approach_mi * hysteresis
 //   kApproachOff       shown at once
-enum Approach { kApproachOff = 0, kApproachDistance, kApproachTime };
+//   kApproachIdrive    the default: kApproachTime on a display without a far view
+enum Approach { kApproachOff = 0, kApproachDistance, kApproachTime, kApproachIdrive };
 const char* approachName(Approach a);
+inline bool timedApproach(Approach a) { return a == kApproachTime || a == kApproachIdrive; }
 
 struct Settings {
     Approach approach;
@@ -39,6 +41,7 @@ struct Settings {
     double main_s;         // kApproachTime: the main prompt (0 = none), below warn_s
     double mway_warn_m;    // kApproachTime: off-ramps and forks are also warned within this many metres
     double mway_main_m;    // ... and get their main prompt within this many
+    double mway_near_m;    // kApproachIdrive's far view: off-ramps and forks get the near view within this many metres
     double approach_mi;    // kApproachDistance: show a maneuver only within this many miles (0 = at once)
     double hysteresis;     // once shown, the same maneuver hides again only past approach_mi * hysteresis
     size_t dist_chars;     // with an approach rule on: distance text <= 3 chars + the KOMBI's mi/ft
@@ -61,11 +64,11 @@ struct Settings {
     bool hud_lanes;        // 6WA: the phone's lanes in their own layer (NBT_HUD_LANES=1; off until their place is known)
     double media_refresh_s; // the idle text's panel is switched on again this often (0 = only when the text changes)
     double media_show_s;    // the idle text is cleared again this long after it changed (0 = it stays while it plays)
-    Settings() : approach(kApproachTime), warn_s(50), main_s(20), mway_warn_m(2000), mway_main_m(1000),
-                 approach_mi(1.0), hysteresis(1.15), dist_chars(3), hide_bar(true), hud_bar(false), show_departure(false), clear_route_end(false),
-                 grace_s(8.0), first_dist_s(3.0),
-                 min_update_s(0.5), nav_stale_s(300.0), lanes(true), lane_resend_s(3.0), lane_feed_s(1.0), inplace(1),
-                 junction(true), near_m(300), hud_lanes(false), media_refresh_s(0), media_show_s(0) {}
+    Settings() : approach(kApproachIdrive), warn_s(50), main_s(20), mway_warn_m(2000), mway_main_m(1000),
+                 mway_near_m(3000), approach_mi(1.0), hysteresis(1.15), dist_chars(3), hide_bar(true), hud_bar(false),
+                 show_departure(false), clear_route_end(false), grace_s(8.0), first_dist_s(3.0), min_update_s(0.5),
+                 nav_stale_s(300.0), lanes(true), lane_resend_s(3.0), lane_feed_s(1.0), inplace(1), junction(true),
+                 near_m(300), hud_lanes(false), media_refresh_s(0), media_show_s(0) {}
 };
 
 typedef void (*LogFn)(const char* line, void* user);

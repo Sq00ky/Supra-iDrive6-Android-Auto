@@ -41,6 +41,10 @@
 namespace nbt {
 namespace kombinav {
 
+// NBT_KOMBI_NAV_APPROACH* into s, with the "Show directions at any distance" checkbox's flag (the env wins over it).
+// Logs what it does not take.
+void approachFromEnv(Settings& s, bool anyDistanceFlag);
+
 // The guidance state machine, the same for every cluster: what to show and when. How it is drawn is the
 // ClusterDisplay's (cluster/display.hpp). Single-threaded: the worker calls it. now = seconds (monotonic).
 class Core {
@@ -84,7 +88,7 @@ private:
     bool timeHold(const NavView& v, double now);
     bool distanceHold(const NavView& v);
     bool shortDist() const {   // an approach rule is on: the distance text is kept short
-        return s_.approach == kApproachTime || (s_.approach == kApproachDistance && s_.approach_mi > 0);
+        return timedApproach(s_.approach) || (s_.approach == kApproachDistance && s_.approach_mi > 0);
     }
     void fail(ClusterDisplay::Result r);   // stops and clears after a draw went wrong
     void forget();
@@ -258,7 +262,6 @@ private:
     int watch_method_logged_;
 
     bool createDisplay(const char* id, most::Client* most);   // the place to add a cluster
-    void readApproach();                                      // NBT_KOMBI_NAV_APPROACH* into settings_
     std::string approachText() const;                         // for the start-up line
     std::string junctionText() const;                         // and the 6WA's junction view, for it too
 
