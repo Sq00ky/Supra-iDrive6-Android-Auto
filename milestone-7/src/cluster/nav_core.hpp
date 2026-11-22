@@ -85,7 +85,9 @@ private:
     bool renewedStep(const NavView& v);
     void drawn(const NavView& v);
     bool approachHold(const NavView& v, double now);
+    bool newNext(const NavView& v, double now, bool same);
     bool timeHold(const NavView& v, double now);
+    bool farHold(const NavView& v, double now);
     bool distanceHold(const NavView& v);
     bool shortDist() const {   // an approach rule is on: the distance text is kept short
         return timedApproach(s_.approach) || (s_.approach == kApproachDistance && s_.approach_mi > 0);
@@ -115,6 +117,7 @@ private:
     Stage stage_;
     bool timed_;            // it was shown by the time rule (not the distance fallback): it stays until the next one
     bool remind_;           // the main prompt is due on the maneuver shown
+    bool far_;              // kApproachIdrive: the last step was on a display with a far view (no time rule)
     bool fallback_;
     bool idle_shown_;       // the idle text is up (and no maneuver)
     std::string idle_line_; // the line that is up

@@ -1992,8 +1992,7 @@ static void testHoldWhileMeasuring() {
 
 // The guidance comes back to the HUD at the main prompt (car, 2026-11-23): the factory navigation lets go before the
 // cluster answers the new size. Through the state machine the junction view waits for it and is drawn once, on the
-// HUD's field, not first on the cluster's and then as a plain arrow on every step. The other way, the redraw the
-// navigation's turn leaves due waits for the cluster's size.
+// HUD's field, not first on the cluster's and then as a plain arrow on every step.
 static void testBackToHudAtJunction() {
     g_log.clear();
     FakePort port;
@@ -2017,23 +2016,27 @@ static void testBackToHudAtJunction() {
     core.step(&a, 3);
     assert(port.batches.size() == 1);
 
+    // And to the cluster from the far view: nothing on the HUD's size there, then the clear and the time rule.
     g_log.clear();
     FakePort pc;
     pc.mw = 126;
     pc.mh = 77;
     Hud6waDisplay c(pc, k6wa, false);
     kombinav::Core cc(c, Settings(), &logFn, NULL);
-    cc.step(&a, 0);
-    assert(c.nearShown() && pc.batches.size() == 1);
-    pc.ep = 1;                                                       // the navigation drew in between
+    NavView b = timed(7, "Testroad", "1.4", 2, 1400, 70);
+    b.pos_seq = 2;
+    b.step_pos_seq = 1;
+    cc.step(&b, 0);
+    assert(c.farShown() && pc.batches.size() == 1);
     pc.sizing = true;
     cc.step(&a, 1);
-    assert(pc.batches.size() == 1 && logged("HOLD type 7: the picture buffer is being measured"));
+    assert(pc.batches.size() == 1 && logged("HOLD type 7"));
     pc.mw = 176;
     pc.mh = 126;
     pc.sizing = false;
     cc.step(&a, 2);
-    assert(pc.batches.size() == 2 && c.nearShown() && samePolys(pc.batches[1], onField(a, 176, 126)[0]));
+    assert(logged("CLEAR (far view off") && pc.batches.size() == 3 && pc.batches[1].label == "clear");
+    assert(c.nearShown() && samePolys(pc.batches[2], onField(a, 176, 126)[0]));
 }
 
 // The far view needs the HUD's own field (#255), known by its measured size: not the cluster's, not without a
@@ -2301,6 +2304,84 @@ static void testFarDriver() {
     assert(sameBatches(farRoute(0, 0, kombinav::kApproachIdrive), farRoute(0, 0, kombinav::kApproachTime)));
 }
 
+// Through the state machine on the HUD's field (#255): every maneuver at once in the far view, a new one only on a
+// position of its own, the junction view at the main prompt without a reminder; the guidance moving to the cluster
+// clears it and the time rule judges from scratch, back on the HUD the far view again. The song title waits for the
+// end of the guidance, and time on the HUD holds back as before.
+static void testFarCore() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    kombinav::Core core(d, Settings(), &logFn, NULL);
+    NavView a = timed(8, "Testroad Alpha", "1.4", 2, 1400, 70);
+    a.pos_seq = 2;
+    a.step_pos_seq = 1;
+    core.step(&a, 0);
+    assert(core.shown() && d.farShown() && port.batches.size() == 1);
+    assert(!logged("APPROACH") && !logged("WARN"));
+    core.idle("Example Song - Sample Artist", 0);
+    assert(!core.idleShown() && port.batches.size() == 1);
+
+    NavView b = timed(7, "Sample Way", "10", 1, 10, 1);            // the next step, with the last step's position
+    b.pos_seq = 3;
+    b.step_pos_seq = 3;
+    core.step(&b, 1);
+    assert(port.batches.size() == 1 && !logged("type 7"));
+    b = timed(7, "Sample Way", "1.2", 2, 1200, 60);
+    b.pos_seq = 4;
+    b.step_pos_seq = 3;
+    core.step(&b, 2);
+    assert(port.batches.size() == 2 && d.farShown() && logged("SHOW type 7 -> far view, next"));
+    b = timed(7, "Sample Way", "350", 1, 350, 19);                 // the main prompt: the junction view
+    b.pos_seq = 5;
+    b.step_pos_seq = 3;
+    core.step(&b, 3);
+    assert(d.nearShown() && !d.farShown() && logged("REDRAW type 7 -> junction view"));
+    assert(!logged("MAIN") && !logged("REMIND"));
+
+    g_log.clear();
+    NavView c = timed(8, "Testroad Beta", "1.4", 2, 1400, 70);
+    c.pos_seq = 7;
+    c.step_pos_seq = 6;
+    core.step(&c, 4);
+    assert(d.farShown() && logged("SHOW type 8 -> far view"));
+    port.mw = 176;                                                   // the guidance goes to the cluster
+    port.mh = 126;
+    size_t n = port.batches.size();
+    core.step(&c, 5);
+    assert(logged("CLEAR (far view off: the guidance moved to the cluster)") && !core.shown() && !logged("WARN"));
+    assert(port.batches.size() == n + 1 && port.batches[n].label == "clear");   // 70 s: the time rule holds it
+    c.step_s = 50;
+    core.step(&c, 6);
+    assert(core.shown() && !d.farShown() && logged("WARN type 8: 50 s"));
+    assert(textOn(port.batches.back(), 2) == "Testroad Beta");
+    port.mw = 126;                                                   // and back to the HUD
+    port.mh = 77;
+    core.step(&c, 7);
+    assert(d.farShown() && logged("REDRAW type 8 -> far view"));
+
+    core.step(NULL, 8);                                              // the guidance ends: the song title
+    core.step(NULL, 8 + Settings().grace_s);
+    assert(!core.shown());
+    core.idle("Example Song - Sample Artist", 8 + Settings().grace_s);
+    assert(core.idleShown() && port.batches.back().label == "media");
+
+    FakePort pt;
+    pt.mw = 126;
+    pt.mh = 77;
+    Hud6waDisplay t(pt, k6wa, false);
+    Settings st;
+    st.approach = kombinav::kApproachTime;
+    kombinav::Core ct(t, st, &logFn, NULL);
+    ct.step(&a, 0);
+    assert(!ct.shown() && pt.batches.empty());
+    a.step_s = 45;
+    ct.step(&a, 1);
+    assert(ct.shown() && !t.farShown());
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -2335,6 +2416,7 @@ int main() {
     testJunctionCore();
     testJunctionTogether();
     testFarDriver();
+    testFarCore();
     testStates();
     testClaim();
     testShadow();

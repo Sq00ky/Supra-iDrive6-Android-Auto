@@ -49,7 +49,7 @@ volatile int g_mayShow = 0;   // an arrow may be up: the fatal-signal handler se
 Core::Core(ClusterDisplay& d, const Settings& s, LogFn log, void* log_user)
     : d_(d), s_(s), log_fn_(log), log_user_(log_user), has_shown_(false), last_dist_t_(0), off_(false), off_since_(0),
       no_dist_(false), no_dist_since_(0), last_cancel_ok_(true), stop_(kRunning), have_next_(false), next_since_(0),
-      stage_(kHidden), timed_(false), remind_(false), fallback_(false), idle_shown_(false), idle_since_(0),
+      stage_(kHidden), timed_(false), remind_(false), far_(false), fallback_(false), idle_shown_(false), idle_since_(0),
       drawn_step_seq_(0), has_min_m_(false), min_m_(0), renew_(false), depart_(false) {
     d_.setSettings(s);
     d_.setLog(log, log_user);
@@ -110,19 +110,23 @@ void Core::drawn(const NavView& v) {
     renew_ = false;
 }
 
-bool Core::timeHold(const NavView& v, double now) {
-    bool same = isShown(v);
-    if (!have_next_ || !v.sameManeuver(next_)) {      // a new next maneuver
+// Notes a new next maneuver. True: it came with the last step's position (a few metres, a few seconds right after a
+// turn), so it is judged only on a position stored after its step, or after kStalePosS. Meanwhile nothing changes on
+// the cluster.
+bool Core::newNext(const NavView& v, double now, bool same) {
+    if (!have_next_ || !v.sameManeuver(next_)) {
         have_next_ = true;
         next_ = v;
         next_since_ = now;
         stage_ = same ? kWarned : kHidden;
         timed_ = same;
     }
-    // Right after a turn the next step can come with the last step's position (a few metres, a few seconds): judge a
-    // new maneuver only on a position stored after its step, or after kStalePosS. Meanwhile nothing changes on the
-    // cluster.
-    if (!same && v.pos_seq != 0 && v.pos_seq == v.step_pos_seq && now - next_since_ < kStalePosS) return true;
+    return !same && v.pos_seq != 0 && v.pos_seq == v.step_pos_seq && now - next_since_ < kStalePosS;
+}
+
+bool Core::timeHold(const NavView& v, double now) {
+    bool same = isShown(v);
+    if (newNext(v, now, same)) return true;
     double m = 0;
     bool has_m = distanceMetres(v, m), mway = motorwayTurn(v.aa_type) && has_m;
     if (!v.has_step_s && !mway) {                     // nothing to time it by
@@ -156,6 +160,12 @@ bool Core::timeHold(const NavView& v, double now) {
     log("WARN type %d: %lld s, %.0f m (%s)%s", v.aa_type, (long long)(v.has_step_s ? v.step_s : -1), has_m ? m : -1.0,
         by_s ? "time" : "motorway distance", main ? ", main prompt already due" : "");
     return false;
+}
+
+// The far view (#255) has every maneuver up at once: nothing held back but a new one on the last step's position. No
+// main prompt either: the driver's switch to the near view redraws, and a picture switches the panel on.
+bool Core::farHold(const NavView& v, double now) {
+    return newNext(v, now, isShown(v));
 }
 
 bool Core::distanceHold(const NavView& v) {
@@ -205,7 +215,13 @@ void Core::step(const NavView* in, double now, const char* why_none, bool ended)
         renew_ = true;                                 // until it is drawn or cleared
         have_next_ = false;                            // and the time rule judges it from now
     }
-    if (approachHold(v, now)) return;
+    bool far = s_.approach == kApproachIdrive && d_.farView();
+    if (far != far_) {
+        far_ = far;
+        have_next_ = false;                            // the time rule judges afresh
+        if (!far && has_shown_) clear("far view off: the guidance moved to the cluster");
+    }
+    if (far ? farHold(v, now) : approachHold(v, now)) return;
     // A snapshot without a distance (0x8006 before its 0x8007): keep the last one rather than flicker "-".
     if (v.dist_text.empty() && has_shown_ && !shown_.dist_text.empty() && shown_.dist_text != "-") {
         v.dist_text = shown_.dist_text;
