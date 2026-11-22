@@ -2036,12 +2036,44 @@ static void testBackToHudAtJunction() {
     assert(pc.batches.size() == 2 && c.nearShown() && samePolys(pc.batches[1], onField(a, 176, 126)[0]));
 }
 
+// The far view needs the HUD's own field (#255), known by its measured size: not the cluster's, not without a
+// measurement, not in shadow mode, not with another approach rule. Asking takes a new measurement, sending nothing.
+static void testFarField() {
+    const HudFarField* f = hudFarField(126, 77);
+    assert(f && f->icon.x0 == 0 && f->icon.y0 == 8 && f->icon.x1 == 17 && f->icon.y1 == 25);
+    assert(!hudFarField(176, 126) && !hudFarField(120, 72) && !hudFarField(0, 0));
+    g_log.clear();
+    FakePort port;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    assert(!d.farView());
+    port.mw = 126;
+    port.mh = 77;
+    assert(d.farView() && logged("HUD picture buffer measured 126x77") && port.batches.empty());
+    port.mw = 176;
+    port.mh = 126;
+    assert(!d.farView());
+    port.mw = 126;
+    port.mh = 77;
+    assert(d.farView());
+    Settings s;
+    s.approach = kombinav::kApproachTime;
+    d.setSettings(s);
+    assert(!d.farView());
+    FakePort ps;
+    ps.mw = 126;
+    ps.mh = 77;
+    Hud6waDisplay sh(ps, k6wa, true);
+    assert(!sh.farView());
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
     testMirror();
     testRoundaboutExit();
     testFitMeasured();
+    testFarField();
     testTexts();
     testUnicodeFallback();
     testShowBatches();

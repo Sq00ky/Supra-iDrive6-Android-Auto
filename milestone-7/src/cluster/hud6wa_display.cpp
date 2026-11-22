@@ -92,8 +92,8 @@ void addHides(Batch& b, const HudProfile& p) {
 
 Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
     : port_(port), p_(p), base_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
-      redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0), barRange_(0), barLevel_(-1),
-      laid_out_(false), layout_type_(0), has_layout_(false),
+      redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
+      far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
       near_(false), near_shown_(false), near_m_(0), stage_(0), stage_shown_(0), route_visible_(p.routeB),
       route_dirty_(false), lane_visible_(p.laneB), lanes_dirty_(false), idle_(false), idle_t_(0),
       scripts_(hudTextScripts()), refusals_seen_(0) {}
@@ -122,26 +122,7 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
     Status st = port_.status();
     if (st == kFailed) return kRejected;
     if (st == kOffline) return kLink;
-    // The cluster's own picture-buffer size, once the terminal has it: the canvas becomes it, and the glyph box moves
-    // where the profile's would be cut off (fitMeasured; env pins still win). On the F30's 126x77 HUD that moves the
-    // F20-sized defaults to the factory arrow's place; on a buffer they fit, nothing moves.
-    int mw, mh;
-    if (port_.measuredSize(mw, mh) && (mw != measured_w_ || mh != measured_h_)) {
-        p_.canvas = base_.canvas;   // from the profile as given: the HUD's box must not stay in the cluster's field
-        p_.glyph = base_.glyph;
-        fitMeasured(mw, mh, p_);
-        measured_w_ = mw;
-        measured_h_ = mh;
-        log("HUD picture buffer measured %dx%d: canvas %d,%d-%d,%d glyph %d,%d-%d,%d", mw, mh, p_.canvas.x0, p_.canvas.y0,
-            p_.canvas.x1, p_.canvas.y1, p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
-        fitLayout();
-        if (sent_any_ && !shadow_ && !redraw_) {   // something is up at the old geometry: draw it again, fitted
-            redraw_ = true;
-            fresh_ = true;
-            stage_shown_ = 0;
-            if (lanes_dirty_ || !lanes_shown_.empty()) { lanes_shown_.clear(); lanes_dirty_ = true; }
-        }
-    }
+    takeMeasure();
     // The cluster refused a street or idle text: when it carried letters beyond ASCII, its font lacks them. Send the
     // texts again in Latin letters, for the rest of this run (the font does not change).
     uint16_t refusedHandle = 0;
@@ -173,6 +154,34 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
 bool Hud6waDisplay::factoryActive() { return port_.status() == kNavActive; }
 
 bool Hud6waDisplay::ready() { return port_.status() == kReady; }
+
+// The cluster's own picture-buffer size, once the terminal has it: the canvas becomes it, and the glyph box moves
+// where the profile's would be cut off (fitMeasured; env pins still win). On the F30's 126x77 HUD that moves the
+// F20-sized defaults to the factory arrow's place; on a buffer they fit, nothing moves.
+void Hud6waDisplay::takeMeasure() {
+    int mw, mh;
+    if (!port_.measuredSize(mw, mh) || (mw == measured_w_ && mh == measured_h_)) return;
+    p_.canvas = base_.canvas;   // from the profile as given: the HUD's box must not stay in the cluster's field
+    p_.glyph = base_.glyph;
+    fitMeasured(mw, mh, p_);
+    measured_w_ = mw;
+    measured_h_ = mh;
+    far_field_ = hudFarField(mw, mh);
+    log("HUD picture buffer measured %dx%d: canvas %d,%d-%d,%d glyph %d,%d-%d,%d", mw, mh, p_.canvas.x0, p_.canvas.y0,
+        p_.canvas.x1, p_.canvas.y1, p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
+    fitLayout();
+    if (sent_any_ && !shadow_ && !redraw_) {   // something is up at the old geometry: draw it again, fitted
+        redraw_ = true;
+        fresh_ = true;
+        stage_shown_ = 0;
+        if (lanes_dirty_ || !lanes_shown_.empty()) { lanes_shown_.clear(); lanes_dirty_ = true; }
+    }
+}
+
+bool Hud6waDisplay::farView() {
+    takeMeasure();
+    return farNow();
+}
 
 JunctionColours Hud6waDisplay::colours() const {
     JunctionColours c = { p_.edge, p_.road, p_.route };

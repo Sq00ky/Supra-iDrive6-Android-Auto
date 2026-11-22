@@ -92,6 +92,9 @@ public:
     bool sentAny() const { return sent_any_; }
     bool factoryActive();
     bool ready();
+    // kApproachIdrive, live, and the guidance on a HUD field with a far view (hud6wa_profile.hpp hudFarField). Takes
+    // a new measurement first.
+    bool farView();
 
     // The batches, built without sending (tests; the driver uses them itself).
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
@@ -108,6 +111,8 @@ public:
 
 private:
     Result health(uint32_t* epoch);
+    void takeMeasure();
+    bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && far_field_ != NULL; }
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
     void log(const char* fmt, ...);
     // The junction view: is it due for v, and which route stage is (1..kStages, kStages the longest tail).
@@ -146,6 +151,7 @@ private:
     uint16_t visible_;       // the buffer on show
     uint32_t epoch_;         // the terminal's epoch when our last picture was queued
     int measured_w_, measured_h_;   // the picture-buffer size last fitted into p_ (0 = still on the profile defaults)
+    const hudterm::HudFarField* far_field_;   // that size is a HUD field with a far view (NULL: none)
     HudTexts shown_;         // the texts last queued
     double barRange_;        // largest distance reported for the current maneuver
     int barLevel_;           // last queued bar level, -1 when the bar is hidden

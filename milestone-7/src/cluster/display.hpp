@@ -119,6 +119,9 @@ public:
     virtual bool factoryActive() { return false; }
     // The transport could take a clear now: the clear for a picture a killed daemon left waits for this.
     virtual bool ready() { return true; }
+    // kApproachIdrive: this display shows the guidance the whole route (a far view) and the maneuver itself only near
+    // it, so the state machine holds nothing back. False: the approach rule decides.
+    virtual bool farView() { return false; }
 };
 
 } // namespace kombinav

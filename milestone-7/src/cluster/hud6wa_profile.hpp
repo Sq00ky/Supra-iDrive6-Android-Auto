@@ -197,6 +197,23 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
     }
 }
 
+// A HUD's own picture field, told from the cluster's by its measured size (the iDrive setting moves the guidance
+// between them): there the guidance has a far view (#255), with the next maneuver's symbol in `icon`, right of the
+// distance text, which the HUD draws left of the buffer. NULL: no far view. A HUD of another size needs its entry.
+struct HudFarField {
+    int w, h;
+    Rect icon;
+};
+
+inline const HudFarField* hudFarField(int w, int h) {
+    static const HudFarField fields[] = {
+        { 126, 77, { 0, 8, 17, 25 } },   // the F30's HUD; its cluster measures 176x126
+    };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+        if (fields[i].w == w && fields[i].h == h) return &fields[i];
+    return NULL;
+}
+
 } // namespace hudterm
 } // namespace nbt
 
