@@ -94,9 +94,9 @@ Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
     : port_(port), p_(p), base_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
       far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
-      near_(false), near_shown_(false), near_m_(0), stage_(0), stage_shown_(0), route_visible_(p.routeB),
-      route_dirty_(false), lane_visible_(p.laneB), lanes_dirty_(false), idle_(false), idle_t_(0),
-      scripts_(hudTextScripts()), refusals_seen_(0) {}
+      close_(false), far_shown_(false), near_(false), near_shown_(false), near_m_(0), stage_(0), stage_shown_(0),
+      route_visible_(p.routeB), route_dirty_(false), lane_visible_(p.laneB), lanes_dirty_(false), idle_(false),
+      idle_t_(0), scripts_(hudTextScripts()), refusals_seen_(0) {}
 
 void Hud6waDisplay::log(const char* fmt, ...) {
     char buf[320];
@@ -229,18 +229,35 @@ Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const H
 }
 
 namespace {
-void arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic) {
-    if (mbxManeuver(spec, p, pic)) return;   // Mapbox glyph/roundabout (NBT_HUD_GLYPHS); else the parametric shape below
+void shapePicture(const ShapeSpec& spec, const Rect& box, uint8_t fill, Picture& pic) {
     Shape design, fitted;
     drawShape(spec, design);
-    fitShape(design, p.glyph, fitted);
+    fitShape(design, box, fitted);
     for (size_t i = 0; i < fitted.size(); ++i) {
         Item it;
-        it.colour = p.fill;
+        it.colour = fill;
         it.poly = fitted[i];
         pic.push_back(it);
     }
 }
+
+void arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic) {
+    if (mbxManeuver(spec, p, pic)) return;   // Mapbox glyph/roundabout (NBT_HUD_GLYPHS); else the parametric shape below
+    shapePicture(spec, p.glyph, p.fill, pic);
+}
+}
+
+void farPicture(const ShapeSpec& next, const HudProfile& p, const Rect& icon, Picture& pic) {
+    Picture all;
+    arrowPicture(shapeFor(36, false, 0), p, all);   // AA STRAIGHT
+    shapePicture(next, icon, p.fill, all);          // parametric even with Mapbox glyphs: few pieces, one batch
+    for (size_t i = 0; i < all.size(); ++i) {   // a piece its box flattens to a line (Mapbox glyphs): left out
+        const std::vector<Point>& q = all[i].poly.pts;
+        long a = 0;
+        for (size_t k = 0; k < q.size(); ++k)
+            a += (long)q[k].x * q[(k + 1) % q.size()].y - (long)q[(k + 1) % q.size()].x * q[k].y;
+        if (a) pic.push_back(all[i]);
+    }
 }
 
 Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& spec) const {
@@ -322,11 +339,11 @@ bool Hud6waDisplay::submit(const Batch& b, SubmitResult* r) {
 
 // ---- the junction view --------------------------------------------------------------------------------------------
 
-// Due from the main prompt, as the state machine times it (the phone's seconds, or an off-ramp's or a fork's distance),
-// or within near_m whatever the approach rule. A position stored before the step changed may be the last step's.
-bool Hud6waDisplay::nearDue(const NavView& v, double* m) const {
+// Due from the main prompt, as the state machine times it (the phone's seconds, or an off-ramp's or a fork's distance;
+// under the far view, a farther one), or within near_m whatever the approach rule. A position stored before the step
+// changed may be the last step's.
+bool Hud6waDisplay::closeDue(const NavView& v, double* m) const {
     if (m) *m = 0;
-    if (!s_.junction || !has_layout_) return false;
     bool stale = v.pos_seq != 0 && v.pos_seq == v.step_pos_seq;
     double d = 0;
     bool has_m = !stale && distanceMetres(v, d);
@@ -334,34 +351,33 @@ bool Hud6waDisplay::nearDue(const NavView& v, double* m) const {
     if (has_m && d <= s_.near_m) return true;
     if (stale || !timedApproach(s_.approach) || s_.main_s <= 0) return false;
     if (v.has_step_s && v.step_s <= s_.main_s) return true;
-    return has_m && motorwayTurn(v.aa_type) && d <= s_.mway_main_m;
+    return has_m && motorwayTurn(v.aa_type) && d <= (farNow() ? s_.mway_near_m : s_.mway_main_m);
 }
 
 void Hud6waDisplay::startManeuver(const NavView& v) {
     laid_out_ = s_.junction && junctionLayout(v.aa_type, v.has_exit_angle, v.exit_angle, v.has_exit_number,
                                               v.exit_number, k6wa.glyph, k6wa.canvas.y1, layout_);
     layout_type_ = v.aa_type;
-    fitLayout();
-    near_ = false;
+    close_ = false;
     near_m_ = 0;
     stage_ = 0;
     stage_shown_ = 0;
     double m;
-    if (nearDue(v, &m)) {
-        near_ = true;
+    if (closeDue(v, &m)) {
+        close_ = true;
         near_m_ = m;
     }
+    fitLayout();
     updateStage(v);
 }
 
 // On each buffer the layout is drawn scaled (fitJunction); where its way would still be cut off, the plain arrow.
-// Once it fits again, the time rule finds the junction view due on the next step.
 void Hud6waDisplay::fitLayout() {
     has_layout_ = laid_out_ && junctionShows();
     if (laid_out_ && !has_layout_)
         log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
             p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
-    if (!has_layout_) near_ = false;
+    near_ = close_ && has_layout_;
 }
 
 // The stage only ever goes down on one maneuver: traffic or a detour doesn't grow the route back.
@@ -413,7 +429,7 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     if (!lanesOn() || redraw_ || held_) return kOk;
     Picture pic;
-    bool draw = !v.lanes.empty() && drawLanes(v.lanes, p_.lanes, p_.road, p_.route, pic);
+    bool draw = !far_shown_ && !v.lanes.empty() && drawLanes(v.lanes, p_.lanes, p_.road, p_.route, pic);
     if (!draw) {
         if (!lanes_dirty_) return kOk;
         pic.clear();
@@ -444,15 +460,19 @@ ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
 bool Hud6waDisplay::sameManeuver(const NavView& v, double) {
     health(NULL);
     double m;
-    if (!near_ && nearDue(v, &m)) {
-        near_ = true;
+    if (!close_ && closeDue(v, &m)) {
+        close_ = true;
+        near_ = s_.junction && has_layout_;
         near_m_ = m;
-        log("NEAR type %d: %lld s, %.0f m: junction view", v.aa_type, (long long)(v.has_step_s ? v.step_s : -1), m);
+        if (near_ || farNow())
+            log("NEAR type %d: %lld s, %.0f m: %s", v.aa_type, (long long)(v.has_step_s ? v.step_s : -1), m,
+                near_ ? "junction view" : "near view");
     }
     updateStage(v);
     bool junction = near_ && !near_shown_;
     bool stageInPicture = near_ && near_shown_ && !routeInOverlay() && stage_ != stage_shown_;
-    return redraw_ || held_ || junction || stageInPicture;
+    bool far = farNow() && !close_;
+    return redraw_ || held_ || junction || stageInPicture || far != far_shown_;
 }
 
 ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, bool isNew, bool) {
@@ -462,8 +482,9 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     if (port_.status() == kNavActive) return kOk;   // the state machine yields on its next tick
     if (isNew) {
         startManeuver(v);
-        if (near_) log("NEAR type %d: %lld s, %.0f m: junction view at once", v.aa_type,
-                       (long long)(v.has_step_s ? v.step_s : -1), near_m_);
+        if (near_ || (close_ && farNow()))
+            log("NEAR type %d: %lld s, %.0f m: %s at once", v.aa_type, (long long)(v.has_step_s ? v.step_s : -1),
+                near_m_, near_ ? "junction view" : "near view");
     } else {
         updateStage(v);
     }
@@ -481,10 +502,15 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     }
     HudTexts t = hudTexts(v, p_, scripts_);
     ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
+    bool far = farNow() && !close_;
     bool junction = near_ && has_layout_;
     Picture pic;
     std::string what;
-    if (junction) {
+    if (far) {
+        farPicture(spec, p_, far_field_->icon, pic);
+        t.street.clear();
+        what = "far view, next " + describeSpec(spec);
+    } else if (junction) {
         drawRoads(layout_, colours(), kJunctionStyle, pic);
         if (!routeInOverlay()) drawRoute(layout_, tailFor(layout_, stage_, kStages), colours(), kJunctionStyle, pic);
         fitJunction(pic);
@@ -531,6 +557,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     shown_ = t;
     barLevel_ = level;
     near_shown_ = junction;
+    far_shown_ = far;
     idle_ = false;                                    // the maneuver's street text has replaced the idle text
     if (emptyRoute) route_dirty_ = false;
     if (withRoute) {
@@ -612,6 +639,7 @@ ClusterDisplay::Result Hud6waDisplay::showIdleText(const std::string& line, doub
         route_dirty_ = false;
         lanes_dirty_ = false;
         near_shown_ = false;
+        far_shown_ = false;
         stage_shown_ = 0;
     }
     shown_.street = line;
@@ -709,6 +737,7 @@ bool Hud6waDisplay::clear(std::string* detail) {
     barRange_ = 0;
     route_visible_ = p_.routeB;
     route_dirty_ = false;
+    far_shown_ = false;
     if (lanesOn()) {
         lane_visible_ = p_.laneB;
         lanes_dirty_ = false;
@@ -732,6 +761,8 @@ void Hud6waDisplay::forget() {
     shown_ = HudTexts();
     laid_out_ = false;
     has_layout_ = false;
+    close_ = false;
+    far_shown_ = false;
     near_ = false;
     near_shown_ = false;
     near_m_ = 0;

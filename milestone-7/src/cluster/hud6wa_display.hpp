@@ -7,6 +7,8 @@
 // Two stages per maneuver, like the factory navigation's: from the warning, the maneuver's arrow; from the main prompt
 // (or within near_m), a junction view: the maneuver's roads in the picture buffers and the route over them in the
 // route overlay, its tail shorter at each of kStages stages on the way in. Lanes, when on, go in a layer of their own.
+// On the HUD's picture field with the idrive approach (#255), the far view comes before them: until the main prompt, a
+// straight arrow with the next maneuver's symbol small in a corner, no street, no lanes.
 // Each event is one batch of calls, sent back to back:
 //   maneuver    RemoveAllItems(hidden buffer), the picture's items into it (SetFillColor whenever the colour changes),
 //               SwitchVisibility(shown -> hidden), RemoveAllItems(old buffer), [both route buffers emptied, for an
@@ -68,6 +70,11 @@ const char* hudUnitText(int aa_unit);   // "m", "km", "mi", "ft", "yd"; "" when 
 
 bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b);
 
+// The far view (#255): the straight arrow in p's glyph box, where the near view's arrow goes, and the next maneuver's
+// symbol, small, in icon.
+void farPicture(const hudterm::ShapeSpec& next, const hudterm::HudProfile& p, const hudterm::Rect& icon,
+                hudterm::Picture& pic);
+
 class Hud6waDisplay : public ClusterDisplay {
 public:
     enum { kClearWaitMs = 3000 };
@@ -107,6 +114,7 @@ public:
     uint16_t visibleBuffer() const { return visible_; }
     uint16_t visibleRoute() const { return route_visible_; }
     bool nearShown() const { return near_shown_; }     // the picture queued is the junction view
+    bool farShown() const { return far_shown_; }       // the picture queued is the far view
     int routeStage() const { return stage_shown_; }    // the route stage queued (0 = none)
 
 private:
@@ -115,8 +123,9 @@ private:
     bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && far_field_ != NULL; }
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
     void log(const char* fmt, ...);
-    // The junction view: is it due for v, and which route stage is (1..kStages, kStages the longest tail).
-    bool nearDue(const NavView& v, double* m) const;
+    // The near view (with the far view, what replaces it; with a layout, the junction view): is it due for v, and
+    // which route stage is (1..kStages, kStages the longest tail).
+    bool closeDue(const NavView& v, double* m) const;
     void startManeuver(const NavView& v);
     void fitLayout();
     void updateStage(const NavView& v);
@@ -161,9 +170,11 @@ private:
     int layout_type_;        // its AA type, for the log
     bool has_layout_;        // laid out, and its way stays on this picture buffer
     hudterm::Layout layout_;
-    bool near_;              // due: from the main prompt (or near_m) until the next maneuver
+    bool close_;             // the near view is due: from the main prompt (or near_m) until the next maneuver
+    bool far_shown_;         // the picture queued is the far view
+    bool near_;              // the junction view is due: close_, with a layout
     bool near_shown_;        // the picture queued is the junction view
-    double near_m_;          // metres to the maneuver when it became due (0 = not known yet): the stages divide it
+    double near_m_;          // metres to the maneuver when it became close (0 = not known yet): the stages divide it
     int stage_;              // the route stage due (0 = none yet)
     int stage_shown_;        // the route stage queued (0 = none)
     uint16_t route_visible_; // the route buffer on show

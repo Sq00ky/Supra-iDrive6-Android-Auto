@@ -2067,6 +2067,240 @@ static void testFarField() {
     assert(!sh.farView());
 }
 
+static bool itemIn(const Item& it, const Rect& r) {
+    for (size_t k = 0; k < it.poly.pts.size(); ++k) {
+        const Point& p = it.poly.pts[k];
+        if (p.x < r.x0 || p.x > r.x1 || p.y < r.y0 || p.y > r.y1) return false;
+    }
+    return true;
+}
+
+// The far view's picture (#255): the straight arrow where the near view's arrow goes, then the next maneuver's symbol
+// in the icon box, for every maneuver, in one batch. The arrow follows NBT_HUD_GLYPHS (pieces a box flattens to a line
+// left out), the symbol is the parametric shape either way.
+static void testFarPicture() {
+    HudProfile p = k6wa;
+    fitMeasured(126, 77, p);
+    const Rect icon = hudFarField(126, 77)->icon;
+    FakePort port;
+    Hud6waDisplay d(port, p, false);
+    for (int g = 0; g < 2; ++g) {
+        if (g) setenv("NBT_HUD_GLYPHS", "1", 1);
+        else unsetenv("NBT_HUD_GLYPHS");
+        for (int t = 0; t <= 60; ++t)
+            for (int a = 0; a <= 360; a += 90) {
+                char what[48];
+                snprintf(what, sizeof(what), "far type %d angle %d glyphs %d", t, a, g);
+                Picture pic;
+                kombinav::farPicture(shapeFor(t, true, a), p, icon, pic);
+                checkPicture(pic, what);
+                size_t k = 0;
+                while (k < pic.size() && itemIn(pic[k], p.glyph)) ++k;
+                assert(k > 0 && k < pic.size());
+                Shape s, f;
+                drawShape(shapeFor(t, true, a), s);
+                fitShape(s, icon, f);
+                size_t n = k;
+                for (size_t i = 0; i < f.size(); ++i) {
+                    long area = 0;
+                    for (size_t j = 0; j < f[i].pts.size(); ++j) {
+                        const Point& u = f[i].pts[j];
+                        const Point& v = f[i].pts[(j + 1) % f[i].pts.size()];
+                        area += (long)u.x * v.y - (long)v.x * u.y;
+                    }
+                    if (!area) continue;
+                    assert(n < pic.size() && pic[n].colour == p.fill && pic[n].poly.pts.size() == f[i].pts.size());
+                    for (size_t j = 0; j < f[i].pts.size(); ++j)
+                        assert(pic[n].poly.pts[j].x == f[i].pts[j].x && pic[n].poly.pts[j].y == f[i].pts[j].y);
+                    ++n;
+                }
+                if (n != pic.size()) {
+                    printf("%s: the symbol is not the parametric shape in the icon box\n", what);
+                    assert(false);
+                }
+                size_t calls = d.pictureBatch("t", pic, HudTexts(), true).calls.size();
+                if (calls > Config().maxBatch) {
+                    printf("%s: %u calls in one batch\n", what, (unsigned)calls);
+                    assert(false);
+                }
+            }
+    }
+    unsetenv("NBT_HUD_GLYPHS");
+}
+
+// The last text a batch sets on a text area (2 street, 3 distance, 4 unit); "-" for none.
+static std::string textOn(const Batch& b, uint16_t h) {
+    std::string t = "-";
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kTextareaSetText && b.calls[i].handle() == h) t = text(b.calls[i]);
+    return t;
+}
+
+// Every polygon the batch adds lies in r.
+static bool polysIn(const Batch& b, const Rect& r) {
+    bool any = false;
+    for (size_t i = 0; i < b.calls.size(); ++i) {
+        const Call& c = b.calls[i];
+        if (c.fkt != kAddPolygon) continue;
+        any = true;
+        for (size_t k = 6; k + 3 < c.payload.size(); k += 4) {
+            int x = (int16_t)rdBe16(&c.payload[k]), y = (int16_t)rdBe16(&c.payload[k + 2]);
+            if (x < r.x0 || x > r.x1 || y < r.y0 || y > r.y1) return false;
+        }
+    }
+    return any;
+}
+
+static void tick(Hud6waDisplay& d, const NavView& v, double now) {
+    if (d.sameManeuver(v, now)) assert(d.showManeuver(v, now, false, false) == ClusterDisplay::kOk);
+    else assert(d.keepUp(v, now) == ClusterDisplay::kOk);
+}
+
+// One route through the driver on a w x h field (0: not measured) with the approach rule a: its batches.
+static std::vector<Batch> farRoute(int w, int h, kombinav::Approach a) {
+    FakePort port;
+    port.mw = w;
+    port.mh = h;
+    Hud6waDisplay d(port, k6wa, false);
+    Settings s;
+    s.approach = a;
+    s.hud_lanes = true;
+    d.setSettings(s);
+    std::vector<kombinav::AaLane> lanes;
+    lanes.push_back(oneLane(1, false));
+    lanes.push_back(oneLane(5, true));
+    NavView v = timed(8, "Testroad", "2.0", 5, 2000, 120);
+    v.lanes = lanes;
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    const int64_t steps[][2] = { { 900, 60 }, { 450, 30 }, { 280, 19 }, { 150, 10 } };
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); ++i) {
+        v = timed(8, "Testroad", "0.9", 5, steps[i][0], steps[i][1]);
+        v.lanes = lanes;
+        tick(d, v, 1 + (double)i);
+    }
+    NavView x = view(22, "Sample Exit", "2.9", 5, 2900);
+    assert(d.showManeuver(x, 6, true, false) == ClusterDisplay::kOk);
+    x.step_m = 900;
+    tick(d, x, 7);
+    return port.batches;
+}
+
+static bool sameBatches(const std::vector<Batch>& a, const std::vector<Batch>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].label != b[i].label || a[i].slot != b[i].slot || a[i].calls.size() != b[i].calls.size()) return false;
+        for (size_t k = 0; k < a[i].calls.size(); ++k)
+            if (a[i].calls[k].fkt != b[i].calls[k].fkt || a[i].calls[k].payload != b[i].calls[k].payload) return false;
+    }
+    return true;
+}
+
+// The far view through the driver: the whole way on the HUD, no street and no lanes; the near view (junction or
+// arrow, street, route, lanes) from the main prompt, off-ramps from 3 km, and for good once it came; the cluster's
+// field and an unmeasured one draw exactly what the time rule does.
+static void testFarDriver() {
+    const Rect box = { 37, 23, 82, 68 }, iconBox = { 0, 8, 17, 25 }, cluster = { 52, 38, 115, 111 };
+    Rect both = iconBox;
+    both.x1 = box.x1;
+    both.y1 = box.y1;
+    std::vector<kombinav::AaLane> lanes;
+    lanes.push_back(oneLane(1, false));
+    lanes.push_back(oneLane(5, true));
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    Settings s;
+    s.hud_lanes = true;
+    d.setSettings(s);
+    NavView v = timed(8, "Testroad", "2.0", 5, 2000, 120);
+    v.lanes = lanes;
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(port.batches.size() == 1 && d.farShown() && !d.nearShown());
+    assert(textOn(port.batches[0], 2) == "" && textOn(port.batches[0], 3) == "2.0" && polysIn(port.batches[0], both));
+    assert(logged("SHOW type 8 -> far view, next arrow +90 | '2.0' 'mi' | road 'Testroad' -> ''"));
+    v = timed(8, "Testroad", "0.9", 5, 900, 60);
+    v.lanes = lanes;
+    assert(!d.sameManeuver(v, 1) && d.keepUp(v, 1) == ClusterDisplay::kOk && port.batches.size() == 1);
+    v = timed(8, "Testroad", "350", 1, 350, 19);                 // the main prompt
+    v.lanes = lanes;
+    assert(d.sameManeuver(v, 2) && logged("NEAR type 8: 19 s, 350 m: junction view"));
+    assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
+    assert(d.nearShown() && !d.farShown() && port.batches.size() == 4);
+    assert(port.batches[1].label == "redraw" && textOn(port.batches[1], 2) == "Testroad");
+    assert(port.batches[2].label == "route" && port.batches[3].label == "lanes");
+    v = timed(8, "Testroad", "600", 1, 600, 40);                 // a jam: the near view stays
+    v.lanes = lanes;
+    assert(!d.sameManeuver(v, 3) && !d.farShown());
+    NavView n = timed(7, "Sample Way", "2.5", 5, 2500, 150);    // the next maneuver, far off: its lanes go
+    n.lanes = lanes;
+    assert(d.showManeuver(n, 4, true, false) == ClusterDisplay::kOk && d.farShown());
+    assert(port.batches.size() == 6 && port.batches[5].label == "lanes off");
+    assert(callsOn(port.batches[4], 7) == 1 && callsOn(port.batches[4], 8) == 1);   // the junction's route emptied
+
+    // Without junction views: the arrow with its street from the main prompt.
+    g_log.clear();
+    FakePort pa;
+    pa.mw = 126;
+    pa.mh = 77;
+    Hud6waDisplay a(pa, k6wa, false);
+    a.setLog(&logFn, NULL);
+    Settings sa;
+    sa.junction = false;
+    a.setSettings(sa);
+    NavView w = timed(8, "Testroad", "2.0", 5, 2000, 120);
+    assert(a.showManeuver(w, 0, true, true) == ClusterDisplay::kOk && a.farShown());
+    w = timed(8, "Testroad", "350", 1, 350, 19);
+    assert(a.sameManeuver(w, 1) && logged("NEAR type 8: 19 s, 350 m: near view"));
+    assert(a.showManeuver(w, 1, false, false) == ClusterDisplay::kOk && !a.farShown() && !a.nearShown());
+    assert(textOn(pa.batches[1], 2) == "Testroad" && polysIn(pa.batches[1], box));
+    w = timed(8, "Testroad", "100", 1, 100, 6);                  // within near_m: at once
+    assert(a.showManeuver(w, 2, true, false) == ClusterDisplay::kOk && !a.farShown());
+    assert(logged("near view at once"));
+
+    // Off-ramps without seconds: near from 3 km on the HUD; in the cluster from 1 km, as before.
+    g_log.clear();
+    FakePort pr;
+    pr.mw = 126;
+    pr.mh = 77;
+    Hud6waDisplay r(pr, k6wa, false);
+    r.setLog(&logFn, NULL);
+    NavView x = view(22, "Sample Exit", "3.1", 5, 3100);
+    assert(r.showManeuver(x, 0, true, true) == ClusterDisplay::kOk && r.farShown());
+    x.step_m = 2900;
+    assert(r.sameManeuver(x, 1) && logged("NEAR type 22: -1 s, 2900 m"));
+    g_log.clear();
+    FakePort pc;
+    pc.mw = 176;
+    pc.mh = 126;
+    Hud6waDisplay c(pc, k6wa, false);
+    c.setLog(&logFn, NULL);
+    assert(c.showManeuver(x, 0, true, true) == ClusterDisplay::kOk && !c.farShown() && !logged("NEAR"));
+    assert(!c.sameManeuver(x, 1));
+    x.step_m = 900;
+    assert(c.sameManeuver(x, 2) && logged("NEAR type 22: -1 s, 900 m"));
+
+    // The guidance moves to the cluster under the far view: the maneuver's arrow with its street there.
+    FakePort pm;
+    pm.mw = 126;
+    pm.mh = 77;
+    Hud6waDisplay m(pm, k6wa, false);
+    w = timed(8, "Testroad", "2.0", 5, 2000, 120);
+    assert(m.showManeuver(w, 0, true, true) == ClusterDisplay::kOk && m.farShown());
+    pm.mw = 176;
+    pm.mh = 126;
+    assert(m.sameManeuver(w, 1) && m.showManeuver(w, 1, false, false) == ClusterDisplay::kOk && !m.farShown());
+    assert(textOn(pm.batches[1], 2) == "Testroad" && polysIn(pm.batches[1], cluster));
+
+    // Elsewhere idrive is the time rule, batch for batch.
+    std::vector<Batch> hud = farRoute(126, 77, kombinav::kApproachIdrive);
+    assert(!sameBatches(hud, farRoute(126, 77, kombinav::kApproachTime)));
+    assert(sameBatches(farRoute(176, 126, kombinav::kApproachIdrive), farRoute(176, 126, kombinav::kApproachTime)));
+    assert(sameBatches(farRoute(0, 0, kombinav::kApproachIdrive), farRoute(0, 0, kombinav::kApproachTime)));
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -2074,6 +2308,7 @@ int main() {
     testRoundaboutExit();
     testFitMeasured();
     testFarField();
+    testFarPicture();
     testTexts();
     testUnicodeFallback();
     testShowBatches();
@@ -2099,6 +2334,7 @@ int main() {
     testJunctionLanes();
     testJunctionCore();
     testJunctionTogether();
+    testFarDriver();
     testStates();
     testClaim();
     testShadow();
