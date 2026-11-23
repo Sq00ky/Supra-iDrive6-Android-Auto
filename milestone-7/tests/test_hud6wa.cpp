@@ -1017,9 +1017,9 @@ static void testJunctionDriver() {
     v = timed(8, "Testroad", "300", 7, 280, 19);                  // the main prompt
     assert(d.sameManeuver(v, 2) && logged("NEAR type 8: 19 s, 280 m: junction view"));
     assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 3 && d.nearShown() && d.routeStage() == 4 && d.visibleRoute() == 7);
-    const Batch& j = port.batches[1];
-    assert(j.label == "redraw" && j.slot == kSlotMain && j.calls.size() == 11);
+    assert(port.batches.size() == 2 && d.nearShown() && d.routeStage() == 4 && d.visibleRoute() == 7);
+    const Batch& j = port.batches[1];                             // the roads and the route, one batch
+    assert(j.label == "redraw" && j.slot == kSlotMain && j.calls.size() == 18);
     expectCall(j.calls[0], kRemoveAllItems, 6);
     expectCall(j.calls[1], kSetFillColor, 6);
     assert(j.calls[1].payload[2] == 7);
@@ -1027,57 +1027,60 @@ static void testJunctionDriver() {
     expectCall(j.calls[3], kSetFillColor, 6);
     assert(j.calls[3].payload[2] == 3);
     expectCall(j.calls[4], kAddPolygon, 6);
-    expectCall(j.calls[5], kSwitchVisibility, 5);
-    assert(rdBe16(&j.calls[5].payload[2]) == 6);
-    assert(logged("REDRAW type 8 -> junction view, arrow +90"));
-    const Batch& r = port.batches[2];
-    assert(r.label == "route" && r.slot == kSlotRoute && r.full && r.calls.size() == 7);
-    expectCall(r.calls[0], kRemoveAllItems, 7);
-    expectCall(r.calls[1], kSetFillColor, 7);
-    assert(r.calls[1].payload[2] == 7);
-    expectCall(r.calls[2], kAddPolygon, 7);
-    expectCall(r.calls[3], kSetFillColor, 7);
-    assert(r.calls[3].payload[2] == 4);
-    expectCall(r.calls[4], kAddPolygon, 7);
-    expectCall(r.calls[5], kSwitchVisibility, 8);                 // 8 -> 7, as the factory navigation swaps it
-    assert(rdBe16(&r.calls[5].payload[2]) == 7);
-    expectCall(r.calls[6], kRemoveAllItems, 8);
-    assert(logged("ROUTE stage 4/4"));
+    expectCall(j.calls[5], kRemoveAllItems, 7);
+    expectCall(j.calls[6], kSetFillColor, 7);
+    assert(j.calls[6].payload[2] == 7);
+    expectCall(j.calls[7], kAddPolygon, 7);
+    expectCall(j.calls[8], kSetFillColor, 7);
+    assert(j.calls[8].payload[2] == 4);
+    expectCall(j.calls[9], kAddPolygon, 7);
+    expectCall(j.calls[10], kSwitchVisibility, 5);
+    assert(rdBe16(&j.calls[10].payload[2]) == 6);
+    expectCall(j.calls[11], kSwitchVisibility, 8);                // 8 -> 7, as the factory navigation swaps it
+    assert(rdBe16(&j.calls[11].payload[2]) == 7);
+    expectCall(j.calls[12], kRemoveAllItems, 5);
+    expectCall(j.calls[13], kRemoveAllItems, 8);
+    assert(logged("REDRAW type 8 -> junction view, arrow +90") && logged("ROUTE stage 4/4"));
 
     // The stages: down only, held while a route waits.
     v.step_m = 200;                                               // 4 * 200 / 280 = 2.9: stage 3
     assert(!d.sameManeuver(v, 3) && d.keepUp(v, 3) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 4 && d.routeStage() == 3 && d.visibleRoute() == 8);
-    expectCall(port.batches[3].calls[0], kRemoveAllItems, 8);
+    assert(port.batches.size() == 3 && d.routeStage() == 3 && d.visibleRoute() == 8);
+    const Batch& r = port.batches[2];
+    assert(r.label == "route" && r.slot == kSlotRoute && r.full && r.calls.size() == 7);
+    expectCall(r.calls[0], kRemoveAllItems, 8);
+    expectCall(r.calls[5], kSwitchVisibility, 7);
+    assert(rdBe16(&r.calls[5].payload[2]) == 8);
+    expectCall(r.calls[6], kRemoveAllItems, 7);
     v.step_m = 250;                                               // back up a little: stays at 3
-    assert(d.keepUp(v, 4) == ClusterDisplay::kOk && port.batches.size() == 4);
+    assert(d.keepUp(v, 4) == ClusterDisplay::kOk && port.batches.size() == 3);
     v.step_m = 100;
     port.wait = true;
-    assert(d.keepUp(v, 5) == ClusterDisplay::kOk && port.batches.size() == 4 && d.routeStage() == 3);
+    assert(d.keepUp(v, 5) == ClusterDisplay::kOk && port.batches.size() == 3 && d.routeStage() == 3);
     port.wait = false;
-    assert(d.keepUp(v, 6) == ClusterDisplay::kOk && port.batches.size() == 5 && d.routeStage() == 2);
+    assert(d.keepUp(v, 6) == ClusterDisplay::kOk && port.batches.size() == 4 && d.routeStage() == 2);
 
-    // Lost work: the junction view and its route again.
+    // Lost work: the junction view and its route again, together.
     port.ep = 1;
     assert(d.sameManeuver(v, 7));
     assert(d.showManeuver(v, 7, false, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 7 && port.batches[5].label == "redraw" && port.batches[6].label == "route");
+    assert(port.batches.size() == 5 && port.batches[4].label == "redraw" && callsOn(port.batches[4], 8) > 2);
     assert(d.routeStage() == 2);
 
     // The next maneuver, far off: its arrow, and both route buffers emptied in the same batch.
     NavView v2 = timed(7, "Sample Way", "0.6", 5, 1000, 70);
     assert(d.showManeuver(v2, 8, true, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 8 && !d.nearShown() && d.routeStage() == 0);
-    const Batch& a = port.batches[7];
+    assert(port.batches.size() == 6 && !d.nearShown() && d.routeStage() == 0);
+    const Batch& a = port.batches[5];
     Shape s;
     drawShape(shapeFor(7, false, 0), s);
     assert(a.label == "maneuver" && a.calls.size() == 2 + s.size() + 2 + 2 + 3 + 1);
+    expectCall(a.calls[3 + s.size()], kRemoveAllItems, 8);         // the route on show first, right after the switch
     expectCall(a.calls[4 + s.size()], kRemoveAllItems, 7);
-    expectCall(a.calls[5 + s.size()], kRemoveAllItems, 8);
-    assert(d.keepUp(v2, 9) == ClusterDisplay::kOk && port.batches.size() == 8);
+    assert(d.keepUp(v2, 9) == ClusterDisplay::kOk && port.batches.size() == 6);
     NavView v3 = timed(7, "Other Way", "0.5", 5, 900, 60);        // another arrow: the route is already empty
     assert(d.showManeuver(v3, 10, true, false) == ClusterDisplay::kOk);
-    assert(callsOn(port.batches[8], 7) == 0 && callsOn(port.batches[8], 8) == 0);
+    assert(callsOn(port.batches[6], 7) == 0 && callsOn(port.batches[6], 8) == 0);
 
     // A roundabout already near: its junction view at once, with the exit number in the route's colour.
     NavView ra = timed(32, "Ring Road", "150", 1, 150, 12);
@@ -1086,17 +1089,17 @@ static void testJunctionDriver() {
     ra.has_exit_number = true;
     ra.exit_number = 3;
     assert(d.showManeuver(ra, 11, true, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 11 && d.nearShown() && logged("junction view at once"));
+    assert(port.batches.size() == 8 && d.nearShown() && logged("junction view at once"));
     assert(logged("exit 3 |"));
-    const Batch& rb = port.batches[9];
-    assert(rb.label == "maneuver" && fills(rb) == 3 && rb.calls[rb.calls.size() - 1].fkt == kSetVisibility);
-    assert(port.batches[10].label == "route" && d.routeStage() == 4);
+    const Batch& rb = port.batches[7];
+    assert(rb.label == "maneuver" && fills(rb) == 5 && rb.calls[rb.calls.size() - 1].fkt == kSetVisibility);
+    assert(d.routeStage() == 4);
 
     // The destination keeps its flag, near or not.
     NavView dest = timed(39, "Example Close", "50", 1, 50, 5);
     assert(d.showManeuver(dest, 12, true, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 12 && !d.nearShown() && !d.sameManeuver(dest, 13));
-    assert(callsOn(port.batches[11], 7) == 1 && callsOn(port.batches[11], 8) == 1);   // the roundabout's route emptied
+    assert(port.batches.size() == 9 && !d.nearShown() && !d.sameManeuver(dest, 13));
+    assert(callsOn(port.batches[8], 7) == 1 && callsOn(port.batches[8], 8) == 1);   // the roundabout's route emptied
 
     // The clear puts the route overlay back as the factory navigation leaves it: both empty, 8 on show.
     std::string detail;
@@ -1123,6 +1126,93 @@ static void testJunctionDriver() {
     sh.setLog(&logFn, NULL);
     assert(sh.showManeuver(close, 0, true, true) == ClusterDisplay::kOk && ps.batches.empty());
     assert(logged("ROUTE stage 4/4") && logged("[shadow] 21D ImageAddPolygon h7"));
+}
+
+// Where the first call of fkt on handle h is in b (-1: none).
+static int callAt(const Batch& b, uint16_t fkt, uint16_t h) {
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == fkt && b.calls[i].handle() == h) return (int)i;
+    return -1;
+}
+
+// The picture's and the route's buffers switched back to back, after everything is drawn into them.
+static bool switchedTogether(const Batch& b, uint16_t pic, uint16_t route) {
+    int sp = callAt(b, kSwitchVisibility, pic), sr = callAt(b, kSwitchVisibility, route);
+    if (sp < 0 || sr != sp + 1) return false;
+    for (size_t i = sp; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kAddPolygon || b.calls[i].fkt == kSetFillColor) return false;
+    return true;
+}
+
+// A junction view and its route show together (car, 2026-11-23: the roads first and the arrow half a second later, or
+// the last junction's arrow over the new roads): both drawn hidden in one batch, then their buffers switched back to
+// back. The route's later stages go on their own.
+static void testJunctionTogether() {
+    g_log.clear();
+    FakePort port;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(36, "Testroad", "0.5", 5, 800, 60);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+    v = timed(36, "Testroad", "300", 7, 280, 19);                  // the main prompt
+    assert(d.sameManeuver(v, 1) && d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk);
+    assert(port.batches.size() == 2 && d.nearShown() && d.routeStage() == 4 && d.visibleRoute() == 7);
+    const Batch& j = port.batches[1];
+    assert(j.label == "redraw" && j.slot == kSlotMain && switchedTogether(j, 5, 8));
+    assert(callAt(j, kRemoveAllItems, 8) > callAt(j, kSwitchVisibility, 8) && logged("ROUTE stage 4/4"));
+
+    NavView w = timed(7, "Sample Way", "150", 1, 150, 12);         // the next junction, already near
+    assert(d.showManeuver(w, 2, true, false) == ClusterDisplay::kOk && port.batches.size() == 3 && d.nearShown());
+    assert(port.batches[2].label == "maneuver" && switchedTogether(port.batches[2], 6, 7) && d.visibleRoute() == 8);
+    w.step_m = 60;                                                  // 4 * 60 / 150 = 1.6: stage 2, on its own
+    assert(!d.sameManeuver(w, 3) && d.keepUp(w, 3) == ClusterDisplay::kOk && port.batches.size() == 4);
+    assert(port.batches[3].label == "route" && d.routeStage() == 2);
+
+    // Too long for one batch (a roundabout's junction view with eight hides): the route in its own after the picture,
+    // and the last junction's route emptied with the picture's switch rather than left over the new roads.
+    HudProfile many = k6wa;
+    many.nHide = 8;
+    for (int i = 0; i < 8; ++i) many.hide[i] = (uint16_t)(30 + i);
+    FakePort pf(many);
+    Hud6waDisplay f(pf, many, false);
+    assert(f.showManeuver(timed(8, "Testroad", "100", 1, 100, 8), 0, true, true) == ClusterDisplay::kOk);
+    assert(pf.batches.size() == 1 && switchedTogether(pf.batches[0], 6, 8) && f.visibleRoute() == 7);
+    NavView ring = timed(32, "Ring Road", "150", 1, 150, 12);
+    ring.has_exit_angle = true;
+    ring.exit_angle = 270;
+    ring.has_exit_number = true;
+    ring.exit_number = 3;
+    assert(f.showManeuver(ring, 1, true, false) == ClusterDisplay::kOk && f.nearShown() && pf.batches.size() == 3);
+    const Batch& fp = pf.batches[1];
+    int sw = callAt(fp, kSwitchVisibility, 5);
+    assert(fp.label == "maneuver" && sw >= 0 && callAt(fp, kRemoveAllItems, 7) == sw + 1);
+    assert(callsOn(fp, 7) == 1 && callsOn(fp, 8) == 1);
+    assert(pf.batches[2].label == "route" && f.routeStage() == 4);
+
+    // Every junction view, on the profile and with eight hides on its first picture: together when it fits.
+    const HudProfile* profiles[2] = { &k6wa, &many };
+    for (int k = 0; k < 2; ++k) {
+        int together = 0, split = 0;
+        for (int t = 0; t <= 60; ++t)
+            for (int a = 0; a < 360; a += 15)
+                for (int x = 0; x <= 1; ++x) {
+                    FakePort pm(*profiles[k]);
+                    Hud6waDisplay dm(pm, *profiles[k], false);
+                    NavView u = timed(t, "Testroad", "100", 1, 100, 8);
+                    u.has_exit_angle = true;
+                    u.exit_angle = a;
+                    u.has_exit_number = x == 1;
+                    u.exit_number = 3;
+                    assert(dm.showManeuver(u, 0, true, true) == ClusterDisplay::kOk);
+                    if (!dm.nearShown()) continue;
+                    if (pm.batches.size() == 1 && switchedTogether(pm.batches[0], 6, 8)) ++together;
+                    else if (pm.batches.size() == 2 && pm.batches[1].label == "route") ++split;
+                    else assert(false);
+                }
+        assert(together > 0 && (k == 1 || split == 0));
+        printf("  junction view and route, %s: %d in one batch, %d in two\n", k ? "eight hides" : "the profile",
+               together, split);
+    }
 }
 
 // A profile without a route overlay: the route goes into the picture with its roads, and each stage redraws them.
@@ -1192,7 +1282,7 @@ static void testJunctionCore() {
     a.step_s = 18;
     a.step_m = 330;
     core.step(&a, 2);
-    assert(port.batches.size() == 3 && d.nearShown() && port.batches[2].label == "route");
+    assert(port.batches.size() == 2 && d.nearShown() && switchedTogether(port.batches[1], 5, 8));
     assert(!logged("REMIND"));
     a.step_s = 6;
     a.step_m = 100;
@@ -1760,13 +1850,13 @@ static bool samePolys(const Batch& a, const Batch& b) {
     return !pa.empty() && pa == pb;
 }
 
-// What a driver on a w x h field draws for v from the start: the picture, then the route.
+// What a driver on a w x h field draws for v from the start: the picture with its route.
 static std::vector<Batch> onField(const NavView& v, int w, int h) {
     FakePort p;
     p.mw = w;
     p.mh = h;
     Hud6waDisplay d(p, k6wa, false);
-    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && p.batches.size() == 2);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && p.batches.size() == 1);
     return p.batches;
 }
 static std::vector<Batch> onHud(const NavView& v) { return onField(v, 126, 77); }
@@ -1805,14 +1895,13 @@ static void testRemeasureAtJunction() {
     NavView v = timed(7, "Testroad", "20", 1, 22, 7);
     const std::vector<Batch> hud = onHud(v);
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
-    assert(port.batches.size() == 2 && !samePolys(port.batches[0], hud[0]));   // the cluster's field
+    assert(port.batches.size() == 1 && !samePolys(port.batches[0], hud[0]));   // the cluster's field
     port.mw = 126;
     port.mh = 77;
     assert(d.sameManeuver(v, 1) && d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk);
     assert(d.nearShown() && logged("REDRAW type 7 -> junction view"));
     size_t n = port.batches.size();
-    assert(port.batches[n - 2].label == "redraw" && samePolys(port.batches[n - 2], hud[0]));
-    assert(port.batches[n - 1].label == "route" && samePolys(port.batches[n - 1], hud[1]));
+    assert(port.batches[n - 1].label == "redraw" && samePolys(port.batches[n - 1], hud[0]));
     assert(!d.sameManeuver(v, 2) && d.keepUp(v, 2) == ClusterDisplay::kOk && port.batches.size() == n);
 
     HudProfile corner = k6wa;
@@ -1864,7 +1953,7 @@ static void testHoldWhileMeasuring() {
     port.mh = 77;
     port.sizing = false;
     assert(d.sameManeuver(v, 2) && d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 2 && d.nearShown() && samePolys(port.batches[0], onHud(v)[0]));
+    assert(port.batches.size() == 1 && d.nearShown() && samePolys(port.batches[0], onHud(v)[0]));
     assert(!d.sameManeuver(v, 3));
 
     g_log.clear();
@@ -1896,11 +1985,11 @@ static void testBackToHudAtJunction() {
     port.mh = 77;
     port.sizing = false;
     core.step(&a, 1);
-    assert(port.batches.size() == 2 && d.nearShown() && samePolys(port.batches[0], onHud(a)[0]));
+    assert(port.batches.size() == 1 && d.nearShown() && samePolys(port.batches[0], onHud(a)[0]));
     assert(logged("REDRAW type 7 -> junction view"));
     core.step(&a, 2);
     core.step(&a, 3);
-    assert(port.batches.size() == 2);
+    assert(port.batches.size() == 1);
 
     g_log.clear();
     FakePort pc;
@@ -1909,16 +1998,16 @@ static void testBackToHudAtJunction() {
     Hud6waDisplay c(pc, k6wa, false);
     kombinav::Core cc(c, Settings(), &logFn, NULL);
     cc.step(&a, 0);
-    assert(c.nearShown() && pc.batches.size() == 2);
+    assert(c.nearShown() && pc.batches.size() == 1);
     pc.ep = 1;                                                       // the navigation drew in between
     pc.sizing = true;
     cc.step(&a, 1);
-    assert(pc.batches.size() == 2 && logged("HOLD type 7: the picture buffer is being measured"));
+    assert(pc.batches.size() == 1 && logged("HOLD type 7: the picture buffer is being measured"));
     pc.mw = 176;
     pc.mh = 126;
     pc.sizing = false;
     cc.step(&a, 2);
-    assert(pc.batches.size() == 4 && c.nearShown() && samePolys(pc.batches[2], onField(a, 176, 126)[0]));
+    assert(pc.batches.size() == 2 && c.nearShown() && samePolys(pc.batches[1], onField(a, 176, 126)[0]));
 }
 
 int main() {
@@ -1950,6 +2039,7 @@ int main() {
     testJunctionNoOverlay();
     testJunctionLanes();
     testJunctionCore();
+    testJunctionTogether();
     testStates();
     testClaim();
     testShadow();
