@@ -179,11 +179,17 @@ JunctionColours Hud6waDisplay::colours() const {
     return c;
 }
 
-Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute) const {
+Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute,
+                                  const Picture* route) const {
     Batch b(label, true, kSlotMain);
     const uint16_t target = p_.singlePicture || visible_ == p_.bufA ? p_.bufB : p_.bufA;
+    const uint16_t routeHidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
     b.add(kRemoveAllItems, removeAllItems(target));
     addItems(b, target, pic);
+    if (route) {
+        b.add(kRemoveAllItems, removeAllItems(routeHidden));
+        addItems(b, routeHidden, *route);
+    }
     if (p_.singlePicture) {
         if (fresh_) {
             b.add(kSetVisibility, setVisibility(p_.bufA, false));
@@ -191,12 +197,14 @@ Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const H
         }
     } else {
         b.add(kSwitchVisibility, switchVisibility(visible_, target));
-        b.add(kRemoveAllItems, removeAllItems(visible_));
     }
-    if (emptyRoute && routeInOverlay()) {
-        b.add(kRemoveAllItems, removeAllItems(p_.routeA));
-        b.add(kRemoveAllItems, removeAllItems(p_.routeB));
+    if (route) b.add(kSwitchVisibility, switchVisibility(route_visible_, routeHidden));   // the next call: together
+    if (emptyRoute && routeInOverlay()) {   // the old route off right after its roads
+        b.add(kRemoveAllItems, removeAllItems(route_visible_));
+        b.add(kRemoveAllItems, removeAllItems(routeHidden));
     }
+    if (!p_.singlePicture) b.add(kRemoveAllItems, removeAllItems(visible_));
+    if (route) b.add(kRemoveAllItems, removeAllItems(route_visible_));
     if (p_.panelBeforeText) b.add(kSetVisibility, setVisibility(p_.frame, true));
     if (fresh_) {
         b.add(kSetVisibility, setVisibility(p_.street, true));
@@ -478,13 +486,28 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         what = describeSpec(spec);
     }
     bool emptyRoute = !junction && route_dirty_;
-    Batch b = pictureBatch(isNew ? "maneuver" : "redraw", pic, t, emptyRoute);
+    Picture route;
+    bool withRoute = junction && routeInOverlay() && stage_ > 0;
+    const int tail = withRoute ? tailFor(layout_, stage_, kStages) : 0;
+    if (withRoute) {
+        drawRoute(layout_, tail, colours(), kJunctionStyle, route);
+        fitJunction(route);
+    }
+    const char* label = isNew ? "maneuver" : "redraw";
+    Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL);
     if (isNew) barRange_ = 0;
     const int level = distanceBarLevel(v);
     appendDistanceBar(b, level, true);
+    if (withRoute && b.calls.size() > Config().maxBatch) {   // too long: the route after it, the old one off with it
+        withRoute = false;
+        emptyRoute = route_dirty_;
+        b = pictureBatch(label, pic, t, emptyRoute);
+        appendDistanceBar(b, level, true);
+    }
     log("%s type %d -> %s | '%s' '%s' | road '%s' -> '%s' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
         what.c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), t.street.c_str(), (unsigned)b.calls.size(),
         shadow_ ? " (shadow: not sent)" : "");
+    if (withRoute) log("ROUTE stage %d/%d, tail %d | in the picture's batch", stage_, (int)kStages, tail);
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
@@ -500,8 +523,12 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     near_shown_ = junction;
     idle_ = false;                                    // the maneuver's street text has replaced the idle text
     if (emptyRoute) route_dirty_ = false;
-    if (!junction) stage_shown_ = 0;
-    else if (!routeInOverlay()) stage_shown_ = stage_;
+    if (withRoute) {
+        route_visible_ = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
+        route_dirty_ = true;
+    }
+    if (!junction || emptyRoute) stage_shown_ = 0;
+    else if (!routeInOverlay() || withRoute) stage_shown_ = stage_;
     r = sendRoute();
     if (r != kOk) return r;
     return sendLanes(v);

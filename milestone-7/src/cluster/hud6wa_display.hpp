@@ -12,8 +12,10 @@
 //               SwitchVisibility(shown -> hidden), RemoveAllItems(old buffer), [both route buffers emptied, for an
 //               arrow after a route of ours was in them], [the three texts switched on, the first time], street,
 //               distance and unit texts, the panel (frame) on. A junction view is drawn the same way, as a redraw of
-//               the maneuver.
-//   route       the same double-buffered drawing in the route overlay: its dark edge, then the route
+//               the maneuver, with its route: drawn into the hidden route buffer too, and both switched back to back
+//               (too long for one batch: the route follows in its own, the old one emptied right after the switch).
+//   route       a later stage of the route alone, the same double-buffered drawing in the route overlay: its dark
+//               edge, then the route
 //   lanes       the same in the lane layer, or both lane buffers emptied when the phone's lanes went away (lanes
 //               are the phone's, not the maneuver's: they come and go on their own)
 //   distance    the distance text, and the unit text when it changed
@@ -26,8 +28,8 @@
 // a distance or a reminder a partial one (HudTerminal merges it into a main batch still waiting). A batch is built on
 // what the batches of its slot before it leave (which buffer is on show), so it never takes the place of a waiting one
 // of its slot: while one waits, it is held and drawn on a later step, from the newest view. A clear does not depend on
-// what came before, so it may take the place of anything waiting. The route goes into the queue after the picture it
-// is drawn on, so it never shows over the wrong roads for more than the time between two batches.
+// what came before, so it may take the place of anything waiting. A later stage goes into the queue after the
+// picture it is drawn on.
 //
 // If a profile has no route overlay, a junction view's route is drawn into the picture with its roads, and each stage
 // redraws them.
@@ -93,8 +95,8 @@ public:
 
     // The batches, built without sending (tests; the driver uses them itself).
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
-    hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t,
-                                bool emptyRoute) const;
+    hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
+                                const hudterm::Picture* route = NULL) const;
     hudterm::Batch routeBatch(const hudterm::Picture& pic) const;
     hudterm::Batch lanesBatch(const hudterm::Picture& pic) const;   // an empty picture empties both lane buffers
     hudterm::Batch clearBatch() const;
