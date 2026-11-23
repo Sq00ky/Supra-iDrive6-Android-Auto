@@ -127,6 +127,7 @@ private:
     }
     int distanceBarLevel(const NavView& v);
     void appendDistanceBar(hudterm::Batch& b, int level, bool redraw) const;
+    void routePicture(int tail, hudterm::Picture& pic) const;   // the junction view's route, fitted to this buffer
     Result sendRoute();
     Result sendLanes(const NavView& v);
 

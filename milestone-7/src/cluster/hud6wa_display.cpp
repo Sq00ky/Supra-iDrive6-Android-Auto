@@ -376,14 +376,18 @@ void Hud6waDisplay::updateStage(const NavView& v) {
     stage_ = stage_ == 0 || q < stage_ ? q : stage_;
 }
 
+void Hud6waDisplay::routePicture(int tail, Picture& pic) const {
+    drawRoute(layout_, tail, colours(), kJunctionStyle, pic);
+    fitJunction(pic);
+}
+
 ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     if (!near_ || !near_shown_ || !routeInOverlay() || redraw_ || held_ || stage_ == 0 || stage_ == stage_shown_)
         return kOk;
     if (!shadow_ && port_.waiting(kSlotRoute)) return kOk;   // drawn on a later step, from the newest stage
     Picture pic;
     int tail = tailFor(layout_, stage_, kStages);
-    drawRoute(layout_, tail, colours(), kJunctionStyle, pic);
-    fitJunction(pic);
+    routePicture(tail, pic);
     Batch b = routeBatch(pic);
     log("ROUTE stage %d/%d, tail %d | %u calls%s", stage_, (int)kStages, tail, (unsigned)b.calls.size(),
         shadow_ ? " (shadow: not sent)" : "");
@@ -489,10 +493,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     Picture route;
     bool withRoute = junction && routeInOverlay() && stage_ > 0;
     const int tail = withRoute ? tailFor(layout_, stage_, kStages) : 0;
-    if (withRoute) {
-        drawRoute(layout_, tail, colours(), kJunctionStyle, route);
-        fitJunction(route);
-    }
+    if (withRoute) routePicture(tail, route);
     const char* label = isNew ? "maneuver" : "redraw";
     Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL);
     if (isNew) barRange_ = 0;
