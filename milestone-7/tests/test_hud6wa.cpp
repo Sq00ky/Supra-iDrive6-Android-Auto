@@ -2126,6 +2126,15 @@ static void testFarPicture() {
                 size_t k = 0;
                 while (k < pic.size() && itemIn(pic[k], p.glyph)) ++k;
                 assert(k > 0 && k < pic.size());
+                Shape straight, big;                                     // the parametric arrow, with any glyph set
+                drawShape(shapeFor(36, false, 0), straight);
+                fitShape(straight, p.glyph, big);
+                assert(k == big.size());
+                for (size_t i = 0; i < k; ++i) {
+                    assert(pic[i].colour == p.fill && pic[i].poly.pts.size() == big[i].pts.size());
+                    for (size_t j = 0; j < big[i].pts.size(); ++j)
+                        assert(pic[i].poly.pts[j].x == big[i].pts[j].x && pic[i].poly.pts[j].y == big[i].pts[j].y);
+                }
                 Shape s, f;
                 drawShape(shapeFor(t, true, a), s);
                 fitShape(s, icon, f);

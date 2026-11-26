@@ -249,9 +249,9 @@ void arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic) {
 
 void farPicture(const ShapeSpec& next, const HudProfile& p, const Rect& icon, Picture& pic) {
     Picture all;
-    arrowPicture(shapeFor(36, false, 0), p, all);   // AA STRAIGHT
-    shapePicture(next, icon, p.fill, all);          // parametric even with Mapbox glyphs: few pieces, one batch
-    for (size_t i = 0; i < all.size(); ++i) {   // a piece its box flattens to a line (Mapbox glyphs): left out
+    shapePicture(shapeFor(36, false, 0), p.glyph, p.fill, all);   // AA STRAIGHT, parametric with any glyph set
+    shapePicture(next, icon, p.fill, all);                         // likewise: few pieces, one batch
+    for (size_t i = 0; i < all.size(); ++i) {   // a piece its box flattens to a line: left out
         const std::vector<Point>& q = all[i].poly.pts;
         long a = 0;
         for (size_t k = 0; k < q.size(); ++k)
