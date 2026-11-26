@@ -106,6 +106,19 @@ const HudProfile k6waF15 = {
     {0}, 0, true, true, 0x13,
 };
 
+// F30 82/00 swaps both arrow buffers. Use the smaller windshield geometry until
+// ImageGetSize supplies the selected display size (126x77 HUD or 176x126 cluster).
+const HudProfile k6waF30 = {
+    "6wa-f30",
+    1, 2, 3, 4,              // panel, street, distance, unit
+    5, 6,                    // main picture buffers
+    0, 0, 0, 0,              // secondary route and lane roles unverified
+    4, 7, 3, 4,
+    { 0, 0, 125, 76 }, { 37, 23, 82, 68 }, { 0, 0, 0, 0 },
+    32, 8, "-./",
+    {0}, 0, false, true, 0,  // panel before text; distance bar unverified
+};
+
 // The handles a profile lets the driver use: nothing else can be sent (cluster/hudterm.hpp buildCall).
 inline HandleSet handlesOf(const HudProfile& p) {
     HandleSet h;

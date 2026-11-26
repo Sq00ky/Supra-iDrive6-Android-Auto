@@ -334,8 +334,9 @@ const unsigned    kVehicleModels[5]  = { 450, 451, 452, 453, 454 };
 const unsigned    kVehicleState      = 18;
 const unsigned    kStatusModel       = 430;
 std::string g_vehicleAtEntry;
-const unsigned    kClusterModels[4]  = { 401, 402, 403, 455 };
-const char* const kClusterValues[4]  = { "j29", "6wa", "6wb", "6wa-f15" };
+const unsigned    kClusterModels[]  = { 401, 402, 403, 455, 483 };
+const char* const kClusterValues[]  = { "j29", "6wa", "6wb", "6wa-f15", "6wa-f30" };
+const int kClusterCount = sizeof(kClusterValues) / sizeof(kClusterValues[0]);
 const unsigned    kAboutText       = 17;
 // "Save logs to USB" checkbox (rhmiapp-10): <checkbox action="26" model="38"> in hmiState 14, flag
 // usblog (nbt::usblog). Off = no log files at all; on = both logs on the first /mnt/umass* stick.
@@ -1859,13 +1860,13 @@ void writeClusterChoice(const char* value) {
 int clusterChoice() {
     char v[24];
     if (!nbt::flagText(kClusterFlag, v, sizeof(v))) return -1;
-    for (int i = 0; i < 4; ++i) if (!strcmp(v, kClusterValues[i])) return i;
+    for (int i = 0; i < kClusterCount; ++i) if (!strcmp(v, kClusterValues[i])) return i;
     return -1;
 }
 
 void showClusterType(bmw::PluginApp* app) {
     const int sel = clusterChoice();
-    for (int i = 0; i < 4; ++i) app->updateModel(kClusterModels[i], i == sel);
+    for (int i = 0; i < kClusterCount; ++i) app->updateModel(kClusterModels[i], i == sel);
     alog("settings: HUD profile %s", sel < 0 ? "(unset: NBT_CLUSTER or j29)" : kClusterValues[sel]);
 }
 
@@ -1879,6 +1880,7 @@ bool onCluster6wa(void*, const bmw::Parcel&) { return onClusterPick(1); }
 bool onCluster6wb(void*, const bmw::Parcel&) { return onClusterPick(2); }
 const int kF15Choice = 3;
 bool onCluster6waF15(void*, const bmw::Parcel&) { return onClusterPick(kF15Choice); }
+bool onCluster6waF30(void*, const bmw::Parcel&) { return onClusterPick(4); }
 bool onClusterFocus(void*, const bmw::Parcel& p) {
     bool focused = false;
     p.readBool(focused);
@@ -2926,6 +2928,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 412, &onCluster6wa);
     addAction(self, 413, &onCluster6wb);
     addAction(self, 415, &onCluster6waF15);
+    addAction(self, 482, &onCluster6waF30);
     addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
     addAction(self, 423, &onVehiclePick<2>); addAction(self, 424, &onVehiclePick<3>);
     addAction(self, 425, &onVehiclePick<4>);

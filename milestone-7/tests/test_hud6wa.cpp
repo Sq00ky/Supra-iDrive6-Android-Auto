@@ -412,6 +412,32 @@ static void testShowBatches() {
     for (int t = 0; t <= 60; ++t) assert(d.showManeuver(view(t, "Testroad", "1", 2, 1000), 5, true, false) == 0);
 }
 
+static void testF30Profile() {
+    HudProfile p = k6waF30;
+    assert(p.frame == 1 && p.street == 2 && p.distance == 3 && p.unit == 4);
+    assert(p.bufA == 5 && p.bufB == 6 && !p.singlePicture && p.panelBeforeText);
+    assert(!p.distanceBar && !p.routeA && !p.laneA);
+    fitMeasured(126, 77, p);
+    assert(p.canvas.x1 == 125 && p.canvas.y1 == 76 && p.glyph.x1 == 82 && p.glyph.y1 == 68);
+    fitMeasured(176, 126, p);
+    assert(p.canvas.x1 == 175 && p.canvas.y1 == 125 && p.glyph.x1 == 115 && p.glyph.y1 == 111);
+    FakePort port(k6waF30);
+    Hud6waDisplay display(port, k6waF30, false);
+    display.setSettings(arrows());
+    NavView turn = view(8, "Example", "100", 1, 100);
+    assert(display.showManeuver(turn, 0, true, true) == ClusterDisplay::kOk);
+    assert(display.showManeuver(turn, 1, true, false) == ClusterDisplay::kOk);
+    assert(port.batches.size() == 2);
+    for (unsigned i = 0; i < 2; ++i) {
+        bool swapped = false;
+        for (size_t j = 0; j < port.batches[i].calls.size(); ++j) {
+            const Call& c = port.batches[i].calls[j];
+            if (c.fkt == kSwitchVisibility) swapped = c.payload == switchVisibility(i ? 5 : 6, i ? 6 : 5);
+        }
+        assert(swapped);
+    }
+}
+
 static void testF15Batches() {
     assert(k6wa.glyph.x0 == 70 && !k6wa.singlePicture);
     assert(k6waF15.bufA == 4 && k6waF15.bufB == 5 && k6waF15.singlePicture);
@@ -1758,6 +1784,7 @@ int main() {
     testUnicodeFallback();
     testShowBatches();
     testF15Batches();
+    testF30Profile();
     testF15RouteRestart();
     testClearBatch();
     testHold();
