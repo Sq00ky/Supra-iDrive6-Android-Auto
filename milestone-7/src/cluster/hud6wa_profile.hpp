@@ -37,8 +37,8 @@ struct HudProfile {
                                // (0: no overlay, a junction view's route is drawn into the picture with its roads)
     uint16_t laneA, laneB;     // the lanes; laneB visible at rest (0: no lanes)
     uint8_t fill;              // fill colour index for the picture (a role: the cluster's colour scheme picks the RGB)
-    uint8_t edge, road, route; // a junction view's colours: dark road edges, grey roads, the route (and the lanes to
-                               // take; the others are drawn in `road`)
+    uint8_t edge, road, route; // a junction view's colours: dark road edges, grey roads, the route
+    uint8_t laneOther, laneTake;   // the lanes' colours on laneA/laneB, which have their own palette
     Rect canvas;               // the drawable area, as far as it is known
     Rect glyph;                // where the picture goes, inside the canvas (a junction view is centred on it)
     Rect lanes;                // where the lanes go
@@ -73,6 +73,7 @@ const HudProfile k6wa = {
     9, 10,
     4,
     7, 3, 4,
+    8, 5,                  // lanes: the factory navigation's colours on 9/10 (3/4 there showed nothing on the F30's HUD)
     { 0, 0, 199, 129 },    // canvas: the F20's (above); a cluster that answers ImageGetSize gets its own (fitMeasured).
     { 70, 20, 170, 120 },  // glyph: the F20's; moved only where a measured buffer would cut it off (fitMeasured).
                            // Both stay the fallback for a cluster that does not answer. Pin either at the car:
@@ -97,6 +98,7 @@ const HudProfile k6waF15 = {
     0, 0,
     4,
     7, 3, 4,
+    3, 4,
     { 35, 20, 136, 110 },
     { 35, 20, 136, 110 },
     { 0, 0, 0, 0 },
@@ -114,6 +116,7 @@ const HudProfile k6waF30 = {
     5, 6,                    // main picture buffers
     0, 0, 0, 0,              // secondary route and lane roles unverified
     4, 7, 3, 4,
+    3, 4,
     { 0, 0, 125, 76 }, { 37, 23, 82, 68 }, { 0, 0, 0, 0 },
     32, 8, "-./",
     {0}, 0, false, true, 0,  // panel before text; distance bar unverified

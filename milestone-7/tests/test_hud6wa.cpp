@@ -1299,6 +1299,10 @@ static void testJunctionLanes() {
     const Batch& l = port.batches[1];
     assert(l.label == "lanes" && l.slot == kSlotLanes && l.calls.size() == 8);
     expectCall(l.calls[0], kRemoveAllItems, 9);
+    expectCall(l.calls[1], kSetFillColor, 9);                                   // the factory's lane colours
+    assert(l.calls[1].payload[2] == 8);
+    expectCall(l.calls[4], kSetFillColor, 9);
+    assert(l.calls[4].payload[2] == 5);
     expectCall(l.calls[6], kSwitchVisibility, 10);
     assert(rdBe16(&l.calls[6].payload[2]) == 9);
     assert(logged("LANES 3 | 8 calls"));

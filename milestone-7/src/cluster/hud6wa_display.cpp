@@ -434,7 +434,7 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     if (!lanesOn() || redraw_ || held_) return kOk;
     Picture pic;
-    bool draw = !far_shown_ && !v.lanes.empty() && drawLanes(v.lanes, p_.lanes, p_.road, p_.route, pic);
+    bool draw = !far_shown_ && !v.lanes.empty() && drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic);
     if (!draw) {
         if (!lanes_dirty_) return kOk;
         pic.clear();
