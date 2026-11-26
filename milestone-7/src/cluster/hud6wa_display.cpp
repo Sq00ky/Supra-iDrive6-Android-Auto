@@ -380,10 +380,15 @@ void Hud6waDisplay::fitLayout() {
     near_ = close_ && has_layout_;
 }
 
-// The stage only ever goes down on one maneuver: traffic or a detour doesn't grow the route back.
+// The stage only ever goes down on one maneuver: traffic or a detour doesn't grow the route back. On the HUD's field
+// with a far view the idrive approach keeps the longest.
 void Hud6waDisplay::updateStage(const NavView& v) {
     if (!near_) {
         stage_ = 0;
+        return;
+    }
+    if (s_.approach == kApproachIdrive && far_field_ != NULL) {
+        stage_ = kStages;
         return;
     }
     bool stale = v.pos_seq != 0 && v.pos_seq == v.step_pos_seq;

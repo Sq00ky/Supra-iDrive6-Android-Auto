@@ -1241,6 +1241,28 @@ static void testJunctionTogether() {
     }
 }
 
+// On the HUD's field the idrive approach keeps the whole route on the way in: no shorter stages.
+static void testJunctionIdriveWholeRoute() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(8, "Testroad", "300", 7, 280, 19);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(d.nearShown() && d.routeStage() == 4);
+    const size_t n = port.batches.size();
+    const int64_t m[] = { 200, 120, 60, 10 };
+    for (int i = 0; i < 4; ++i) {
+        v.step_m = m[i];
+        if (d.sameManeuver(v, i + 1)) assert(d.showManeuver(v, i + 1, false, false) == ClusterDisplay::kOk);
+        else assert(d.keepUp(v, i + 1) == ClusterDisplay::kOk);
+    }
+    for (size_t i = n; i < port.batches.size(); ++i) assert(port.batches[i].label != "route");
+    assert(d.routeStage() == 4 && !logged("ROUTE stage 3/4") && !logged("ROUTE stage 1/4"));
+}
+
 // A profile without a route overlay: the route goes into the picture with its roads, and each stage redraws them.
 static void testJunctionNoOverlay() {
     HudProfile p = k6wa;
@@ -2411,6 +2433,7 @@ int main() {
     testRemeasureAtJunction();
     testHoldWhileMeasuring();
     testBackToHudAtJunction();
+    testJunctionIdriveWholeRoute();
     testJunctionNoOverlay();
     testJunctionLanes();
     testJunctionCore();
