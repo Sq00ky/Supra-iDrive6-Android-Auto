@@ -33,8 +33,9 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          400: "HUD profiles",
          404: "G Series/Supra",
          405: "F-series (6WA)",
-         406: "6WB (no driver yet)",
+         406: "F-Series (6WB)",
          408: "F-Series (6WA-F15)",
+         409: "Scroll street names (6WB)",
          407: "Extended character set in HUD",   # 407 = 6WA HUD: Hangul/CJK/Cyrillic/... street names (default on)
          22: "Show iDrive warnings",   # 22 = iDrive warnings checkbox (rhmiapp-32)
          23: "Settings",   # 23 = Settings row (hmiState 10) / page title (hmiState 14), rhmiapp-39
@@ -165,6 +166,7 @@ LANG_TEXTS = {
           13: "Baglaniyor...", 14: "Android Auto'yu Ac", 15: "Otomatik baslat", 16: "Hakkinda", 23: "Ayarlar", 24: "USB uzerinden Android Auto", 25: "Telefon GPS'ini kullan", 26: "WiFi Direct Agini kullan (kendi sifresi)", 27: "Bluetooth yerine Yerel Ses kullan", 28: "Yerel Medya Kontrollerini Geri Yukle (beta)", 29: "PF Kurallarini Yukle", 30: "PF Kurallarini Kontrol Et", 31: "PF Kurallarini Kaldir", 32: "Kurallar yaziliyor...", 33: "Kurallar basariyla yazildi", 34: "Kurallar aktif", 35: "Kurallar kontrol ediliyor...", 36: "Kurallar mevcut", 37: "Kurallar mevcut, aktif degil", 38: "Kurallar mevcut degil", 39: "Kurallar kaldiriliyor...", 40: "Kurallar basariyla kaldirildi", 41: "Paket filtresi kapali, eskisi gibi", 42: "Tamamlandi, aktif degil - gunluge bakin", 43: "Basarisiz - gunluge bakin", 44: "CarPlay uyumlulugu", 320: "Android Auto", 321: "Telefona baglaniliyor...", 322: "Baglandi", 323: "Telefon bekleniyor", 324: "Android Auto: Wi-Fi Direct yok, USB kullanin", 325: "Android Auto: CarPlay agi yok, Wi-Fi Direct kullaniliyor", 326: "CarPlay Wi-Fi uzerinde telefon bekleniyor", 327: "CarPlay yok: WiFi Direct'i etkinlestirin", 328: "CarPlay veya WiFi Direct yok: USB kullanin", 329: "Wi-Fi uzerinden baglandi", 330: "USB uzerinden baglandi", 331: "Telefona baglaniliyor...", 332: "USB uzerinden telefon bekleniyor", 333: "Bekleniyor: CarPlay Wi-Fi", 334: "CarPlay yok: WiFi Direct'i etkinlestirin", 400: "HUD profilleri", 404: "G Serisi/Supra", 405: "F serisi (6WA)", 406: "6WB (henuz surucu yok)", 407: "HUD'da Kiril sokak isimleri",
           17: "NBT-AAD: NBT Evo icin yerel kablosuz Android Auto.\\nGelistiren: nanaisu.\\nKatkida bulunanlar: @houssems, @tom-pryor, @dn00, @sabifa,\\n@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY.\\ngithub.com/Sq00ky/Supra-iDrive6-Android-Auto\\nUcretsizdir. Bunun icin para odediyseniz dolandirildiniz."},
 }
+LANG_TEXTS.setdefault("ru", {})[409] = "Прокрутка названий улиц (6WB)"
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:
