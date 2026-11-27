@@ -2624,7 +2624,7 @@ bool g_hudCyrillicShown = false;
 void showHudCyrillic(bmw::PluginApp* app);
 bool g_6wbStreetScrollShown = false;
 const unsigned kAct6wbStreetScroll = 485;
-const unsigned k6wbStreetScrollModel = 486;
+const unsigned k6wbStreetScrollModel = 490;
 
 void show6wbStreetScroll(bmw::PluginApp* app) {
     app->updateModel(k6wbStreetScrollModel, nbt::flagSet(nbt::k6wbStreetScrollFlagName));
