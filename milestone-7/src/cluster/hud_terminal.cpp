@@ -263,6 +263,7 @@ bool Core::merge(Batch& into, const Batch& b) {
             k = m.calls.size();
         if (k < m.calls.size()) {
             m.calls[k].payload = c.payload;
+            m.calls[k].afterReplies = m.calls[k].afterReplies || c.afterReplies;
             m.calls[k].allowTimeout = c.allowTimeout;
         } else m.calls.push_back(c);
     }
