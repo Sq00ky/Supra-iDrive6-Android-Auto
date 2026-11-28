@@ -51,6 +51,9 @@ struct HudProfile {
     bool singlePicture;        // draw on bufB until the other buffer is visually verified
     bool panelBeforeText;      // the panel must be visible while writing or clearing text
     uint16_t distanceBar;      // factory potentiometer, 0 when this layout has no known handle
+    uint16_t farFrame;         // far-view panel (0 = draw far view on `frame` instead)
+    uint16_t farA, farB;       // double-buffered far picture; farB is visible at rest
+    uint16_t farDistance, farUnit;
 };
 
 // The 6WA, as our F20 showed it:
@@ -84,6 +87,7 @@ const HudProfile k6wa = {
     8,
     "-./",
     {0}, 0, false, false, 0,
+    11, 14, 15, 12, 13,
 };
 
 // Separately opt-in F15 HUD layout, verified on the user's vehicle. Keep 6WA's F20 profile untouched.
@@ -106,6 +110,7 @@ const HudProfile k6waF15 = {
     8,
     "-./",
     {0}, 0, true, true, 0x13,
+    0, 0, 0, 0, 0,
 };
 
 // F30 82/00 swaps both arrow buffers. Use the smaller windshield geometry until
@@ -120,6 +125,7 @@ const HudProfile k6waF30 = {
     { 0, 0, 125, 76 }, { 37, 23, 82, 68 }, { 0, 0, 0, 0 },
     32, 8, "-./",
     {0}, 0, false, true, 0,  // panel before text; distance bar unverified
+    0, 0, 0, 0, 0,
 };
 
 // The handles a profile lets the driver use: nothing else can be sent (cluster/hudterm.hpp buildCall).
@@ -139,6 +145,13 @@ inline HandleSet handlesOf(const HudProfile& p) {
     if (p.laneA && p.laneB) {
         h.allow(p.laneA);
         h.allow(p.laneB);
+    }
+    if (p.farFrame && p.farA && p.farB && p.farDistance && p.farUnit) {
+        h.allow(p.farFrame);
+        h.allow(p.farA);
+        h.allow(p.farB);
+        h.allow(p.farDistance);
+        h.allow(p.farUnit);
     }
     for (int i = 0; i < p.nHide; i++) h.allow(p.hide[i]);   // the surfaces we SetVisibility-off (NBT_HUD_HIDE)
     return h;

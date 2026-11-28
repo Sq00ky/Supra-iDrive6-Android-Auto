@@ -107,6 +107,8 @@ public:
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
     hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
                                 const hudterm::Picture* route = NULL) const;
+    hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
+    hudterm::Batch farBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch routeBatch(const hudterm::Picture& pic) const;
     hudterm::Batch lanesBatch(const hudterm::Picture& pic) const;   // an empty picture empties both lane buffers
     hudterm::Batch clearBatch() const;
@@ -115,12 +117,15 @@ public:
     uint16_t visibleRoute() const { return route_visible_; }
     bool nearShown() const { return near_shown_; }     // the picture queued is the junction view
     bool farShown() const { return far_shown_; }       // the picture queued is the far view
+    bool farPanel() const { return far_panel_; }       // panel 11 is active
     int routeStage() const { return stage_shown_; }    // the route stage queued (0 = none)
 
 private:
     Result health(uint32_t* epoch);
     void takeMeasure();
     bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && far_field_ != NULL; }
+    bool hasFarPanel() const { return p_.farFrame && p_.farA && p_.farB && p_.farDistance && p_.farUnit; }
+    void appendFarLeave(hudterm::Batch& b) const;
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
     void log(const char* fmt, ...);
     // The near view (with the far view, what replaces it; with a layout, the junction view): is it due for v, and
@@ -172,6 +177,9 @@ private:
     hudterm::Layout layout_;
     bool close_;             // the near view is due: from the main prompt (or near_m) until the next maneuver
     bool far_shown_;         // the picture queued is the far view
+    bool far_panel_;         // panel 11 is active
+    bool far_left_;          // panel 11 may still be up after a yield/forget without clear
+    uint16_t far_visible_;   // the far-view buffer on show
     bool near_;              // the junction view is due: close_, with a layout
     bool near_shown_;        // the picture queued is the junction view
     double near_m_;          // metres to the maneuver when it became close (0 = not known yet): the stages divide it

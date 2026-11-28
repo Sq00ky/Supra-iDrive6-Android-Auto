@@ -11,6 +11,7 @@
 //     sends to 82/00
 // Every road name and distance here is invented.
 #include "cluster/nav_core.hpp"
+#include "cluster/hud_bmw.hpp"
 #include "cluster/mapbox_hud.hpp"
 #include "fake_dsi_client.hpp"
 #include "kombi_nav_test_util.hpp"
@@ -600,16 +601,22 @@ static void testClearBatch() {
     std::string detail;
     assert(d.clear(&detail));
     const Batch c = port.batches.back();          // a copy: more batches follow
-    assert(c.full && c.label == "clear" && c.calls.size() == 8);
-    expectCall(c.calls[0], kSetVisibility, 1);
-    assert(c.calls[0].payload[2] == 0);
-    expectCall(c.calls[1], kRemoveAllItems, 5);
-    expectCall(c.calls[2], kRemoveAllItems, 6);
-    expectCall(c.calls[3], kSwitchVisibility, 5);
-    assert(rdBe16(&c.calls[3].payload[2]) == 6);                 // the navigation's buffer left visible
-    for (int k = 4; k <= 6; ++k) assert(c.calls[k].fkt == kTextareaSetText && text(c.calls[k]).empty());
-    expectCall(c.calls[7], kSetVisibility, 2);
-    assert(c.calls[7].payload[2] == 0);
+    assert(c.full && c.label == "clear" && c.calls.size() == 14);
+    expectCall(c.calls[0], kSwitchVisibility, 11);
+    assert(rdBe16(&c.calls[0].payload[2]) == 1);
+    expectCall(c.calls[1], kSetVisibility, 1);
+    assert(c.calls[1].payload[2] == 0);
+    expectCall(c.calls[2], kRemoveAllItems, 5);
+    expectCall(c.calls[3], kRemoveAllItems, 6);
+    expectCall(c.calls[4], kSwitchVisibility, 5);
+    assert(rdBe16(&c.calls[4].payload[2]) == 6);                 // the navigation's buffer left visible
+    expectCall(c.calls[5], kRemoveAllItems, 14);
+    expectCall(c.calls[6], kRemoveAllItems, 15);
+    expectCall(c.calls[7], kSwitchVisibility, 14);
+    assert(rdBe16(&c.calls[7].payload[2]) == 15);                // far-view rest buffer
+    for (int k = 8; k <= 12; ++k) assert(c.calls[k].fkt == kTextareaSetText && text(c.calls[k]).empty());
+    expectCall(c.calls[13], kSetVisibility, 2);
+    assert(c.calls[13].payload[2] == 0);
     d.forget();
     assert(d.visibleBuffer() == 6 && !d.sentAny());
 
@@ -618,12 +625,12 @@ static void testClearBatch() {
     assert(d.showManeuver(view(7, "Testroad", "90", 1, 90), 1, true, false) == ClusterDisplay::kOk);
     assert(d.visibleBuffer() == 6 && d.clear(&detail));
     const Batch& c2 = port.batches.back();
-    assert(c2.calls.size() == 8);
-    for (size_t k = 0; k < 8; ++k) assert(c2.calls[k].fkt == c.calls[k].fkt && c2.calls[k].payload == c.calls[k].payload);
+    assert(c2.calls.size() == 14);
+    for (size_t k = 0; k < 14; ++k) assert(c2.calls[k].fkt == c.calls[k].fkt && c2.calls[k].payload == c.calls[k].payload);
     Hud6waDisplay fresh(port, k6wa, false);                     // just started, nothing drawn yet: the same clear
     fresh.setSettings(arrows());
     assert(fresh.clear(&detail));
-    assert(port.batches.back().calls.size() == 8 && port.batches.back().calls[3].payload == c.calls[3].payload);
+    assert(port.batches.back().calls.size() == 14 && port.batches.back().calls[4].payload == c.calls[4].payload);
 
     port.idle = false;                                           // the cluster does not answer everything
     assert(!d.clear(&detail) && strstr(detail.c_str(), "no answer"));
@@ -1184,11 +1191,11 @@ static void testJunctionDriver() {
     std::string detail;
     assert(d.clear(&detail));
     const Batch c = port.batches.back();
-    assert(c.slot == kSlotAll && c.calls.size() == 11 && d.visibleRoute() == 8);
-    expectCall(c.calls[4], kRemoveAllItems, 7);
-    expectCall(c.calls[5], kRemoveAllItems, 8);
-    expectCall(c.calls[6], kSwitchVisibility, 7);
-    assert(rdBe16(&c.calls[6].payload[2]) == 8);
+    assert(c.slot == kSlotAll && c.calls.size() == 17 && d.visibleRoute() == 8);
+    expectCall(c.calls[5], kRemoveAllItems, 7);
+    expectCall(c.calls[6], kRemoveAllItems, 8);
+    expectCall(c.calls[7], kSwitchVisibility, 7);
+    assert(rdBe16(&c.calls[7].payload[2]) == 8);
 
     // Off: never a junction view, and the clear leaves 7/8 alone.
     FakePort po;
@@ -1196,7 +1203,7 @@ static void testJunctionDriver() {
     off.setSettings(arrows());
     NavView close = timed(8, "Testroad", "50", 1, 50, 5);
     assert(off.showManeuver(close, 0, true, true) == ClusterDisplay::kOk && po.batches.size() == 1);
-    assert(!off.nearShown() && !off.sameManeuver(close, 1) && off.clearBatch().calls.size() == 8);
+    assert(!off.nearShown() && !off.sameManeuver(close, 1) && off.clearBatch().calls.size() == 14);
 
     // Shadow mode: worked out and logged, nothing sent.
     g_log.clear();
@@ -1331,7 +1338,7 @@ static void testJunctionNoOverlay() {
     assert(d.sameManeuver(v, 2));
     assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk && port.batches.size() == 2);
     assert(d.routeStage() == 2 && !d.sameManeuver(v, 3));
-    assert(d.clearBatch().calls.size() == 8);
+    assert(d.clearBatch().calls.size() == 14);
 }
 
 // Lanes in 9/10 when on: drawn when the phone sends them, once per change, emptied when they go.
@@ -1368,7 +1375,7 @@ static void testJunctionLanes() {
     assert(port.batches[3].label == "lanes off" && port.batches[3].calls.size() == 2);
     assert(d.keepUp(v, 5) == ClusterDisplay::kOk && port.batches.size() == 4);
     std::string detail;
-    assert(d.clear(&detail) && port.batches.back().calls.size() == 14);
+    assert(d.clear(&detail) && port.batches.back().calls.size() == 20);
 }
 
 // Through the state machine: the arrow at the warning, the junction view at the main prompt (in place of the reminder:
@@ -2164,7 +2171,26 @@ static void testFarPicture() {
     HudProfile p = k6wa;
     fitMeasured(126, 77, p);
     const Rect icon = hudFarField(126, 77)->icon;
-    FakePort port;
+    // Panel 11 (k6wa): BMW hollow far arrow + BMW small symbol or fallback in {75,1,93,19}.
+    FakePort port11;
+    Hud6waDisplay d11(port11, p, false);
+    for (int t = 0; t <= 60; ++t)
+        for (int a = 0; a <= 360; a += 90) {
+            Picture pic;
+            kombinav::farPicture(shapeFor(t, true, a), p, icon, pic);
+            assert(pic.size() >= 3);
+            assert(pic[0].colour == p.fill && pic[0].width == 0 && pic[1].colour == kCut && pic[1].width == 0);
+            for (size_t i = 0; i < pic.size(); ++i)
+                for (size_t k = 0; k < pic[i].poly.pts.size(); ++k)
+                    assert(pic[i].poly.pts[k].x >= 0 && pic[i].poly.pts[k].x <= 125 &&
+                           pic[i].poly.pts[k].y >= 0 && pic[i].poly.pts[k].y <= 76);
+            assert(d11.farEnterBatch("t", pic, HudTexts()).calls.size() <= Config().maxBatch);
+            assert(d11.farBatch("t", pic, HudTexts()).calls.size() <= Config().maxBatch);
+        }
+
+    // Panel 1 fallback (farFrame = 0): straight parametric arrow + parametric symbol in icon.
+    p.farFrame = p.farA = p.farB = p.farDistance = p.farUnit = 0;
+    FakePort port(p);
     Hud6waDisplay d(port, p, false);
     for (int g = 0; g < 2; ++g) {
         if (g) setenv("NBT_HUD_GLYPHS", "1", 1);
@@ -2290,10 +2316,7 @@ static bool sameBatches(const std::vector<Batch>& a, const std::vector<Batch>& b
 // arrow, street, route, lanes) from the main prompt, off-ramps from 3 km, and for good once it came; the cluster's
 // field and an unmeasured one draw exactly what the time rule does.
 static void testFarDriver() {
-    const Rect box = { 37, 23, 82, 68 }, iconBox = { 0, 8, 17, 25 }, cluster = { 52, 38, 115, 111 };
-    Rect both = iconBox;
-    both.x1 = box.x1;
-    both.y1 = box.y1;
+    const Rect box = { 37, 23, 82, 68 }, cluster = { 52, 38, 115, 111 };
     std::vector<kombinav::AaLane> lanes;
     lanes.push_back(oneLane(1, false));
     lanes.push_back(oneLane(5, true));
@@ -2310,8 +2333,9 @@ static void testFarDriver() {
     v.lanes = lanes;
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
     assert(port.batches.size() == 1 && d.farShown() && !d.nearShown());
-    assert(textOn(port.batches[0], 2) == "" && textOn(port.batches[0], 3) == "2.0" && polysIn(port.batches[0], both));
-    assert(logged("SHOW type 8 -> far view, next arrow +90 | '2.0' 'mi' | road 'Testroad' -> ''"));
+    const Rect hudRect = { 0, 0, 125, 76 };
+    assert(textOn(port.batches[0], 2) == "" && textOn(port.batches[0], 12) == "2.0" && polysIn(port.batches[0], hudRect));
+    assert(logged("SHOW type 8 -> far view, next arrow +90 (panel 11) | '2.0' 'mi' | road 'Testroad' -> ''"));
     v = timed(8, "Testroad", "0.9", 5, 900, 60);
     v.lanes = lanes;
     assert(!d.sameManeuver(v, 1) && d.keepUp(v, 1) == ClusterDisplay::kOk && port.batches.size() == 1);
@@ -2470,6 +2494,159 @@ static void testFarCore() {
     assert(ct.shown() && !t.farShown());
 }
 
+static void testFarPanel11() {
+    assert(k6wa.farFrame == 11 && k6wa.farA == 14 && k6wa.farB == 15 && k6wa.farDistance == 12 && k6wa.farUnit == 13);
+    assert(k6waF15.farFrame == 0 && k6waF15.farA == 0 && k6waF15.farB == 0);
+
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    Settings s;
+    s.hud_lanes = true;
+    d.setSettings(s);
+
+    // 1. First far view: enters Panel 11 like BMW (12/13 on, draws on 14, switches 15->14, clears 15,
+    // SwitchVisibility 1->11, clears 5..8 and texts 2..4).
+    NavView v = timed(8, "Testroad", "2.0", 3, 2000, 120);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(port.batches.size() == 1 && d.farShown() && !d.nearShown());
+    assert(logged("SHOW type 8 -> far view, next arrow +90 (panel 11)"));
+    const Batch& b0 = port.batches[0];
+    assert(b0.calls.size() <= Config().maxBatch);
+    bool vis12 = false, vis13 = false, sw1_11 = false, sw15_14 = false;
+    bool clr5 = false, clr6 = false, clr7 = false, clr8 = false, clr15 = false;
+    for (size_t i = 0; i < b0.calls.size(); ++i) {
+        const Call& c = b0.calls[i];
+        if (c.fkt == kSetVisibility && c.handle() == 12 && c.payload[2] == 1) vis12 = true;
+        if (c.fkt == kSetVisibility && c.handle() == 13 && c.payload[2] == 1) vis13 = true;
+        if (c.fkt == kSwitchVisibility && c.handle() == 1 && rdBe16(&c.payload[2]) == 11) sw1_11 = true;
+        if (c.fkt == kSwitchVisibility && c.handle() == 15 && rdBe16(&c.payload[2]) == 14) sw15_14 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 5) clr5 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 6) clr6 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 7) clr7 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 8) clr8 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 15) clr15 = true;
+        if (c.fkt == kAddPolygon) assert(c.handle() == 14);
+    }
+    assert(vis12 && vis13 && sw1_11 && sw15_14 && clr5 && clr6 && clr7 && clr8 && clr15);
+    assert(textOn(b0, 12) == "2.0" && textOn(b0, 13) == "km");
+    assert(textOn(b0, 2) == "" && textOn(b0, 3) == "" && textOn(b0, 4) == "");
+
+    // 2. Distance update while on Panel 11 goes to 12/13, never 3/4.
+    v.dist_text = "900";
+    v.aa_unit = 1;
+    v.step_m = 900;
+    assert(d.updateDistance(v, 1) == ClusterDisplay::kOk && port.batches.size() == 2);
+    assert(textOn(port.batches[1], 12) == "900" && textOn(port.batches[1], 13) == "m");
+    assert(callsOn(port.batches[1], 3) == 0 && callsOn(port.batches[1], 4) == 0);
+
+    // 3. Subsequent far view: only double-buffer 14/15 and texts 12/13.
+    NavView v2 = timed(7, "Sample Way", "1.5", 3, 1500, 90);
+    assert(d.showManeuver(v2, 2, true, false) == ClusterDisplay::kOk && port.batches.size() == 3);
+    const Batch& b2 = port.batches[2];
+    assert(b2.calls.size() <= Config().maxBatch);
+    bool sw14_15 = false;
+    for (size_t i = 0; i < b2.calls.size(); ++i) {
+        const Call& c = b2.calls[i];
+        uint16_t h = c.handle();
+        assert(h == 12 || h == 13 || h == 14 || h == 15);
+        if (c.fkt == kSwitchVisibility && h == 14 && rdBe16(&c.payload[2]) == 15) sw14_15 = true;
+        if (c.fkt == kAddPolygon) assert(h == 15);
+    }
+    assert(sw14_15 && textOn(b2, 12) == "1.5" && textOn(b2, 13) == "km");
+
+    // 4. Far -> near: draws near picture on Panel 1, switches 11->1, empties 14/15 and 12/13.
+    NavView vNear = timed(7, "Sample Way", "250", 1, 250, 15);
+    assert(d.sameManeuver(vNear, 3) && d.showManeuver(vNear, 3, false, false) == ClusterDisplay::kOk);
+    assert(d.nearShown() && !d.farShown() && port.batches.size() == 5);
+    const Batch& bn = port.batches[3];
+    assert(bn.calls.size() <= Config().maxBatch);
+    bool sw11_1 = false, clr14 = false;
+    clr15 = false;
+    for (size_t i = 0; i < bn.calls.size(); ++i) {
+        const Call& c = bn.calls[i];
+        if (c.fkt == kSwitchVisibility && c.handle() == 11 && rdBe16(&c.payload[2]) == 1) sw11_1 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 14) clr14 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 15) clr15 = true;
+    }
+    assert(sw11_1 && clr14 && clr15);
+    assert(textOn(bn, 2) == "Sample Way" && textOn(bn, 3) == "250" && textOn(bn, 4) == "m");
+    assert(textOn(bn, 12) == "" && textOn(bn, 13) == "");
+    assert(port.batches[4].label == "route");
+
+    // 5. Worst-case near -> far: roundabout (10 items = 17 addItems calls) from a dirty junction must fit <= 32 calls.
+    NavView rb = timed(35, "Ring Road", "1.2", 3, 1200, 70);
+    rb.has_exit_angle = true;
+    rb.exit_angle = 90;
+    assert(d.showManeuver(rb, 4, true, false) == ClusterDisplay::kOk && d.farShown());
+    assert(port.batches.back().calls.size() <= Config().maxBatch);
+
+    // 6. Session end / clear: switches 11->1, Panel 1 off, 14/15 emptied and 14->15, 12/13 emptied.
+    std::string detail;
+    assert(d.clear(&detail));
+    const Batch& cl = port.batches.back();
+    assert(cl.calls.size() <= Config().maxBatch);
+    bool cSw11_1 = false, cOff1 = false, cSw14_15 = false;
+    clr14 = false; clr15 = false;
+    for (size_t i = 0; i < cl.calls.size(); ++i) {
+        const Call& c = cl.calls[i];
+        if (c.fkt == kSwitchVisibility && c.handle() == 11 && rdBe16(&c.payload[2]) == 1) cSw11_1 = true;
+        if (c.fkt == kSetVisibility && c.handle() == 1 && c.payload[2] == 0) cOff1 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 14) clr14 = true;
+        if (c.fkt == kRemoveAllItems && c.handle() == 15) clr15 = true;
+        if (c.fkt == kSwitchVisibility && c.handle() == 14 && rdBe16(&c.payload[2]) == 15) cSw14_15 = true;
+    }
+    assert(cSw11_1 && cOff1 && clr14 && clr15 && cSw14_15);
+    assert(textOn(cl, 12) == "" && textOn(cl, 13) == "");
+
+    // 7. Profile with farFrame = 0 keeps Panel 1 far view and unchanged clear batch.
+    HudProfile noFar = k6wa;
+    noFar.farFrame = noFar.farA = noFar.farB = noFar.farDistance = noFar.farUnit = 0;
+    FakePort p0(noFar);
+    p0.mw = 126;
+    p0.mh = 77;
+    Hud6waDisplay d0(p0, noFar, false);
+    assert(d0.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d0.farShown());
+    const Batch& b0p1 = p0.batches[0];
+    assert(textOn(b0p1, 2) == "" && textOn(b0p1, 3) == "900" && callsOn(b0p1, 11) == 0 && callsOn(b0p1, 14) == 0);
+    assert(d0.clearBatch().calls.size() == 11);
+
+    // 8. Every maneuver on Panel 11 stays <= 32 calls (both enter and update).
+    for (int t = 0; t <= 60; ++t) {
+        FakePort pe;
+        pe.mw = 126;
+        pe.mh = 77;
+        Hud6waDisplay de(pe, k6wa, false);
+        assert(de.showManeuver(timed(t, "Road", "2.0", 3, 2000, 120), 0, true, true) == ClusterDisplay::kOk);
+        assert(pe.batches.back().calls.size() <= Config().maxBatch);
+        assert(de.showManeuver(timed(t, "Road2", "1.8", 3, 1800, 110), 1, true, false) == ClusterDisplay::kOk);
+        assert(pe.batches.back().calls.size() <= Config().maxBatch);
+    }
+
+    // 9. Yield/forget while on Panel 11: the next near picture still switches Panel 11 -> 1.
+    {
+        FakePort py;
+        py.mw = 126;
+        py.mh = 77;
+        Hud6waDisplay dy(py, k6wa, false);
+        assert(dy.showManeuver(timed(7, "Sample Way", "2.0", 3, 2000, 120), 0, true, true) == ClusterDisplay::kOk);
+        assert(dy.farShown());
+        dy.forget();
+        assert(dy.showManeuver(timed(7, "Sample Way", "150", 1, 150, 10), 1, true, true) == ClusterDisplay::kOk);
+        assert(!dy.farShown());
+        const Batch& br = py.batches[1];
+        bool sw = false;
+        for (size_t i = 0; i < br.calls.size(); ++i)
+            if (br.calls[i].fkt == kSwitchVisibility && br.calls[i].handle() == 11 &&
+                rdBe16(&br.calls[i].payload[2]) == 1)
+                sw = true;
+        assert(sw && br.calls.size() <= Config().maxBatch);
+    }
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -2507,6 +2684,7 @@ int main() {
     testJunctionTogether();
     testFarDriver();
     testFarCore();
+    testFarPanel11();
     testStates();
     testClaim();
     testShadow();
