@@ -143,6 +143,7 @@ struct BrowserConfig {
     int system_gain_db;         // NBT_SYSTEM_GAIN_DB (0)
     bool defer_acks;            // NBT_AA_DEFER_ACKS: ack AA audio once played (on)
     bool underflow_reports;     // NBT_AA_UNDERFLOW_REPORT: AudioUnderflowNotification to the phone (on)
+    bool backlog_trim;          // NBT_BROWSER_BACKLOG_TRIM: drop a media backlog a slow route build left (on)
     SpeechConfig speech;
     BrowserConfig();            // the defaults
 };

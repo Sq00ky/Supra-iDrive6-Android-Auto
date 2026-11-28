@@ -11,6 +11,7 @@
 #include "ambient_colour_observer.hpp"
 #include "favourite_picker.hpp"
 #include "favourite_release.hpp"
+#include "favourite_owner.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -203,7 +204,15 @@ int favouriteOverlayRun(int argc,char** argv) {
  time_t started=time(NULL);
  printf("[Favourites] overlay live: %dx%d strip top=%d, entering loop\n",w,h,bar);
  while(running&&(!seconds||time(NULL)-started<seconds)) {
-  State s=state();if(owner&&(s.pid!=owner||kill(owner,0)))break;
+  State s=state();
+  // #373: the record names the previous daemon (or is missing) until our main loop writes it: wait, don't quit.
+  const nbt::FavouriteOwnerVerdict verdict=nbt::favouriteOwnerVerdict(owner,s.pid,!owner||kill(owner,0)==0);
+  if(verdict==nbt::kFavouriteOwnerGone)break;
+  if(verdict==nbt::kFavouriteOwnerNotYet){
+   static bool told=false; if(!told){printf("[Favourites] state record names pid %d, not %d yet: waiting for this daemon's first record\n",s.pid,owner);told=true;}
+   if(shown){ownVisibility(false);shown=false;}
+   usleep(50000);continue;
+  }
   uint32_t now=(uint32_t)ms();
   if(seenContact!=releaseCaptureState.contacts()){
    seenContact=releaseCaptureState.contacts();refreshDone=false;pendingCache.clear();pendingButton=0;

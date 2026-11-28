@@ -17,6 +17,11 @@ int main() {
     assert(o[0]==5&&o[1]==6&&o[2]==1&&o[7]==6);
     uint8_t big[20]; for(int i=0;i<20;i++)big[i]=i;
     r.write(big,20); assert(r.read(o,8)==8 && o[0]==12 && o[7]==19);
+    // skip: drops the oldest bytes, across the wrap, never more than held
+    r.write(big,6); r.write(big+6,4); assert(r.size()==8);   // holds 2..9 (wrapped)
+    assert(r.skip(3)==3 && r.size()==5);
+    assert(r.read(o,1)==1 && o[0]==5);
+    assert(r.skip(100)==4 && r.size()==0 && r.skip(1)==0);
     // resampler: 16k mono -> 48k stereo gives 3x frames
     PcmResampler rs; rs.configure(16000,1,48000,2);
     int16_t in[160]; for(int i=0;i<160;i++) in[i]=(int16_t)(i*100);

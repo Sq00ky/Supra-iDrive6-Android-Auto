@@ -186,6 +186,9 @@ private:
     bool drift_on_;                            // NBT_BROWSER_DRIFT (default on)
     volatile bool drift_reset_;                // set by the session thread at a media start
     int32_t drift_applied_;                    // trim currently set on the media resampler (mixer thread)
+    bool backlog_trim_on_;                     // NBT_BROWSER_BACKLOG_TRIM (default on; backlog_trim.hpp)
+    uint64_t backlog_trim_ms_;                 // when the media backlog was last dropped (mixer thread)
+    unsigned backlog_trims_;                   // media backlog drops this process (mixer thread)
     uint32_t waited_blocks_, waited_ms_;       // stats interval (mixer thread)
     uint64_t waited_blocks_total_;             // session (mixer thread)
     uint32_t preroll_ms_;                      // NBT_BROWSER_PREROLL_MS (0 = off)

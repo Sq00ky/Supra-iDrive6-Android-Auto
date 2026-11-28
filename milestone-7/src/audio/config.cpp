@@ -22,7 +22,7 @@ BrowserConfig::BrowserConfig()
       drift(true), drift_pi(true), prio(15), resampler_linear(false), speex_q(5), resampler_file("/tmp/nbt_resampler"),
       refocus(true), shim_path("/opt/mm/lib/libasound/libasound.so"), pcm(NULL), frag(4096), frags(5), duck_db(-12),
       duck_attack_ms(80), duck_release_ms(500), duck_hold_ms(600), media_gain_db(0), guidance_gain_db(0),
-      system_gain_db(0), defer_acks(true), underflow_reports(true) {
+      system_gain_db(0), defer_acks(true), underflow_reports(true), backlog_trim(true) {
     speech.enabled = true;
     speech.endpoint = kNavPromptEndpoint;
     speech.src = kNavPromptSrc;
@@ -89,6 +89,7 @@ BrowserConfig readBrowserConfig() {
     // ran dry (0x800b).
     c.defer_acks = envFlag("NBT_AA_DEFER_ACKS") != 0;
     c.underflow_reports = envFlag("NBT_AA_UNDERFLOW_REPORT") != 0;
+    c.backlog_trim = envFlag("NBT_BROWSER_BACKLOG_TRIM") != 0;   // unset (-1) or on (1): drop a stuck backlog
     c.speech = readSpeechConfig(true, kNavPromptEndpoint, kNavPromptSrc);
     return c;
 }
