@@ -587,7 +587,8 @@ static void applyVehicleChoice() {
 // record as the UI state, so the two never disagree about whether nbt-aad is running.
 // <data dir>/bootguard (nbt_paths.hpp).
 static const char* const kBootGuardName = "bootguard";
-static void writeUiState(const char* state, int overlay, bool favouritePeek) {
+// The record alone (writeUiState adds the status/hint files). Returns whether the record went in.
+static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // One fixed record, written over the previous bytes before the file is shortened. QNX /dev/shmem
     // has no rename(), and opening with O_TRUNC left a moment where the plugin read nothing and then
     // tried to bind the control port itself.
@@ -599,12 +600,12 @@ static void writeUiState(const char* state, int overlay, bool favouritePeek) {
     char rec[48];
     int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u\n", state ? state : "idle", (int)getpid(), overlay,
                      favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask);
-    if (n < 0) return;
+    if (n < 0) return false;
     int fd = open(kUiStateFile, O_WRONLY | O_CREAT, 0666);
     static bool s_warned = false;
     if (fd < 0) {
         if (!s_warned) { printf("[UiState] cannot write %s: %s\n", kUiStateFile, strerror(errno)); s_warned = true; }
-        return;
+        return false;
     }
     fchmod(fd, 0666);   // readable by HmiMain3D whatever our umask is
     if (lseek(fd, 0, SEEK_SET) == (off_t)-1 && !s_warned) {
@@ -614,8 +615,12 @@ static void writeUiState(const char* state, int overlay, bool favouritePeek) {
     ssize_t w = write(fd, rec, (size_t)n);
     if (w == n) ftruncate(fd, n);   // drop a longer old record only after the new line is in place
     else if (!s_warned) { printf("[UiState] short write to %s\n", kUiStateFile); s_warned = true; }
-    writeStatus(state);
     close(fd);
+    return w == n;
+}
+static void writeUiState(const char* state, int overlay, bool favouritePeek) {
+    writeUiRecord(state, overlay, favouritePeek);
+    writeStatus(state);
 }
 static volatile bool g_sessionActive = false;   // AA session running (set by connect/end callbacks)
 static nbt::SessionOwner g_owner;               // which transport that session came in on (session_owner.hpp)
@@ -2198,7 +2203,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     }
 }
 
-#define NBT_AAD_BUILD "v1.9.124-ent2"
+#define NBT_AAD_BUILD "v1.9.124-ent3"
 
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
@@ -2684,6 +2689,12 @@ int main(int argc, char* argv[]) {
         printf("[Favourites] NBT_FAVOURITE_INPROC=0 is no longer used: the overlay is built into nbt-aad\n");
     g_favInProc = favouritePreviewEnabled;
     if (g_favInProc) {
+        // #373: put this daemon's pid in the state record before the overlay thread first reads it (the main loop's
+        // first write comes later). The record only: writeStatus() would cache a Wi-Fi Direct probe taken before the
+        // network setup for 15 s and write Settings hints from settings not loaded yet. The thread also waits for its
+        // pid (favourite_owner.hpp), so a failed seed only delays the bar.
+        if (!writeUiRecord("idle", 0, false))
+            printf("[Favourites] could not seed %s: the overlay waits for the main loop's first record\n", kUiStateFile);
         if (pthread_create(&g_favOverlayThread, NULL, favouriteOverlayThreadFn, NULL) == 0) {
             g_favOverlayRunning = true;
             printf("[Favourites] overlay in-process (built into nbt-aad)\n");
