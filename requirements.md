@@ -62,4 +62,4 @@ The following versions have been tested and confirmed working:
 **If you have tested a version and confirmed that it is NOT working, please submit a PR on this file!**
 |Navigation Version|Car Model|Year|Reason|
 |-|-|-|-|
-|NBTevo_T22181I|Toyota Supra|2023|HMI App Won't Install|
+|x|x|x|x|
