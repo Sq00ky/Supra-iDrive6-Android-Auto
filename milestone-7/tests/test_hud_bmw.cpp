@@ -261,6 +261,83 @@ static void testRoundaboutNoAngle() {
     }
 }
 
+static void testNearTurns() {
+    const JunctionColours col = { 7, 3, 4 };
+
+    // Destination keeps its flag (no BMW junction view).
+    {
+        Picture roads, route;
+        assert(!bmwNearRoads(39, false, 0, col, roads) && roads.empty());
+        bmwNearRoute(39, false, 0, col, route);
+        assert(route.empty());
+    }
+
+    // Left / right mirror pairs: normal, slight, sharp, U-turn, exit, fork.
+    const int pairs[][2] = { {7, 8}, {5, 6}, {9, 10}, {11, 12}, {21, 22}, {25, 26} };
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        Picture rl, tl, rr, tr;
+        assert(bmwNearRoads(pairs[i][0], false, 0, col, rl));
+        bmwNearRoute(pairs[i][0], false, 0, col, tl);
+        assert(bmwNearRoads(pairs[i][1], false, 0, col, rr));
+        bmwNearRoute(pairs[i][1], false, 0, col, tr);
+        checkInHud(rl); checkInHud(tl);
+        checkInHud(rr); checkInHud(tr);
+        assert(rl.size() == rr.size() && tl.size() == tr.size());
+        assert(rl.size() == 2 || rl.size() == 4);
+        assert(tl.size() == 2 && tl[0].colour == col.edge && tl[1].colour == col.route);
+        for (size_t p = 0; p < rl.size(); ++p) {
+            assert(rl[p].colour == rr[p].colour && rl[p].poly.pts.size() == rr[p].poly.pts.size());
+            // Mirror check around x = 60 (reversed winding is allowed for symmetric paths).
+            int minXl = 200, maxXl = -1, minXr = 200, maxXr = -1;
+            int minYl = 200, maxYl = -1, minYr = 200, maxYr = -1;
+            for (size_t k = 0; k < rl[p].poly.pts.size(); ++k) {
+                int xl = rl[p].poly.pts[k].x, yl = rl[p].poly.pts[k].y;
+                int xr = rr[p].poly.pts[k].x, yr = rr[p].poly.pts[k].y;
+                if (xl < minXl) minXl = xl;
+                if (xl > maxXl) maxXl = xl;
+                if (xr < minXr) minXr = xr;
+                if (xr > maxXr) maxXr = xr;
+                if (yl < minYl) minYl = yl;
+                if (yl > maxYl) maxYl = yl;
+                if (yr < minYr) minYr = yr;
+                if (yr > maxYr) maxYr = yr;
+            }
+            assert(minXr == 120 - maxXl && maxXr == 120 - minXl);
+            assert(minYr == minYl && maxYr == maxYl);
+        }
+    }
+
+    // Exact BMW road (10/6 px) and route (6/4 px) stem widths on right turn, centred at x=60, y<=71.
+    {
+        Picture roads, route;
+        assert(bmwNearRoads(8, false, 0, col, roads));
+        bmwNearRoute(8, false, 0, col, route);
+        assert(roads.size() == 2 && roads[0].colour == col.edge && roads[1].colour == col.road);
+        assert(roads[0].poly.pts[0].x == 55 && roads[0].poly.pts.back().x == 65);
+        assert(roads[1].poly.pts[0].x == 57 && roads[1].poly.pts.back().x == 63);
+        assert(route[0].poly.pts[0].x == 57 && route[0].poly.pts.back().x == 63);
+        assert(route[1].poly.pts[0].x == 58 && route[1].poly.pts.back().x == 62);
+        // Entire U-turn stays cleanly in the visible HUD window (no y=107 overflow).
+        Picture ur, ut;
+        assert(bmwNearRoads(11, false, 0, col, ur));
+        bmwNearRoute(11, false, 0, col, ut);
+        for (size_t p = 0; p < ur.size(); ++p)
+            for (size_t k = 0; k < ur[p].poly.pts.size(); ++k)
+                assert(ur[p].poly.pts[k].y >= 8 && ur[p].poly.pts[k].y <= 71);
+    }
+
+    // Sweep every AA maneuver type (non-roundabout): every junction view fits in 126x77.
+    for (int t = 0; t <= 60; ++t) {
+        ShapeSpec sp = shapeFor(t, false, 0);
+        if (sp.kind == kShapeRoundabout || sp.kind == kShapeFlag) continue;
+        Picture roads, route;
+        assert(bmwNearRoads(t, false, 0, col, roads));
+        bmwNearRoute(t, false, 0, col, route);
+        checkInHud(roads);
+        checkInHud(route);
+    }
+}
+
 int main() {
     testFarArrow();
     testSmallLeftRight();
@@ -270,6 +347,7 @@ int main() {
     testRoundabout90();
     testRoundaboutAnglesAndMirror();
     testRoundaboutNoAngle();
+    testNearTurns();
     printf("test_hud_bmw: all passed\n");
     return 0;
 }

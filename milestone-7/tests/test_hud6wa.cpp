@@ -2737,6 +2737,57 @@ static void testBmwRoundabout() {
     }
 }
 
+static void testBmwNearTurns() {
+    const Rect hudRect = { 0, 0, 125, 76 };
+    // 1. HUD 126x77 + idrive: right turn, fork, exit, U-turn use BMW near style inside 0..125 x 0..76.
+    const int types[] = { 8, 25, 22, 11 };
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+        g_log.clear();
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        d.setLog(&logFn, NULL);
+        NavView far = timed(types[i], "Sample Road", "4.0", 3, 4000, 180);
+        assert(d.showManeuver(far, 0, true, true) == ClusterDisplay::kOk && d.farShown());
+        NavView near = timed(types[i], "Sample Road", "120", 1, 120, 10);
+        assert(d.sameManeuver(near, 1) && d.showManeuver(near, 1, false, false) == ClusterDisplay::kOk);
+        assert(d.nearShown() && !d.farShown() && port.batches.size() == 3);
+        const Batch& pic = port.batches[1];
+        const Batch& rt = port.batches[2];
+        assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
+        assert(!hasAnyWidth(pic) && !hasAnyWidth(rt));
+        assert(polysIn(pic, hudRect) && polysIn(rt, hudRect));
+        assert(logged("(bmw)"));
+    }
+    // 2. Cluster 176x126 in idrive and HUD 126x77 in time approach keep the classic junction view.
+    {
+        g_log.clear();
+        FakePort port;
+        port.mw = 176;
+        port.mh = 126;
+        Hud6waDisplay d(port, k6wa, false);
+        d.setLog(&logFn, NULL);
+        NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
+        assert(!logged("(bmw)"));
+    }
+    {
+        g_log.clear();
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        d.setLog(&logFn, NULL);
+        Settings s;
+        s.approach = kombinav::kApproachTime;
+        d.setSettings(s);
+        NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
+        assert(!logged("(bmw)"));
+    }
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -2776,6 +2827,7 @@ int main() {
     testFarCore();
     testFarPanel11();
     testBmwRoundabout();
+    testBmwNearTurns();
     testStates();
     testClaim();
     testShadow();

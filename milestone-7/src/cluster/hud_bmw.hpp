@@ -245,6 +245,125 @@ inline void bmwRoundaboutRoute(bool hasAngle, int exitAngle, bool clockwise, uin
     bmw::addPoly(out, fill, kNoWidth, kPolygon, head, 3, mir);
 }
 
+namespace bmw {
+
+// BMW near-view road/route paths on the 126x77 HUD field (visible y 0..67, centre 60,35, entry y=71).
+inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std::vector<Path>& roads, Path& route) {
+    roads.clear();
+    route = Path();
+    ShapeSpec s = shapeFor(aa_type, has_exit_angle, exit_angle);
+    if (s.kind == kShapeFlag || s.kind == kShapeRoundabout) return false;
+    const int dir = kombinav::kombiDirection(aa_type);
+    const int yBottom = 71;
+    Path p;
+    if (s.kind == kShapeUTurn) {
+        const int side = s.angle < 0 ? -1 : 1, r = 10, cy = 24, stemX = 60 - side * r;
+        p.start(stemX, yBottom);
+        p.line(0, yBottom - cy);
+        p.arc(60, cy, r, -side * 90, side * 90, 20);
+        p.line(180, 66 - cy);
+        roads.push_back(p);
+        route.start(stemX, yBottom);
+        route.line(0, yBottom - cy);
+        route.arc(60, cy, r, -side * 90, side * 90, 20);
+        route.line(180, 20);
+    } else if (dir == 28 || dir == 29) {
+        const int side = dir == 29 ? 1 : -1, jx = 60 - side * 6, jy = 46;
+        p.start(jx, yBottom);
+        p.line(0, yBottom - 10);
+        roads.push_back(p);
+        p.start(jx, jy);
+        p.line(side * 25, 14);
+        p.line(side * 45, 24);
+        roads.push_back(p);
+        route.start(jx, yBottom);
+        route.line(0, yBottom - jy);
+        route.line(side * 25, 14);
+        route.line(side * 45, 11);
+    } else if (dir == 37 || dir == 38) {
+        const int side = dir == 38 ? 1 : -1, jy = 48;
+        const int bs[2] = { -side, side };
+        for (int i = 0; i < 2; ++i) {
+            p.start(60, yBottom);
+            p.line(0, yBottom - jy);
+            p.line(bs[i] * 40, 17);
+            p.line(0, 22);
+            roads.push_back(p);
+        }
+        route.start(60, yBottom);
+        route.line(0, yBottom - jy);
+        route.line(side * 40, 17);
+        route.line(0, 12);
+    } else {
+        const int a = s.angle < -180 ? -180 : s.angle > 180 ? 180 : s.angle;
+        const int m = a < 0 ? -a : a;
+        if (m < 23) {
+            p.start(60, yBottom);
+            p.line(0, yBottom - 10);
+            roads.push_back(p);
+            route.start(60, yBottom);
+            route.line(0, yBottom - 26);
+        } else if (m > 112) {
+            const int jy = 28;
+            p.start(60, yBottom);
+            p.line(0, yBottom - jy);
+            p.line(a / 2, 4);
+            p.line(a, 32);
+            roads.push_back(p);
+            route.start(60, yBottom);
+            route.line(0, yBottom - jy);
+            route.line(a / 2, 4);
+            route.line(a, 15);
+        } else {
+            const int jy = m >= 68 ? 35 : 38;
+            const int roadLen = m >= 68 ? 34 : 36;
+            const int routeLen = m >= 68 ? 16 : 18;
+            p.start(60, yBottom);
+            p.line(0, yBottom - jy);
+            p.line(a, roadLen);
+            roads.push_back(p);
+            route.start(60, yBottom);
+            route.line(0, yBottom - jy);
+            route.line(a, routeLen);
+        }
+    }
+    return true;
+}
+
+} // namespace bmw
+
+// BMW-style near-view roads (10/6 px) on the 126x77 HUD field for non-roundabout turns, forks, exits and U-turns.
+inline bool bmwNearRoads(int aa_type, bool has_exit_angle, int64_t exit_angle, const JunctionColours& c, Picture& out) {
+    std::vector<Path> roads;
+    Path route;
+    if (!bmw::nearPaths(aa_type, has_exit_angle, exit_angle, roads, route)) return false;
+    for (int pass = 0; pass < 2; ++pass) {
+        const int w = pass ? 6 : 10;
+        const uint8_t col = pass ? c.road : c.edge;
+        for (size_t i = 0; i < roads.size(); ++i) {
+            Item it;
+            it.colour = col;
+            it.poly = thickPath(roads[i], w);
+            out.push_back(it);
+        }
+    }
+    return true;
+}
+
+// BMW-style near-view route overlay (6/4 px + compact arrowhead) matching bmwNearRoads.
+inline void bmwNearRoute(int aa_type, bool has_exit_angle, int64_t exit_angle, const JunctionColours& c, Picture& out) {
+    std::vector<Path> roads;
+    Path route;
+    if (!bmw::nearPaths(aa_type, has_exit_angle, exit_angle, roads, route)) return;
+    Item it;
+    it.colour = c.edge;
+    it.poly = thickPath(route, 6, 11, 7);
+    out.push_back(it);
+    it.colour = c.route;
+    it.poly = thickPath(route, 4, 10, 6);
+    out.push_back(it);
+}
+
 } // namespace hudterm
 } // namespace nbt
 

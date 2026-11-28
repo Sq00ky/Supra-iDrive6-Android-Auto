@@ -101,7 +101,8 @@ Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
       far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
       close_(false), far_shown_(false), far_panel_(false), far_left_(false), far_visible_(p.farB), near_(false),
-      near_shown_(false), bmw_rb_(false), bmw_rb_has_angle_(false), bmw_rb_angle_(0), bmw_rb_cw_(false), near_m_(0),
+      near_shown_(false), bmw_rb_(false), bmw_rb_has_angle_(false), bmw_rb_angle_(0), bmw_rb_cw_(false),
+      bmw_turn_(false), bmw_turn_type_(0), bmw_turn_has_angle_(false), bmw_turn_angle_(0), near_m_(0),
       stage_(0), stage_shown_(0), route_visible_(p.routeB), route_dirty_(false), lane_visible_(p.laneB),
       lanes_dirty_(false), idle_(false), idle_t_(0), scripts_(hudTextScripts()), refusals_seen_(0) {}
 
@@ -502,6 +503,10 @@ void Hud6waDisplay::routePicture(int tail, Picture& pic) const {
         bmwRoundaboutRoute(true, bmw_rb_angle_, bmw_rb_cw_, p_.fill, pic);
         return;
     }
+    if (bmw_turn_) {
+        bmwNearRoute(bmw_turn_type_, bmw_turn_has_angle_, bmw_turn_angle_, colours(), pic);
+        return;
+    }
     drawRoute(layout_, tail, colours(), kJunctionStyle, pic);
     fitJunction(pic);
 }
@@ -518,7 +523,7 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     int tail = tailFor(layout_, stage_, kStages);
     routePicture(tail, pic);
     Batch b = routeBatch(pic);
-    log("ROUTE stage %d/%d, tail %d%s | %u calls%s", stage_, (int)kStages, tail, bmw_rb_ ? " (bmw)" : "",
+    log("ROUTE stage %d/%d, tail %d%s | %u calls%s", stage_, (int)kStages, tail, (bmw_rb_ || bmw_turn_) ? " (bmw)" : "",
         (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
     bool ok = submit(b, &sr);
@@ -635,6 +640,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         barLevel_ = -1;
         near_shown_ = false;
         bmw_rb_ = false;
+        bmw_turn_ = false;
         far_shown_ = true;
         idle_ = false;
         route_dirty_ = false;
@@ -644,6 +650,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     bool bmwRb = s_.junction && close_ && farNow() && spec.kind == kShapeRoundabout;
     bool bmwRbAngle = bmwRb && v.has_exit_angle && v.exit_angle >= 1 && v.exit_angle <= 360;
     int bmwRbExit = (v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99) ? (int)v.exit_number : 0;
+    bool bmwTurn = false;
     if (far) {
         farPicture(spec, p_, far_field_->icon, pic);
         t.street.clear();
@@ -659,6 +666,10 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
             snprintf(n, sizeof(n), " exit %d", bmwRbExit);
             what += n;
         }
+    } else if (junction && farNow() && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic)) {
+        bmwTurn = true;
+        if (!routeInOverlay()) bmwNearRoute(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic);
+        what = "junction view, " + describeSpec(spec) + " (bmw)";
     } else if (junction) {
         drawRoads(layout_, colours(), kJunctionStyle, pic);
         if (!routeInOverlay()) drawRoute(layout_, tailFor(layout_, stage_, kStages), colours(), kJunctionStyle, pic);
@@ -678,6 +689,10 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     bmw_rb_has_angle_ = bmwRbAngle;
     bmw_rb_angle_ = bmwRbAngle ? (int)v.exit_angle : 0;
     bmw_rb_cw_ = spec.clockwise;
+    bmw_turn_ = bmwTurn;
+    bmw_turn_type_ = v.aa_type;
+    bmw_turn_has_angle_ = v.has_exit_angle;
+    bmw_turn_angle_ = v.exit_angle;
     Picture route;
     bool withRoute = junction && routeInOverlay() && stage_ > 0 && !(bmwRb && !bmwRbAngle);
     const int tail = withRoute ? tailFor(layout_, stage_, kStages) : 0;
@@ -798,6 +813,7 @@ ClusterDisplay::Result Hud6waDisplay::showIdleText(const std::string& line, doub
         lanes_dirty_ = false;
         near_shown_ = false;
         bmw_rb_ = false;
+        bmw_turn_ = false;
         far_shown_ = false;
         far_panel_ = false;
         far_left_ = false;
@@ -906,6 +922,7 @@ bool Hud6waDisplay::clear(std::string* detail) {
     route_visible_ = p_.routeB;
     route_dirty_ = false;
     bmw_rb_ = false;
+    bmw_turn_ = false;
     far_shown_ = false;
     if (lanesOn()) {
         lane_visible_ = p_.laneB;
@@ -938,6 +955,7 @@ void Hud6waDisplay::forget() {
     near_ = false;
     near_shown_ = false;
     bmw_rb_ = false;
+    bmw_turn_ = false;
     near_m_ = 0;
     stage_ = 0;
     stage_shown_ = 0;

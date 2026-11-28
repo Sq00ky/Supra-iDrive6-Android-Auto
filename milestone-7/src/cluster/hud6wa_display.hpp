@@ -186,6 +186,10 @@ private:
     bool bmw_rb_has_angle_;
     int bmw_rb_angle_;
     bool bmw_rb_cw_;
+    bool bmw_turn_;          // active near view uses the BMW non-roundabout turn geometry
+    int bmw_turn_type_;
+    bool bmw_turn_has_angle_;
+    int64_t bmw_turn_angle_;
     double near_m_;          // metres to the maneuver when it became close (0 = not known yet): the stages divide it
     int stage_;              // the route stage due (0 = none yet)
     int stage_shown_;        // the route stage queued (0 = none)
