@@ -74,7 +74,7 @@ bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
 
 namespace {
 // A picture's items into handle h: fill colour and line width sent whenever they change.
-void addItems(Batch& b, uint16_t h, const Picture& pic) {
+void addItems(Batch& b, uint16_t h, const Picture& pic, bool resetWidth = false) {
     int fill = -1, width = -1;
     for (size_t i = 0; i < pic.size(); ++i) {
         if (pic[i].colour != fill) {
@@ -87,6 +87,7 @@ void addItems(Batch& b, uint16_t h, const Picture& pic) {
         }
         b.add(kAddPolygon, addPolygon(h, (uint16_t)i, pic[i].poly.type, pic[i].poly.pts));
     }
+    if (resetWidth && width > 0) b.add(kSetLineWidth, setLineWidth(h, 0));
 }
 // Hide the surfaces the cluster draws over the panel itself during guidance (NBT_HUD_HIDE, e.g. 0x15/0x16): on every
 // picture (after frame-on) and every distance update, so the strip never shows back through our drawing.
@@ -100,9 +101,9 @@ Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
       far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
       close_(false), far_shown_(false), far_panel_(false), far_left_(false), far_visible_(p.farB), near_(false),
-      near_shown_(false), near_m_(0), stage_(0), stage_shown_(0), route_visible_(p.routeB), route_dirty_(false),
-      lane_visible_(p.laneB), lanes_dirty_(false), idle_(false), idle_t_(0), scripts_(hudTextScripts()),
-      refusals_seen_(0) {}
+      near_shown_(false), bmw_rb_(false), bmw_rb_has_angle_(false), bmw_rb_angle_(0), bmw_rb_cw_(false), near_m_(0),
+      stage_(0), stage_shown_(0), route_visible_(p.routeB), route_dirty_(false), lane_visible_(p.laneB),
+      lanes_dirty_(false), idle_(false), idle_t_(0), scripts_(hudTextScripts()), refusals_seen_(0) {}
 
 void Hud6waDisplay::log(const char* fmt, ...) {
     char buf[320];
@@ -206,15 +207,15 @@ void Hud6waDisplay::appendFarLeave(Batch& b) const {
 }
 
 Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute,
-                                  const Picture* route) const {
+                                  const Picture* route, bool resetWidth) const {
     Batch b(label, true, kSlotMain);
     const uint16_t target = p_.singlePicture || visible_ == p_.bufA ? p_.bufB : p_.bufA;
     const uint16_t routeHidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
     b.add(kRemoveAllItems, removeAllItems(target));
-    addItems(b, target, pic);
+    addItems(b, target, pic, resetWidth);
     if (route) {
         b.add(kRemoveAllItems, removeAllItems(routeHidden));
-        addItems(b, routeHidden, *route);
+        addItems(b, routeHidden, *route, resetWidth);
     }
     if (p_.singlePicture) {
         if (fresh_) {
@@ -346,11 +347,11 @@ Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& s
     return pictureBatch(isNew ? "maneuver" : "redraw", pic, t, false);
 }
 
-Batch Hud6waDisplay::routeBatch(const Picture& pic) const {
+Batch Hud6waDisplay::routeBatch(const Picture& pic, bool resetWidth) const {
     Batch b("route", true, kSlotRoute);
     uint16_t hidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
     b.add(kRemoveAllItems, removeAllItems(hidden));
-    addItems(b, hidden, pic);
+    addItems(b, hidden, pic, resetWidth);
     b.add(kSwitchVisibility, switchVisibility(route_visible_, hidden));
     b.add(kRemoveAllItems, removeAllItems(route_visible_));
     return b;
@@ -497,6 +498,10 @@ void Hud6waDisplay::updateStage(const NavView& v) {
 }
 
 void Hud6waDisplay::routePicture(int tail, Picture& pic) const {
+    if (bmw_rb_) {
+        bmwRoundaboutRoute(true, bmw_rb_angle_, bmw_rb_cw_, p_.fill, pic);
+        return;
+    }
     drawRoute(layout_, tail, colours(), kJunctionStyle, pic);
     fitJunction(pic);
 }
@@ -504,13 +509,17 @@ void Hud6waDisplay::routePicture(int tail, Picture& pic) const {
 ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     if (!near_ || !near_shown_ || !routeInOverlay() || redraw_ || held_ || stage_ == 0 || stage_ == stage_shown_)
         return kOk;
+    if (bmw_rb_ && !bmw_rb_has_angle_) {
+        stage_shown_ = stage_;
+        return kOk;
+    }
     if (!shadow_ && port_.waiting(kSlotRoute)) return kOk;   // drawn on a later step, from the newest stage
     Picture pic;
     int tail = tailFor(layout_, stage_, kStages);
     routePicture(tail, pic);
-    Batch b = routeBatch(pic);
-    log("ROUTE stage %d/%d, tail %d | %u calls%s", stage_, (int)kStages, tail, (unsigned)b.calls.size(),
-        shadow_ ? " (shadow: not sent)" : "");
+    Batch b = routeBatch(pic, bmw_rb_);
+    log("ROUTE stage %d/%d, tail %d%s | %u calls%s", stage_, (int)kStages, tail, bmw_rb_ ? " (bmw)" : "",
+        (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
@@ -625,16 +634,30 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         shown_ = t;
         barLevel_ = -1;
         near_shown_ = false;
+        bmw_rb_ = false;
         far_shown_ = true;
         idle_ = false;
         route_dirty_ = false;
         stage_shown_ = 0;
         return sendLanes(v);
     }
+    bool bmwRb = junction && farNow() && spec.kind == kShapeRoundabout;
+    bool bmwRbAngle = bmwRb && v.has_exit_angle && v.exit_angle >= 1 && v.exit_angle <= 360;
+    int bmwRbExit = (v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99) ? (int)v.exit_number : 0;
     if (far) {
         farPicture(spec, p_, far_field_->icon, pic);
         t.street.clear();
         what = "far view, next " + describeSpec(spec);
+    } else if (bmwRb) {
+        bmwRoundaboutRoads(bmwRbAngle, bmwRbAngle ? (int)v.exit_angle : 0, spec.clockwise, bmwRbExit, p_.fill, pic);
+        if (!routeInOverlay() && bmwRbAngle)
+            bmwRoundaboutRoute(true, (int)v.exit_angle, spec.clockwise, p_.fill, pic);
+        what = "junction view, " + describeSpec(spec) + " (bmw)";
+        if (!bmwRbAngle && bmwRbExit) {
+            char n[24];
+            snprintf(n, sizeof(n), " exit %d", bmwRbExit);
+            what += n;
+        }
     } else if (junction) {
         drawRoads(layout_, colours(), kJunctionStyle, pic);
         if (!routeInOverlay()) drawRoute(layout_, tailFor(layout_, stage_, kStages), colours(), kJunctionStyle, pic);
@@ -649,20 +672,24 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         arrowPicture(spec, p_, pic);
         what = describeSpec(spec);
     }
-    bool emptyRoute = !junction && route_dirty_;
+    bool emptyRoute = (!junction || (bmwRb && !bmwRbAngle)) && route_dirty_;
+    bmw_rb_ = bmwRb;                                  // what the route below is drawn for
+    bmw_rb_has_angle_ = bmwRbAngle;
+    bmw_rb_angle_ = bmwRbAngle ? (int)v.exit_angle : 0;
+    bmw_rb_cw_ = spec.clockwise;
     Picture route;
-    bool withRoute = junction && routeInOverlay() && stage_ > 0;
+    bool withRoute = junction && routeInOverlay() && stage_ > 0 && !(bmwRb && !bmwRbAngle);
     const int tail = withRoute ? tailFor(layout_, stage_, kStages) : 0;
     if (withRoute) routePicture(tail, route);
     const char* label = isNew ? "maneuver" : "redraw";
-    Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL);
+    Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL, bmwRb);
     if (isNew) barRange_ = 0;
     const int level = distanceBarLevel(v);
     appendDistanceBar(b, level, true);
     if (withRoute && b.calls.size() > Config().maxBatch) {   // too long: the route after it, the old one off with it
         withRoute = false;
         emptyRoute = route_dirty_;
-        b = pictureBatch(label, pic, t, emptyRoute);
+        b = pictureBatch(label, pic, t, emptyRoute, NULL, bmwRb);
         appendDistanceBar(b, level, true);
     }
     log("%s type %d -> %s | '%s' '%s' | road '%s' -> '%s' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
@@ -769,6 +796,7 @@ ClusterDisplay::Result Hud6waDisplay::showIdleText(const std::string& line, doub
         route_dirty_ = false;
         lanes_dirty_ = false;
         near_shown_ = false;
+        bmw_rb_ = false;
         far_shown_ = false;
         far_panel_ = false;
         far_left_ = false;
@@ -876,6 +904,7 @@ bool Hud6waDisplay::clear(std::string* detail) {
     barRange_ = 0;
     route_visible_ = p_.routeB;
     route_dirty_ = false;
+    bmw_rb_ = false;
     far_shown_ = false;
     if (lanesOn()) {
         lane_visible_ = p_.laneB;
@@ -907,6 +936,7 @@ void Hud6waDisplay::forget() {
     far_shown_ = false;
     near_ = false;
     near_shown_ = false;
+    bmw_rb_ = false;
     near_m_ = 0;
     stage_ = 0;
     stage_shown_ = 0;

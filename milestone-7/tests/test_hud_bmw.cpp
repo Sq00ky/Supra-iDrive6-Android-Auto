@@ -161,12 +161,150 @@ static void testSmallFallback() {
     }
 }
 
+static void testRoundabout90() {
+    Picture roads, route;
+    bmwRoundaboutRoads(true, 90, false, 1, 4, roads);
+    bmwRoundaboutRoute(true, 90, false, 4, route);
+    checkInHud(roads);
+    checkInHud(route);
+
+    const int c[1][2]     = { {60,35} };
+    const int ent[2][2]   = { {60,52}, {60,71} };
+    const int ex[2][2]    = { {77,35}, {82,35} };
+    assert(roads.size() == 8);
+    assert(roads[0].colour == 4 && roads[0].width == 44); checkPts(roads[0].poly, kPolyline, c, 1);
+    assert(roads[1].colour == 4 && roads[1].width == 11); checkPts(roads[1].poly, kPolyline, ent, 2);
+    assert(roads[2].colour == 4 && roads[2].width == 7);  checkPts(roads[2].poly, kPolyline, ent, 2);
+    assert(roads[3].colour == 4 && roads[3].width == 11); checkPts(roads[3].poly, kPolyline, ex, 2);
+    assert(roads[4].colour == 4 && roads[4].width == 7);  checkPts(roads[4].poly, kPolyline, ex, 2);
+    assert(roads[5].colour == 4 && roads[5].width == 40); checkPts(roads[5].poly, kPolyline, c, 1);
+    assert(roads[6].colour == 4 && roads[6].width == 26); checkPts(roads[6].poly, kPolyline, c, 1);
+    assert(roads[7].colour == 4 && roads[7].width == 22); checkPts(roads[7].poly, kPolyline, c, 1);
+
+    const int head[3][2]  = { {85,29}, {93,35}, {85,41} };
+    const int cut[11][2]  = { {38,35}, {41,24}, {50,16}, {60,13}, {71,16}, {79,24}, {82,35},
+                              {60,35}, {60,57}, {49,54}, {41,46} };
+    const int dEx[1][2]   = { {77,35} };
+    const int dIn[1][2]   = { {60,52} };
+    const int lIn[2][2]   = { {60,52}, {60,72} };
+    const int lEx[2][2]   = { {77,35}, {87,35} };
+    assert(route.size() == 8);
+    assert(route[0].colour == 4 && route[0].width == kNoWidth); checkPts(route[0].poly, kPolygon, head, 3);
+    assert(route[1].colour == 4 && route[1].width == 38);       checkPts(route[1].poly, kPolyline, c, 1);
+    assert(route[2].colour == 4 && route[2].width == 28);       checkPts(route[2].poly, kPolyline, c, 1);
+    assert(route[3].colour == kCut && route[3].width == 28);    checkPts(route[3].poly, kPolygon, cut, 11);
+    assert(route[4].width == 5);                                checkPts(route[4].poly, kPolyline, dEx, 1);
+    assert(route[5].width == 5);                                checkPts(route[5].poly, kPolyline, dIn, 1);
+    assert(route[6].width == 5);                                checkPts(route[6].poly, kPolyline, lIn, 2);
+    assert(route[7].width == 5);                                checkPts(route[7].poly, kPolyline, lEx, 2);
+}
+
+static void testRoundaboutAnglesAndMirror() {
+    // 180 deg: exit straight up, cutout covers the left half (x <= 60).
+    {
+        Picture roads, route;
+        bmwRoundaboutRoads(true, 180, false, 2, 4, roads);
+        bmwRoundaboutRoute(true, 180, false, 4, route);
+        checkInHud(roads);
+        checkInHud(route);
+        const int exUp[2][2] = { {60,18}, {60,13} };
+        checkPts(roads[3].poly, kPolyline, exUp, 2);
+        assert(route[0].poly.pts[1].x == 60 && route[0].poly.pts[1].y == 2);
+        assert(route[3].colour == kCut && route[3].poly.type == kPolygon);
+        for (size_t k = 0; k < route[3].poly.pts.size(); ++k)
+            assert(route[3].poly.pts[k].x <= 60);
+    }
+    // 270 deg: exit left, cutout covers only the bottom-left quadrant (x <= 60, y >= 35).
+    {
+        Picture roads, route;
+        bmwRoundaboutRoads(true, 270, false, 3, 4, roads);
+        bmwRoundaboutRoute(true, 270, false, 4, route);
+        checkInHud(roads);
+        checkInHud(route);
+        const int exLeft[2][2] = { {43,35}, {38,35} };
+        checkPts(roads[3].poly, kPolyline, exLeft, 2);
+        assert(route[0].poly.pts[1].x == 27 && route[0].poly.pts[1].y == 35);
+        assert(route[3].colour == kCut && route[3].poly.type == kPolygon);
+        for (size_t k = 0; k < route[3].poly.pts.size(); ++k)
+            assert(route[3].poly.pts[k].x <= 60 && route[3].poly.pts[k].y >= 35);
+    }
+    // Sweep every 15 deg + clockwise mirror check + ring never below y 67.
+    for (int a = 15; a <= 360; a += 15) {
+        Picture rCcw, tCcw, rCw, tCw;
+        bmwRoundaboutRoads(true, a, false, 0, 4, rCcw);
+        bmwRoundaboutRoute(true, a, false, 4, tCcw);
+        bmwRoundaboutRoads(true, a, true, 0, 4, rCw);
+        bmwRoundaboutRoute(true, a, true, 4, tCw);
+        checkInHud(rCcw); checkInHud(tCcw);
+        checkInHud(rCw);  checkInHud(tCw);
+        assert(rCcw[0].poly.pts[0].y + rCcw[0].width / 2 <= 67);
+        assert(rCcw.size() == rCw.size() && tCcw.size() == tCw.size());
+        for (size_t i = 0; i < rCcw.size(); ++i)
+            for (size_t k = 0; k < rCcw[i].poly.pts.size(); ++k)
+                assert(rCw[i].poly.pts[k].x == 120 - rCcw[i].poly.pts[k].x &&
+                       rCw[i].poly.pts[k].y == rCcw[i].poly.pts[k].y);
+        for (size_t i = 0; i < tCcw.size(); ++i)
+            for (size_t k = 0; k < tCcw[i].poly.pts.size(); ++k)
+                assert(tCw[i].poly.pts[k].x == 120 - tCcw[i].poly.pts[k].x &&
+                       tCw[i].poly.pts[k].y == tCcw[i].poly.pts[k].y);
+    }
+}
+
+static void testRoundaboutNoAngle() {
+    Picture route;
+    bmwRoundaboutRoute(false, 0, false, 4, route);
+    assert(route.empty());
+
+    // Without exit number: 6 road items (ring + entry, no exit arm).
+    Picture base;
+    bmwRoundaboutRoads(false, 0, false, 0, 4, base);
+    assert(base.size() == 6);
+    checkInHud(base);
+
+    // Single digits 1..9: width-1 polylines centred around (60,35) inside the inner ring hole.
+    for (int n = 1; n <= 9; ++n) {
+        Picture pic;
+        bmwRoundaboutRoads(false, 0, false, n, 4, pic);
+        assert(pic.size() > 6 && pic.size() <= 8);
+        checkInHud(pic);
+        for (size_t i = 6; i < pic.size(); ++i) {
+            assert(pic[i].colour == 4 && pic[i].width == 1 && pic[i].poly.type == kPolyline);
+            for (size_t k = 0; k < pic[i].poly.pts.size(); ++k) {
+                assert(pic[i].poly.pts[k].x >= 55 && pic[i].poly.pts[k].x <= 65);
+                assert(pic[i].poly.pts[k].y >= 28 && pic[i].poly.pts[k].y <= 42);
+            }
+        }
+    }
+    // Two-digit numbers: two digits side by side inside the inner ring hole.
+    int two[] = { 10, 12, 48, 88, 99 };
+    for (size_t idx = 0; idx < sizeof(two) / sizeof(two[0]); ++idx) {
+        Picture pic;
+        bmwRoundaboutRoads(false, 0, false, two[idx], 4, pic);
+        assert(pic.size() >= 8 && pic.size() <= 10);
+        checkInHud(pic);
+        int minX = 200, maxX = 0;
+        for (size_t i = 6; i < pic.size(); ++i) {
+            assert(pic[i].colour == 4 && pic[i].width == 1 && pic[i].poly.type == kPolyline);
+            for (size_t k = 0; k < pic[i].poly.pts.size(); ++k) {
+                int x = pic[i].poly.pts[k].x, y = pic[i].poly.pts[k].y;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                assert(x >= 50 && x <= 70 && y >= 28 && y <= 42);
+            }
+        }
+        assert(minX < 59 && maxX > 61);
+    }
+}
+
 int main() {
     testFarArrow();
     testSmallLeftRight();
     testSmallSlight();
     testSmallRoundabout();
     testSmallFallback();
+    testRoundabout90();
+    testRoundaboutAnglesAndMirror();
+    testRoundaboutNoAngle();
     printf("test_hud_bmw: all passed\n");
     return 0;
 }

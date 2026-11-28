@@ -106,10 +106,10 @@ public:
     // The batches, built without sending (tests; the driver uses them itself).
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
     hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
-                                const hudterm::Picture* route = NULL) const;
+                                const hudterm::Picture* route = NULL, bool resetWidth = false) const;
     hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch farBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
-    hudterm::Batch routeBatch(const hudterm::Picture& pic) const;
+    hudterm::Batch routeBatch(const hudterm::Picture& pic, bool resetWidth = false) const;
     hudterm::Batch lanesBatch(const hudterm::Picture& pic) const;   // an empty picture empties both lane buffers
     hudterm::Batch clearBatch() const;
     hudterm::Batch idleBatch(const std::string& line) const;
@@ -182,6 +182,10 @@ private:
     uint16_t far_visible_;   // the far-view buffer on show
     bool near_;              // the junction view is due: close_, with a layout
     bool near_shown_;        // the picture queued is the junction view
+    bool bmw_rb_;            // active near view uses the BMW roundabout geometry
+    bool bmw_rb_has_angle_;
+    int bmw_rb_angle_;
+    bool bmw_rb_cw_;
     double near_m_;          // metres to the maneuver when it became close (0 = not known yet): the stages divide it
     int stage_;              // the route stage due (0 = none yet)
     int stage_shown_;        // the route stage queued (0 = none)

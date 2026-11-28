@@ -2647,6 +2647,92 @@ static void testFarPanel11() {
     }
 }
 
+static bool hasWidth(const Batch& b, uint16_t h, uint8_t w) {
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kSetLineWidth && b.calls[i].handle() == h && b.calls[i].payload[2] == w) return true;
+    return false;
+}
+
+static void testBmwRoundabout() {
+    // 1. HUD 126x77 + idrive + roundabout with angle: BMW roads on 5/6 and BMW route on 7/8, each <= 32 calls.
+    {
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
+        rb.has_exit_angle = true;
+        rb.exit_angle = 90;
+        rb.has_exit_number = true;
+        rb.exit_number = 1;
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+        const Batch& pic = port.batches[0];
+        const Batch& rt = port.batches[1];
+        assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
+        assert(hasWidth(pic, 5, 44) && hasWidth(pic, 5, 22) && hasWidth(pic, 5, 0));
+        assert(rt.label == "route" && hasWidth(rt, 7, 38) && hasWidth(rt, 7, 5) && hasWidth(rt, 7, 0));
+        bool cut10 = false;
+        for (size_t i = 0; i < rt.calls.size(); ++i)
+            if (rt.calls[i].fkt == kSetFillColor && rt.calls[i].handle() == 7 && rt.calls[i].payload[2] == kCut)
+                cut10 = true;
+        assert(cut10);
+
+        // 2. Roundabout without angle: BMW roads + digit (width 1), no route batch, old route overlay emptied.
+        NavView rbNo = timed(34, "Ring Road 2", "150", 1, 150, 10);
+        rbNo.has_exit_angle = false;
+        rbNo.has_exit_number = true;
+        rbNo.exit_number = 3;
+        assert(d.showManeuver(rbNo, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 3);
+        const Batch& pNo = port.batches[2];
+        assert(pNo.calls.size() <= Config().maxBatch);
+        assert(hasWidth(pNo, 6, 44) && hasWidth(pNo, 6, 1));
+        assert(callsOn(pNo, 7) > 0 && callsOn(pNo, 8) > 0);
+    }
+    // 3. Far -> near transition straight into a 2-digit no-angle roundabout must still stay <= 32 calls.
+    {
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        NavView far = timed(34, "Ring Road", "1.5", 3, 1500, 90);
+        far.has_exit_number = true;
+        far.exit_number = 88;
+        assert(d.showManeuver(far, 0, true, true) == ClusterDisplay::kOk && d.farShown());
+        NavView near = timed(34, "Ring Road", "150", 1, 150, 10);
+        near.has_exit_number = true;
+        near.exit_number = 88;
+        assert(d.sameManeuver(near, 1) && d.showManeuver(near, 1, false, false) == ClusterDisplay::kOk);
+        assert(port.batches.back().calls.size() <= Config().maxBatch);
+    }
+    // 4. Cluster field (176x126) in idrive: unchanged (no SetLineWidth).
+    {
+        FakePort port;
+        port.mw = 176;
+        port.mh = 126;
+        Hud6waDisplay d(port, k6wa, false);
+        NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
+        rb.has_exit_angle = true;
+        rb.exit_angle = 90;
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+        assert(!hasWidth(port.batches[0], 5, 44) && !hasWidth(port.batches[1], 7, 38));
+    }
+    // 5. HUD field (126x77) in time approach: unchanged (no SetLineWidth).
+    {
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        Settings s;
+        s.approach = kombinav::kApproachTime;
+        d.setSettings(s);
+        NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
+        rb.has_exit_angle = true;
+        rb.exit_angle = 90;
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+        assert(!hasWidth(port.batches[0], 5, 44) && !hasWidth(port.batches[1], 7, 38));
+    }
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -2685,6 +2771,7 @@ int main() {
     testFarDriver();
     testFarCore();
     testFarPanel11();
+    testBmwRoundabout();
     testStates();
     testClaim();
     testShadow();
