@@ -64,7 +64,7 @@ void* mixerThunk(void* self) {
 } // namespace
 
 BrowserAudio::BrowserAudio()
-    : conn_(0xb8), refocus_(true), thread_(), thread_valid_(false), stop_(false), pcm_failed_(false),
+    : conn_(0xb8), refocus_(true), last_build_ms_(0), thread_(), thread_valid_(false), stop_(false), pcm_failed_(false),
       last_sound_ms_(0), last_media_ms_(0), speech_(speech_route_), guidance_to_speech_(false), blocks_(0),
       last_stats_ms_(0), was_ducking_(false) {
     consumed_fn_ = NULL;
@@ -446,6 +446,7 @@ void BrowserAudio::requestRoute(const char* why) {
     pthread_mutex_unlock(&lock_);
     if (!go) return;
     printf("[Browser] requesting the browser audio source: audioconn -b 0x%x (%s)\n", conn_, why);
+    last_build_ms_ = (uint32_t)now ? (uint32_t)now : 1u;
     if (!route_.build(conn_, &routeGrantedThunk, this, 0)) {
         pthread_mutex_lock(&lock_);
         route_policy_.buildFailed();
@@ -513,6 +514,8 @@ void BrowserAudio::refocus(const char* why) {
     pthread_mutex_unlock(&lock_);
     if (!built) return;   // idle: the next sound builds it anyway; building: already on its way
     printf("[Browser] %s: requesting connection 0x%x again\n", why, conn_);
+    const uint32_t t = (uint32_t)nowMs();
+    last_build_ms_ = t ? t : 1u;
     route_.build(conn_, &routeGrantedThunk, this, 0);
 }
 

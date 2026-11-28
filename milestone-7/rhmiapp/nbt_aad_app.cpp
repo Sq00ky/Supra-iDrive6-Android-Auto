@@ -1004,6 +1004,7 @@ struct DaemonState {
                         // 3 = same, MENU / COM / MEDIA / NAV / MAP just went to the phone (v1.8.29+ / v1.8.34+): re-hold;
                         // 4 = same, another car control in the last 3 s; 5 = same, only the knob turned / pushed (v1.9.19+)
     bool favouritePeek; // optional fourth field: temporarily reveal the native favourite preview
+    uint32_t srcBuildMs; // optional sixth field (v1.9.124+): nbt-aad's last audio source build, nowMs() clock; 0 = none
 };
 
 bool pidAlive(int pid) {
@@ -1065,17 +1066,20 @@ DaemonState readDaemonState(bool fresh = false) {
     d.pid = 0;
     d.overlay = 0;
     d.favouritePeek = false;
+    d.srcBuildMs = 0;
     FILE* f = fopen(kStateFile, "r");
     if (f) {
         char st[24] = "";
         int pid = 0, ov = 0, favourite = 0;
-        int n = fscanf(f, "%23s %d %d %d", st, &pid, &ov, &favourite);
+        unsigned mask = 0, srcBuild = 0;
+        int n = fscanf(f, "%23s %d %d %d %u %u", st, &pid, &ov, &favourite, &mask, &srcBuild);
         fclose(f);
         if (n >= 2 && pidAlive(pid)) {
             strcpy(d.state, st);
             d.pid = pid;
             d.overlay = (n >= 3) ? ov : 0;
             d.favouritePeek = n >= 4 && favourite == 1;
+            d.srcBuildMs = n >= 6 ? (uint32_t)srcBuild : 0u;
             return d;
         }
     }
@@ -1403,7 +1407,9 @@ void stepAsideForCar(const char* what) {
     g_popupAside = true;
     g_hideSent = true;
     g_holding = false;
-    sendToDaemon("hide");
+    char msg[32];
+    snprintf(msg, sizeof(msg), "hide car %d", g_ow.current());
+    sendToDaemon(msg);
     alog("car screen: iDrive %s with no driver input (%s): Android Auto steps aside until the entry is chosen",
          what, ctx[0] ? ctx : "no graphicalContext yet");
 }
@@ -1414,7 +1420,9 @@ void stepAsideForOverlay() {
     g_popupAside = true;
     g_hideSent = true;
     g_holding = false;
-    sendToDaemon("hide");
+    char msg[32];
+    snprintf(msg, sizeof(msg), "hide popup %d", g_ow.aside());
+    sendToDaemon(msg);
 }
 
 void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
@@ -1441,6 +1449,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         bool aa = overlay && !strcmp(d.state, "connected");
         bool reverse = g_lastGear == kReverseGear, pdc = pdcOwnsScreen(), call = callActive();
         int ctx = g_ow.current();
+        g_ow.ownSource(d.pid > 0 ? d.srcBuildMs : 0u);
         switch (g_ow.poll(nowMs(), aa, aa && driverInputNow(d), reverse || pdc || call, aa && knobInputNow(d))) {
         case nbt::OverlayWatch::STEP_ASIDE:
             stepAsideForOverlay();
@@ -1460,6 +1469,15 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         case nbt::OverlayWatch::BLOCKED:
             alog("warnings: iDrive context %d during reverse / park assist / a call: left to that logic", ctx);
             break;
+        case nbt::OverlayWatch::OWN_SOURCE:
+            // iDrive opened its media screen because nbt-aad built the Entertainment audio source (after Assistant,
+            // on music start): ours, not a warning. Put iDrive straight back on state 13 (fresh fireHold budget).
+            alog("warnings: iDrive context %d came up %d ms after nbt-aad built its audio source: not a popup, Android "
+                 "Auto keeps the screen", ctx, g_ow.sourceLagMs());
+            if (!g_holding || callActive()) break;
+            g_holdTries = 0;
+            fireHold(app, "iDrive opened its media screen for our audio source: Android Auto keeps the screen");
+            return;
         default:
             break;
         }
@@ -1612,7 +1630,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         s_leftSeen = 0;
         g_hideSent = true;
         g_holding = false;
-        sendToDaemon("hide");
+        sendToDaemon("hide key");
         alog("hold: iDrive left state %u (hard key): asked nbt-aad to step aside", kAaState);
     }
 }
@@ -2906,7 +2924,7 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         // Settings is native iDrive UI. Release the picture and exclusive focus while the phone stays connected.
         g_holding = false;
         g_hideSent = true;
-        sendToDaemon("hide");
+        sendToDaemon("hide settings");
         alog("settings: moved Android Auto to the background");
     }
     g_ow.onOwnState(nbt::OverlayWatch::kSettingsState, nowMs());   // iDrive is in our menu, not on a car screen

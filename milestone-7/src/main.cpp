@@ -490,7 +490,23 @@ static void* ctlThread(void*) {
             g_camera = v;
         }
         else if (!strncmp(buf, "quit", 4)) { printf("[Ctl] [%9.3f] 'quit' received.\n", upSec()); g_running = 0; }
-        else if (!strncmp(buf, "hide", 4)) { printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n"); g_hideReq = 1; }
+        else if (!strncmp(buf, "hide", 4)) {
+            // rhmiapp-101+ says why ("hide key", "hide popup <ctx>", "hide car <ctx>", "hide settings"); older apps
+            // send a bare "hide". The old log line blamed a hard key for every one of them (car 2026-11-28).
+            const char* why = buf + 4;
+            while (*why == ' ') ++why;
+            if (!strncmp(why, "popup", 5))
+                printf("[Ctl] 'hide' from the iDrive app: iDrive context %d came up on its own (warning / popup): Android Auto steps aside.\n", atoi(why + 5));
+            else if (!strncmp(why, "car", 3))
+                printf("[Ctl] 'hide' from the iDrive app: iDrive context %d took the focus with no driver input: Android Auto steps aside.\n", atoi(why + 3));
+            else if (!strncmp(why, "key", 3))
+                printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n");
+            else if (!strncmp(why, "settings", 8))
+                printf("[Ctl] 'hide' from the iDrive app: the driver opened iDrive Settings.\n");
+            else
+                printf("[Ctl] 'hide' from the iDrive app (no reason given: older app).\n");
+            g_hideReq = 1;
+        }
         else printf("[Ctl] unknown request '%s' ignored.\n", buf);
     }
     return NULL;
@@ -587,6 +603,9 @@ static void applyVehicleChoice() {
 // record as the UI state, so the two never disagree about whether nbt-aad is running.
 // <data dir>/bootguard (nbt_paths.hpp).
 static const char* const kBootGuardName = "bootguard";
+// Sixth record field: BrowserAudio::lastBuildMs() (0 = none / not browser mode), so the iDrive app can tell the
+// Media/Radio screen iDrive opens for our own audio source build from an iDrive popup (v1.9.124).
+static volatile uint32_t g_srcBuildMs = 0;
 // The record alone (writeUiState adds the status/hint files). Returns whether the record went in.
 static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // One fixed record, written over the previous bytes before the file is shortened. QNX /dev/shmem
@@ -597,9 +616,9 @@ static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // The overlay is 0 hidden, 1 on screen, 2 BACK held, 3 menu key, 4 car
     // control, 5 knob turn / push only).
     // fscanf("%23s %d %d") still matches.
-    char rec[48];
-    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u\n", state ? state : "idle", (int)getpid(), overlay,
-                     favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask);
+    char rec[64];
+    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u %u\n", state ? state : "idle", (int)getpid(), overlay,
+                     favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask, (unsigned)g_srcBuildMs);
     if (n < 0) return false;
     int fd = open(kUiStateFile, O_WRONLY | O_CREAT, 0666);
     static bool s_warned = false;
@@ -2854,8 +2873,11 @@ int main(int argc, char* argv[]) {
             // The hint (refused links, Bluetooth state, no-join) changes without a menu state change: refresh the
             // status and hint files once a second so the iDrive row follows (v1.9.115).
             if (++s_statusTick >= 4) { s_statusTick = 0; writeStatus(st); }
+            const uint32_t sb = g_browserAudio ? g_browserAudio->lastBuildMs() : 0u;
+            const bool sbChanged = sb != g_srcBuildMs;
+            g_srcBuildMs = sb;
             if (strcmp(st, ui_state) != 0 || ov != ui_overlay || ui_favouritePeek != (int)g_favouritePeek ||
-                ui_favouriteMask != (int)g_favouriteTouchMask) {
+                ui_favouriteMask != (int)g_favouriteTouchMask || sbChanged) {
                 writeUiState(st, ov, g_favouritePeek != 0);
                 s_statusTick = 0;
                 if (strcmp(st, ui_state) != 0) printf("[UiState] iDrive menu entry: %s\n", st);
