@@ -24,10 +24,14 @@
 namespace nbt {
 namespace hudterm {
 
-// A filled polygon and the fill colour it is drawn with.
+const uint8_t kNoWidth = 0xFF;
+
+// A polygon or polyline, its fill colour, and an optional line width (kNoWidth = omit SetLineWidth).
 struct Item {
     uint8_t colour;
+    uint8_t width;
     Poly poly;
+    Item() : colour(0), width(kNoWidth) {}
 };
 typedef std::vector<Item> Picture;
 

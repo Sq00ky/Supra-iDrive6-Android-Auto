@@ -72,13 +72,17 @@ bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
 }
 
 namespace {
-// A picture's items into handle h: the fill colour set whenever it changes (it applies to the items added after it).
+// A picture's items into handle h: fill colour and line width sent whenever they change.
 void addItems(Batch& b, uint16_t h, const Picture& pic) {
-    int fill = -1;
+    int fill = -1, width = -1;
     for (size_t i = 0; i < pic.size(); ++i) {
         if (pic[i].colour != fill) {
             fill = pic[i].colour;
             b.add(kSetFillColor, setFillColor(h, pic[i].colour));
+        }
+        if (pic[i].width != kNoWidth && pic[i].width != width) {
+            width = pic[i].width;
+            b.add(kSetLineWidth, setLineWidth(h, pic[i].width));
         }
         b.add(kAddPolygon, addPolygon(h, (uint16_t)i, pic[i].poly.type, pic[i].poly.pts));
     }

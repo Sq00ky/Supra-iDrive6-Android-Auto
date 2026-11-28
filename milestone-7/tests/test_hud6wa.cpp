@@ -440,6 +440,59 @@ static void testF30Profile() {
     }
 }
 
+static void testLineWidth() {
+    FakePort port;
+    Hud6waDisplay d(port, k6wa, false);
+    Picture pic;
+    Item a;
+    a.colour = 4;
+    a.poly = shapes::bar(50, 50, 0, 10, 4);
+    assert(a.width == kNoWidth);
+    pic.push_back(a);
+
+    Item b;
+    b.colour = 4;
+    b.width = 11;
+    b.poly.type = kPolyline;
+    b.poly.pts.push_back(shapes::pt(60, 52));
+    b.poly.pts.push_back(shapes::pt(60, 71));
+    pic.push_back(b);
+
+    Item c = b;
+    c.poly.pts[0] = shapes::pt(77, 35);
+    c.poly.pts[1] = shapes::pt(82, 35);
+    pic.push_back(c);
+
+    Item e = b;
+    e.width = 7;
+    pic.push_back(e);
+
+    Batch batch = d.pictureBatch("width", pic, HudTexts(), false);
+    // Calls after RemoveAllItems(5) and before SwitchVisibility(6, 5):
+    // SetFillColor 4, AddPolygon #0, SetLineWidth 11, AddPolygon #1, AddPolygon #2, SetLineWidth 7, AddPolygon #3.
+    size_t i = 0;
+    expectCall(batch.calls[i++], kRemoveAllItems, 5);
+    expectCall(batch.calls[i], kSetFillColor, 5);
+    assert(batch.calls[i++].payload[2] == 4);
+    expectCall(batch.calls[i++], kAddPolygon, 5);
+    expectCall(batch.calls[i], kSetLineWidth, 5);
+    assert(batch.calls[i++].payload[2] == 11);
+    expectCall(batch.calls[i++], kAddPolygon, 5);
+    expectCall(batch.calls[i++], kAddPolygon, 5);
+    expectCall(batch.calls[i], kSetLineWidth, 5);
+    assert(batch.calls[i++].payload[2] == 7);
+    expectCall(batch.calls[i++], kAddPolygon, 5);
+    expectCall(batch.calls[i++], kSwitchVisibility, 6);
+
+    // Without widths, no SetLineWidth is emitted.
+    Picture plain;
+    plain.push_back(a);
+    plain.push_back(a);
+    Batch bp = d.pictureBatch("plain", plain, HudTexts(), false);
+    for (size_t k = 0; k < bp.calls.size(); ++k) assert(bp.calls[k].fkt != kSetLineWidth);
+    assert(bp.calls.size() == 1 + 1 + 2 + 2 + 3 + 3 + 1);
+}
+
 static void testF15Batches() {
     assert(k6wa.glyph.x0 == 70 && !k6wa.singlePicture);
     assert(k6waF15.bufA == 4 && k6waF15.bufB == 5 && k6waF15.singlePicture);
@@ -2428,6 +2481,7 @@ int main() {
     testTexts();
     testUnicodeFallback();
     testShowBatches();
+    testLineWidth();
     testF15Batches();
     testF30Profile();
     testF15RouteRestart();
