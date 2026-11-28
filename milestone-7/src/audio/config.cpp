@@ -18,7 +18,7 @@ int envInt(const char* name, int def) {
 } // namespace
 
 BrowserConfig::BrowserConfig()
-    : conn(0xb8), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
+    : ent(true), a2i_ep(kBrowserEntEndpoint), conn(kBrowserEntConn), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
       drift(true), drift_pi(true), prio(15), resampler_linear(false), speex_q(5), resampler_file("/tmp/nbt_resampler"),
       refocus(true), shim_path("/opt/mm/lib/libasound/libasound.so"), pcm(NULL), frag(4096), frags(5), duck_db(-12),
       duck_attack_ms(80), duck_release_ms(500), duck_hold_ms(600), media_gain_db(0), guidance_gain_db(0),
@@ -30,7 +30,13 @@ BrowserConfig::BrowserConfig()
 
 BrowserConfig readBrowserConfig() {
     BrowserConfig c;
-    c.conn = (uint32_t)envHex("NBT_BROWSER_CONN", 0xb8);
+    c.ent = browserEntSetting(getenv("NBT_BROWSER_ENT"), flagSet(kBrowserEntOffFlagName));
+    c.a2i_ep = NULL;   // off: the libasound shim
+    if (c.ent) {
+        const char* ep = getenv("NBT_BROWSER_ENT_EP");
+        c.a2i_ep = (ep && *ep) ? ep : kBrowserEntEndpoint;
+    }
+    c.conn = (uint32_t)envHex("NBT_BROWSER_CONN", c.ent ? kBrowserEntConn : kBrowserConnDefault);
     c.want_rate = (uint32_t)envInt("NBT_BROWSER_RATE", 48000);
     {
         const int fr = envInt("NBT_BROWSER_FORCE_RATE", 0);

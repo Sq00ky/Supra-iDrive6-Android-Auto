@@ -76,7 +76,7 @@
 #include <string>
 #endif
 
-#define NBT_AAD_APP_VERSION "rhmiapp-100 (" __DATE__ " " __TIME__ ")"
+#define NBT_AAD_APP_VERSION "rhmiapp-101-ent (" __DATE__ " " __TIME__ ")"
 
 extern char** environ;
 
@@ -445,6 +445,13 @@ const char* const kGestureMuteFlag  = "gesture-mute";
 const unsigned    kActNavPromptOwn  = 478;
 const unsigned    kNavPromptOwnModel = 479;
 const char* const kNavPromptMixFlag = "nav-prompt-mix";
+// "Disable Entertainment audio source", unticked by default: <checkbox action="486" id="489" model="487" textModel="488">.
+// Native audio music plays on the car's Entertainment source (0x1d0 via A2I /input_stereo_0) by default; ticked = the
+// browser source 0xb8 as before v1.9.124 (src/audio/config.hpp browserEntSetting, read by nbt-aad at start:
+// leaving Settings restarts it).
+const unsigned    kActBrowserEnt    = 486;
+const unsigned    kBrowserEntModel  = 487;
+const char* const kBrowserEntFlag   = "no-browser-ent";
 const unsigned    kActNoLog         = 173;   // "Disable logging (performance test)" checkbox
 const unsigned    kNoLogModel       = 175;   // raBoolModel
 const unsigned    kActSpeechBt      = 174;   // "Prompts on car radio (BT, beta)" checkbox
@@ -2470,6 +2477,18 @@ bool onNavPromptOwnToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
+bool g_browserEntShown = false;
+void showBrowserEnt(bmw::PluginApp* app) {
+    app->updateModel(kBrowserEntModel, nbt::flagSet(kBrowserEntFlag));
+    g_browserEntShown = true;
+}
+bool onBrowserEntToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kBrowserEntFlag, "Disable Entertainment audio source (native audio: ticked = the browser source 0xb8 "
+                                    "instead of 0x1d0 via A2I /input_stereo_0; read by nbt-aad at start; NBT_BROWSER_ENT in nbt-aad.env wins)");
+    if (g_runApp) showBrowserEnt(g_runApp);
+    return true;
+}
+
 bool onAnyDistToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     toggleFlagFile(kAnyDistFlag,
                    "Show directions at any distance (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)");
@@ -2546,6 +2565,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_kombiMediaShown) showKombiMedia(app);
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
+    if (!g_browserEntShown) showBrowserEnt(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
     if (!g_usbLogShown) showUsbLog(app);
@@ -2736,7 +2756,7 @@ const char* const kSettingsFlags[] = {
     kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kAnyDistFlag, kNoLogFlag,
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
-    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag,
+    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag,
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus three choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar.
@@ -2964,6 +2984,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
+    addAction(self, kActBrowserEnt, &onBrowserEntToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);

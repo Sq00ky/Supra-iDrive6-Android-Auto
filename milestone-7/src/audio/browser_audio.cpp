@@ -189,6 +189,10 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
                drift_pi_on_ ? "proportional-integral" : "proportional");
     refocus_ = cfg.refocus;
     dev_.configure(cfg.shim_path, cfg.want_rate, cfg.force_rate, cfg.pcm, cfg.frag, cfg.frags);
+    dev_.setA2iEndpoint(cfg.a2i_ep);
+    if (cfg.ent)
+        printf("[Browser] Entertainment source (default; 'Disable Entertainment audio source' / NBT_BROWSER_ENT=0 turn it off): music on "
+               "connection 0x%x through A2I %s\n", cfg.conn, cfg.a2i_ep ? cfg.a2i_ep : "(shim)");
 
     duck_cfg_ = DuckConfig();
     duck_cfg_.duck_gain = AudioMixer::dbToGain(cfg.duck_db);
@@ -231,6 +235,10 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
 bool BrowserAudio::openPcm() {
     if (dev_.isOpen()) return true;
     if (!dev_.open()) return false;
+    if (dev_.fellBackToShim() && conn_ == kBrowserEntConn) {
+        conn_ = kBrowserConnDefault;   // the shim feeds input_stereo_3, i.e. the browser source
+        printf("[Browser] route moved back to the browser source: connection 0x%x\n", conn_);
+    }
     for (int s = 0; s < NSTREAMS; ++s) {
         stream_[s].mix.rs_rate = stream_[s].in.src_rate;
         stream_[s].mix.rs.configure(stream_[s].mix.rs_rate, audioSourceChannels(s), dev_.rate(), kOutCh);
