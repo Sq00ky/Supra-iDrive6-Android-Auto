@@ -2179,7 +2179,7 @@ static void testFarPicture() {
             Picture pic;
             kombinav::farPicture(shapeFor(t, true, a), p, icon, pic);
             assert(pic.size() >= 3);
-            assert(pic[0].colour == p.fill && pic[0].width == 0 && pic[1].colour == kCut && pic[1].width == 0);
+            assert(pic[0].colour == p.fill && pic[0].width == kNoWidth && pic[1].colour == kCut && pic[1].width == kNoWidth);
             for (size_t i = 0; i < pic.size(); ++i)
                 for (size_t k = 0; k < pic[i].poly.pts.size(); ++k)
                     assert(pic[i].poly.pts[k].x >= 0 && pic[i].poly.pts[k].x <= 125 &&
@@ -2647,14 +2647,21 @@ static void testFarPanel11() {
     }
 }
 
-static bool hasWidth(const Batch& b, uint16_t h, uint8_t w) {
+static bool hasFill(const Batch& b, uint16_t h, uint8_t col) {
     for (size_t i = 0; i < b.calls.size(); ++i)
-        if (b.calls[i].fkt == kSetLineWidth && b.calls[i].handle() == h && b.calls[i].payload[2] == w) return true;
+        if (b.calls[i].fkt == kSetFillColor && b.calls[i].handle() == h && b.calls[i].payload[2] == col) return true;
+    return false;
+}
+
+static bool hasAnyWidth(const Batch& b) {
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kSetLineWidth) return true;
     return false;
 }
 
 static void testBmwRoundabout() {
-    // 1. HUD 126x77 + idrive + roundabout with angle: BMW roads on 5/6 and BMW route on 7/8, each <= 32 calls.
+    // 1. HUD 126x77 + idrive + roundabout with angle: BMW filled-polygon roads (3 + kCut) on 5/6 and route (4 + kCut)
+    // on 7/8, each <= 32 calls, no SetLineWidth needed.
     {
         FakePort port;
         port.mw = 126;
@@ -2669,23 +2676,18 @@ static void testBmwRoundabout() {
         const Batch& pic = port.batches[0];
         const Batch& rt = port.batches[1];
         assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
-        assert(hasWidth(pic, 5, 44) && hasWidth(pic, 5, 22) && hasWidth(pic, 5, 0));
-        assert(rt.label == "route" && hasWidth(rt, 7, 38) && hasWidth(rt, 7, 5) && hasWidth(rt, 7, 0));
-        bool cut10 = false;
-        for (size_t i = 0; i < rt.calls.size(); ++i)
-            if (rt.calls[i].fkt == kSetFillColor && rt.calls[i].handle() == 7 && rt.calls[i].payload[2] == kCut)
-                cut10 = true;
-        assert(cut10);
+        assert(!hasAnyWidth(pic) && hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut));
+        assert(rt.label == "route" && !hasAnyWidth(rt) && hasFill(rt, 7, k6wa.fill) && hasFill(rt, 7, kCut));
 
-        // 2. Roundabout without angle: BMW roads + digit (width 1), no route batch, old route overlay emptied.
+        // 2. Roundabout without angle: BMW roads + filled digit, no route batch, old route overlay emptied.
         NavView rbNo = timed(34, "Ring Road 2", "150", 1, 150, 10);
         rbNo.has_exit_angle = false;
         rbNo.has_exit_number = true;
         rbNo.exit_number = 3;
         assert(d.showManeuver(rbNo, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 3);
         const Batch& pNo = port.batches[2];
-        assert(pNo.calls.size() <= Config().maxBatch);
-        assert(hasWidth(pNo, 6, 44) && hasWidth(pNo, 6, 1));
+        assert(pNo.calls.size() <= Config().maxBatch && !hasAnyWidth(pNo));
+        assert(hasFill(pNo, 6, k6wa.road) && hasFill(pNo, 6, kCut) && hasFill(pNo, 6, k6wa.fill));
         assert(callsOn(pNo, 7) > 0 && callsOn(pNo, 8) > 0);
     }
     // 3. Far -> near transition straight into a 2-digit no-angle roundabout must still stay <= 32 calls.
@@ -2703,8 +2705,10 @@ static void testBmwRoundabout() {
         near.exit_number = 88;
         assert(d.sameManeuver(near, 1) && d.showManeuver(near, 1, false, false) == ClusterDisplay::kOk);
         assert(port.batches.back().calls.size() <= Config().maxBatch);
+        assert(hasFill(port.batches.back(), 5, k6wa.road) && hasFill(port.batches.back(), 5, kCut) &&
+               hasFill(port.batches.back(), 5, k6wa.fill));
     }
-    // 4. Cluster field (176x126) in idrive: unchanged (no SetLineWidth).
+    // 4. Cluster field (176x126) in idrive: unchanged (no kCut colour 10).
     {
         FakePort port;
         port.mw = 176;
@@ -2714,9 +2718,9 @@ static void testBmwRoundabout() {
         rb.has_exit_angle = true;
         rb.exit_angle = 90;
         assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
-        assert(!hasWidth(port.batches[0], 5, 44) && !hasWidth(port.batches[1], 7, 38));
+        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[1], 7, kCut));
     }
-    // 5. HUD field (126x77) in time approach: unchanged (no SetLineWidth).
+    // 5. HUD field (126x77) in time approach: unchanged (no kCut colour 10).
     {
         FakePort port;
         port.mw = 126;
@@ -2729,7 +2733,7 @@ static void testBmwRoundabout() {
         rb.has_exit_angle = true;
         rb.exit_angle = 90;
         assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
-        assert(!hasWidth(port.batches[0], 5, 44) && !hasWidth(port.batches[1], 7, 38));
+        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[1], 7, kCut));
     }
 }
 

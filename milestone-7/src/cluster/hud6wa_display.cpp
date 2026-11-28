@@ -517,7 +517,7 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     Picture pic;
     int tail = tailFor(layout_, stage_, kStages);
     routePicture(tail, pic);
-    Batch b = routeBatch(pic, bmw_rb_);
+    Batch b = routeBatch(pic);
     log("ROUTE stage %d/%d, tail %d%s | %u calls%s", stage_, (int)kStages, tail, bmw_rb_ ? " (bmw)" : "",
         (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
@@ -641,7 +641,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         stage_shown_ = 0;
         return sendLanes(v);
     }
-    bool bmwRb = junction && farNow() && spec.kind == kShapeRoundabout;
+    bool bmwRb = s_.junction && close_ && farNow() && spec.kind == kShapeRoundabout;
     bool bmwRbAngle = bmwRb && v.has_exit_angle && v.exit_angle >= 1 && v.exit_angle <= 360;
     int bmwRbExit = (v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99) ? (int)v.exit_number : 0;
     if (far) {
@@ -649,7 +649,8 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         t.street.clear();
         what = "far view, next " + describeSpec(spec);
     } else if (bmwRb) {
-        bmwRoundaboutRoads(bmwRbAngle, bmwRbAngle ? (int)v.exit_angle : 0, spec.clockwise, bmwRbExit, p_.fill, pic);
+        bmwRoundaboutRoads(bmwRbAngle, bmwRbAngle ? (int)v.exit_angle : 0, spec.clockwise, bmwRbExit, p_.road, p_.fill,
+                           pic);
         if (!routeInOverlay() && bmwRbAngle)
             bmwRoundaboutRoute(true, (int)v.exit_angle, spec.clockwise, p_.fill, pic);
         what = "junction view, " + describeSpec(spec) + " (bmw)";
@@ -682,14 +683,14 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     const int tail = withRoute ? tailFor(layout_, stage_, kStages) : 0;
     if (withRoute) routePicture(tail, route);
     const char* label = isNew ? "maneuver" : "redraw";
-    Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL, bmwRb);
+    Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL);
     if (isNew) barRange_ = 0;
     const int level = distanceBarLevel(v);
     appendDistanceBar(b, level, true);
     if (withRoute && b.calls.size() > Config().maxBatch) {   // too long: the route after it, the old one off with it
         withRoute = false;
         emptyRoute = route_dirty_;
-        b = pictureBatch(label, pic, t, emptyRoute, NULL, bmwRb);
+        b = pictureBatch(label, pic, t, emptyRoute);
         appendDistanceBar(b, level, true);
     }
     log("%s type %d -> %s | '%s' '%s' | road '%s' -> '%s' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
