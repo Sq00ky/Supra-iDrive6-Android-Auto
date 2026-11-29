@@ -2581,8 +2581,10 @@ int main(int argc, char* argv[]) {
     g_mediaKeysToPhone = audio_mode != nbt::AUDIO_MODE_BT;
     g_wheelMediaKeys = nbt::lciMediaKeysEnabled();
     printf("[Media] steering-wheel media keys: %s\n",
-           g_wheelMediaKeys ? "on (Native Functionality Media Controls Restore)"
-                            : "off (tick Native Functionality Media Controls Restore, or NBT_LCI_MEDIA=1)");
+           g_wheelMediaKeys ? (nbt::nativeAudioActive() ? "on (native audio: always on; NBT_LCI_MEDIA in nbt-aad.env "
+                                                          "overrides)"
+                                                        : "on (Native Functionality Media Controls Restore)")
+                            : "off (NBT_LCI_MEDIA=0, or NFC Media Controls off in Bluetooth mode)");
     printf("[CarPlay] CarPlay compatibility: %s - yield when CarPlay takes the screen: %s, factory CarPlay decoder "
            "context: %s, CarPlay window after a hand-over: %s\n",
            nbt::cpCompatEnabled() ? "on" : "off (tick CarPlay compatibility, or NBT_CP_COMPAT=1)",

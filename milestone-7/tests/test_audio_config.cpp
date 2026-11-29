@@ -241,6 +241,31 @@ int main() {
         CHECK(audioModeSetting(NULL, 0, true) == AUDIO_MODE_A2I);
         CHECK(audioModeSetting("junk", -1, true) == AUDIO_MODE_BROWSER);
         CHECK(audioModeSetting("a2i", -1, false) == AUDIO_MODE_A2I);
+        // kl4: "Native Functionality Media Controls Restore" defaults to ON while native audio is the mode, and an
+        // explicit NBT_LCI_MEDIA wins either way. The two audio-mode readings must never disagree.
+        CHECK(!nativeAudioActiveSetting(NULL, -1, false));
+        CHECK(nativeAudioActiveSetting(NULL, -1, true));
+        CHECK(nativeAudioActiveSetting("browser", -1, false));
+        CHECK(!nativeAudioActiveSetting("bt", -1, true));
+        CHECK(!nativeAudioActiveSetting("a2i", -1, true));
+        CHECK(nativeAudioActiveSetting("junk", -1, true));        // unknown word: falls through, as audioModeSetting
+        CHECK(!nativeAudioActiveSetting(NULL, 1, true));
+        CHECK(!nativeAudioActiveSetting(NULL, 0, true));
+        {
+            const char* const modes[] = { NULL, "", "bt", "browser", "a2i", "junk" };
+            for (int m = 0; m < 6; ++m)
+                for (int b = -1; b <= 1; ++b)
+                    for (int f = 0; f <= 1; ++f)
+                        CHECK(nativeAudioActiveSetting(modes[m], b, f == 1) ==
+                              (audioModeSetting(modes[m], b, f == 1) == AUDIO_MODE_BROWSER));
+        }
+        CHECK(lciMediaEnabledSetting(NULL, false, true));          // native audio: always on
+        CHECK(!lciMediaEnabledSetting(NULL, false, false));         // Bluetooth, no checkbox: off
+        CHECK(lciMediaEnabledSetting(NULL, true, false));           // the checkbox / flag file turns it on
+        CHECK(!lciMediaEnabledSetting("0", true, true));            // NBT_LCI_MEDIA=0 wins over both
+        CHECK(lciMediaEnabledSetting("1", false, false));
+        CHECK(lciMediaEnabledSetting("", false, true));             // empty = unset: the default decides
+        CHECK(!lciMediaEnabledSetting("", false, false));
         CHECK(!nativeAudioFlagSet());                              // the host has no flag file
         setenv("NBT_AUDIO_MODE", "browser", 1);
         CHECK(audioMode() == AUDIO_MODE_BROWSER && !btAudioEnabled() && browserAudioEnabled());

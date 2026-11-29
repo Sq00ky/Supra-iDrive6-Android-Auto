@@ -299,6 +299,7 @@ const unsigned    kImgSpinFirst    = 55010;
 const unsigned    kSpinFrames      = 8;
 const unsigned    kSpinMs          = 200;
 const unsigned    kStartButton     = 61;      // <button id="61"> (Start row)
+const unsigned    kPropVisible    = 3;       // component property 3 = visible (PluginApp::setProperty)
 const unsigned    kPropWaiting     = 8;       // LABEL_WAITINGANIMATION
 // "Start automatically" checkbox (rhmiapp-7, called "Start with the car" before rhmiapp-19): <checkbox action="24"
 // model="34"> in hmiState 14 (the Settings page since rhmiapp-39; it sat in hmiState 10 before). On = the flag file
@@ -397,6 +398,7 @@ const unsigned    kNativeAudioModel = 121;
 const char* const kNativeAudioFlag = "native-audio";
 const unsigned    kActLciMedia     = 124;
 const unsigned    kLciMediaModel   = 125;
+const unsigned    kLciMediaCheckbox = 127;   // <checkbox action="124" id="127" model="125"> in NbtAad.xml
 const char* const kLciMediaFlag    = "lci-media";
 // "CarPlay compatibility" (rhmiapp-54-cpcompat), off by default: <checkbox action="159" id="162" model="160"
 // textModel="161">. Flag file read by nbt-aad at start (nbt_env.hpp cpCompatEnabled()); NBT_CP_COMPAT in nbt-aad.env
@@ -473,6 +475,38 @@ const char* const kDscProperty     = "driving.DSCActive";
 
 // nbt-aad.env in the conf dir (src/nbt_paths.hpp), NULL when there is none.
 FILE* openDaemonEnv() { return fopen(nbt::confFile(nbt::kDaemonEnvName).c_str(), "r"); }
+
+// One setting of nbt-aad.env as the daemon sees it: the last assignment wins, the value cut at its line ending.
+// True when the variable is in the file.
+bool envFileText(const char* name, char* out, size_t n) {
+    FILE* f = openDaemonEnv();
+    if (!f) return false;
+    char line[160];
+    const size_t k = strlen(name);
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, name, k) != 0 || line[k] != '=') continue;
+        const char* p = line + k + 1;
+        while (*p == ' ' || *p == '\t') ++p;
+        size_t l = strlen(p);
+        while (l && (p[l - 1] == '\n' || p[l - 1] == '\r' || p[l - 1] == ' ')) --l;
+        if (l >= n) l = n - 1;
+        memcpy(out, p, l);
+        out[l] = 0;
+        found = true;
+    }
+    fclose(f);
+    return found;
+}
+
+// The on/off value of one setting of nbt-aad.env: -1 not there (or a word nbt::envFlag does not know), 0 / 1.
+int envFileFlag(const char* name) {
+    char v[24];
+    if (!envFileText(name, v, sizeof(v)) || !v[0]) return -1;
+    if (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "no") || !strcmp(v, "false")) return 0;
+    if (!strcmp(v, "1") || !strcmp(v, "on") || !strcmp(v, "yes") || !strcmp(v, "true")) return 1;
+    return -1;
+}
 
 // PluginApp vtable slots (index from the address point)
 enum { kSlotOnError = 21, kSlotOnInit = 22, kSlotOnFinalize = 23, kVtblSlots = 34 };
@@ -2120,10 +2154,31 @@ bool onNativeAudioToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
+// Native audio (browser mode) is the daemon's effective audio path: NBT_AUDIO_MODE in nbt-aad.env, then NBT_AUDIO_BT,
+// then the "Use Native Audio instead of Bluetooth" checkbox. Same precedence as audio/config.hpp::audioModeSetting()
+// and nbt_env.hpp::nativeAudioActiveSetting() (both host-tested, the pair pinned against each other in
+// tests/test_audio_config.cpp); this app links no daemon code, so it reads the env file itself.
+bool pluginNativeAudioActive() {
+    char mode[24] = "";
+    envFileText("NBT_AUDIO_MODE", mode, sizeof(mode));
+    if (mode[0]) {
+        if (!strcmp(mode, "browser")) return true;
+        if (!strcmp(mode, "bt") || !strcmp(mode, "a2i")) return false;
+    }
+    if (envFileFlag("NBT_AUDIO_BT") >= 0) return false;   // bt (1) or a2i (0): never browser
+    return nbt::flagSet(kNativeAudioFlag);
+}
+
 bool g_lciMediaShown = false;
 bool lciMediaOn() { return nbt::flagSet(kLciMediaFlag); }
 void showLciMedia(bmw::PluginApp* app) {
-    app->updateModel(kLciMediaModel, lciMediaOn());
+    // With native audio the restore is always on in the daemon (an explicit NBT_LCI_MEDIA in nbt-aad.env still wins),
+    // so the row is hidden: there is nothing left to choose, and in that mode iDrive's own media keys never reach the
+    // phone, so an unticked box would only look like a broken radio. In Bluetooth mode the row works exactly as before.
+    const bool native = pluginNativeAudioActive();
+    app->updateModel(kLciMediaModel, native ? true : lciMediaOn());
+    bmw::Parcel visible(!native);
+    app->setProperty(kLciMediaCheckbox, kPropVisible, visible);
     g_lciMediaShown = true;
 }
 // ---- Firewall (pf_aa) rows (rhmiapp-47) ------------------------------------------------------------------------
@@ -2283,6 +2338,10 @@ void servicePfOps(bmw::PluginApp* app) {
 }
 
 bool onLciMediaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    if (pluginNativeAudioActive()) {   // the row is hidden then; nothing a press could change
+        alog("settings: \"Native Functionality Media Controls Restore\" press ignored (native audio: always on)");
+        return true;
+    }
     toggleFlagFile(kLciMediaFlag, "Native Functionality Media Controls Restore (NBT_LCI_MEDIA in nbt-aad.env wins)");
     if (g_runApp) showLciMedia(g_runApp);
     return true;
