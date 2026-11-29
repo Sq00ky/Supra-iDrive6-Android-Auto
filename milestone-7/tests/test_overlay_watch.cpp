@@ -225,6 +225,52 @@ int main() {
         assert(w.poll(5100, true, false, false) == nbt::OverlayWatch::NONE);       // settling
         assert(w.poll(9000, true, false, false) == nbt::OverlayWatch::STEP_ASIDE);
     }
+    // Our own audio source build opens Media/Radio (car 2026-11-28: audioconn -b 0x1d0 at 833.051, context 20 at
+    // 833.274, Android Auto stepped aside for it as for a popup). The record with the build time may arrive after the
+    // screen: ownSource() is set at the poll.
+    {
+        OverlayWatch w;
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.onContext(20, false, false, AA, 10220);
+        w.ownSource(10000);
+        assert(w.poll(10530, AA, false, false) == OverlayWatch::OWN_SOURCE);
+        assert(w.sourceLagMs() == 220 && !w.isAside());
+        // a real popup later in the session still steps aside, though the build time is still in the record
+        w.onContext(681, false, false, AA, 20000);
+        assert(w.poll(20400, AA, false, false) == OverlayWatch::STEP_ASIDE && w.aside() == 681);
+    }
+    {
+        OverlayWatch w;                                   // older daemon / not browser mode: field missing -> 0
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.ownSource(0);
+        w.onContext(20, false, false, AA, 10000);
+        assert(w.poll(10400, AA, false, false) == OverlayWatch::STEP_ASIDE);
+    }
+    {
+        OverlayWatch w;                                   // a build 5 s earlier explains nothing
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.ownSource(5000);
+        w.onContext(20, false, false, AA, 10000);
+        assert(w.poll(10400, AA, false, false) == OverlayWatch::STEP_ASIDE);
+    }
+    {
+        OverlayWatch w;                                   // the build logged just after the screen (clock jitter)
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.ownSource(10300);
+        w.onContext(20, false, false, AA, 10000);
+        assert(w.poll(10400, AA, false, false) == OverlayWatch::OWN_SOURCE);
+        OverlayWatch v;                                   // MEDIA pressed just after a build: still the driver's
+        v.onOwnState(OverlayWatch::kAaState, 1000);
+        v.ownSource(10000);
+        v.onContext(20, false, true, AA, 10200);
+        assert(v.poll(10500, AA, false, false) == OverlayWatch::DRIVER);
+        OverlayWatch b;                                   // reverse / a call still wins
+        b.onOwnState(OverlayWatch::kAaState, 1000);
+        b.ownSource(10000);
+        b.onContext(20, false, false, AA, 10200);
+        assert(b.poll(10500, AA, false, true) == OverlayWatch::BLOCKED);
+        printf("own audio source build OK\n");
+    }
     // New settings states must not look like vehicle overlays or shift the Version page.
     const int ownPages[] = {OverlayWatch::kVersionState, OverlayWatch::kColourState, OverlayWatch::kPickerState};
     for (unsigned i = 0; i < sizeof(ownPages) / sizeof(ownPages[0]); ++i) {
