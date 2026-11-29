@@ -3,6 +3,7 @@
 // Native owner of the player's process, temporary producer address and lease.
 // Commands use argv directly; no shell or installed supervisor script is used.
 #include "supervisor.hpp"
+#include "../video_settings.hpp"
 #include "process.hpp"
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -373,61 +374,63 @@ class Supervisor {
         } else {
             puts("AA_CLUSTER_FIRMWARE unavailable");
         }
-        struct stat flags;
-        if (stat(paths_.flags.c_str(), &flags) || !S_ISDIR(flags.st_mode) ||
-            access(paths_.flags.c_str(), R_OK | X_OK) ||
-            path_exists(paths_.flags + "/APIX_DRIVER_OFF") ||
-            path_exists(paths_.flags + "/APIX_DFE_1920")) {
-            return PreflightFailed;
+        if (!acquire_lease()) return LeaseAcquisitionFailed;
+        const bool most = nbt::cluster::mostMap(map_setting());
+        if (!most) {
+            struct stat flags;
+            if (stat(paths_.flags.c_str(), &flags) || !S_ISDIR(flags.st_mode) ||
+                access(paths_.flags.c_str(), R_OK | X_OK) ||
+                path_exists(paths_.flags + "/APIX_DRIVER_OFF") ||
+                path_exists(paths_.flags + "/APIX_DFE_1920")) {
+                return finish(PreflightFailed);
+            }
+            if (command(paths_.ifconfig, Profile::networkInterface(), 0, text) ||
+                !contains_inet_address(text, Profile::headUnitAddress())) {
+                return finish(PreflightFailed);
+            }
+            if (command(paths_.ifconfig, "-a", 0, text) ||
+                contains_inet_address(text, Profile::producerAddress())) {
+                puts("REFUSE_EXISTING_ALIAS_OR_QUERY_FAILED");
+                return finish(ProducerAddressUnavailable);
+            }
+            // A missing ARP entry may return nonzero. Tool failure still fails closed.
+            int arp = command(paths_.arp, "-n", Profile::producerAddress(), text);
+            if (arp < 0 || contains_mac_address(text)) {
+                puts("REFUSE_ALIAS_NEIGHBOR");
+                return finish(ProducerNeighborPresent);
+            }
+            if (!has_display_managers()) {
+                puts("REFUSE_MISSING_FACTORY_DISPLAY_MANAGER");
+                return finish(MissingDisplayManager);
+            }
+            int inspected = command(executable_, "--inspect", 0, text);
+            printf("%s", text.c_str());
+            if (inspected) {
+                return finish(ScreenInspectionFailed);
+            }
+            if (!has_display_managers() || !secondary_output_available()) {
+                puts("REFUSE_UNKNOWN_SECONDARY_WINDOW");
+                return finish(UnknownSecondaryWindow);
+            }
+            if (stop_requested || !process_alive(owner_pid_)) {
+                return finish(Cancelled);
+            }
+            // Recheck immediately before acquiring the address after slow inspection.
+            if (command(paths_.ifconfig, "-a", 0, text) ||
+                contains_inet_address(text, Profile::producerAddress())) {
+                return finish(ProducerAddressUnavailable);
+            }
+            if (configure_producer_address(true)) {
+                return finish(PlayerStartupFailed);
+            }
+            address_acquired_ = true;
         }
-        if (command(paths_.ifconfig, Profile::networkInterface(), 0, text) ||
-            !contains_inet_address(text, Profile::headUnitAddress())) {
-            return PreflightFailed;
-        }
-        if (!acquire_lease()) {
-            return LeaseAcquisitionFailed;
-        }
-        if (command(paths_.ifconfig, "-a", 0, text) ||
-            contains_inet_address(text, Profile::producerAddress())) {
-            puts("REFUSE_EXISTING_ALIAS_OR_QUERY_FAILED");
-            return finish(ProducerAddressUnavailable);
-        }
-        // A missing ARP entry may return nonzero. Tool failure still fails closed.
-        int arp = command(paths_.arp, "-n", Profile::producerAddress(), text);
-        if (arp < 0 || contains_mac_address(text)) {
-            puts("REFUSE_ALIAS_NEIGHBOR");
-            return finish(ProducerNeighborPresent);
-        }
-        if (!has_display_managers()) {
-            puts("REFUSE_MISSING_FACTORY_DISPLAY_MANAGER");
-            return finish(MissingDisplayManager);
-        }
-        int inspected = command(executable_, "--inspect", 0, text);
-        printf("%s", text.c_str());
-        if (inspected) {
-            return finish(ScreenInspectionFailed);
-        }
-        if (!has_display_managers() || !secondary_output_available()) {
-            puts("REFUSE_UNKNOWN_SECONDARY_WINDOW");
-            return finish(UnknownSecondaryWindow);
-        }
-        if (stop_requested || !process_alive(owner_pid_)) {
-            return finish(Cancelled);
-        }
-        // Recheck immediately before acquiring the address after slow inspection.
-        if (command(paths_.ifconfig, "-a", 0, text) ||
-            contains_inet_address(text, Profile::producerAddress())) {
-            return finish(ProducerAddressUnavailable);
-        }
-        if (configure_producer_address(true)) {
-            return finish(PlayerStartupFailed);
-        }
-        address_acquired_ = true;
+        if (stop_requested || !process_alive(owner_pid_)) return finish(Cancelled);
         int input = open("/dev/null", O_RDONLY);
         if (input < 0) {
             return finish(PlayerStartupFailed);
         }
-        char* args[] = {const_cast<char*>(executable_.c_str()), const_cast<char*>("--service"), 0};
+        char* args[] = {const_cast<char*>(executable_.c_str()), const_cast<char*>(most ? "--most-service" : "--service"), 0};
         // Both streams flow through the daemon's prefixed log relay. No second
         // file is created, and successful sessions are logged live as well.
         child_pid_ = spawn_mapped(executable_.c_str(), args, input, STDOUT_FILENO, STDERR_FILENO);

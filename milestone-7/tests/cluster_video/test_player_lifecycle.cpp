@@ -19,7 +19,11 @@ extern "C" { static int close(int); }
 #define listen fake_listen
 #define accept fake_accept
 #define signal fake_signal
+#include <assert.h>
 #include "cluster/video/player.cpp"
+extern "C" bool sixwb_bus_open() { return false; }
+extern "C" void sixwb_bus_state(unsigned, SixwbBusState*) { assert(false); }
+extern "C" bool sixwb_bus_send(unsigned, unsigned, unsigned, const uint8_t*, unsigned) { return false; }
 #ifdef NBT_CLUSTER_SCREEN_READBACK_TEST
 #include "firmware_screen_peer.hpp"
 #else
@@ -47,7 +51,7 @@ static unsigned next_descriptor, clock_ms, subscription_count, cancellation_coun
     failing_guidance_call, guidance_delay_ms;
 static unsigned methods[1024], handles[1024];
 static bool handle_created, stall_stream, stream_hangup, failure_injected, interrupt_during_post;
-static bool initial_hud;
+static bool initial_hud, initial_supra;
 static uint8_t stream[aa_cluster::MaxPayload + 1024];
 static unsigned stream_size, stream_offset;
 static int allocate(Role role) {
@@ -71,7 +75,7 @@ static void reset() {
     discovery_session = 1;
     discovery_reboot = true;
     screen_peer::reset();
-    initial_hud = false;
+    initial_hud = initial_supra = false;
 }
 static void append(const uint8_t *data, unsigned n) {
     check(stream_size + n <= sizeof(stream), "bounded input fixture");
@@ -216,8 +220,8 @@ extern "C" int fake_sendto(int, const void *data, unsigned n, int, const void *,
             s.reply[12] = s.reply[13] = 1;
             s.reply[14] = 2;
             s.reply[16] = 0x3f; s.reply[17] = 0xf0; // scale 1.0
-            put16(s.reply + 24, peer::initial_hud ? 277 : 620);
-            put16(s.reply + 26, peer::initial_hud ? 160 : 313);
+            put16(s.reply + 24, peer::initial_hud ? 277 : (peer::initial_supra ? 460 : 620));
+            put16(s.reply + 26, peer::initial_hud ? 160 : (peer::initial_supra ? 237 : 313));
             s.reply[28] = peer::initial_hud ? 0 : 1;
         }
     }
@@ -506,6 +510,40 @@ static void test_hud_route() {
     peer::expect_cleaned(true, 8);
 }
 
+static void test_supra_cluster_fit_for(nbt::cluster::MapProfile profile) {
+    prepare_one_frame();
+    service_mode = peer::initial_supra = true;
+    Player* player = new Player;
+    uint8_t h[HeaderSize];
+    header(h, Reset, 3, 0, profile);
+    check(player->packet(h, 0, false), "Supra decoder reset");
+    header(h, Video, 3, first_frame_size, 0);
+    check(player->packet(h, first_frame, false) && player->pump(), "Supra cluster map");
+    check(peer::methods[0] == 2 && !peer::handle_created, "attach to existing Supra controller");
+    const uint8_t* pixels = screen_peer::pixels;
+    check(pixels[4] == 1 && pixels[19] == 0xa2, "Supra cluster metadata");
+    for (unsigned y = 1; y < 480; ++y) {
+        for (unsigned x = 0; x < 800; ++x) {
+            const uint8_t* pixel = pixels + 4 * (800*y + x);
+            const bool visible = y <= 237 && x < 460;
+            const bool map = visible && x >= 32 && x < 427;
+            check(pixel[3] == (visible ? 255 : 0) && pixel[2] == unsigned(map), "Supra inset bounds");
+        }
+    }
+    for (unsigned corner = 0; corner < 4; ++corner) {
+        const bool right = (corner & 1) != 0, bottom = (corner & 2) != 0;
+        const uint8_t* pixel = pixels + 4 * (800*(bottom ? 237 : 1) + (right ? 426 : 32));
+        check(pixel[0] == (right ? 799 % 256 : 0) && pixel[1] == (bottom ? 479 % 256 : 0),
+              "Supra fitted rectangle preserves all four map corners");
+    }
+    check(player->stop(), "Supra cleanup");
+    delete player;
+}
+
+static void test_supra_cluster_fit() {
+    test_supra_cluster_fit_for(nbt::cluster::MapAutomatic);
+}
+
 static void test_start_with_hud_selected() {
     prepare_one_frame();
     service_mode = peer::initial_hud = true;
@@ -526,8 +564,63 @@ static void test_start_with_hud_selected() {
     peer::expect_cleaned(true, 2);
 }
 
+static void test_manual_profile(nbt::cluster::MapProfile profile, bool supra, bool hud, bool accepted) {
+    prepare_one_frame();
+    service_mode = true;
+    peer::initial_supra = supra;
+    peer::initial_hud = hud;
+    Player* player = new Player;
+    uint8_t h[HeaderSize];
+    header(h, Reset, 3, 0, profile);
+    check(player->packet(h, 0, false), "manual profile reset");
+    header(h, Video, 3, first_frame_size, 0);
+    check(player->packet(h, first_frame, false), "queue first frame");
+    check(player->pump() == accepted, "manual profile validates destination");
+    if (accepted) {
+        check(screen_peer::posts == 1 && peer::handle_created == (profile == nbt::cluster::MapG30),
+              "initial HUD uses selected vehicle controller policy");
+    } else {
+        check(!peer::guidance_calls && !screen_peer::posts, "mismatch rejected before Guidance");
+    }
+    check(player->stop(), "manual profile cleanup");
+    delete player;
+}
+
+static void test_change_map_profile() {
+    using namespace nbt::cluster;
+    prepare_one_frame();
+    service_mode = true;
+    Player* player = new Player;
+    uint8_t h[HeaderSize];
+    header(h, Reset, 3, 0, MapG30);
+    check(player->packet(h, 0, false), "G30 reset");
+    header(h, Video, 3, first_frame_size, 0);
+    check(player->packet(h, first_frame, false) && player->pump(), "first profile presents");
+    check(peer::handle_created && player->control.width() == 620, "G30 controller and inset");
+
+    peer::initial_supra = true;
+    header(h, Reset, 5, 0, MapJ29);
+    check(player->packet(h, 0, false) && !player->presenting && peer::cancellation_count == 1,
+          "profile change released the old receiver");
+    const unsigned before = peer::guidance_calls;
+    header(h, Video, 5, first_frame_size, 0);
+    check(player->packet(h, first_frame, false) && player->pump(), "second profile presents");
+    check(peer::methods[before] == 2 && player->control.width() == 460, "J29 controller and inset");
+    check(player->stop(), "changed profile cleanup");
+    delete player;
+}
+
 int main() {
+    using namespace nbt::cluster;
     load_first_frame();
+    test_change_map_profile();
+    test_supra_cluster_fit();
+    test_supra_cluster_fit_for(MapJ29);
+    test_manual_profile(MapJ29, false, false, false);
+    test_manual_profile(MapG30, true, false, false);
+    test_manual_profile(MapJ29, false, true, true);
+    test_manual_profile(MapG30, false, true, true);
+    test_manual_profile(MapG30, false, false, true);
     test_hud_route();
     test_start_with_hud_selected();
     test_service_and_trial_deadlines();

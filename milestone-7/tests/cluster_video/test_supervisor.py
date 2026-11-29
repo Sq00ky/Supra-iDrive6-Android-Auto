@@ -60,7 +60,8 @@ if test "$1" = --cleanup-renderer; then
   test ! -f "$TEST_ROOT/fail_renderer_cleanup" || exit 1
   exit 0
 fi
-test "$1" = --service || exit 2
+case "$1" in --service|--most-service) ;; *) exit 2 ;; esac
+echo "$1" > "$TEST_ROOT/transport"
 echo $$ > "$TEST_ROOT/player.pid"
 """
             + body,
@@ -154,6 +155,18 @@ echo $$ > "$TEST_ROOT/player.pid"
         self.write_player("echo PLAYER_DIAGNOSTIC\nexit 17\n")
         self.start_supervisor()
         self.assertIn("PLAYER_DIAGNOSTIC", self.expect_cleaned(17))
+
+    def test_most_hud_runs_without_ethernet_or_apix(self):
+        setting = self.root / "map-choice"
+        setting.write_text("6wb-hud\n")
+        self.environment["NBT_CLUSTER_SETTING"] = str(setting)
+        (self.root / "flags/APIX_DRIVER_OFF").touch()
+        (self.root / "bin/ifconfig").unlink()
+        self.write_player("exit 0\n")
+        self.start_supervisor()
+        self.expect_cleaned()
+        self.assertEqual((self.root / "transport").read_text().strip(), "--most-service")
+        self.assertFalse((self.root / "actions").exists())
 
     def test_existing_alias_untouched(self):
         (self.root / "alias").touch()

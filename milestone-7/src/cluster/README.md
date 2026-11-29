@@ -8,9 +8,9 @@ protocols, navigation state and video playback.
 
 | Location | Responsibility |
 | --- | --- |
-| `profiles/guidance.hpp` | J29/G30 Guidance endpoints, existing controller handles and build default. |
+| `profiles/guidance.hpp` | J29/G30 Guidance endpoints, existing controller handles and the default vector backend. |
 | `profiles/g30.hpp` | Verified G30 video geometry, Screen output, network addresses and metadata. |
-| `profiles/video.hpp` | Select the video profile at compile time; reject unsupported selections. |
+| `profiles/video.hpp` | Shared Screen and video resource contract. |
 | `j29_client.*`, `j29_display.*`, `j29_graph.hpp` | Shared SOME/IP turn-instruction client, graph builder and display implementation. |
 | `j29_graph_template.hpp` | One captured J29 reference graph, used by both turn instructions and PiP. |
 | `video/` | Android Auto stream negotiation, buffering, decoder, player and process supervision. |
@@ -18,27 +18,15 @@ protocols, navigation state and video playback.
 | `nav_core.*`, `nav_msg.hpp`, `display.hpp` | Navigation messages, state machine and display interface. |
 | `hud_terminal.*`, `hud6wa_*`, `hudterm*` | Existing MOST HUDTerminal transport and 6WA layout. |
 
-## Build selection
+## Build
 
-From `milestone-7`, using the normal QNX SDP 6.5 environment:
-
-```sh
-# Default: existing J29 turn instructions, without a video player.
-make all
-
-# G30: same Guidance protocol, plus the verified independent map-video path.
-make CLUSTER_PROFILE=g30 all
-```
-
-The selected daemon is copied to `nbt-aad`; profile-specific objects and
-artifacts live in `build/cluster/<profile>/`. Switching profiles does not reuse
-objects built with the other profile's defines. `G30_PIP=1`, `g30-player` and
-`g30-inspect` remain compatibility aliases for older build scripts.
-
-`NBT_CLUSTER` still overrides the turn-instruction backend at runtime
-(`j29`, `g30`, or `6wa`). It does not change the player's compiled hardware
-profile. The live iDrive checkbox enables/disables map playback within a
-video-capable build.
+Run `make all` in `milestone-7` with the QNX SDP 6.5 environment. Both cars
+use the resulting `nbt-aad`, `rhmiapp/libNbtAad.so`, RHMI assets and
+`build/cluster/unified/kombi-player`. The existing `NBT_CLUSTER` setting
+selects the guidance backend. The independent **Cluster map profile** picker offers Off (default),
+Automatic, Toyota Supra (J29) and BMW G30. The player verifies the DisplaySink notification
+before configuring Guidance. Selection 1 accepts the G30 620×313 or Supra
+460×237 inset. Selection 0 accepts the measured G30 277×160 HUD inset.
 
 ## Shared data, different presentations
 

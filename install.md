@@ -136,8 +136,8 @@ WiFi Information seen but phone not connecting? - Turn off your hotspot. Check `
 
 ## G30 cluster-map build
 
-This experimental build adds **Show map in instrument cluster** to the Android
-Auto settings. Download these three assets from the same custom build:
+In Android Auto settings, open **Cluster map profile** and choose Automatic,
+Toyota Supra (J29), BMW G30, or Off. Download these three assets from the same custom build:
 
 - `nbt-aad`
 - `kombi-player`
@@ -217,8 +217,8 @@ echo 'Files installed. Review environment and firewall before restarting.'
 
 If any step fails, keep the printed backup and restore the files before
 restarting. In `/opt/aa/nbt-aad.env`, preserve unrelated settings and set
-`NBT_VEHICLE=bmw`, `NBT_KOMBI_NAV=0` and `NBT_KEEP_PF=1`. Remove any old
-`NBT_G30_CLUSTER_*` overrides so the installed player and checkbox are used.
+`NBT_KEEP_PF=1`. The map uses its own profile. Remove any old
+`NBT_G30_CLUSTER_*` overrides so the installed player and profile picker are used.
 Remount writable only while editing, then run `mount -ur /fs/sda0` again.
 
 For a first installation, use the daemon's built-in firewall tool:
@@ -244,8 +244,8 @@ and checks are complete; a full head-unit restart is needed if persistent
 firewall rules changed.
 
 Cancel BMW route guidance for the first test.
-Start Android Auto, open Google Maps and enable **Settings → Show map in
-instrument cluster**. The player starts automatically. Switching the setting
+Start Android Auto, open **Settings → Cluster map profile**, choose Automatic
+or your vehicle, then open Google Maps. The player starts automatically. Switching the setting
 off restores the dial. Switching it on requests the map again. With the map enabled,
 select HUD navigation in iDrive to move the map to the HUD. Turn HUD navigation
 off to return it to the cluster. No reboot is

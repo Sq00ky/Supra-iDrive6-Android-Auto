@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
+#include "profiles/video.hpp"
+
 namespace aa_cluster {
 // Generic names take precedence; legacy names keep existing installations and
 // private benches working through the source-layout migration.
@@ -17,24 +19,56 @@ inline const char* video_environment(const char* name, const char* legacy) {
 }
 
 static const char* const ActiveMarker = "/dev/shmem/nbt-aad-kombi-video.active";
-// A two-byte preference, never a video buffer. An explicit 0 also overrides
-// the legacy trial's NBT_G30_CLUSTER_VIDEO=1 startup default.
+// The saved map choice takes precedence over legacy on/off environment defaults.
 inline const char* setting_path() {
     const char* override_value =
         video_environment("NBT_CLUSTER_SETTING", "NBT_G30_CLUSTER_SETTING");
     return override_value && *override_value ? override_value : "/var/opt/aa/kombi-video";
 }
-inline bool setting_enabled() {
+using nbt::cluster::MapProfile;
+using nbt::cluster::MapOff;
+using nbt::cluster::MapAutomatic;
+using nbt::cluster::MapJ29;
+using nbt::cluster::MapG30;
+using nbt::cluster::MapRollsHud;
+using nbt::cluster::MapSixwb;
+using nbt::cluster::MapSixwbNbt;
+inline MapProfile map_setting() {
     FILE* preference = fopen(setting_path(), "rb");
     if (preference) {
-        int first_byte = fgetc(preference);
+        char value[16];
+        const size_t size = fread(value, 1, sizeof(value), preference);
+        const bool complete = feof(preference) && !ferror(preference);
         fclose(preference);
-        return first_byte == '1';
+        if (!complete || size == sizeof(value) || memchr(value, 0, size)) return MapOff;
+        size_t end = size;
+        while (end && (value[end - 1] == '\n' || value[end - 1] == '\r')) --end;
+        value[end] = 0;
+        if (!strcmp(value, "1") || !strcmp(value, "auto")) return MapAutomatic;
+        if (!strcmp(value, "j29")) return MapJ29;
+        if (!strcmp(value, "g30")) return MapG30;
+        if (!strcmp(value, "rr-hud")) return MapRollsHud;
+        if (!strcmp(value, "6wb-hud")) return MapSixwb;
+        if (!strcmp(value, "6wb-nbt-hud")) return MapSixwbNbt;
+        return MapOff;
     }
-    const char* override_value = video_environment("NBT_CLUSTER_VIDEO", "NBT_G30_CLUSTER_VIDEO");
-    return override_value && !strcmp(override_value, "1");
+    const char* value = video_environment("NBT_CLUSTER_VIDEO", "NBT_G30_CLUSTER_VIDEO");
+    return value && !strcmp(value, "1") ? MapAutomatic : MapOff;
 }
-inline bool setting_write(bool enabled) {
+inline bool setting_enabled() { return map_setting() != MapOff; }
+
+inline bool setting_write(MapProfile profile) {
+    const char* value;
+    switch (profile) {
+    case MapOff: value = "0\n"; break;
+    case MapAutomatic: value = "1\n"; break; // Readable by previous releases.
+    case MapJ29: value = "j29\n"; break;
+    case MapG30: value = "g30\n"; break;
+    case MapRollsHud: value = "rr-hud\n"; break;
+    case MapSixwb: value = "6wb-hud\n"; break;
+    case MapSixwbNbt: value = "6wb-nbt-hud\n"; break;
+    default: return false;
+    }
     const char* path = setting_path();
     if (!video_environment("NBT_CLUSTER_SETTING", "NBT_G30_CLUSTER_SETTING")) {
         mkdir("/var/opt/aa", 0755);
@@ -51,7 +85,8 @@ inline bool setting_write(bool enabled) {
     if (temporary_fd < 0) {
         return false;
     }
-    bool saved = write(temporary_fd, enabled ? "1\n" : "0\n", 2) == 2;
+    const size_t length = strlen(value);
+    bool saved = write(temporary_fd, value, length) == ssize_t(length);
     if (close(temporary_fd)) {
         saved = false;
     }

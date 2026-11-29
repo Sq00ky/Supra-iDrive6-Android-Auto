@@ -18,7 +18,6 @@ OUTPUT = ROOT / "tests/build/cluster_video"
 COMPILER = shlex.split(os.environ.get("CXX", "clang++"))
 COMPILER_FLAGS = [
     "-std=c++11",
-    "-DNBT_CLUSTER_PROFILE_G30",
     "-O1",
     "-g",
     "-fsanitize=address,undefined",
@@ -45,6 +44,7 @@ TEST_PROGRAMS = (
     "control",
     "control_recovery",
     "pixels",
+    "sixwb",
     "player_lifecycle",
     "service_log",
 )
@@ -88,14 +88,11 @@ def main():
     # A stale result must never make a failed/incomplete run look successful.
     (OUTPUT / "result.json").unlink(missing_ok=True)
     passed = []
-    for profile in ("j29", "g30"):
-        flags = [] if profile == "g30" else ["-UNBT_CLUSTER_PROFILE_G30"]
-        run("compile-profile-" + profile, [*COMPILER, *COMPILER_FLAGS, *flags,
-            *INCLUDES, HERE / "test_profiles.cpp", "-o", OUTPUT / ("profile-" + profile)])
-        run("profile-" + profile, [OUTPUT / ("profile-" + profile)])
-        passed.append("profile-" + profile)
-        print("PASS profile-" + profile, flush=True)
-    run("compile-j29-pip-transport", [*COMPILER, *COMPILER_FLAGS, "-UNBT_CLUSTER_PROFILE_G30",
+    run("compile-profiles", [*COMPILER, *COMPILER_FLAGS, *INCLUDES,
+        HERE / "test_profiles.cpp", "-o", OUTPUT / "profiles"])
+    run("profiles", [OUTPUT / "profiles"])
+    passed.append("profiles")
+    run("compile-j29-pip-transport", [*COMPILER, *COMPILER_FLAGS,
         *INCLUDES, "-pthread", HERE / "test_j29_pip_transport.cpp",
         ROOT / "src/cluster/j29_client.cpp", "-o", OUTPUT / "j29-pip-transport"])
     run("j29-pip-transport", [OUTPUT / "j29-pip-transport"])
@@ -171,8 +168,8 @@ def main():
     )
     TEST_ENV["CLUSTER_TEST_SUPERVISOR_BIN"] = str(OUTPUT / "supervisor-fixture")
     run("supervisor", [sys.executable, HERE / "test_supervisor.py"])
-    passed.append("native-supervisor (17 tests)")
-    print("PASS native-supervisor (17 tests)", flush=True)
+    passed.append("native-supervisor (18 tests)")
+    print("PASS native-supervisor (18 tests)", flush=True)
     (OUTPUT / "result.json").write_text(
         json.dumps(
             {

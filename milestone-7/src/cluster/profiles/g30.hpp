@@ -24,6 +24,8 @@ struct G30Video {
         CompactWidth = 310,
         CompactHeight = 157,
         SinkSelection = 1,
+        SupraWidth = 460,
+        SupraHeight = 237,
         // Factory DisplaySink selection and picture extent within the same backing.
         HudWidth = 277,
         HudHeight = 160,

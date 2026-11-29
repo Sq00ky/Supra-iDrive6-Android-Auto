@@ -38,9 +38,20 @@ assert handlers[auto.get('action')] == 'onVehiclePick<0>'
 text_models = {m.get('id'): m.get('textId') for m in main.iter('textIdModel')}
 with ZipFile(root / 'rhmiapp/NbtAad_ALL_Texts.zip') as bundle:
     english = dict(line.split('=', 1) for line in bundle.read('en-US.txt').decode().splitlines() if '=' in line)
-for label, callback in [('Show map in instrument cluster', 'onKombiVideoToggle'),
-                        ('Prompts on car radio (BT, beta)', 'onSpeechBtToggle')]:
-    checkbox = next(c for c in main.iter('checkbox') if c.get('text') == label)
-    assert handlers[checkbox.get('action')] == callback
-    assert english[text_models[checkbox.get('textModel')]] == label
+speech = next(c for c in main.iter('checkbox') if c.get('text') == 'Prompts on car radio (BT, beta)')
+assert handlers[speech.get('action')] == 'onSpeechBtToggle'
+assert english[text_models[speech.get('textModel')]] == speech.get('text')
+
+row = next(c for c in main.iter('button') if c.get('text') == 'Cluster map profile')
+link = main.find(f"actions/hmiAction[@id='{row.get('action')}']")
+picker = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
+assert picker.get('parentId') == '14' and picker.get('textModel') == row.get('model')
+assert english[text_models[row.get('model')]] == row.get('text')
+choices = list(picker.iter('radiobutton'))
+assert [c.get('text') for c in choices] == ['Off', 'Automatic', 'Toyota Supra (J29)', 'BMW G30', 'Rolls-Royce IC High HUD', 'BMW F-series 6WB HUD', 'BMW F-series 6WB HUD (NBT layout)']
+for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30', 'MapRollsHud', 'MapSixwb', 'MapSixwbNbt']):
+    assert handlers[choice.get('action')] == f'onMapProfilePick<{profile}>'
+    assert english[text_models[choice.get('textModel')]] == choice.get('text')
+    assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
+    assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 print('test_rhmi_actions: all passed')

@@ -214,6 +214,7 @@ bool finish_guidance(int socket_fd, uint32_t deadline, bool cleanup, uint32_t* r
         if (nbt::kombinav::isServerCookie(reply_bytes) && message_size == SomeIpHeaderBytes) {
             continue;
         }
+        if (is_duplicate(reply_bytes, message_size)) continue; // Supra may repeat the previous reply.
         // Only the exact outstanding request is admissible. Unrelated replies
         // are protocol errors, not something to skip until a request matches.
         // 0xb006 is Guidance; 0x434e is our client ID; protocol/interface
@@ -229,6 +230,8 @@ bool finish_guidance(int socket_fd, uint32_t deadline, bool cleanup, uint32_t* r
         if (!nbt::kombinav::guidanceReplyOk(reply_bytes)) {
             return false;
         }
+        last_reply_size = message_size <= sizeof(last_reply) ? message_size : 0;
+        if (last_reply_size) memcpy(last_reply, reply_bytes, last_reply_size);
         if (returned_handle) {
             if (message_size < 24) {
                 return false;
@@ -322,7 +325,7 @@ bool guidance_start(int socket_fd, uint32_t& handle, unsigned& session,
     put32(body + size, 3);
     put32(body + size + 4, 2);
     put32(body + size + 8, 16);
-    if (!guidance_call(socket_fd, 1, body, size + 12, session++, &handle)) {
+    if (!handle && !guidance_call(socket_fd, 1, body, size + 12, session++, &handle)) {
         return false;
     }
     uint8_t descriptor[PipDescriptorBytes];
@@ -393,9 +396,10 @@ bool guidance_heartbeat(int socket_fd) {
     if (poll(&incoming, 1, 0) <= 0) {
         return true;
     }
-    uint8_t packet[16];
+    uint8_t packet[64];
     // No guidance RPC is outstanding while streaming. Consume the server's
     // periodic cookie so it cannot accumulate in front of the later Stop reply.
-    return message(socket_fd, packet, sizeof(packet), false, false) == 16 &&
-           nbt::kombinav::isServerCookie(packet);
+    const int size = message(socket_fd, packet, sizeof(packet), false, false);
+    return (size == 16 && nbt::kombinav::isServerCookie(packet)) ||
+           (size > 0 && is_duplicate(packet, unsigned(size)));
 }

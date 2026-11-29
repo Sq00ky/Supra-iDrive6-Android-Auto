@@ -25,7 +25,8 @@ using kombi::pip::detail::millis;
 namespace {
 
 static EncodedQueue queue;
-// The low state bit enables decoding; the upper bits identify the epoch.
+// Each epoch includes its map choice in bits 1-3 and its active flag in bit 0.
+static nbt::cluster::MapProfile map_profile = nbt::cluster::MapOff; // session thread only
 // Router writes state on the session thread; only the worker writes connected.
 static unsigned state, connected, resync_flag;
 static unsigned io_timeout_ms = 3000;
@@ -58,7 +59,7 @@ static bool resync() {
 
 static unsigned change_state(bool active) {
     // Increment the generation even when the active bit does not change.
-    unsigned next = ((load(&state) + 2) & ~1u) | (active ? 1 : 0);
+    unsigned next = ((load(&state) & ~15u) + 16) | (unsigned(map_profile) << 1) | unsigned(active);
     store(&state, next);
     return next;
 }
@@ -171,8 +172,18 @@ static void* worker(void*) {
     }
     const char* external = video_environment("NBT_CLUSTER_EXTERNAL_PLAYER", "NBT_G30_CLUSTER_EXTERNAL_PLAYER");
     PlayerService service(path, legacy, external && !strcmp(external, "1"));
+    unsigned transport = 0;
     for (;;) {
-        if (!service.tick(load(&session_live), load(&wanted), millis())) {
+        const unsigned desired = load(&wanted);
+        if (transport && desired && desired != transport) {
+            if (fd >= 0) { close(fd); fd = -1; }
+            store(&connected, 0);
+            store(&resync_flag, 1);
+            service.stop();
+            if (service.running()) continue;
+        }
+        if (desired) transport = desired;
+        if (!service.tick(load(&session_live), desired != 0, millis())) {
             if (fd >= 0) {
                 store(&connected, 0);
                 close(fd);
@@ -202,7 +213,8 @@ static void* worker(void*) {
         unsigned current = load(&state);
         uint8_t packet_header[HeaderSize];
         if (current != sent_state) {
-            header(packet_header, current & 1 ? Reset : Stop, current, 0, 0);
+            const unsigned profile = (current >> 1) & 7u;
+            header(packet_header, current & 1 ? Reset : Stop, current, 0, current & 1 ? profile : 0);
             ok = transfer(fd, packet_header, sizeof(packet_header), true);
             sent_state = current;
         }
@@ -258,12 +270,15 @@ extern "C" void idriver_cluster_tick(void* session) {
     uint32_t now = millis();
     if (!setting_checked || uint32_t(now - setting_checked) >= 250) {
         setting_checked = now;
-        bool on = setting_enabled();
-        if (router.allowed != on) {
-            printf("[AA cluster] setting %s (live)\n", on ? "on" : "off");
+        const MapProfile choice = map_setting();
+        if (choice != map_profile) {
+            // Release the old Guidance owner and request a fresh keyframe,
+            // including when switching directly between two enabled profiles.
+            router.allow(session, false);
+            map_profile = choice;
+            store(&wanted, nbt::cluster::mostMap(choice) ? 2u : unsigned(choice != MapOff));
+            router.allow(session, choice != MapOff);
         }
-        store(&wanted, on);
-        router.allow(session, on);
     }
     router.tick(session);
 }
@@ -279,8 +294,10 @@ extern "C" void idriver_cluster_drain_acks(void* session) {
 }
 
 extern "C" void idriver_cluster_init(ClusterSetup setup, ClusterFocus focus) {
+    map_profile = map_setting();
+    router.allowed = map_profile != MapOff;
+    store(&wanted, nbt::cluster::mostMap(map_profile) ? 2u : unsigned(router.allowed));
     store(&session_live, 1);
-    store(&wanted, setting_enabled());
     setting_checked = 0;
     if (router.enabled) {
         return;
@@ -294,7 +311,6 @@ extern "C" void idriver_cluster_init(ClusterSetup setup, ClusterFocus focus) {
         }
     }
     router.hooks = {setup, focus, ready, resync, change_state, enqueue, millis};
-    router.allowed = setting_enabled();
     pthread_t thread = 0;
     if (pthread_create(&thread, 0, worker, 0)) {
         printf("[AA cluster] worker creation failed\n");

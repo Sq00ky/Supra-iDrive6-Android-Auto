@@ -3,25 +3,8 @@
 cmake_minimum_required(VERSION 3.10)
 project(nbt_aad C CXX)
 
-# Keep the same profile selection and legacy alias as the native Makefile.
-option(G30_PIP "Legacy alias for CLUSTER_PROFILE=g30" OFF)
-if(G30_PIP AND NOT DEFINED CLUSTER_PROFILE)
-    set(CLUSTER_PROFILE "g30" CACHE STRING "Cluster hardware profile")
-else()
-    set(CLUSTER_PROFILE "j29" CACHE STRING "Cluster hardware profile")
-endif()
-set_property(CACHE CLUSTER_PROFILE PROPERTY STRINGS j29 g30)
-if(NOT CLUSTER_PROFILE STREQUAL "j29" AND NOT CLUSTER_PROFILE STREQUAL "g30")
-    message(FATAL_ERROR "Unsupported CLUSTER_PROFILE '${CLUSTER_PROFILE}'; choose j29 or g30")
-endif()
-if(G30_PIP AND NOT CLUSTER_PROFILE STREQUAL "g30")
-    message(FATAL_ERROR "G30_PIP=ON requires CLUSTER_PROFILE=g30")
-endif()
-
 add_library(cluster-profile INTERFACE)
-if(CLUSTER_PROFILE STREQUAL "g30")
-    target_compile_definitions(cluster-profile INTERFACE NBT_CLUSTER_VIDEO NBT_CLUSTER_PROFILE_G30)
-endif()
+target_compile_definitions(cluster-profile INTERFACE NBT_CLUSTER_VIDEO)
 
 # The QNX Makefile passes -Wc,-std=gnu++0x. C++11 matches that. -fPIC is omitted: it
 # produces a shared object the head unit will not exec.
@@ -91,9 +74,7 @@ set(SOURCES
     src/volume_osd.cpp
     src/audio/speex.c
 )
-if(CLUSTER_PROFILE STREQUAL "g30")
-    list(APPEND SOURCES src/cluster/video/bridge.cpp)
-endif()
+list(APPEND SOURCES src/cluster/video/bridge.cpp)
 
 add_executable(nbt-aad ${SOURCES})
 
@@ -123,26 +104,22 @@ target_link_libraries(nbt-aad PRIVATE
     m
 )
 
-# The shared video implementation is available only for a tested hardware profile.
-# CMake tracks included profile/graph headers and compiler definitions directly;
-# reconfiguring CLUSTER_PROFILE therefore rebuilds the affected objects.
-if(CLUSTER_PROFILE STREQUAL "g30")
-    set(VIDEO_SOURCE src/cluster/video)
-    add_executable(kombi-player
-        ${VIDEO_SOURCE}/player.cpp
-        ${VIDEO_SOURCE}/supervisor.cpp
-        ${VIDEO_SOURCE}/hardware_decoder.cpp)
-    target_compile_options(kombi-player PRIVATE -O2 -Wall -D_QNX_SOURCE -fno-rtti)
-    target_link_libraries(kombi-player PRIVATE cluster-profile screen socket m)
+set(VIDEO_SOURCE src/cluster/video)
+add_executable(kombi-player
+    ${VIDEO_SOURCE}/player.cpp
+    ${VIDEO_SOURCE}/supervisor.cpp
+    ${VIDEO_SOURCE}/hardware_decoder.cpp
+    ${VIDEO_SOURCE}/sixwb_bus.cpp src/most/client.cpp src/dsi_client.cpp)
+target_compile_options(kombi-player PRIVATE -O2 -Wall -D_QNX_SOURCE -fno-rtti)
+target_link_libraries(kombi-player PRIVATE cluster-profile screen socket m)
 
-    add_executable(cluster-inspect ${VIDEO_SOURCE}/inspect.cpp)
-    target_compile_options(cluster-inspect PRIVATE -O2 -Wall -D_QNX_SOURCE)
-    target_link_libraries(cluster-inspect PRIVATE cluster-profile screen)
-    set_target_properties(kombi-player cluster-inspect PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cluster/${CLUSTER_PROFILE}"
-        BUILD_WITH_INSTALL_RPATH TRUE
-        INSTALL_RPATH "/lib;/usr/lib")
-    set_target_properties(cluster-inspect PROPERTIES OUTPUT_NAME inspect)
-    add_custom_target(g30-player DEPENDS kombi-player)
-    add_custom_target(g30-inspect DEPENDS cluster-inspect)
-endif()
+add_executable(cluster-inspect ${VIDEO_SOURCE}/inspect.cpp)
+target_compile_options(cluster-inspect PRIVATE -O2 -Wall -D_QNX_SOURCE)
+target_link_libraries(cluster-inspect PRIVATE cluster-profile screen)
+set_target_properties(kombi-player cluster-inspect PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cluster/unified"
+    BUILD_WITH_INSTALL_RPATH TRUE
+    INSTALL_RPATH "/lib;/usr/lib")
+set_target_properties(cluster-inspect PROPERTIES OUTPUT_NAME inspect)
+add_custom_target(g30-player DEPENDS kombi-player)
+add_custom_target(g30-inspect DEPENDS cluster-inspect)

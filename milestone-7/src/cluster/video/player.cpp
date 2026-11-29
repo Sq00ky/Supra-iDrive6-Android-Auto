@@ -5,6 +5,7 @@
 // pixel layout verified by the standalone demo in the car.
 #include "hardware_decoder.hpp"
 #include "protocol.hpp"
+#include "sixwb_hud.hpp"
 #include "recovery.hpp"
 #include "native/screen_output.hpp"
 #include "native/control.hpp"
@@ -18,9 +19,12 @@ using namespace aa_cluster;
 
 namespace {
 
+static bool most_service;
+
 struct Player {
     kombi::pip::screen::ScreenOutput output;
     Control control;
+    sixwb::Hud most_hud;
     HardwareDecoder decoder;
     bool active, marked, cancelled, presenting, have_picture;
     unsigned number, epoch, last_present;
@@ -41,7 +45,8 @@ struct Player {
     }
 
     bool stop() {
-        bool ok = control.close();
+        bool ok = most_hud.close();
+        ok = control.close() && ok;
         ok = output.close() && ok;
         decoder.close();
         active = presenting = have_picture = false;
@@ -54,9 +59,14 @@ struct Player {
     bool present_picture() {
         typedef nbt::cluster::VideoProfile Profile;
         const bool hud = control.selected_sink == Control::HudSink;
+        // A Rolls-Royce may initially request its instrument panel while the HUD comes up.
+        if (control.map_profile == nbt::cluster::MapRollsHud && !hud) return true;
         const unsigned profile = hud ? Profile::MetadataHudMap : Profile::MetadataMap;
-        const bool switched = !output.posts || output.metadata_profile != profile;
+        const bool switched = !output.posts || output.metadata_profile != profile ||
+                              output.inset_width != control.width();
         output.metadata_profile = profile;
+        output.inset_width = control.width();
+        output.inset_height = control.height();
         const unsigned began = millis();
         if (!output.present(pixels, (0x5678u + number) & 65535, false)) {
             const int error = *__get_errno_ptr();
@@ -70,8 +80,8 @@ struct Player {
             printf("AA_CLUSTER_SLOW stage=present elapsed_ms=%u\n", millis() - began);
         if (switched) {
             printf("AA_CLUSTER_DESTINATION sink=%s content=%ux%u plane=%u\n", hud ? "hud" : "cluster",
-                   unsigned(hud ? Profile::HudWidth : Profile::ContentWidth),
-                   unsigned(hud ? Profile::HudHeight : Profile::ContentHeight), unsigned(!hud));
+                   control.width(),
+                   control.height(), unsigned(!hud));
             fflush(0);
         }
         ++number;
@@ -82,6 +92,7 @@ struct Player {
     bool pump() {
         if (expired()) return false;
         const Control::Sink previous = control.selected_sink;
+        if (!most_hud.poll(pixels, have_picture, millis())) return false;
         if (active) {
             const unsigned began = millis();
             if (!control.pump()) return false;
@@ -203,8 +214,13 @@ struct Player {
             if (!stop()) {
                 return false;
             }
+            const uint64_t choice = be64(packet_header + 16);
+            if (!nbt::cluster::activeMapProfile(choice)) return false;
+            control.map_profile = static_cast<nbt::cluster::MapProfile>(choice);
+            if (service_mode && most_service != nbt::cluster::mostMap(control.map_profile)) return false;
             epoch = packet_epoch;
-            return decoder.open();
+            return decoder.open() && (!nbt::cluster::mostMap(control.map_profile) ||
+                                      most_hud.open(control.map_profile));
         }
         if (packet_epoch != epoch) {
             printf("AA_CLUSTER_EPOCH_ERROR received=%u expected=%u\n", packet_epoch, epoch);
@@ -231,6 +247,11 @@ struct Player {
 
     bool decoded_picture(uint64_t pts) {
         have_picture = true;
+        if (nbt::cluster::mostMap(control.map_profile)) {
+            last_present = millis();
+            most_hud.changed();
+            return most_hud.poll(pixels, true, millis());
+        }
         if (!active) {
             if (!control.connect_sink()) return false;
             active = true;
@@ -242,8 +263,8 @@ struct Player {
                    (unsigned long long)pts,
                    unsigned(nbt::cluster::VideoProfile::SourceWidth),
                    unsigned(nbt::cluster::VideoProfile::SourceHeight),
-                   unsigned(control.cluster_selected() ? nbt::cluster::VideoProfile::ContentWidth : nbt::cluster::VideoProfile::HudWidth),
-                   unsigned(control.cluster_selected() ? nbt::cluster::VideoProfile::ContentHeight : nbt::cluster::VideoProfile::HudHeight));
+                   control.width(),
+                   control.height());
             fflush(0);
         }
         return true;
@@ -359,7 +380,8 @@ int main(int argc, char** argv) {
         }
         return ok && closed ? 0 : 1;
     }
-    if (argc == 2 && !strcmp(argv[1], "--service")) {
+    if (argc == 2 && (!strcmp(argv[1], "--service") || !strcmp(argv[1], "--most-service"))) {
+        most_service = !strcmp(argv[1], "--most-service");
         service_mode = true;
     } else if (argc != 1) {
         return 2;

@@ -9,22 +9,9 @@ TARGET_ARCH ?= -Vgcc_ntoarmv7le_cpp
 CXX = $(QCC) $(TARGET_ARCH)
 CC  = $(QCC) -Vgcc_ntoarmv7le
 
-# Select hardware capabilities at build time. G30_PIP=1 remains a legacy alias.
-CLUSTER_PROFILE ?= $(if $(filter 1,$(G30_PIP)),g30,j29)
-ifeq ($(CLUSTER_PROFILE),g30)
-CLUSTER_DEFINES = -DNBT_CLUSTER_VIDEO -DNBT_CLUSTER_PROFILE_G30
-else ifeq ($(CLUSTER_PROFILE),j29)
-CLUSTER_DEFINES =
-else
-$(error Unsupported CLUSTER_PROFILE '$(CLUSTER_PROFILE)'; choose j29 or g30)
-endif
-ifeq ($(G30_PIP),1)
-ifneq ($(CLUSTER_PROFILE),g30)
-$(error G30_PIP=1 requires CLUSTER_PROFILE=g30)
-endif
-endif
-
-CLUSTER_OUT = build/cluster/$(CLUSTER_PROFILE)
+# Both receivers use the same release binaries. DisplaySink selects the inset at runtime.
+CLUSTER_DEFINES = -DNBT_CLUSTER_VIDEO
+CLUSTER_OUT = build/cluster/unified
 CLUSTER_OBJECTS = $(CLUSTER_OUT)/daemon
 CLUSTER_PROFILE_HEADERS = $(wildcard src/cluster/profiles/*.hpp)
 
@@ -94,12 +81,8 @@ SRCS = src/main.cpp \
 CSRCS = src/audio/speex.c
 CFLAGS = -O2 -Wall -D_QNX_SOURCE -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp $(INCLUDES) $(CLUSTER_DEFINES)
 
-ifeq ($(CLUSTER_PROFILE),g30)
 SRCS += src/cluster/video/bridge.cpp
-endif
 
-# Each profile owns its objects and linked daemon. Switching profiles can reuse
-# matching objects without ever linking objects built with the other flags.
 OBJS = $(patsubst %.cpp,$(CLUSTER_OBJECTS)/%.o,$(SRCS)) \
        $(patsubst %.c,$(CLUSTER_OBJECTS)/%.o,$(CSRCS))
 TARGET = nbt-aad
@@ -107,9 +90,7 @@ TARGET = nbt-aad
 .PHONY: all clean check $(TARGET)
 
 all: $(TARGET) test_display test_controls plugin rhmiapp wfd_probe pf_aa
-ifeq ($(CLUSTER_PROFILE),g30)
 all: kombi-player
-endif
 
 # Host tests with the Linux g++ (tests/Makefile), not qcc.
 check:
@@ -122,7 +103,7 @@ check-g30: check-cluster-video
 
 $(TARGET): $(CLUSTER_OUT)/$(TARGET)
 	@cmp -s $< $@ || cp $< $@
-	@echo [DONE] Selected $(CLUSTER_PROFILE) $(TARGET) for QNX armv7le
+	@echo [DONE] Built unified $(TARGET) for QNX armv7le
 
 $(CLUSTER_OUT)/$(TARGET): $(OBJS)
 	@mkdir -p $(@D)
@@ -252,7 +233,6 @@ kdprobe: tools/kdprobe.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/kdprobe.cpp -L./lib -lscreen -lKD -lEGL -lGLESv2 -lang-c++ -lm
 
 # Native player and read-only Screen inspector. No installation side effects.
-# Only profiles with the tested video hardware capability expose these targets.
 CLUSTER_VIDEO_SRC = src/cluster/video
 CLUSTER_VIDEO_HEADERS = $(wildcard $(CLUSTER_VIDEO_SRC)/*.hpp \
                        $(CLUSTER_VIDEO_SRC)/native/*.hpp $(CLUSTER_VIDEO_SRC)/native/*.inc \
@@ -263,23 +243,18 @@ CLUSTER_VIDEO_FLAGS = -O2 -Wall -D_QNX_SOURCE -Wc,-std=gnu++0x \
                       -I./src $(CLUSTER_DEFINES)
 
 .PHONY: kombi-player kombi-player-hardware cluster-inspect g30-player g30-inspect
-ifeq ($(CLUSTER_PROFILE),g30)
 kombi-player: $(CLUSTER_OUT)/kombi-player
 kombi-player-hardware: $(CLUSTER_OUT)/kombi-player-hardware
 cluster-inspect: $(CLUSTER_OUT)/inspect
-else
-kombi-player kombi-player-hardware cluster-inspect:
-	@echo "CLUSTER_PROFILE=$(CLUSTER_PROFILE) has no video hardware profile; select CLUSTER_PROFILE=g30" >&2
-	@exit 2
-endif
 
 # Compatibility entry points for existing local packaging and bench commands.
 g30-player:
-	$(MAKE) CLUSTER_PROFILE=g30 kombi-player
+	$(MAKE) kombi-player
 g30-inspect:
-	$(MAKE) CLUSTER_PROFILE=g30 cluster-inspect
+	$(MAKE) cluster-inspect
 
-CLUSTER_PLAYER_SRCS = $(CLUSTER_VIDEO_SRC)/player.cpp $(CLUSTER_VIDEO_SRC)/supervisor.cpp $(CLUSTER_VIDEO_SRC)/hardware_decoder.cpp
+CLUSTER_PLAYER_SRCS = $(CLUSTER_VIDEO_SRC)/player.cpp $(CLUSTER_VIDEO_SRC)/supervisor.cpp $(CLUSTER_VIDEO_SRC)/hardware_decoder.cpp \
+                      $(CLUSTER_VIDEO_SRC)/sixwb_bus.cpp src/most/client.cpp src/dsi_client.cpp
 
 $(CLUSTER_OUT)/kombi-player: Makefile $(CLUSTER_PLAYER_SRCS) $(CLUSTER_VIDEO_HEADERS)
 	@mkdir -p $(@D)

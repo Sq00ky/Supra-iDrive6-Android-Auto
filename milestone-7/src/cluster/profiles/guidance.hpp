@@ -22,11 +22,7 @@ static const GuidanceProfile J29Guidance = {"j29", "160.48.199.96", 30502, 0xC8}
 static const GuidanceProfile G30Guidance = {"g30", "160.48.199.96", 30502, 0xC8};
 
 inline const GuidanceProfile& buildGuidanceProfile() {
-#ifdef NBT_CLUSTER_PROFILE_G30
-    return G30Guidance;
-#else
     return J29Guidance;
-#endif
 }
 
 inline const GuidanceProfile* guidanceProfile(const char* name) {

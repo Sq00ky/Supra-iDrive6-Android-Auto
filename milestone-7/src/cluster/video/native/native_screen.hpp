@@ -85,6 +85,7 @@ struct ScreenOutput {
     void *context, *window, *display;
     unsigned posts;
     unsigned metadata_profile;
+    unsigned inset_width, inset_height; // zero selects the full G30 cluster inset
 
     bool set(int property, const int* value) {
         int result_code = screen_set_window_property_iv(window, property, value);
@@ -205,18 +206,22 @@ struct ScreenOutput {
 
     // The hardware capture already fits the phone picture into the cluster frame.
     // Sample only its active image so the cluster padding is never scaled into HUD.
-    static void hud_row(const uint8_t* packed, uint8_t* row, unsigned y) {
-        const unsigned fy = y * (ContentHeight - 1) * 256 / (VideoProfile::HudHeight - 1);
+    static void fit_row(const uint8_t* packed, uint8_t* row, unsigned y,
+                        unsigned width, unsigned height) {
+        const unsigned fitted = (VideoProfile::SourceWidth * height + VideoProfile::SourceHeight / 2) /
+                                VideoProfile::SourceHeight;
+        const unsigned padding = (width - fitted) / 2;
+        const unsigned fy = y * (ContentHeight - 1) * 256 / (height - 1);
         const unsigned y0 = fy >> 8, y1 = y0 + (y0 + 1 < ContentHeight);
         const uint8_t* top = packed + (y0 * ContentWidth + VideoProfile::PaddingX) * 4;
         const uint8_t* bottom = packed + (y1 * ContentWidth + VideoProfile::PaddingX) * 4;
-        for (unsigned x = 0; x < VideoProfile::HudWidth; ++x) row[x * 4 + 3] = 255;
-        for (unsigned x = 0; x < VideoProfile::HudFittedWidth; ++x) {
+        for (unsigned x = 0; x < width; ++x) row[x * 4 + 3] = 255;
+        for (unsigned x = 0; x < fitted; ++x) {
             const unsigned fx = x * (VideoProfile::FittedWidth - 1) * 256 /
-                                (VideoProfile::HudFittedWidth - 1);
+                                (fitted - 1);
             const unsigned left = fx >> 8, right = left + (left + 1 < VideoProfile::FittedWidth);
             const unsigned wx = fx & 255, wy = fy & 255;
-            uint8_t* pixel = row + (VideoProfile::HudPaddingX + x) * 4;
+            uint8_t* pixel = row + (padding + x) * 4;
             for (unsigned c = 0; c < 3; ++c) {
                 const unsigned a = top[left * 4 + c] * (256 - wx) + top[right * 4 + c] * wx;
                 const unsigned b = bottom[left * 4 + c] * (256 - wx) + bottom[right * 4 + c] * wx;
@@ -227,7 +232,12 @@ struct ScreenOutput {
 
     bool present(const uint8_t* bgra, unsigned sequence, bool swap_rb, bool compact = false) {
         const bool hud = metadata_profile == FactoryHudMap;
-        if (metadata_profile > FactoryHudMap || (hud && (!bgra || compact)) ||
+        const bool supra = !hud && inset_width == VideoProfile::SupraWidth &&
+                           inset_height == VideoProfile::SupraHeight;
+        const bool fit = hud || supra;
+        const unsigned width = hud ? VideoProfile::HudWidth : inset_width;
+        const unsigned height = hud ? VideoProfile::HudHeight : inset_height;
+        if (metadata_profile > FactoryHudMap || (fit && (!bgra || compact)) ||
             !window || !contract(posts != 0)) {
             return false;
         }
@@ -249,10 +259,10 @@ struct ScreenOutput {
         // all other pixels, including the reserved first row, start as zero.
         for (unsigned y = 0; y < Height; ++y) {
             uint8_t* row = (uint8_t*)memory + y * buffer_stride;
-            if (hud) {
+            if (fit) {
                 memset(row, 0, Width * 4);
-                if (y >= ContentY && y < ContentY + VideoProfile::HudHeight)
-                    hud_row(bgra, row, y - ContentY);
+                if (y >= ContentY && y < ContentY + height)
+                    fit_row(bgra, row, y - ContentY, width, height);
                 continue;
             }
             for (unsigned x = 0; x < Width; ++x) {

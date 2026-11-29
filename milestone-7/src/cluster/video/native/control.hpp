@@ -6,6 +6,7 @@
 #include "qnx_abi.hpp"
 #include "presentation.hpp"
 #include "factory_profile.hpp"
+#include "cluster/profiles/guidance.hpp"
 #include "cluster/j29_graph_template.hpp"
 #include "cluster/j29_guidance_reply.hpp"
 
@@ -63,9 +64,23 @@ struct Control {
     uint32_t cleanup_deadline;
     uint8_t reply_bytes[4096];
 
-    enum Sink { UnknownSink, ClusterSink, HudSink };
+    enum Sink { UnknownSink, ClusterSink, HudSink, SupraClusterSink };
     Sink selected_sink;
-    bool cluster_selected() const { return selected_sink == ClusterSink; }
+    nbt::cluster::MapProfile map_profile;
+    unsigned last_reply_size;
+    uint8_t last_reply[64];
+    bool is_duplicate(const uint8_t* bytes, unsigned size) const {
+        return last_reply_size && size == last_reply_size && !memcmp(bytes, last_reply, size);
+    }
+    bool cluster_selected() const { return selected_sink == ClusterSink || selected_sink == SupraClusterSink; }
+    unsigned width() const {
+        if (selected_sink == SupraClusterSink) return VideoProfile::SupraWidth;
+        return selected_sink == HudSink ? VideoProfile::HudWidth : VideoProfile::ContentWidth;
+    }
+    unsigned height() const {
+        if (selected_sink == SupraClusterSink) return VideoProfile::SupraHeight;
+        return selected_sink == HudSink ? VideoProfile::HudHeight : VideoProfile::ContentHeight;
+    }
 
     bool stopped() const {
         return expired();
@@ -107,11 +122,21 @@ struct Control {
         const bool hud = get16(packet + 24) == VideoProfile::HudWidth &&
                          get16(packet + 26) == VideoProfile::HudHeight &&
                          packet[28] == VideoProfile::HudSelection;
-        if (!cluster && !hud) {
+        const bool supra = get16(packet + 24) == VideoProfile::SupraWidth &&
+                           get16(packet + 26) == VideoProfile::SupraHeight &&
+                           packet[28] == VideoProfile::SinkSelection;
+        const bool mismatch = (cluster && map_profile == nbt::cluster::MapJ29) ||
+                              (supra && (map_profile == nbt::cluster::MapG30 ||
+                                         map_profile == nbt::cluster::MapRollsHud));
+        if (mismatch) {
+            printf("REFUSE_SINK map_profile_mismatch\n");
+            return false;
+        }
+        if (!cluster && !hud && !supra) {
             printf("REFUSE_SINK unsupported_geometry_or_selection\n");
             return false;
         }
-        selected_sink = cluster ? ClusterSink : HudSink;
+        selected_sink = supra ? SupraClusterSink : (cluster ? ClusterSink : HudSink);
         uint8_t completion[18] = {};
         put32(completion, 0xb0090001);
         put32(completion + 4, 10);
@@ -161,6 +186,10 @@ struct Control {
         if (guidance < 0) {
             printf("GUIDANCE_CONNECT_FAILED errno=%d\n", *__get_errno_ptr());
         }
+        // The J29 vector client attaches to the factory controller. Creating it again
+        // would reset the graph that other navigation clients are using.
+        if (map_profile == nbt::cluster::MapJ29 || selected_sink == SupraClusterSink)
+            handle = nbt::cluster::J29Guidance.handle;
         return guidance >= 0 &&
                guidance_start(guidance, handle, rpc_session, nbt::cluster::native_pip::resource());
     }
@@ -235,6 +264,7 @@ struct Control {
         if (control >= 0) ::close(control);
         udp = control = -1;
         selected_sink = UnknownSink;
+        last_reply_size = 0;
         return ok;
     }
 };

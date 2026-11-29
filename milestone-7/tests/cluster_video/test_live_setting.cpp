@@ -3,7 +3,9 @@
 #include "cluster/video_settings.hpp"
 #include <assert.h>
 #include <stdio.h>
+#include <initializer_list>
 int main() {
+    using namespace aa_cluster;
     char temporary_directory[] = "/tmp/aa-map-setting-XXXXXX";
     assert(mkdtemp(temporary_directory));
     char setting_path[256];
@@ -14,9 +16,9 @@ int main() {
     unsetenv("NBT_CLUSTER_VIDEO");
     // With neither a persisted setting nor an environment override, default off.
     assert(!aa_cluster::setting_enabled());
-    assert(aa_cluster::setting_write(true));
+    assert(aa_cluster::setting_write(MapAutomatic));
     assert(aa_cluster::setting_enabled());
-    assert(aa_cluster::setting_write(false));
+    assert(aa_cluster::setting_write(MapOff));
 
     // An explicit persisted off value wins over the legacy environment flag.
     setenv("NBT_G30_CLUSTER_VIDEO", "1", 1);
@@ -31,8 +33,19 @@ int main() {
     assert(aa_cluster::setting_enabled());
     setenv("NBT_G30_CLUSTER_SETTING", "/unavailable/legacy-setting", 1);
     setenv("NBT_CLUSTER_SETTING", setting_path, 1);
-    assert(aa_cluster::setting_write(false));
+    assert(aa_cluster::setting_write(MapOff));
     assert(!aa_cluster::setting_enabled());
+
+    // The map selection works even on installations with a different arrow driver.
+    setenv("NBT_CLUSTER", "6wa-f15", 1);
+    for (MapProfile profile : {MapJ29, MapG30, MapRollsHud, MapSixwb, MapSixwbNbt, MapAutomatic, MapOff}) {
+        assert(setting_write(profile));
+        assert(map_setting() == profile && setting_enabled() == (profile != MapOff));
+    }
+    // An upgrade preserves the legacy checkbox without rewriting it.
+    FILE* legacy = fopen(setting_path, "wb");
+    assert(legacy && fputs("1\n", legacy) >= 0 && !fclose(legacy));
+    assert(map_setting() == MapAutomatic);
 
     // An invalid existing file fails closed; a missing directory fails writes.
     FILE *setting_file = fopen(setting_path, "wb");
@@ -42,7 +55,7 @@ int main() {
     assert(!aa_cluster::setting_enabled());
     unlink(setting_path);
     rmdir(temporary_directory);
-    assert(!aa_cluster::setting_write(true));
+    assert(!aa_cluster::setting_write(MapAutomatic));
     puts("AA_LIVE_SETTING_OK default off, persisted on/off, explicit off wins, malformed/write "
          "failure");
 }

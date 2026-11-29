@@ -14,6 +14,27 @@ BMW control/Guidance exchanges, resource profile, Screen output and metadata.
 `inspect.cpp` builds a read-only Screen diagnostic. The iDrive setting and its
 labels live in `../../../rhmiapp/`.
 
+## Selecting a map destination
+
+In Android Auto settings, open **Cluster map profile**. **Off** disables the second map.
+**Automatic** follows the recognized Ethernet sink geometry. Select an explicit profile when the
+cluster model or the HUD terminal layout is known.
+
+| Profile | Destination and native map area |
+| --- | --- |
+| BMW G30 | IC High cluster (620 × 313) and HUD (277 × 160), following factory display selection |
+| Toyota Supra (J29) | IC Mid BO G4 cluster (460 × 237) |
+| Rolls-Royce IC High HUD | IC RR-BO HUD (277 × 160) when the receiver selects it |
+| BMW F-series 6WB HUD | 250 × 116 junction-view slot on the classic HUD terminal |
+| BMW F-series 6WB NBT HUD | 184 × 89 junction-view slot on the NBT-coded HUD terminal |
+
+The two F-series profiles require factory HUD navigation and a registered MOST terminal.
+The hardware decoder produces the same aspect-fitted Android Auto image as for IC High.
+The player filters that image into the terminal's native row count, compresses it as a MOST
+bitmap and displays it after the terminal acknowledges every segment. The terminal's
+acknowledgement rate limits map updates. An active factory guidance frame suspends transmission.
+The map profile is independent of the arrow driver's `NBT_CLUSTER` setting.
+
 ## Code map
 
 Start with `bridge.cpp` for the daemon side and `player.cpp` for the decoder
@@ -31,7 +52,7 @@ from the native BMW services used to acquire the cluster display.
 | `supervisor.cpp`, `supervisor.hpp` | Own the player process, temporary producer address and exclusive lease. Reap the player before releasing the address. |
 | `player_service.hpp`, `recovery.hpp` | Restart a failed helper after its supervisor exits; bound retry backoff and socket progress deadlines. |
 | `process.hpp`, `service_spawn.hpp`, `service_log.hpp` | Spawn with mapped descriptors and relay both child output streams to the daemon's current log. |
-| `../video_settings.hpp` | Read and atomically replace the persistent two-byte map preference. |
+| `../video_settings.hpp` | Read and atomically replace the persistent map profile. |
 | `native/control.hpp`, `native/native_methods.inc`, `native/wire.hpp` | Exchange control messages and Guidance transactions, including partial replies and bounded cancellation. |
 | `native/pip.hpp`, `native/presentation.hpp`, `native/screen_output.hpp` | Coordinate resource acquisition, frame presentation and cleanup. |
 | `../profiles/g30.hpp`, `../profiles/video.hpp` | Define and select the verified output geometry, addresses and metadata. |
@@ -50,20 +71,19 @@ With a licensed QNX SDP 6.5 ARMv7LE toolchain and the normal project link
 libraries, run from `milestone-7`:
 
 ```sh
-make CLUSTER_PROFILE=g30 all
+make all
 ```
 
 Set `QCC` to override the compiler path. Outputs are `nbt-aad`,
-`rhmiapp/libNbtAad.so` and `build/cluster/g30/kombi-player`. The optional
+`rhmiapp/libNbtAad.so` and `build/cluster/unified/kombi-player`. The optional
 `cluster-inspect` target builds the standalone inspector.
 The plugin also requires its matching manifest, XML, text and image bundles
 from `rhmiapp/`. These targets compile source; packaging and installation are
-the user's deployment responsibility. Daemon objects are separated by profile, so switching profiles requires no
-clean. The default `CLUSTER_PROFILE=j29` retains the existing turn-instruction
-backend without PiP. Unsupported profile names fail at build time.
+the user's deployment responsibility. Both cars use the same binaries. The player accepts the Supra's reported
+460×237 instrument inset and fits the full phone image inside it. The Supra
+uses the existing guidance handle. Its native HUD map selection is unverified.
 
-Production always uses the QNX SDK's POSIX, thread and time APIs; no custom
-SDK-selection define is needed. `CLUSTER_PROFILE=g30` selects the verified video-capable profile. The older
+The older
 QNX ARM compiler's atomic workaround is selected by compiler/platform macros.
 Host regressions explicitly select `NBT_CLUSTER_HOST_TEST` and obtain mock API
 declarations from `tests/cluster_video/`, which is absent from production include paths.
@@ -148,10 +168,14 @@ for every firmware or cluster.
 integrations, but ordinary installations do not set it. Generic `NBT_CLUSTER_*` overrides take precedence over the older
 `NBT_G30_CLUSTER_*` names, which remain accepted for existing installations.
 
-The iDrive setting **Show map in instrument cluster** applies live. Off releases
-PiP and restores the dial; on requests a fresh map stream. The helper can remain
-available for the same Android Auto session. Video stays in RAM; only the
-two-byte preference at `/var/opt/aa/kombi-video` persists.
+In iDrive, **Settings → Cluster map profile** offers Off, Automatic, Toyota
+Supra (J29) and BMW G30. Off releases PiP. Automatic accepts both measured
+cluster insets. A named profile requires the matching cluster inset and also
+selects the Guidance controller when the HUD is the first destination.
+The receiver still selects the display at runtime. A profile change applies
+during the AA session. The saved choice lives at `/var/opt/aa/kombi-video`.
+Older values `0` and `1` select Off and Automatic. `NBT_CLUSTER` selects
+the separate turn-arrow driver.
 
 ## J29 port and factory captures
 
@@ -197,7 +221,7 @@ profile and confirm that factory navigation can resume after release.
 
 ### HUD selection and automatic recovery
 
-With **Show map in instrument cluster** enabled, the player follows the G30
+With **Cluster map profile** set to Automatic or BMW G30, the player follows the G30
 DisplaySink selection. Selection 1 displays a 620×313 cluster frame on plane 1.
 Selection 0 displays a 277×160 HUD frame on plane 0. Both use the same 800×480
 PiP resource, Guidance handle and Screen window. A selection change posts the

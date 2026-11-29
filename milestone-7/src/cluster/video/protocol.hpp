@@ -34,7 +34,7 @@ inline uint64_t be64(const uint8_t* bytes) {
 
 // Loopback packets use a fixed, big-endian header: magic "ACP1", kind, epoch,
 // payload length, then the 64-bit presentation timestamp. Reset/Stop have no
-// payload. Keep these offsets independent of host structure padding.
+// payload. Reset uses the timestamp slot for the map profile (zero = automatic).
 inline void header(uint8_t* bytes, unsigned kind, unsigned epoch, unsigned length, uint64_t pts) {
     put32(bytes, 0x41435031);
     put32(bytes + 4, kind);
