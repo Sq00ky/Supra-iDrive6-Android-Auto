@@ -119,6 +119,10 @@ public:
     void mixerLoop();
     void routeGranted();
     void releaseDone();
+    // CLOCK_MONOTONIC ms, truncated to 32 bits (the iDrive app's nowMs() clock), of the last "audioconn -b" we ran;
+    // 0 = none yet. iDrive opens its Media/Radio screen when the Entertainment source is built (car 2026-11-28: build
+    // 833.05, context 20 at 833.27): the app must not take that screen for an iDrive popup. Read from the main loop.
+    uint32_t lastBuildMs() const { return last_build_ms_; }
 
 private:
     BrowserAudio(const BrowserAudio&);
@@ -172,6 +176,7 @@ private:
     // config
     uint32_t conn_;
     bool refocus_;
+    volatile uint32_t last_build_ms_;
     DuckConfig duck_cfg_;
 
     // The libasound shim and its device (mixer thread; loaded at init).
@@ -186,6 +191,9 @@ private:
     bool drift_on_;                            // NBT_BROWSER_DRIFT (default on)
     volatile bool drift_reset_;                // set by the session thread at a media start
     int32_t drift_applied_;                    // trim currently set on the media resampler (mixer thread)
+    bool backlog_trim_on_;                     // NBT_BROWSER_BACKLOG_TRIM (default on; backlog_trim.hpp)
+    uint64_t backlog_trim_ms_;                 // when the media backlog was last dropped (mixer thread)
+    unsigned backlog_trims_;                   // media backlog drops this process (mixer thread)
     uint32_t waited_blocks_, waited_ms_;       // stats interval (mixer thread)
     uint64_t waited_blocks_total_;             // session (mixer thread)
     uint32_t preroll_ms_;                      // NBT_BROWSER_PREROLL_MS (0 = off)

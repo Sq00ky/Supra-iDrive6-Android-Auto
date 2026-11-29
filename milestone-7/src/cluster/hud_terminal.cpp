@@ -55,7 +55,8 @@ Core::Core(const Config& cfg)
       lastNavMs_(0), status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
-      haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false), nativeGeneration_(0) {
+      haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false), nativeGeneration_(0),
+      textRefusals_(0), lastRefusedText_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     memset(&stats_, 0, sizeof(stats_));
 }
@@ -116,6 +117,11 @@ void Core::nativeNotSent(const most::Msg& m, uint32_t stamp, uint32_t now) {
         if (inFlight_[i].fkt == m.fkt && inFlight_[i].handle == h) { inFlight_.erase(inFlight_.begin()+i); break; }
     if (currentNative_) nextCall_ = current_.calls.size();
     finishIfDone(now);
+}
+
+uint32_t Core::textRefusals(uint16_t* lastHandle) const {
+    if (lastHandle) *lastHandle = lastRefusedText_;
+    return textRefusals_;
 }
 
 void Core::dropWork(uint32_t now) {
@@ -483,6 +489,10 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue)) {
             printf("[HudTerm] %s: %s refused, guidance kept\n", why,
                    m.fkt == kTextareaSetText ? "text" : "distance bar");
+            if (m.fkt == kTextareaSetText) {           // the driver may send that text again in letters the font has
+                ++textRefusals_;
+                lastRefusedText_ = h;
+            }
             finishIfDone(now);                          // matched only: an unrelated error still fails the terminal
             return;
         }
@@ -720,6 +730,20 @@ bool HudTerminal::measuredSize(int& w, int& h) const {
     bool ok = core_.measuredSize(w, h);
     pthread_mutex_unlock(&lock_);
     return ok;
+}
+
+uint32_t HudTerminal::textRefusals(uint16_t* lastHandle) const {
+    pthread_mutex_lock(&lock_);
+    uint32_t n = core_.textRefusals(lastHandle);
+    pthread_mutex_unlock(&lock_);
+    return n;
+}
+
+bool HudTerminal::measuring() const {
+    pthread_mutex_lock(&lock_);
+    bool m = core_.measuring();
+    pthread_mutex_unlock(&lock_);
+    return m;
 }
 
 // Polled: it is only used for a clear, where a short wait does not matter.

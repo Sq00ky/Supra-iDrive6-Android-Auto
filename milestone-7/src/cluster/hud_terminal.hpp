@@ -147,6 +147,10 @@ public:
     uint16_t selfAddress() const { return self_; }
     // The cluster's answer to the measureHandle ImageGetSize, once it has arrived; false until then.
     bool measuredSize(int& w, int& h) const;
+    // TextareaSetText calls the cluster answered with an error (a glyph its font lacks), and the last one's handle.
+    uint32_t textRefusals(uint16_t* lastHandle) const;
+    // A measurement is due or awaited and not yet late: a picture drawn now would be on the last size.
+    bool measuring() const { return measureDue_ || (measureInFlight_ && !measureLate_); }
     // How long until tick() has something to do, for the send thread's wait; a large value when nothing is timed.
     uint32_t msUntilDeadline(uint32_t now) const;
     // A status change since the last call, for the listener.
@@ -202,6 +206,8 @@ private:
     bool haveMovedTo_;
     bool compactSize_, proofPending_, currentNative_, ownFrameOn_;
     uint32_t nativeGeneration_;
+    uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
+    uint16_t lastRefusedText_;       // the handle of the last one
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.
@@ -220,10 +226,16 @@ public:
     // The cluster's picture-buffer size (ImageGetSize), once it has arrived; false until then, or when the transport
     // does not measure. A driver fits its box to it. Default false: a test fake need not implement it.
     virtual bool measuredSize(int& w, int& h) const { (void)w; (void)h; return false; }
+    // The picture buffer is being measured (again, once the guidance moved) and the answer is not late yet: a driver
+    // waits with its picture. Default false.
+    virtual bool measuring() const { return false; }
     // A new guidance of ours meets a navigation we yield to: take the HUD over when that navigation has been quiet for
     // navQuietMs, even with its route still on screen (Core::claim). True when the terminal is then ready. Default
     // false: a test fake need not implement it.
     virtual bool claim() { return false; }
+    // How many TextareaSetText calls the cluster refused since the start, and the last one's handle: a driver that sent
+    // letters the font may lack sends that text again without them. Default 0: a test fake need not implement it.
+    virtual uint32_t textRefusals(uint16_t* lastHandle) const { if (lastHandle) *lastHandle = 0; return 0; }
 };
 
 // A Core on its own thread. attach() before the client's start(). The listener runs on the terminal's thread with no
@@ -251,7 +263,9 @@ public:
     bool waiting(int slot) const;
     bool waitIdle(uint32_t ms);
     bool measuredSize(int& w, int& h) const;
+    bool measuring() const;
     bool claim();
+    uint32_t textRefusals(uint16_t* lastHandle) const;
     TerminalStats stats() const;
     void logHealth();                             // one line, from main's 60 s loop
 
