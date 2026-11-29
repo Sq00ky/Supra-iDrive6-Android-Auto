@@ -59,7 +59,9 @@ namespace kombinav {
 struct HudTexts {
     std::string street, distance, unit;
 };
-HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p);
+HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p);               // scripts from hudTextScripts()
+HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p, int scripts);  // hudterm::TextScripts
+int hudTextScripts();   // kTextAll; kTextLatin (or kTextCyrillic) when the extended set is off (hud-ascii / NBT_HUD_UNICODE=0)
 const char* hudUnitText(int aa_unit);   // "m", "km", "mi", "ft", "yd"; "" when unknown
 
 bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b);
@@ -109,6 +111,7 @@ private:
     // The junction view: is it due for v, and which route stage is (1..kStages, kStages the longest tail).
     bool nearDue(const NavView& v, double* m) const;
     void startManeuver(const NavView& v);
+    void fitLayout();
     void updateStage(const NavView& v);
     bool routeInOverlay() const { return p_.routeA && p_.routeB; }
     bool lanesOn() const { return s_.hud_lanes && p_.laneA && p_.laneB; }
@@ -145,7 +148,9 @@ private:
     int barLevel_;           // last queued bar level, -1 when the bar is hidden
 
     // the junction view of the maneuver shown
-    bool has_layout_;        // the maneuver has one (the destination keeps its flag)
+    bool laid_out_;          // layout_ is the maneuver's (the destination keeps its flag)
+    int layout_type_;        // its AA type, for the log
+    bool has_layout_;        // laid out, and its way stays on this picture buffer
     hudterm::Layout layout_;
     bool near_;              // due: from the main prompt (or near_m) until the next maneuver
     bool near_shown_;        // the picture queued is the junction view
@@ -159,6 +164,10 @@ private:
     bool lanes_dirty_;       // something of ours may be in the lane layer
     bool idle_;              // the idle text is what we show (no maneuver)
     double idle_t_;          // when its panel was last switched on
+    int scripts_;            // hudterm::TextScripts for the street and idle texts; kTextLatin once the font refused one
+    uint32_t refusals_seen_; // the terminal's text refusal count last looked at
+public:
+    int textScripts() const { return scripts_; }   // tests
 };
 
 } // namespace kombinav

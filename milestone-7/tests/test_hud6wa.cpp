@@ -52,11 +52,14 @@ struct FakePort : public Port {
     Status afterReset;
     std::vector<Batch> batches;
     int mw, mh;              // the picture buffer's size once "measured" (ImageGetSize); 0 = no answer
+    bool sizing;             // a measurement is due or awaited
     bool claimable;          // claim() takes the HUD from the navigation we yield to
     int claims;
+    uint32_t refusals;       // TextareaSetText calls the "cluster" refused (a glyph its font lacks)
+    uint16_t refusedHandle;
     const HudProfile& profile;
     explicit FakePort(const HudProfile& p = k6wa) : st(kReady), ep(0), result(kQueued), idle(true), wait(false), resets(0), afterReset(kReady), mw(0),
-                 mh(0), claimable(false), claims(0), profile(p) {}
+                 mh(0), sizing(false), claimable(false), claims(0), refusals(0), refusedHandle(0), profile(p) {}
     SubmitResult submit(const Batch& b) {
         if (st != kReady) return kNotReady;
         for (size_t i = 0; i < b.calls.size(); ++i) assert(callOk(b.calls[i], handlesOf(profile)));
@@ -70,7 +73,9 @@ struct FakePort : public Port {
     void reset() { ++resets; if (st == kFailed) st = afterReset; }
     bool waitIdle(uint32_t) { return st == kReady && idle; }
     bool measuredSize(int& w, int& h) const { if (!mw) return false; w = mw; h = mh; return true; }
+    bool measuring() const { return sizing; }
     bool claim() { ++claims; if (st == kNavActive && claimable) st = kReady; return st == kReady; }
+    uint32_t textRefusals(uint16_t* h) const { if (h) *h = refusedHandle; return refusals; }
 };
 
 static std::vector<std::string> g_log;
@@ -240,6 +245,38 @@ static void testTexts() {
     // then to UTF-16BE in setText). "\xd0\xa2\xd0\xb2\xd0\xb5\xd1\x80" is the UTF-8 for "Твер".
     assert(toClusterText("\xd0\xa2\xd0\xb2\xd0\xb5\xd1\x80", "", 32, false) == "");
     assert(toClusterText("\xd0\xa2\xd0\xb2\xd0\xb5\xd1\x80", "", 32, false, true) == "\xd0\xa2\xd0\xb2\xd0\xb5\xd1\x80");
+    assert(toClusterText("\xd0\xa2\xd0\xb2\xd0\xb5\xd1\x80", "", 32, false, kTextAll) == "\xd0\xa2\xd0\xb2\xd0\xb5\xd1\x80");
+
+    // Every script with no ASCII form (kTextAll, the 6WA default). "\xed\x85\x8c\xed\x97\xa4\xeb\x9e\x80\xeb\xa1\x9c" is
+    // the UTF-8 for the Hangul street name "Teheran-ro".
+    const std::string teheran = "\xed\x85\x8c\xed\x97\xa4\xeb\x9e\x80\xeb\xa1\x9c";
+    assert(toClusterText(teheran + " 123", "-./", 32, false) == "123");                 // the old filter: digits only
+    assert(toClusterText(teheran + " 123", "-./", 32, false, kTextCyrillic) == "123");
+    assert(toClusterText(teheran + " 123", "-./", 32, false, kTextAll) == teheran + " 123");
+    assert(toClusterText("\xec\x84\x9c\xec\x9a\xb8 \xe2\x86\x92 \xeb\xb6\x80\xec\x82\xb0", "", 32, false, kTextAll) ==
+           "\xec\x84\x9c\xec\x9a\xb8 \xeb\xb6\x80\xec\x82\xb0");                          // arrow (U+2192) -> space
+    assert(toClusterText("\xe5\x8c\x97\xe4\xba\xac\xe3\x80\x81\xe8\xb7\xaf", "", 32, false, kTextAll) ==
+           "\xe5\x8c\x97\xe4\xba\xac \xe8\xb7\xaf");                                      // CJK, ideographic comma
+    assert(toClusterText("\xef\xbc\x91\xef\xbc\x92\xef\xbc\xa1", "", 32, false) == "12A");   // fullwidth -> ASCII
+    assert(toClusterText("\xce\x91\xce\xb8\xce\xae\xce\xbd\xce\xb1", "", 32, false, kTextAll) ==
+           "\xce\x91\xce\xb8\xce\xae\xce\xbd\xce\xb1");                                   // Greek "Athina"
+    assert(toClusterText("\xd7\xaa\xd7\x9c Aviv", "", 32, false, kTextAll) == "Aviv");    // Hebrew (RTL) left out
+    assert(toClusterText("Emoji \xf0\x9f\x9a\x97 Way", "", 32, false, kTextAll) == "Emoji Way");
+    assert(toClusterText("Gro\xc3\x9fweg", "", 32, false, kTextAll) == "Grossweg");      // Latin: still its ASCII form
+    // cut by code points: 33 Hangul syllables (99 bytes) -> 32 syllables (96 bytes)
+    std::string hangul33;
+    for (int i = 0; i < 33; ++i) hangul33 += "\xea\xb0\x80";                             // U+AC00
+    assert(toClusterText(hangul33, "", 32, false, kTextAll).size() == 96);
+    assert(toClusterText(hangul33, "", 5, false, kTextAll) == "\xea\xb0\x80\xea\xb0\x80\xea\xb0\x80\xea\xb0\x80\xea\xb0\x80");
+    // what reaches the cluster: UTF-16BE
+    assert(setText(2, teheran.c_str()).size() == 3 + 2 * 4 + 2);
+    std::vector<uint8_t> ga = setText(2, "\xea\xb0\x80");
+    const uint8_t gaWant[] = { 0x00, 0x02, 0x00, 0xAC, 0x00, 0x00, 0x00 };
+    assert(ga.size() == sizeof(gaWant) && memcmp(&ga[0], gaWant, sizeof(gaWant)) == 0);
+    HudTexts k = kombinav::hudTexts(view(7, (teheran + " 123").c_str(), "300", 1, 300), k6wa, kTextAll);
+    assert(k.street == teheran + " 123" && k.distance == "300" && k.unit == "m");
+    k = kombinav::hudTexts(view(7, (teheran + " 123").c_str(), "300", 1, 300), k6wa, kTextLatin);
+    assert(k.street == "123");
 
     HudTexts t = kombinav::hudTexts(view(7, "Sample Lane Beta", "1,2", 3, 1200), k6wa);
     assert(t.street == "Sample Lane Beta" && t.distance == "1.2" && t.unit == "km");
@@ -258,6 +295,55 @@ static void expectCall(const Call& c, uint16_t fkt, uint16_t h) {
         printf("expected %03X h%u, got %s\n", fkt, h, describeCall(c).c_str());
         assert(false);
     }
+}
+
+// The street text the batch writes, or "?" when it writes none.
+static std::string streetSent(const Batch& b, uint16_t street) {
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kTextareaSetText && b.calls[i].handle() == street) {
+            const std::vector<uint8_t>& p = b.calls[i].payload;
+            std::string s;                                // UTF-16BE back to UTF-8 (BMP)
+            for (size_t k = 3; k + 1 < p.size(); k += 2) {
+                uint32_t cp = (uint32_t)((p[k] << 8) | p[k + 1]);
+                if (!cp) break;
+                if (cp < 0x80) s += (char)cp;
+                else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
+                else {
+                    s += (char)(0xE0 | (cp >> 12));
+                    s += (char)(0x80 | ((cp >> 6) & 0x3F));
+                    s += (char)(0x80 | (cp & 0x3F));
+                }
+            }
+            return s;
+        }
+    return "?";
+}
+
+// Every script by default; once the cluster refuses a street text with non-Latin letters (its font lacks them), the
+// texts go back to Latin letters and the maneuver is drawn again with them.
+static void testUnicodeFallback() {
+    g_log.clear();
+    FakePort port;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setSettings(arrows());
+    d.setLog(&logFn, NULL);
+    assert(d.textScripts() == kTextAll);
+    const std::string teheran = "\xed\x85\x8c\xed\x97\xa4\xeb\x9e\x80\xeb\xa1\x9c 123";
+    NavView v = view(8, teheran.c_str(), "300", 1, 300);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+    assert(streetSent(port.batches[0], k6wa.street) == teheran);
+
+    port.refusals = 1;                                    // a distance text refused: not the font's letters
+    port.refusedHandle = k6wa.distance;
+    assert(d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk);
+    assert(d.textScripts() == kTextAll && streetSent(port.batches.back(), k6wa.street) == teheran);
+
+    port.refusals = 2;                                    // the street text refused: Latin letters from now on
+    port.refusedHandle = k6wa.street;
+    assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
+    assert(d.textScripts() == kTextLatin && logged("Latin letters only from now on"));
+    assert(streetSent(port.batches.back(), k6wa.street) == "123");
+    assert(d.idleText("\xea\xb0\x80 Song") == "Song");
 }
 
 static void testShowBatches() {
@@ -1696,9 +1782,9 @@ static void testJunctionFits() {
     port2.mw = 126;                                                         // the terminal answers ImageGetSize
     port2.mh = 77;
     assert(d2.showManeuver(w, 1, false, false) == ClusterDisplay::kOk);   // whose health check takes the measure
-    assert(logged("HUD picture buffer measured 126x77") && !d2.nearShown());
+    assert(logged("HUD picture buffer measured 126x77") && d2.nearShown());   // checked again: it fits there too
     printf("  junctionFits scaled onto 126x77: %d fit, %d plain arrow; box in the corner: %d plain arrow (first type %d"
-           " angle %d); a re-measure drops the view\n", fits, cut, edgeCut, cutType, cutAngle);
+           " angle %d); a re-measure checks the view again\n", fits, cut, edgeCut, cutType, cutAngle);
 }
 
 // The guidance moves between the HUD (126 x 77) and the cluster (176 x 126) with the iDrive setting, and each
@@ -2467,7 +2553,8 @@ static void testIdleText() {
     assert(d.idleText("Example Song - Sample Artist") == "Example Song - Sample Artist");
     assert(d.idleText("Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87, g\xC4\x99\xC5\x9Bl\xC4\x85 (live)") == "Zazolc gesla live");
     assert(d.idleText("An Invented Title That Is Far Too Long For The Line").size() == 32);
-    assert(d.idleText("\xE6\x97\xA5\xE6\x9C\xAC").empty());            // nothing the font has
+    assert(d.idleText("\xE6\x97\xA5\xE6\x9C\xAC") == "\xE6\x97\xA5\xE6\x9C\xAC");   // CJK kept (kTextAll default)
+    assert(d.idleText("\xE2\x99\xAA\xE2\x99\xAB").empty());            // symbols only: nothing to show
 
     assert(d.showIdleText("", 0) == ClusterDisplay::kOk && port.batches.empty() && !d.sentAny());
     assert(d.showIdleText("Example Song - Sample Artist", 0) == ClusterDisplay::kOk && port.batches.size() == 1);
@@ -2574,7 +2661,7 @@ static void testCoreIdle() {
     core.step(NULL, 0);
     core.idle("", 0);
     assert(!core.idleShown() && port.batches.empty());            // nothing playing: nothing sent
-    core.idle("\xE6\x97\xA5\xE6\x9C\xAC", 0);
+    core.idle("\xE2\x99\xAA\xE2\x99\xAB", 0);                     // music symbols only
     assert(!core.idleShown() && port.batches.empty());            // nothing of it can be shown
     core.idle("Example Song - Sample Artist", 1);
     assert(core.idleShown() && !core.shown() && port.batches.size() == 1 && port.batches[0].label == "media");
@@ -3183,6 +3270,177 @@ static void testRoundaboutDeparturePhase() {
     printf("  roundabout departure: 35/33 -> 46/44, no stale angle/number, hidden heel, overlay cleanup, native bounds\n");
 }
 
+// The polygons of two batches alike, whichever buffer they went into.
+static bool samePolys(const Batch& a, const Batch& b) {
+    std::vector<std::vector<uint8_t> > pa, pb;
+    for (size_t i = 0; i < a.calls.size(); ++i)
+        if (a.calls[i].fkt == kAddPolygon) pa.push_back(std::vector<uint8_t>(a.calls[i].payload.begin() + 2, a.calls[i].payload.end()));
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kAddPolygon) pb.push_back(std::vector<uint8_t>(b.calls[i].payload.begin() + 2, b.calls[i].payload.end()));
+    return !pa.empty() && pa == pb;
+}
+
+// What a driver on a w x h field draws for v from the start: the picture, then the route.
+static std::vector<Batch> onField(const NavView& v, int w, int h) {
+    FakePort p;
+    p.mw = w;
+    p.mh = h;
+    Hud6waDisplay d(p, k6wa, false);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && p.batches.size() == 2);
+    return p.batches;
+}
+static std::vector<Batch> onHud(const NavView& v) { return onField(v, 126, 77); }
+
+// A junction view whose way stays on the cluster's 176 x 126 field but would leave a 126 x 77 one with the arrow box
+// of `corner` (on the real HUD field every view fits both or neither).
+static bool clusterOnlyJunction(const HudProfile& corner, int& type, int& angle) {
+    HudProfile hud = corner, cl = k6wa;
+    fitMeasured(126, 77, hud);
+    fitMeasured(176, 126, cl);
+    const int st = Hud6waDisplay::kStages;
+    for (int t = 0; t <= 60; ++t)
+        for (int a = 0; a <= 360; a += 5) {
+            Layout L;
+            if (!junctionLayout(t, true, a, false, 0, k6wa.glyph, k6wa.canvas.y1, L)) continue;
+            if (junctionFits(L, st, cl.canvas, k6wa.glyph, k6wa.canvas.y1 + 1, cl.glyph, cl.canvas.y1 + 1) &&
+                !junctionFits(L, st, hud.canvas, k6wa.glyph, k6wa.canvas.y1 + 1, hud.glyph, hud.canvas.y1 + 1)) {
+                type = t;
+                angle = a;
+                return true;
+            }
+        }
+    return false;
+}
+
+// The guidance moves between the cluster and the HUD at a junction view (car, 2026-11-23): the view is checked on the
+// new buffer and drawn there once; where its way would leave it, the plain arrow, also once. Back on a field it fits,
+// the junction view again.
+static void testRemeasureAtJunction() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 176;
+    port.mh = 126;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(7, "Testroad", "20", 1, 22, 7);
+    const std::vector<Batch> hud = onHud(v);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
+    assert(port.batches.size() == 2 && !samePolys(port.batches[0], hud[0]));   // the cluster's field
+    port.mw = 126;
+    port.mh = 77;
+    assert(d.sameManeuver(v, 1) && d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk);
+    assert(d.nearShown() && logged("REDRAW type 7 -> junction view"));
+    size_t n = port.batches.size();
+    assert(port.batches[n - 2].label == "redraw" && samePolys(port.batches[n - 2], hud[0]));
+    assert(port.batches[n - 1].label == "route" && samePolys(port.batches[n - 1], hud[1]));
+    assert(!d.sameManeuver(v, 2) && d.keepUp(v, 2) == ClusterDisplay::kOk && port.batches.size() == n);
+
+    HudProfile corner = k6wa;
+    const Rect box = { 95, 46, 125, 76 };                           // kept on 126 x 77, refitted on 176 x 126
+    corner.glyph = box;
+    int type = -1, angle = 0;
+    assert(clusterOnlyJunction(corner, type, angle));
+    g_log.clear();
+    FakePort pc;
+    pc.mw = 176;
+    pc.mh = 126;
+    Hud6waDisplay c(pc, corner, false);
+    c.setLog(&logFn, NULL);
+    NavView w = timed(type, "Testroad", "20", 1, 22, 7);
+    w.has_exit_angle = true;
+    w.exit_angle = angle;
+    assert(c.showManeuver(w, 0, true, true) == ClusterDisplay::kOk && c.nearShown());
+    pc.mw = 126;
+    pc.mh = 77;
+    assert(c.sameManeuver(w, 1) && c.showManeuver(w, 1, false, false) == ClusterDisplay::kOk);
+    assert(!c.nearShown() && logged("junction view would leave the 126x77 picture buffer"));
+    n = pc.batches.size();
+    assert(pc.batches[n - 1].label == "redraw" && callsOn(pc.batches[n - 1], 7) == 1);   // its route emptied
+    assert(!c.sameManeuver(w, 2) && c.keepUp(w, 2) == ClusterDisplay::kOk && pc.batches.size() == n);
+    pc.mw = 176;
+    pc.mh = 126;
+    assert(c.sameManeuver(w, 3) && c.showManeuver(w, 3, false, false) == ClusterDisplay::kOk && c.nearShown());
+    assert(!c.sameManeuver(w, 4));
+    printf("  re-measure at a junction view: drawn again once on the new field (type %d angle %d: the arrow there)\n",
+           type, angle);
+}
+
+// While the cluster is asked for its picture buffer's size again, nothing is drawn on the old one: the maneuver waits
+// and goes out once the answer is in. Shadow mode does not wait.
+static void testHoldWhileMeasuring() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 176;
+    port.mh = 126;
+    port.sizing = true;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(7, "Testroad", "20", 1, 22, 7);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.empty());
+    assert(logged("HOLD type 7: the picture buffer is being measured"));
+    assert(d.sameManeuver(v, 1) && d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk && port.batches.empty());
+    assert(d.keepUp(v, 1) == ClusterDisplay::kOk && port.batches.empty());
+    port.mw = 126;
+    port.mh = 77;
+    port.sizing = false;
+    assert(d.sameManeuver(v, 2) && d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
+    assert(port.batches.size() == 2 && d.nearShown() && samePolys(port.batches[0], onHud(v)[0]));
+    assert(!d.sameManeuver(v, 3));
+
+    g_log.clear();
+    FakePort ps;
+    ps.sizing = true;
+    Hud6waDisplay sh(ps, k6wa, true);
+    sh.setLog(&logFn, NULL);
+    assert(sh.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && !logged("HOLD"));
+}
+
+// The guidance comes back to the HUD at the main prompt (car, 2026-11-23): the factory navigation lets go before the
+// cluster answers the new size. Through the state machine the junction view waits for it and is drawn once, on the
+// HUD's field, not first on the cluster's and then as a plain arrow on every step. The other way, the redraw the
+// navigation's turn leaves due waits for the cluster's size.
+static void testBackToHudAtJunction() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 176;
+    port.mh = 126;
+    port.sizing = true;
+    Hud6waDisplay d(port, k6wa, false);
+    kombinav::Core core(d, Settings(), &logFn, NULL);
+    NavView a = timed(7, "Testroad", "20", 1, 22, 7);
+    a.pos_seq = 2;
+    a.step_pos_seq = 1;
+    core.step(&a, 0);
+    assert(port.batches.empty() && logged("HOLD type 7"));
+    port.mw = 126;
+    port.mh = 77;
+    port.sizing = false;
+    core.step(&a, 1);
+    assert(port.batches.size() == 2 && d.nearShown() && samePolys(port.batches[0], onHud(a)[0]));
+    assert(logged("REDRAW type 7 -> junction view"));
+    core.step(&a, 2);
+    core.step(&a, 3);
+    assert(port.batches.size() == 2);
+
+    g_log.clear();
+    FakePort pc;
+    pc.mw = 126;
+    pc.mh = 77;
+    Hud6waDisplay c(pc, k6wa, false);
+    kombinav::Core cc(c, Settings(), &logFn, NULL);
+    cc.step(&a, 0);
+    assert(c.nearShown() && pc.batches.size() == 2);
+    pc.ep = 1;                                                       // the navigation drew in between
+    pc.sizing = true;
+    cc.step(&a, 1);
+    assert(pc.batches.size() == 2 && logged("HOLD type 7: the picture buffer is being measured"));
+    pc.mw = 176;
+    pc.mh = 126;
+    pc.sizing = false;
+    cc.step(&a, 2);
+    assert(pc.batches.size() == 4 && c.nearShown() && samePolys(pc.batches[2], onField(a, 176, 126)[0]));
+}
+
 int main() {
     testRoundaboutDeparturePhase();
     testExplicitF30NearPackets();
@@ -3196,6 +3454,7 @@ int main() {
     testRoundaboutExit();
     testFitMeasured();
     testTexts();
+    testUnicodeFallback();
     testShowBatches();
     testF15Batches();
     testF15RouteRestart();
@@ -3228,6 +3487,9 @@ int main() {
     testNearArrowCompatibility();
     testJunctionFits();
     testRefitFromProfile();
+    testRemeasureAtJunction();
+    testHoldWhileMeasuring();
+    testBackToHudAtJunction();
     testJunctionNoOverlay();
     testJunctionLanes();
     testUnifiedLanes();

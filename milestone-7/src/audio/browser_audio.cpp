@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "audio/browser_audio.hpp"
+#include "audio/backlog_trim.hpp"
 #include "sdr_builder.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,10 @@ const uint32_t kOfferedMedia[] = { 48000 };
 const uint32_t kOfferedGuidance[] = { 16000, 48000 };
 const uint32_t kOfferedSystem[] = { 16000 };
 // Raw ring sizes: media 2 s, guidance 8 s at 48 kHz (the phone sends a prompt faster than real time), system 4 s.
+// Media backlog trim (backlog_trim.hpp): drop once the queue is this far above the drift loop's target cap, at most
+// once per gap (the loop re-learns the level for 10 s after a drop).
+const uint32_t kBacklogSlackMs = 200;
+const uint64_t kBacklogTrimGapMs = 15000;
 const size_t kRingBytes[BrowserAudio::NSTREAMS] = { 48000u * 4u * 2u, 48000u * 2u * 8u, 16000u * 2u * 4u };
 
 const uint32_t kOutCh = AsoundDevice::kChannels;
@@ -59,7 +64,7 @@ void* mixerThunk(void* self) {
 } // namespace
 
 BrowserAudio::BrowserAudio()
-    : conn_(0xb8), refocus_(true), thread_(), thread_valid_(false), stop_(false), pcm_failed_(false),
+    : conn_(0xb8), refocus_(true), last_build_ms_(0), thread_(), thread_valid_(false), stop_(false), pcm_failed_(false),
       last_sound_ms_(0), last_media_ms_(0), speech_(speech_route_), guidance_to_speech_(false), blocks_(0),
       last_stats_ms_(0), was_ducking_(false) {
     consumed_fn_ = NULL;
@@ -87,6 +92,9 @@ BrowserAudio::BrowserAudio()
     drift_pi_on_ = true;
     drift_reset_ = false;
     drift_applied_ = 0;
+    backlog_trim_on_ = true;
+    backlog_trim_ms_ = 0;
+    backlog_trims_ = 0;
     // StreamInput starts every field at 0 / false / NULL; the ring is allocated by init() (the object exists in every
     // audio mode).
     for (int s = 0; s < NSTREAMS; ++s) stream_[s].in.src_rate = kSrcRate[s];
@@ -187,8 +195,14 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
     if (drift_on_)
         printf("[Browser] media drift loop: %s (NBT_BROWSER_DRIFT_LOOP)\n",
                drift_pi_on_ ? "proportional-integral" : "proportional");
+    backlog_trim_on_ = cfg.backlog_trim && drift_on_;
+    printf("[Browser] media backlog trim: %s (NBT_BROWSER_BACKLOG_TRIM)\n", backlog_trim_on_ ? "on" : "off");
     refocus_ = cfg.refocus;
     dev_.configure(cfg.shim_path, cfg.want_rate, cfg.force_rate, cfg.pcm, cfg.frag, cfg.frags);
+    dev_.setA2iEndpoint(cfg.a2i_ep);
+    if (cfg.ent)
+        printf("[Browser] Entertainment source (default; 'Disable Entertainment audio source' / NBT_BROWSER_ENT=0 turn it off): music on "
+               "connection 0x%x through A2I %s\n", cfg.conn, cfg.a2i_ep ? cfg.a2i_ep : "(shim)");
 
     duck_cfg_ = DuckConfig();
     duck_cfg_.duck_gain = AudioMixer::dbToGain(cfg.duck_db);
@@ -231,6 +245,10 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
 bool BrowserAudio::openPcm() {
     if (dev_.isOpen()) return true;
     if (!dev_.open()) return false;
+    if (dev_.fellBackToShim() && conn_ == kBrowserEntConn) {
+        conn_ = kBrowserConnDefault;   // the shim feeds input_stereo_3, i.e. the browser source
+        printf("[Browser] route moved back to the browser source: connection 0x%x\n", conn_);
+    }
     for (int s = 0; s < NSTREAMS; ++s) {
         stream_[s].mix.rs_rate = stream_[s].in.src_rate;
         stream_[s].mix.rs.configure(stream_[s].mix.rs_rate, audioSourceChannels(s), dev_.rate(), kOutCh);
@@ -428,6 +446,7 @@ void BrowserAudio::requestRoute(const char* why) {
     pthread_mutex_unlock(&lock_);
     if (!go) return;
     printf("[Browser] requesting the browser audio source: audioconn -b 0x%x (%s)\n", conn_, why);
+    last_build_ms_ = (uint32_t)now ? (uint32_t)now : 1u;
     if (!route_.build(conn_, &routeGrantedThunk, this, 0)) {
         pthread_mutex_lock(&lock_);
         route_policy_.buildFailed();
@@ -495,6 +514,8 @@ void BrowserAudio::refocus(const char* why) {
     pthread_mutex_unlock(&lock_);
     if (!built) return;   // idle: the next sound builds it anyway; building: already on its way
     printf("[Browser] %s: requesting connection 0x%x again\n", why, conn_);
+    const uint32_t t = (uint32_t)nowMs();
+    last_build_ms_ = t ? t : 1u;
     route_.build(conn_, &routeGrantedThunk, this, 0);
 }
 
@@ -793,7 +814,7 @@ void BrowserAudio::mixerLoop() {
         }
         if (drift_on_ && play && stream_[MEDIA].in.started) {
             const uint64_t in_bps = (uint64_t)stream_[MEDIA].in.src_rate * audioSourceChannels(MEDIA) * 2u;
-            const double fill_ms = (in_bps ? (double)stream_[MEDIA].in.ring->size() * 1000.0 / (double)in_bps : 0.0) +
+            double fill_ms = (in_bps ? (double)stream_[MEDIA].in.ring->size() * 1000.0 / (double)in_bps : 0.0) +
                                    (double)(pendingSamples(stream_[MEDIA].mix) / kOutCh) * 1000.0 / (double)dev_.rate();
             // Deferred acks: a phone held to the window keeps ~window x frame length queued, and no trim lowers that.
             // The target cap must cover it (plus a block and some jitter), or the loop pins the trim at +500 ppm.
@@ -804,6 +825,25 @@ void BrowserAudio::mixerLoop() {
                     drift_.raiseMaxTarget(cap);
                     printf("[Browser] media drift: target cap raised to %u ms (deferred acks: window %u x %.1f ms "
                            "frames)\n", cap, ack_window_, frame_us / 1000.0);
+                }
+            }
+            // A backlog the route build left behind (backlog_trim.hpp): drop the oldest media back to the target cap
+            // once, then let the loop learn the new level. At most one drop per kBacklogTrimGapMs.
+            if (backlog_trim_on_ && in_bps && (!backlog_trim_ms_ || now - backlog_trim_ms_ >= kBacklogTrimGapMs)) {
+                const size_t drop = mediaBacklogTrimBytes(fill_ms, drift_.maxTarget(), kBacklogSlackMs, in_bps,
+                                                          stream_[MEDIA].in.ring->size(), audioSourceChannels(MEDIA) * 2u);
+                if (drop) {
+                    const size_t gone = stream_[MEDIA].in.ring->skip(drop);
+                    consumed(MEDIA, gone);   // their acks go out now: the phone sends on from here
+                    backlog_trim_ms_ = now;
+                    ++backlog_trims_;
+                    printf("[Browser] media backlog: %.0f ms queued, target %u ms: dropped the oldest %u ms (#%u; "
+                           "NBT_BROWSER_BACKLOG_TRIM=0 keeps it)\n", fill_ms, drift_.maxTarget(),
+                           (unsigned)((uint64_t)gone * 1000u / in_bps), backlog_trims_);
+                    fill_ms -= (double)gone * 1000.0 / (double)in_bps;
+                    drift_.reset();
+                    drift_pi_.reset();
+                    if (drift_applied_) { stream_[MEDIA].mix.rs.setTrimPpm(0); drift_applied_ = 0; }
                 }
             }
             int32_t ppm = drift_.update(fill_ms, now);   // learns the target and smooths the queue for both loops

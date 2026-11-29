@@ -13,7 +13,7 @@ static int fails = 0;
 
 static const char* const kVars[] = {
     "NBT_AUDIO_MODE", "NBT_AUDIO_BT",
-    "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
+    "NBT_BROWSER_ENT", "NBT_BROWSER_ENT_EP", "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
     "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_DRIFT",
     "NBT_BROWSER_DRIFT_LOOP", "NBT_BROWSER_PRIO", "NBT_BROWSER_RESAMPLER", "NBT_BROWSER_SPEEX_Q",
     "NBT_BROWSER_RESAMPLER_FILE", "NBT_BROWSER_REFOCUS", "NBT_BROWSER_ASOUND", "NBT_BROWSER_PCM", "NBT_BROWSER_FRAG",
@@ -32,11 +32,24 @@ static bool same(const char* a, const char* b) { return a && b && strcmp(a, b) =
 int main() {
     clearAll();
 
+    // 0. NBT_BROWSER_ENT=0: the browser source through the shim, as before v1.9.124; NBT_BROWSER_ENT_EP moves the input.
+    {
+        setenv("NBT_BROWSER_ENT", "0", 1);
+        const BrowserConfig c = readBrowserConfig();
+        CHECK(!c.ent && c.a2i_ep == NULL && c.conn == 0xb8);
+        setenv("NBT_BROWSER_ENT", "1", 1);
+        setenv("NBT_BROWSER_ENT_EP", "/input_stereo_1", 1);
+        const BrowserConfig e = readBrowserConfig();
+        CHECK(e.ent && same(e.a2i_ep, "/input_stereo_1") && e.conn == 0x1d0);
+        clearAll();
+    }
+
     // 1. Browser defaults: read from an empty environment, and the struct's own defaults, agree.
     {
         const BrowserConfig c = readBrowserConfig();
         const BrowserConfig d;
-        CHECK(c.conn == 0xb8 && d.conn == 0xb8);
+        CHECK(c.conn == 0x1d0 && d.conn == 0x1d0);                // Entertainment source by default (v1.9.124)
+        CHECK(c.ent && d.ent && same(c.a2i_ep, "/input_stereo_0") && same(d.a2i_ep, "/input_stereo_0"));
         CHECK(c.want_rate == 48000 && d.want_rate == 48000);
         CHECK(c.force_rate == 0 && d.force_rate == 0);
         CHECK(c.idle_s == 10 && d.idle_s == 10);
@@ -215,6 +228,12 @@ int main() {
         CHECK(navPromptOwnChannelSetting("", false));
         CHECK(navPromptOwnChannelSetting("1", true));
         CHECK(!navPromptOwnChannelSetting("0", false));
+        CHECK(browserEntSetting(NULL, false));                   // Entertainment source: on by default
+        CHECK(!browserEntSetting(NULL, true));                   // "Disable Entertainment audio source" ticked
+        CHECK(browserEntSetting("1", true));                     // NBT_BROWSER_ENT wins either way
+        CHECK(!browserEntSetting("0", false));
+        CHECK(!browserEntSetting("", true));                     // empty = unset: the checkbox decides
+        CHECK(kBrowserEntConn == 0x1d0 && strcmp(kBrowserEntEndpoint, "/input_stereo_0") == 0);
         CHECK(audioModeSetting("", -1, true) == AUDIO_MODE_BROWSER);
         CHECK(audioModeSetting(NULL, -1, false) == AUDIO_MODE_BT);
         CHECK(audioModeSetting("bt", -1, true) == AUDIO_MODE_BT);
