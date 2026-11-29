@@ -15,6 +15,7 @@
 #include "aa_phone_status.hpp"
 #include "aa_proto.hpp"
 #include "audio/aa_media_msgs.hpp"
+#include "audio/config.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -902,6 +903,17 @@ bool AASession::sendServiceDiscoveryResponse() {
     printf("[AASession] ServiceDiscovery identity: %s %s %s (BT channel: %s)\n",
            ident.carMake.c_str(), ident.carModel.c_str(), ident.carYear.c_str(),
            ident.btAdapterAddress.empty() ? "none" : ident.btAdapterAddress.c_str());
+    // Android Auto never carries call audio: calls go over Bluetooth HFP between the phone and the car, and the
+    // phone learns the car's adapter from the Bluetooth channel in this manifest. Without the channel the phone
+    // keeps calls on the handset ("only handset and loudspeaker"), which is what native audio over USB looked like
+    // in issue #385. In Bluetooth-audio mode the phone's A2DP link is up anyway, so it is only worth saying there
+    // when someone is looking for it.
+    if (ident.btAdapterAddress.empty() && !btAudioEnabled()) {
+        printf("[AASession] no Bluetooth channel: call audio is Bluetooth HFP, never an AA channel, so the phone keeps "
+               "calls on the handset. Put the car's Bluetooth address (AA:BB:CC:DD:EE:FF, as the phone shows it for "
+               "the car) in %s or NBT_BT_ADDR, or keep the phone connected over Bluetooth in iDrive.\n",
+               dataFile(kBtAddrName).c_str());
+    }
     const ServiceDiscovery manifest = sessionManifest(ident);
     const std::vector<uint8_t> sdr = serializeManifest(manifest);
     std::vector<uint8_t> plain_sdr;
@@ -1013,6 +1025,23 @@ static bool pbSensorPeriod(const std::vector<uint8_t>& d, size_t off, int64_t& o
 
 bool AASession::sendSensorStartResponse(uint8_t channel, bool ok) {
     uint8_t plain[4] = { 0x80, 0x02, 0x08, (uint8_t)(ok ? 0x00 : 0x01) };
+    std::vector<uint8_t> enc;
+    if (cryptor_.encrypt(plain, sizeof(plain), enc)) {
+        return sendFrame(channel, 0x0B, &enc[0], enc.size());
+    }
+    return false;
+}
+
+// ---- Bluetooth channel (AA channel 15) ---------------------------------------------------------------------------
+// Call audio never runs over Android Auto: it is Bluetooth HFP between the phone and the car (HUIG 1.3, "Setting Up
+// Bluetooth"). The channel exists so the phone learns the car's adapter (BluetoothPairingRequest -> our
+// BluetoothPairingResponse) and then connects HFP to it. Wire layout (HUIG, aasdk, open-android-auto):
+//   request 0x8001 {phone_address = 1 string, pairing_method = 2 enum, phone_name = 3 string}  (phone -> HU)
+//   response 0x8002 {status = 1 int32 (0 = OK), already_paired = 2 bool}                       (HU -> phone)
+// With already_paired the phone skips pairing and connects HFP when both sides hold the link key, which is the case
+// for every phone that was ever paired with the car (the normal state on this head unit).
+bool AASession::sendBluetoothPairingResponse(uint8_t channel, bool alreadyPaired) {
+    uint8_t plain[6] = { 0x80, 0x02, 0x08, 0x00, 0x10, (uint8_t)(alreadyPaired ? 0x01 : 0x00) };
     std::vector<uint8_t> enc;
     if (cryptor_.encrypt(plain, sizeof(plain), enc)) {
         return sendFrame(channel, 0x0B, &enc[0], enc.size());
@@ -1492,6 +1521,16 @@ void AASession::sessionLoop() {
                        (unsigned)frame_data.size());
                 for (size_t i = 0; i < frame_data.size() && i < 24; ++i) printf(" %02x", frame_data[i]);
                 printf("%s\n", frame_data.size() > 24 ? " ..." : "");
+            } else if (channel == AA_CH_BLUETOOTH && msg_id == 0x8001) {
+                // BluetoothPairingRequest from the phone (HUIG 1.3: the MD asks, the HU answers within 1 s). The phone
+                // only reaches this channel when service discovery carried the car's adapter (sdr_builder), and the
+                // answer is where the HFP link for call audio is set up. Without it the phone keeps the call on the
+                // handset: issue #385, native audio over USB. The method is 2 (numeric comparison) on most phones;
+                // it is only logged, because with already_paired the phone skips the exchange.
+                printf("[AASession] >>> BluetoothPairingRequest on Channel %u (pairing method %u, %u bytes): "
+                       "answering already_paired=1 (HFP for calls)\n", channel, pbFirstVarint(frame_data, 2, 2),
+                       (unsigned)frame_data.size());
+                sendBluetoothPairingResponse(channel, true);
             } else if (msg_id == 0x8000) { // AV SETUP_REQUEST (Phone requests AV configuration on Video/Audio channel)
                 // Only focus/open the main dashboard display. Advertising/focusing all
                 // DHU display channels makes the phone encode several H.264 streams; we

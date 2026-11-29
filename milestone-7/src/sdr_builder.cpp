@@ -40,12 +40,60 @@ static void envStr(const char* name, std::string& out) {
     if (v && *v) out = v;
 }
 
+bool parseBtAddress(const char* s, std::string* out) {
+    if (out) out->clear();
+    if (!s) return false;
+    char hex[12];
+    int n = 0;
+    for (const char* p = s; *p; ++p) {
+        char c = *p;
+        if (c == ':' || c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) return false;
+        if (n >= 12) return false;
+        hex[n++] = c;
+    }
+    if (n != 12) return false;
+    if (out) {
+        char buf[18];
+        snprintf(buf, sizeof(buf), "%c%c:%c%c:%c%c:%c%c:%c%c:%c%c", hex[0], hex[1], hex[2], hex[3], hex[4], hex[5],
+                 hex[6], hex[7], hex[8], hex[9], hex[10], hex[11]);
+        *out = buf;
+    }
+    return true;
+}
+
+// The car's Bluetooth adapter address: NBT_BT_ADDR, then <data dir>/bt-addr (and <app dir>/bt-addr, the hand-install
+// convention flagText uses). A value that is not an address is logged and dropped: advertising a typo as the car's
+// adapter would send the phone after a device that does not exist, and the Bluetooth channel is then left out (the
+// session log says what that costs - calls stay on the handset).
 void SdrIdentity::loadEnv() {
     envStr("NBT_CAR_MAKE", carMake);   envStr("NBT_CAR_MODEL", carModel);
     envStr("NBT_CAR_YEAR", carYear);   envStr("NBT_VEHICLE_ID", vehicleId);
     envStr("NBT_HU_MAKE", huMake);     envStr("NBT_HU_MODEL", huModel);
     envStr("NBT_SW_VERSION", swVersion);
-    envStr("NBT_BT_ADDR", btAdapterAddress);
+
+    std::string bt;
+    const char* env = getenv("NBT_BT_ADDR");
+    if (env && *env) {
+        if (parseBtAddress(env, &bt)) {
+            btAdapterAddress = bt;
+        } else {
+            printf("[SDR] NBT_BT_ADDR='%s' ignored: not a Bluetooth address (AA:BB:CC:DD:EE:FF)\n", env);
+        }
+    }
+    if (btAdapterAddress.empty()) {
+        char text[40];
+        if (flagText(kBtAddrName, text, sizeof(text))) {
+            if (parseBtAddress(text, &bt)) {
+                btAdapterAddress = bt;
+                printf("[SDR] car Bluetooth address from %s: %s\n", dataFile(kBtAddrName).c_str(), bt.c_str());
+            } else {
+                printf("[SDR] %s ignored: '%s' is not a Bluetooth address (AA:BB:CC:DD:EE:FF)\n",
+                       dataFile(kBtAddrName).c_str(), text);
+            }
+        }
+    }
 }
 
 SdrIdentity dhuIdentity() {

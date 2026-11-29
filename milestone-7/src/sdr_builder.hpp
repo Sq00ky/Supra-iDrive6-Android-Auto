@@ -15,6 +15,12 @@ namespace nbt {
 // The identity strings of Google's Desktop Head Unit.
 SdrIdentity dhuIdentity();
 
+// The car's Bluetooth adapter address in the form the phone wants it: "AA:BB:CC:DD:EE:FF". Accepts ':' / '-' /
+// no separators and any case, ignores whitespace; anything else (wrong length, a stray character) returns false
+// and leaves *out empty, so a typo can never be advertised as the car's adapter. Pure, host-tested
+// (tests/test_bt_addr.cpp). Needed because call audio is Bluetooth HFP, never an AA channel (see SdrIdentity).
+bool parseBtAddress(const char* s, std::string* out);
+
 // The manifest as Google's Desktop Head Unit advertises it, with `id` as its identity, plus a Bluetooth channel when
 // id.btAdapterAddress is set. dhuIdentity() gives exactly the DHU's bytes (tests/dhu_sdp.h).
 ServiceDiscovery referenceManifest(const SdrIdentity& id);

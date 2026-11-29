@@ -46,6 +46,11 @@ static const char* const kHandAppDir     = NBT_HAND_APP_DIR;
 static const char* const kHandDataDir    = NBT_HAND_DATA_DIR;
 static const char* const kDaemonEnvName  = "nbt-aad.env";   // in the conf dir
 static const char* const kPfBackupName   = "pf.bak";        // in the conf dir
+// The car's own Bluetooth adapter address ("AA:BB:CC:DD:EE:FF"), <data dir>/bt-addr. Android Auto carries call
+// audio only over Bluetooth HFP, so the phone must be told the car's adapter address in service discovery
+// (Bluetooth channel 15, sdr_builder): without it the phone keeps calls on the handset even while it projects.
+// Nothing on the head unit hands a DSI client the local adapter address, so it is one setting (see readme).
+static const char* const kBtAddrName     = "bt-addr";
 static const char* const kHudAsciiFlagName = "hud-ascii";  // Settings: extended character set in the HUD unticked (6WA)
 // (hud-cyrillic, the old opt-in before the extended set became the default, is no longer read)
 

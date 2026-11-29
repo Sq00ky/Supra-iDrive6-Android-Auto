@@ -221,6 +221,9 @@ private:
     bool sendBindingResponse(uint8_t channel);
     // Sensor channel (ch 1): answer SensorStartRequest and publish night mode / driving status / location / satellites.
     bool sendSensorStartResponse(uint8_t channel, bool ok);
+    // Bluetooth channel (ch 15): answer the phone's BluetoothPairingRequest. already_paired=true makes the phone skip
+    // the pairing exchange and connect HFP to the address advertised in service discovery - that link carries calls.
+    bool sendBluetoothPairingResponse(uint8_t channel, bool alreadyPaired);
     bool sendSensorEvent(uint32_t sensor_type);
     std::vector<TouchEventOut> touch_queue_;
     pthread_mutex_t touch_mutex_;

@@ -1099,7 +1099,8 @@ Leave these unset unless you are testing.
 | `NBT_AA_BROWSE=1` | Experiment, off: advertises the Android Auto media browser service (channel 17, descriptor field 11) with an empty config and logs every message the phone sends there. Nothing else uses it. See the v1.9.37 entry |
 | `NBT_GPS_ACCURACY_M` | A fixed accuracy for every car GPS fix, in metres, 2 to 499 (default: HDOP x 5 m, at least 2 m; 10 m when a fix has no usable HDOP) |
 | `NBT_NIGHT_MODE=0/1`, `NBT_DRIVING_STATUS=0` | Sensor values. Night mode follows the car by default (`vehicle.dayNightChangeOver` via the iDrive app); `NBT_NIGHT_MODE` forces day (0) or night (1) |
-| `NBT_CAR_MAKE/MODEL/YEAR`, `NBT_VEHICLE_ID`, `NBT_HU_MAKE/MODEL`, `NBT_SW_VERSION`, `NBT_BT_ADDR` | Single identity fields |
+| `NBT_BT_ADDR` | The car's own Bluetooth adapter address (`AA:BB:CC:DD:EE:FF`), advertised to the phone in service discovery. Calls are Bluetooth HFP, never an Android Auto channel, so in native audio and over USB this is what makes the phone connect hands-free to the car; without it calls stay on the handset (issue #385). Also read from `/var/opt/aa/bt-addr` |
+| `NBT_CAR_MAKE/MODEL/YEAR`, `NBT_VEHICLE_ID`, `NBT_HU_MAKE/MODEL`, `NBT_SW_VERSION` | Single identity fields |
 | `NBT_DRIVER_SIDE` | `left` or `right`: the driver's side Android Auto is told (default: left; nothing reads it from the car) |
 | `NBT_CARPLAY_INI` | Read a different `carplay.ini` (never the factory template in `/opt/conn/data/carplay/`) |
 | `NBT_CTL_PORT` | Control port (default 52790) |
@@ -1323,6 +1324,24 @@ Bluetooth audio in Media/Radio by hand is a workaround.
 - If `audioconn -l` on your car lists eSRC_A2DP under another ConnId, set `NBT_BT_CONN=<that id>`. `NBT_BT_CONN=0`
   goes back to the older focus form (`AMCommand ...` lines); with that form a granted source can stay silent until
   Bluetooth audio is picked in iDrive (`NBT_BT_PLAY=1` / `2` are experiments for that case).
+
+### Calls stay on the phone (native audio, USB)
+
+Android Auto never carries call audio: a call is Bluetooth **HFP** between the phone and the car, while Android Auto
+only shows the call screen. With **Bluetooth audio** the phone's Bluetooth link to the car is up for A2DP anyway, so
+calls work. With **native audio** (the "Use Native Audio instead of Bluetooth" checkbox, browser/A2I mode) or over
+USB nothing else brings that link up, and the phone needs to be told the car's Bluetooth address in service discovery
+to connect it (Android Auto's Bluetooth channel): without it, the call stays on the handset and the in-call audio
+picker offers only handset and loudspeaker.
+
+- Daemon log: `[AASession] ServiceDiscovery identity: ... (BT channel: none)` means the address is missing, and
+  `[AASession] no Bluetooth channel: call audio is Bluetooth HFP ...` says so in native audio mode.
+- Give it once: the car's own Bluetooth address, as the phone shows it for the car (Bluetooth settings, the car's
+  entry), in `NBT_BT_ADDR=AA:BB:CC:DD:EE:FF` in `nbt-aad.env`, or in a one-line file `/var/opt/aa/bt-addr`. With the
+  address the phone connects HFP to the car by itself and calls come through the car's speakers and microphone; the
+  log then shows `BT channel: <address>` and `BluetoothPairingRequest on Channel 15 ... answering already_paired=1`.
+- No address at hand: keeping the phone connected over Bluetooth in iDrive (Mobile devices → the phone → Connect)
+  while Android Auto runs over USB does the same, it just has to be reconnected by hand.
 
 ### Menu entry missing
 
