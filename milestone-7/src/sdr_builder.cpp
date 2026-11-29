@@ -71,9 +71,10 @@ bool readText(const char* path, char* out, size_t n) {
     out[0] = 0;
     FILE* f = fopen(path, "r");
     if (!f) return false;
-    const size_t k = fread(out, 1, n - 1, f);
+    size_t k = fread(out, 1, n - 1, f);
     fclose(f);
     out[k] = 0;
+    while (k && (out[k - 1] == 10 || out[k - 1] == 13 || out[k - 1] == 32 || out[k - 1] == 9)) out[--k] = 0;
     return k > 0;
 }
 
