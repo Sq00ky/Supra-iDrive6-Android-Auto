@@ -11,6 +11,12 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **Unreleased: Settings -> Restart iDrive (head unit reboot).**
+> - The Settings page gets **Restart iDrive**: two presses (so it cannot happen by accident), refused while the car
+>   is in R or a driving gear and while a software update is running; nbt-aad is stopped cleanly first, then the
+>   unit runs its own `OnOffDSICommander ecureset`. What that resets (the head unit only) and the alternatives
+>   considered: [docs/idrive-reboot.md](docs/idrive-reboot.md).
+>
 > **v1.9.122 / rhmiapp-99: iDrive freeze with other iDrive apps, every script on the 6WA HUD, Settings restart.**
 > - Supersedes the v1.9.121-pr370 test build (#370 only), which was published without an NBTApps package.
 > - **#370** (@alabalag1, #364): the iDrive app's daemon probe no longer waits up to 200 ms on iDrive's shared plugin

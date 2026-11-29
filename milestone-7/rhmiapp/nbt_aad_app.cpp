@@ -14,6 +14,9 @@
 //   Settings            (hmiAction 80 -> hmiState 14) - the checkboxes (rhmiapp-39: they were rows of hmiState 10
 //                                       before, which kept the menu long); the app refreshes their models on focus
 //   About               (hmiAction 25 -> hmiState 12) - one Richtext text, XML only
+//   Restart iDrive      (raAction 490, Settings page) - reboots the head unit through OnOffDSICommander ecureset;
+//                                       two presses, refused while moving / during a software update
+//                                       (rhmiapp/idrive_reboot.hpp; docs/idrive-reboot.md)
 // When the phone connects after Start, the app sends iDrive back to the main menu (focusEvent 50 -> NativeStateID 1,
 // the way BMW's ActiveSeating leaves its own screen), so stray knob presses under the Android Auto overlay land
 // there and not on Force Stop / Restart. Those two rows are also ignored while the overlay is up.
@@ -51,6 +54,7 @@
 #include <new>
 #include <sys/stat.h>
 #include <spawn.h>
+#include <dirent.h>
 #include <sys/wait.h>
 #include <dlfcn.h>
 #ifndef RTLD_DEFAULT
@@ -67,6 +71,7 @@
 #include "overlay_watch.hpp"
 #include "entry_key.hpp"
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
+#include "idrive_reboot.hpp"    // "Restart iDrive" row: confirmation + guard logic (host-tested)
 #include "../src/favourite_colour.hpp"
 #include "../src/status_hint.hpp"
 #include <vector>
@@ -243,6 +248,12 @@ const unsigned    kSettingsState  = 14;      // <hmiState id="14" parentId="10">
 const unsigned    kActStart       = 21;      // <raAction id="21"/> row "Start Android Auto"
 const unsigned    kActStop        = 22;      // <raAction id="22"/> row "Force Stop"
 const unsigned    kActRestart     = 23;      // <raAction id="23"/> row "Restart"
+// "Restart iDrive" (raAction 490) on the Settings page: the head unit's own ECU reset, two presses. Ids are in
+// the raAction / textIdModel / component namespaces respectively (they share numbers in NbtAad.xml, so 490-495
+// were checked in each pool separately).
+const unsigned    kActIreboot     = 490;
+const unsigned    kIrebootRowModel = 491;    // textIdModel: 54 idle / 55 "press again" / 56 "restarting"
+const unsigned    kIrebootButton  = 492;
 const unsigned    kStartRowModel  = 31;      // textIdModel of the Start row
 // Status wording (rhmiapp-98): the entry row and the Start row say what nbt-aad is doing. Static text ids, because
 // those rows are textIdModels; the daemon's status token picks which one.
@@ -2339,6 +2350,203 @@ void servicePfOps(bmw::PluginApp* app) {
     }
 }
 
+// ---- "Restart iDrive" row (raAction 490) ---------------------------------------------------------------------------
+// Reboots the head unit through its own OnOff manager: `OnOffDSICommander ecureset` asks
+// PowerStateController.DSYSReset for an ECUReset, which the OnOff component turns into its planned shutdown
+// (persistency flush, ordered stop of HMI/media/nav/connectivity, audio mute) before its V850 resets the unit.
+// Only this head unit is reset (docs/idrive-reboot.md has the strings and the alternatives).
+//
+// Two presses, kConfirmWindowS apart at most (nbt::idrivereboot, host-tested). Then: 'quit' to nbt-aad (the
+// Force Stop path, so its settings files are closed), wait until it is gone, sync(), and spawn the tool with a
+// clean environment (the HMI's LD_PRELOAD breaks non-graphics tools, as it does for pf_aa). The plugin is the
+// right place for it: the daemon has to be gone before the reset, and the row, the confirmation state and the
+// gear all live here. The tool only has to deliver one DSI request, so HmiMain3D going down a moment later is
+// harmless.
+const char* const kIrebootTools[2] = { "/opt/car/bin/OnOffDSICommander", "/opt/core/bin/OnOffDSICommander" };
+const char* const kIrebootOut = "/dev/shmem/nbt-aad-reboot.log";
+void bootGuardReset(const char* why);   // defined below with the guard (an intentional reboot resets it)
+long      g_irebootArmedAt = 0;        // wall clock of the first press (0 = not armed)
+pid_t     g_irebootPid = 0;            // the OnOffDSICommander we started
+int       g_irebootStage = 0;          // 0 idle, 2 tool running, 3 tool finished with an error
+bool      g_irebootWanted = false;     // confirmed: run it as soon as nbt-aad is gone
+uint32_t  g_irebootDoneMs = 0;         // when the row goes back to its label after a failure
+
+void irebootRowText(unsigned text, bool busy) {
+    if (!g_runApp) return;
+    bmw::TextID t(text);
+    g_runApp->updateModel(kIrebootRowModel, t);
+    bmw::Parcel p(busy);
+    g_runApp->setProperty(kIrebootButton, kPropWaiting, p);
+}
+
+// SwdlMaster/SwdlSlave running = a software update owns the unit. An ECU reset in the middle of it aborts the
+// update; the OnOff plan is not meant to run in KISU/SWDL mode. /proc/<pid>/exefile is what the daemon uses too
+// (src/mmr_launch.cpp); a unit without procfs finds nothing and the gear guard alone applies (logged).
+bool updateRunning() {
+    DIR* d = opendir("/proc");
+    if (!d) { alog("reboot iDrive: /proc not readable: update check skipped"); return false; }
+    bool found = false;
+    struct dirent* de;
+    while (!found && (de = readdir(d)) != NULL) {
+        char* end = NULL;
+        long pid = strtol(de->d_name, &end, 10);
+        if (pid <= 0 || !end || *end) continue;
+        char p[48];
+        snprintf(p, sizeof(p), "/proc/%ld/exefile", pid);
+        FILE* f = fopen(p, "r");
+        if (!f) continue;
+        char exe[200] = "";
+        if (fgets(exe, sizeof(exe), f)) {
+            if (strstr(exe, "SwdlMaster") || strstr(exe, "SwdlSlave")) found = true;
+        }
+        fclose(f);
+    }
+    closedir(d);
+    return found;
+}
+
+void irebootSpawnTool() {
+    const char* tool = NULL;
+    for (int i = 0; i < 2 && !tool; ++i)
+        if (access(kIrebootTools[i], X_OK) == 0) tool = kIrebootTools[i];
+    if (!tool) {
+        alog("reboot iDrive: no OnOffDSICommander in /opt/car/bin or /opt/core/bin: not restarting");
+        g_irebootWanted = false;
+        g_irebootStage = 3;
+        g_irebootDoneMs = nowMs() + 10000;
+        irebootRowText(kTxtPfFailed, false);
+        return;
+    }
+    sync();                                       // our settings and logs are on the medium before the unit goes
+    bootGuardReset("restart iDrive");             // an intentional reboot is not a bootloop; same as menu Start
+    char* argv[3];
+    argv[0] = const_cast<char*>(tool);
+    argv[1] = const_cast<char*>("ecureset");
+    argv[2] = NULL;
+    static char envPath[] = "PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/sys/bin:/opt/car/bin:/opt/core/bin";
+    static char envLibs[] = "LD_LIBRARY_PATH=/opt/car/lib:/opt/core/lib:/opt/sys/lib:/opt/os/lib:/boot/lib:/lib:/usr/lib";
+    char* envp[96];
+    int ne = 0;
+    envp[ne++] = envPath;
+    envp[ne++] = envLibs;
+    for (char** e = environ; e && *e && ne < 94; ++e) {
+        if (!strncmp(*e, "LD_PRELOAD=", 11) || !strncmp(*e, "PATH=", 5) || !strncmp(*e, "LD_LIBRARY_PATH=", 16)) continue;
+        envp[ne++] = *e;
+    }
+    envp[ne] = NULL;
+    int in = open("/dev/null", O_RDONLY);
+    int out = open(kIrebootOut, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    pid_t pid = -1;
+    if (in >= 0 && out >= 0) {
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_adddup2(&fa, in, 0);
+        posix_spawn_file_actions_adddup2(&fa, out, 1);
+        posix_spawn_file_actions_adddup2(&fa, out, 2);
+        if (posix_spawn(&pid, tool, &fa, NULL, argv, envp) != 0) pid = -1;
+        posix_spawn_file_actions_destroy(&fa);
+    }
+    int err = errno;
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
+    if (pid <= 0) {
+        alog("reboot iDrive: cannot start %s ecureset (errno %d)", tool, err);
+        g_irebootWanted = false;
+        g_irebootStage = 3;
+        g_irebootDoneMs = nowMs() + 10000;
+        irebootRowText(kTxtPfFailed, false);
+        return;
+    }
+    g_irebootPid = pid;
+    g_irebootStage = 2;
+    alog("reboot iDrive: %s ecureset started (pid %d); nbt-aad stopped first, filesystems synced", tool, (int)pid);
+}
+
+// Status poll: the confirmation window, the step after nbt-aad is gone, and the tool's failure path.
+void serviceIreboot() {
+    const uint32_t now = nowMs();
+    if (g_irebootArmedAt && !g_irebootWanted && g_irebootStage == 0
+        && (long)time(NULL) - g_irebootArmedAt > nbt::idrivereboot::kConfirmWindowS) {
+        g_irebootArmedAt = 0;
+        alog("reboot iDrive: confirmation window expired; the row is back to its label");
+        irebootRowText(54, false);
+    }
+    if (g_irebootWanted && g_irebootStage == 0 && g_stopPid == 0)
+        irebootSpawnTool();
+    if (g_irebootStage == 2 && g_irebootPid > 0 && !pidAlive((int)g_irebootPid)) {
+        // The unit is going down on success, so this is usually reached only on a failure (no DSI connection,
+        // tool refused). Its output is the only place that says why.
+        g_irebootStage = 3;
+        g_irebootDoneMs = now + 10000;
+        alog("reboot iDrive: OnOffDSICommander exited without resetting the unit; its output:");
+        FILE* f = fopen(kIrebootOut, "r");
+        char line[200];
+        int n = 0;
+        while (f && fgets(line, sizeof(line), f) && n < 40) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0]) { alog("OnOffDSICommander: %s", line); ++n; }
+        }
+        if (f) fclose(f);
+        g_irebootPid = 0;
+        g_irebootWanted = false;
+        irebootRowText(kTxtPfFailed, false);
+        return;
+    }
+    if (g_irebootStage == 3 && g_irebootDoneMs && (int32_t)(now - g_irebootDoneMs) >= 0) {
+        g_irebootStage = 0;
+        g_irebootDoneMs = 0;
+        irebootRowText(54, false);
+    }
+}
+
+bool onIrebootRow(void*, const bmw::Parcel&) {
+    alog("menu: Restart iDrive (raAction %u)", kActIreboot);
+    if (g_irebootWanted || g_irebootStage != 0) {
+        alog("reboot iDrive: ignored, a restart is already in progress");
+        return true;
+    }
+    nbt::idrivereboot::Press p;
+    p.armed = g_irebootArmedAt != 0;
+    p.armedAtS = g_irebootArmedAt;
+    p.nowS = (long)time(NULL);
+    p.gear = g_lastGear;
+    p.updateActive = updateRunning();
+    p.busy = g_stopPid != 0;
+    switch (nbt::idrivereboot::decide(p)) {
+    case nbt::idrivereboot::kRefuseBusy:
+        alog("reboot iDrive: refused, a stop/restart is already running");
+        break;
+    case nbt::idrivereboot::kRefuseUpdate:
+        alog("reboot iDrive: refused, a software update is running (SwdlMaster): finish or abort it first");
+        irebootRowText(kTxtPfFailed, false);
+        g_irebootDoneMs = nowMs() + 10000;
+        g_irebootStage = 3;
+        break;
+    case nbt::idrivereboot::kRefuseMoving:
+        g_irebootArmedAt = 0;
+        irebootRowText(kTxtPfFailed, false);
+        g_irebootDoneMs = nowMs() + 10000;
+        g_irebootStage = 3;
+        alog("reboot iDrive: refused, the car is moving (gear %d): stop and select P or N", g_lastGear);
+        break;
+    case nbt::idrivereboot::kArm:
+        g_irebootArmedAt = p.nowS > 0 ? p.nowS : 1;
+        irebootRowText(55, false);
+        alog("reboot iDrive: armed (gear %d); press again within %ld s to restart the head unit",
+             g_lastGear, nbt::idrivereboot::kConfirmWindowS);
+        break;
+    case nbt::idrivereboot::kExecute:
+        g_irebootArmedAt = 0;
+        g_irebootWanted = true;
+        irebootRowText(56, true);
+        alog("reboot iDrive: confirmed (gear %d, no update running): stopping nbt-aad, then OnOffDSICommander ecureset",
+             g_lastGear);
+        beginStop(false);                          // the Force Stop path: 'quit', then SIGTERM/SIGKILL if it hangs
+        break;
+    }
+    return true;
+}
+
 bool onLciMediaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     if (pluginNativeAudioActive()) {   // the row is hidden then; nothing a press could change
         alog("settings: \"Native Functionality Media Controls Restore\" press ignored (native audio: always on)");
@@ -2661,6 +2869,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_speechBtShown) showSpeechBt(app);
     if (!g_hudCyrillicShown) showHudCyrillic(app);
     servicePfOps(app);
+    serviceIreboot();
     if (!g_stopPid) recoverScreenIfUnclean();            // killed / crashed outside Force Stop
     serviceStop();
     serviceAutostart();
@@ -3069,6 +3278,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);
     addAction(self, kActPfCheck, &onPfCheckRow);
+    addAction(self, kActIreboot, &onIrebootRow);
     addAction(self, kActPfUninstall, &onPfUninstallRow);
     addAction(self,248,&onFavouriteBarToggle);
     addAction(self,426,&onHudCyrillicToggle);

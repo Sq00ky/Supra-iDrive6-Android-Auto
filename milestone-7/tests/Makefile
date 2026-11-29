@@ -131,6 +131,7 @@ SRC_test_aa_phone_status   :=
 SRC_test_volume            := src/audio/mixer.cpp src/audio/playout.cpp src/audio/drift.cpp src/audio/stream_rate.cpp
 SRC_test_wpp               := src/wireless_setup.cpp
 SRC_test_settings_watch    :=
+SRC_test_idrive_reboot     :=
 SRC_test_wfd_own           := src/wireless_setup.cpp src/gcf_client.cpp
 
 # Arguments some tests take (paths relative to milestone-7).

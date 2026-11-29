@@ -50,6 +50,7 @@
       <raAction id="425"/>
       <raAction id="426"/>
       <raAction id="248"/>
+      <raAction id="490"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1">
@@ -238,6 +239,16 @@
         <synonyms/>
       </textIdModel>
       <raBoolModel id="250"/>
+      <!-- "Restart iDrive" row (raAction 490): the label switches between these three while idle / armed / running. -->
+      <textIdModel id="491" textId="54">
+        <synonyms/>
+      </textIdModel>
+      <textIdModel id="493" textId="55">
+        <synonyms/>
+      </textIdModel>
+      <textIdModel id="494" textId="56">
+        <synonyms/>
+      </textIdModel>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -337,6 +348,9 @@
           <button action="136" id="140" model="138" text="Check PF Rules"/>
           <button action="137" id="141" model="139" text="Uninstall PF Rules"/>
           <button action="420" id="461" text="Car manufacturer"/>
+          <separator id="495"/>
+          <!-- Reboots the head unit (OnOffDSICommander ecureset). Two presses, refused while moving. -->
+          <button action="490" id="492" model="491" text="Restart iDrive"/>
         </components>
       </hmiState>
       <!-- Build versions, filled when the page is shown (BasicString into two Richtext labels): the daemon build
