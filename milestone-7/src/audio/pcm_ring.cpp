@@ -90,6 +90,17 @@ size_t PcmRing::clear() {
     return n;
 }
 
+size_t PcmRing::skip(size_t len) {
+    pthread_mutex_lock(&mutex_);
+    const size_t n = len < used_ ? len : used_;
+    if (n > 0) {
+        head_ = (head_ + n) % capacity_;
+        used_ -= n;
+    }
+    pthread_mutex_unlock(&mutex_);
+    return n;
+}
+
 uint64_t PcmRing::droppedBytes() const {
     pthread_mutex_lock(&mutex_);
     uint64_t d = dropped_;

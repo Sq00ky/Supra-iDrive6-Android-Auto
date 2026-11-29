@@ -45,16 +45,22 @@ inline bool betweenScreens(int vc, const char* widget, const char* title) {
 
 class OverlayWatch {
 public:
-    enum Act { NONE, STEP_ASIDE, COME_BACK, DRIVER, BLOCKED };
+    enum Act { NONE, STEP_ASIDE, COME_BACK, DRIVER, BLOCKED, OWN_SOURCE };
 
     OverlayWatch() : nIgnore_(0), cur_(-1), curSince_(0), home_(-1), pend_(-1), pendMs_(0), pendInput_(false),
                      pendKnob_(true), aside_(-1), asideFrom_(-1), asideMs_(0), isAside_(false), ownMs_(0),
-                     ownSet_(false) {}
+                     ownSet_(false), srcMs_(0), srcSet_(false), srcLag_(0) {}
 
     void addIgnore(int vc) { if (nIgnore_ < kMaxIgnore) ignore_[nIgnore_++] = vc; }
 
     // We moved iDrive ourselves (event 52, "show", the entry): what follows for 2 s is not a car overlay.
     void own(uint32_t now) { ownMs_ = now; ownSet_ = true; }
+
+    // nbt-aad's last audio source build ("audioconn -b", state record field 6; 0 = none / older daemon). iDrive opens
+    // its Media/Radio screen for it (car 2026-11-28: build 833.05, context 20 at 833.27, Android Auto stepped aside as
+    // for a popup). Set on every status poll: the record can reach us after the screen's hmi.graphicalContext.
+    void ownSource(uint32_t buildMs) { srcSet_ = buildMs != 0; srcMs_ = buildMs; }
+    int sourceLagMs() const { return srcLag_; }    // screen time - build time of the last OWN_SOURCE
 
     // Driver chose Android Auto through the entry: whatever we stepped aside for is over.
     void reset(uint32_t now) { isAside_ = false; pend_ = -1; own(now); }
@@ -114,6 +120,10 @@ public:
         pend_ = -1;
         if (pendInput_ || inputNow || (knobNow && pendKnob_)) { home_ = p; return DRIVER; }
         if (blocked || !aaOnScreen) return BLOCKED;
+        if (srcSet_) {
+            int32_t lag = (int32_t)(pendMs_ - srcMs_);   // the screen 0.2 s after the build; a little before = clock jitter
+            if (lag >= -(int32_t)kSrcEarlyMs && lag < (int32_t)kOwnMs) { home_ = p; srcLag_ = lag; return OWN_SOURCE; }
+        }
         aside_ = p;
         asideFrom_ = home_;
         asideMs_ = now;
@@ -153,6 +163,7 @@ private:
     static const uint32_t kSettleMs = 300;    // a hard key's input reaches the daemon's state file (250 ms tick)
     static const uint32_t kBackMs = 2000;     // back on the old screen this long = the overlay is really gone
     static const uint32_t kHideLagMs = 3000;
+    static const uint32_t kSrcEarlyMs = 500;  // screen reported up to this long before the recorded build time
 
     static bool isOwnState(int vc) { return vc == kAaState || vc == kMenuState || vc == kSettingsState || vc == kVersionState || vc == kColourState || vc == kPickerState; }
     bool isOwn(int vc) const {
@@ -175,6 +186,9 @@ private:
     bool isAside_;
     uint32_t ownMs_;
     bool ownSet_;
+    uint32_t srcMs_;
+    bool srcSet_;
+    int srcLag_;
 };
 
 } // namespace nbt
