@@ -5,9 +5,13 @@
 // TWICE like the emulated Supra does, and can refuse frames, hand out iDrive's model ids, and drop the connection.
 //
 // Covered: the create reply walk (handle, list model, text range), duplicate answers dropped by session, the frame
-// order of one group (texts, list, ctrl 0x2E, commit, twice), 0x21 / 0x22 / 0x27 refusals (dispose, backoff, give up
-// after three), a track change rate-limited to one group per 500 ms, reconnect after the link drops, dispose on stop,
-// and the fail-closed path when a reply hands us iDrive's own list models.
+// order of one open group (texts, list, cursor 0x13, state 0x2E, commit - twice) and of a silent one (texts, list,
+// commit: no 0x2E), 0x21 / 0x22 / 0x27 refusals (dispose, backoff, give up after three), a track change rate-limited to
+// one group per 500 ms, reconnect after the link drops, dispose on stop, the fail-closed path when a reply hands us
+// iDrive's own list models, and the kl3 behaviour: rows Previous / title / Next with the title row display-only (the
+// cursor only ever on Previous or Next, starting on Next, no play/pause), a track change or pause that does not open
+// the pop-up unless NBT_KOMBI_LIST_SHOW_ON_TRACK is on, the fade (0x2E = 0xFFFFFFFF, instance kept) and the wheel's
+// reopen, the wheel's cursor steps and press actions, and a selection notification from the KOMBI.
 #include "cluster/ric_list_client.hpp"
 
 #include <assert.h>
@@ -48,7 +52,7 @@ class FakeKombi {
 public:
     FakeKombi()
         : listenFd_(-1), port_(0), stop_(false), dup_(false), createRc_(0), modelRc_(0), closeAfter_(0),
-          idriveReply_(false), handle_(0x64), conns_(0), served_(0) {
+          idriveReply_(false), handle_(0x64), eventAfter_(0), eventRow_(0), conns_(0), served_(0) {
         pthread_mutex_init(&mu_, NULL);
         pthread_cond_init(&cv_, NULL);
     }
@@ -64,6 +68,8 @@ public:
     void setCloseAfter(unsigned n) { closeAfter_ = n; } // 0 = keep the connection
     void setIdriveReply(bool v) { idriveReply_ = v; }
     void setHandle(uint32_t h) { handle_ = h; }
+    // Send ONE unsolicited 0x2C selection notification (row) after the n-th request on a connection.
+    void setEventAfter(unsigned n, unsigned row) { eventAfter_ = n; eventRow_ = row; }
 
     bool start() {
         listenFd_ = socket(AF_INET, SOCK_STREAM, 0);
@@ -264,7 +270,23 @@ private:
                 rc = modelRc_;
             }
             sendReply(fd, m, rc, payload);
-            if (closeAfter_ && ++onConn >= closeAfter_) return;
+            ++onConn;
+            if (eventAfter_ && onConn == eventAfter_) {
+                // An EVENT / NOTIFICATION (message type 0x02) carrying a 0x2C selection on our instance, the shape the
+                // KOMBI would use if it ever reported a row back (no J29 capture has one).
+                Bytes ev;
+                ev.push_back(0xB0); ev.push_back(0x0E);
+                ev.push_back(0x00); ev.push_back(0x02);
+                riclist::put32(ev, 8 + 24);
+                ev.push_back(0x7E); ev.push_back(0x01);
+                ev.push_back(0x00); ev.push_back(0x01);
+                ev.push_back(0x01); ev.push_back(0x01); ev.push_back(0x02); ev.push_back(0x00);
+                Bytes b = cursorBody(0x64, 0x2C000000u, (uint16_t)eventRow_);
+                b[8] = 0x2C;
+                ev.insert(ev.end(), b.begin(), b.end());
+                send(fd, &ev[0], ev.size(), 0);
+            }
+            if (closeAfter_ && onConn >= closeAfter_) return;
         }
     }
 
@@ -278,6 +300,7 @@ private:
     unsigned closeAfter_;
     bool idriveReply_;
     uint32_t handle_;
+    unsigned eventAfter_, eventRow_;
     unsigned conns_, served_;
     std::vector<Req> reqs_;
 };
@@ -319,17 +342,21 @@ bool waitGaveUp(KombiListClient& c, int timeoutMs) {
     return true;
 }
 
-// The frame order every group must have, twice: four texts, the list, the 0x2E state, the commit.
+// The frame order every group must have, twice: four texts, the list, the cursor, the 0x2E state, the commit.
 void checkGroupOrder(const std::vector<Req>& r, size_t from) {
-    assert(r.size() >= from + 14);
+    assert(r.size() >= from + 16);
     for (int round = 0; round < 2; ++round) {
-        const size_t base = from + (size_t)round * 7;
+        const size_t base = from + (size_t)round * 8;
         for (int i = 0; i < 4; ++i) assert(r[base + (size_t)i].method == 0x0003);
         assert(r[base + 4].method == 0x000B);
         assert(r[base + 5].method == 0x0009);
-        assert(r[base + 6].method == 0x0004);
-        assert(get32(r[base + 5].body, 4) == 0x2E000000u);        // the state frame, not the cursor
-        assert(get32(r[base + 5].body, 22) == 0x30000000u);       // listed = our list
+        assert(r[base + 6].method == 0x0009);
+        assert(r[base + 7].method == 0x0004);
+        assert(get32(r[base + 5].body, 4) == 0x13000000u);        // the cursor, iDrive's 24-byte body
+        assert(r[base + 5].body[8] == 0x13 && r[base + 5].body.size() == 24);
+        assert(((unsigned)r[base + 5].body[22] << 8 | r[base + 5].body[23]) == 2);   // on Next, never the title
+        assert(get32(r[base + 6].body, 4) == 0x2E000000u);        // the state frame
+        assert(get32(r[base + 6].body, 22) == 0x30000000u);       // listed = our list
     }
 }
 
@@ -340,6 +367,7 @@ void testCreateAndGroup() {
     assert(fake.start());
     KombiListClient c;
     c.setIoTimeoutMs(500);
+    c.setShowOnTrack(true);            // this test is about the open group; the default (silent) is testNoOpenOnTrack
     assert(c.start("127.0.0.1", fake.port()));
     assert(c.handle() == 0);           // nothing before a create reply
     c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
@@ -353,14 +381,14 @@ void testCreateAndGroup() {
     assert(c.creates() == 1);
 
     const std::vector<Req> r = fake.snapshot();
-    assert(r.size() >= 1 + 14);
+    assert(r.size() >= 1 + 16);
     assert(r[0].method == 0x0001 && r[0].client == 0x7E01);
     assert(r[0].body == createStringsBody(kNameList, kNameListControl, std::string(), kRows, kCols, kMaxText));
     checkGroupOrder(r, 1);
-    assert(textOf(r[1].body) == "Spotify");             // header = the app name
-    assert(textOf(r[2].body) == "Around the World");
-    assert(textOf(r[3].body) == "Daft Punk");
-    assert(textOf(r[4].body) == "Homework");
+    assert(textOf(r[1].body) == "Spotify - Daft Punk");  // header: "App - Artist" when the whole line fits 30 units
+    assert(textOf(r[2].body) == "Previous");
+    assert(textOf(r[3].body) == "Around the World");    // the title row
+    assert(textOf(r[4].body) == "Next");
     assert(get32(r[1].body, 4) == 0x03000020u);         // our own text indices, above iDrive's 1..6
     // the list names our three row texts and our header
     const size_t lp = 17 + 25;
@@ -395,6 +423,7 @@ void testRateLimitAndTrackChange() {
     assert(fake.start());
     KombiListClient c;
     c.setIoTimeoutMs(500);
+    c.setShowOnTrack(true);
     assert(c.start("127.0.0.1", fake.port()));
     c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
     assert(waitClients(1, c, 5000));
@@ -406,10 +435,12 @@ void testRateLimitAndTrackChange() {
     assert(gap >= 450);                 // the 500 ms rate limit, less scheduling slack
 
     const std::vector<Req> r = fake.snapshot();
-    // the second group is the last 14 frames: its rows are the new track
-    const size_t base = r.size() - 14;
-    assert(textOf(r[base + 1].body) == "One More Time");
-    assert(textOf(r[base + 3].body) == "Discovery");
+    // the second group is the last 8 frames (its second round): header, Previous, the new title, Next
+    const size_t base = r.size() - 8;
+    assert(textOf(r[base + 0].body) == "Spotify - Daft Punk");
+    assert(textOf(r[base + 1].body) == "Previous");
+    assert(textOf(r[base + 2].body) == "One More Time");
+    assert(textOf(r[base + 3].body) == "Next");
 
     // the same state again changes nothing: no third group
     c.update("One More Time", "Daft Punk", "Discovery", "Spotify", true);
@@ -449,11 +480,12 @@ void testRefusal(uint8_t rc) {
 
 void testReconnect() {
     FakeKombi fake;
-    fake.setCloseAfter(15);             // a whole create + group, then the link is gone
+    fake.setCloseAfter(17);             // a whole create + group (1 + 16 frames), then the link is gone
     assert(fake.start());
     KombiListClient c;
     c.setIoTimeoutMs(300);
     c.setBackoffMs(100, 100);
+    c.setShowOnTrack(true);
     assert(c.start("127.0.0.1", fake.port()));
     c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
     assert(waitClients(1, c, 8000));
@@ -484,6 +516,272 @@ void testIdriveReplyFailClosed() {
     printf("testIdriveReplyFailClosed OK\n");
 }
 
+// The fade: 0x2E listed = 0xFFFFFFFF after showMs, the instance and the socket stay (no dispose, no create on the way
+// back), and the next track change reopens the same instance.
+void testFadeAndReopen() {
+    FakeKombi fake;
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(350);
+    c.setShowOnTrack(true);            // a track change reopens here; the default keeps it shut (testNoOpenOnTrack)
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    assert(c.shown());
+
+    uint32_t end = monoMs() + 3000;
+    while (c.fades() == 0 && (int32_t)(monoMs() - end) < 0) usleep(10000);
+    assert(c.fades() == 1);
+    assert(!c.shown());
+    assert(c.creates() == 1);
+    assert(fake.countMethod(0x0007) == 0);                 // the instance was NOT disposed
+    assert(fake.connections() == 1);                       // and the socket is the same one
+    std::vector<Req> r = fake.snapshot();
+    assert(r.size() >= 2);
+    assert(r[r.size() - 2].method == 0x0009);              // 0x2E = 0xFFFFFFFF
+    assert(get32(r[r.size() - 2].body, 4) == 0x2E000000u);
+    assert(get32(r[r.size() - 2].body, 22) == 0xFFFFFFFFu);
+    assert(r[r.size() - 1].method == 0x0004);              // + the commit
+
+    const unsigned before = fake.count();
+    c.update("One More Time", "Daft Punk", "Discovery", "Spotify", true);
+    assert(waitClients(2, c, 5000));
+    assert(c.shown());
+    assert(c.creates() == 1);                              // reopened on the same instance
+    assert(fake.countMethod(0x0001) == 1);
+    r = fake.snapshot();
+    bool opened = false;
+    for (size_t i = before; i < r.size(); ++i)
+        if (r[i].method == 0x0009 && get32(r[i].body, 4) == 0x2E000000u && get32(r[i].body, 22) == 0x30000000u)
+            opened = true;
+    assert(opened);
+    c.stop();
+    fake.shutdown();
+    printf("testFadeAndReopen OK\n");
+}
+
+// A paused track keeps the instance and redraws once (then the fade takes it down): only "nothing to show" disposes.
+void testPauseKeepsInstance() {
+    FakeKombi fake;
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(60000);
+    c.setShowOnTrack(true);
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", false);   // paused
+    assert(waitClients(2, c, 5000));
+    assert(fake.countMethod(0x0007) == 0);                 // no dispose on pause
+    assert(c.shown());
+    c.update(std::string(), std::string(), std::string(), std::string(), false);   // AA ended
+    const uint32_t end = monoMs() + 2000;
+    while (fake.countMethod(0x0007) == 0 && (int32_t)(monoMs() - end) < 0) usleep(10000);
+    assert(fake.countMethod(0x0007) == 1);                 // disposed once, on the disconnect
+    assert(!c.shown());
+    c.stop();
+    fake.shutdown();
+    printf("testPauseKeepsInstance OK\n");
+}
+
+// The wheel: the press acts on the row the cursor is on, a turn moves the cursor and commits list + cursor + state,
+// the top and bottom rows clamp.
+void testWheelCursorAndPress() {
+    FakeKombi fake;
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(60000);
+    c.setShowOnTrack(true);            // the wheel tests want the pop-up already up
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    assert(c.cursorRow() == 2);                            // Next: the title row is never a cursor position
+    assert(c.wheelPress() == KombiListClient::kPressNext);
+
+    // The pure step: up lands on Previous, down lands on Next, and that is the clamp at both ends too.
+    assert(KombiListClient::rowAfterTurn(2, 1) == 0);
+    assert(KombiListClient::rowAfterTurn(0, 1) == 0);      // still Previous
+    assert(KombiListClient::rowAfterTurn(0, -1) == 2);
+    assert(KombiListClient::rowAfterTurn(2, -1) == 2);     // still Next
+
+    const unsigned before = fake.count();
+    c.wheelTurn(1);                                        // up: Previous, skipping the title row
+    assert(c.cursorRow() == 0);
+    uint32_t end = monoMs() + 3000;
+    while (c.cursorMoves() == 0 && (int32_t)(monoMs() - end) < 0) usleep(10000);
+    assert(c.cursorMoves() == 1);
+    std::vector<Req> r = fake.snapshot();
+    assert(r.size() >= before + 4);
+    const size_t b = r.size() - 4;
+    assert(r[b].method == 0x000B);                                    // the list
+    assert(r[b + 1].method == 0x0009 && get32(r[b + 1].body, 4) == 0x13000000u);
+    assert(r[b + 1].body.size() == 24 && r[b + 1].body[8] == 0x13);
+    assert((((unsigned)r[b + 1].body[22] << 8) | r[b + 1].body[23]) == 0);
+    assert(r[b + 2].method == 0x0009 && get32(r[b + 2].body, 4) == 0x2E000000u);
+    assert(r[b + 3].method == 0x0004);                                // commit
+    assert(c.wheelPress() == KombiListClient::kPressPrevious);
+
+    c.wheelTurn(1);                                        // already on the first row: no move
+    assert(c.cursorRow() == 0);
+    c.wheelTurn(-1);                                       // down: Next, skipping the title row
+    assert(c.cursorRow() == 2);
+    end = monoMs() + 3000;
+    while (c.cursorMoves() < 2 && (int32_t)(monoMs() - end) < 0) usleep(10000);
+    assert(c.cursorMoves() == 2);
+    r = fake.snapshot();
+    assert(r.size() >= b + 8);
+    assert(r[r.size() - 4].method == 0x000B);
+    assert((((unsigned)r[r.size() - 3].body[22] << 8) | r[r.size() - 3].body[23]) == 2);
+    assert(c.wheelPress() == KombiListClient::kPressNext);
+    c.wheelTurn(-1);                                       // already on the last row: no move
+    assert(c.cursorRow() == 2);
+    assert(c.cursorMoves() == 2);
+    c.stop();
+    fake.shutdown();
+    printf("testWheelCursorAndPress OK\n");
+}
+
+// A turn while the pop-up is closed reopens it on the title row without moving; a press then acts on that row.
+void testWheelReopensAfterFade() {
+    FakeKombi fake;
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(300);
+    c.setShowOnTrack(true);
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    c.wheelTurn(1);                                        // moves to Previous before the fade
+    assert(c.cursorRow() == 0);
+    uint32_t end = monoMs() + 3000;
+    while (c.fades() == 0 && (int32_t)(monoMs() - end) < 0) usleep(10000);
+    assert(c.fades() == 1 && !c.shown());
+    c.wheelTurn(-1);                                       // hidden: reopens on Next, does not step
+    assert(c.cursorRow() == 2);
+    assert(waitClients(2, c, 5000));
+    assert(c.shown());
+    assert(c.wheelPress() == KombiListClient::kPressNext);
+    assert(c.creates() == 1);
+    c.stop();
+    fake.shutdown();
+    printf("testWheelReopensAfterFade OK\n");
+}
+
+static int g_selectAction = 0;
+static void onSelect(int action, void*) { g_selectAction = action; }
+
+// A selection notification from the KOMBI (0x2C on our instance) is logged and turned into the row's action.
+// The default (NBT_KOMBI_LIST_SHOW_ON_TRACK unset): a track change and a pause update the instance but do NOT open the
+// pop-up. On the car the HUD mirrors the panel's list pop-up, so an unsolicited 0x2E shows the song list there.
+void testNoOpenOnTrack() {
+    FakeKombi fake;
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(60000);
+    c.setShowOnTrack(false);
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    assert(!c.shown());                              // nothing opened
+    assert(fake.countMethod(0x0009) == 0);           // no 0x2E at all, open or close
+    assert(fake.countMethod(0x000B) == 2);           // the list went out (both rounds)
+    assert(fake.countMethod(0x0003) == 8);           // four texts x2
+    assert(fake.countMethod(0x0004) == 2);           // and the commit, so the frames were answered
+    std::vector<Req> r = fake.snapshot();
+    // per round: four texts, the list, the commit - and no cursor frame while the pop-up is closed
+    for (int round = 0; round < 2; ++round) {
+        const size_t b = 1 + (size_t)round * 6;
+        for (int i = 0; i < 4; ++i) assert(r[b + (size_t)i].method == 0x0003);
+        assert(r[b + 4].method == 0x000B);
+        assert(r[b + 5].method == 0x0004);
+    }
+
+    // a track change: still silent, the new text on the wire
+    c.update("One More Time", "Daft Punk", "Discovery", "Spotify", true);
+    assert(waitClients(2, c, 5000));
+    assert(!c.shown() && fake.countMethod(0x0009) == 0);
+    r = fake.snapshot();
+    assert(textOf(r[r.size() - 4].body) == "One More Time");   // texts .., list, commit
+
+    // pause / resume: silent too
+    c.update("One More Time", "Daft Punk", "Discovery", "Spotify", false);
+    assert(waitClients(3, c, 5000));
+    c.update("One More Time", "Daft Punk", "Discovery", "Spotify", true);
+    assert(waitClients(4, c, 5000));
+    assert(!c.shown() && fake.countMethod(0x0009) == 0);
+
+    // the thumb wheel is the only thing that opens it, on Next
+    c.wheelTurn(-1);
+    assert(waitClients(5, c, 5000));
+    assert(c.shown());
+    assert(c.cursorRow() == 2);
+    r = fake.snapshot();
+    bool opened = false;
+    for (size_t i = 0; i < r.size(); ++i)
+        if (r[i].method == 0x0009 && get32(r[i].body, 4) == 0x2E000000u && get32(r[i].body, 22) == 0x30000000u)
+            opened = true;
+    assert(opened);
+
+    // and a track change while it is up keeps it up, in place
+    c.update("Digital Love", "Daft Punk", "Discovery", "Spotify", true);
+    assert(waitClients(6, c, 5000));
+    assert(c.shown());
+    c.stop();
+    fake.shutdown();
+    printf("testNoOpenOnTrack OK\n");
+}
+
+// A track change puts the cursor back on Next (a reopen does too), so nothing ever starts on the title row.
+void testNewTrackCursorOnNext() {
+    FakeKombi fake;
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(60000);
+    c.setShowOnTrack(true);
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    c.wheelTurn(1);
+    assert(c.cursorRow() == 0);
+    c.update("One More Time", "Daft Punk", "Discovery", "Spotify", true);
+    assert(c.cursorRow() == 2);                            // new track: back on Next
+    assert(waitClients(2, c, 5000));
+    assert(c.groups() == 2);
+    c.stop();
+    fake.shutdown();
+    printf("testNewTrackCursorOnNext OK\n");
+}
+
+// A selection notification from the KOMBI (0x2C on our instance) is logged and turned into the row's action - except on
+// the title row, which is display-only and has no action.
+void testKombiSelection(unsigned row, int expect) {
+    g_selectAction = 0x7F;                                 // a value no action can be, so "nothing ran" is visible
+    FakeKombi fake;
+    fake.setEventAfter(1 + 16, row);                       // after the create and one group: this row selected
+    assert(fake.start());
+    KombiListClient c;
+    c.setIoTimeoutMs(500);
+    c.setShowMs(60000);
+    c.setShowOnTrack(true);
+    c.setSelectHook(&onSelect, NULL);
+    assert(c.start("127.0.0.1", fake.port()));
+    c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+    assert(waitClients(1, c, 5000));
+    const uint32_t end = monoMs() + 3000;
+    while (c.events() == 0 && (int32_t)(monoMs() - end) < 0) usleep(10000);
+    assert(c.events() == 1);
+    assert(g_selectAction == expect);
+    c.stop();
+    fake.shutdown();
+    printf("testKombiSelection row %u OK\n", row);
+}
+
 void testNotEnabled() {
     assert(!KombiListClient().running());
     printf("testNotEnabled OK\n");
@@ -500,6 +798,15 @@ int main() {
     testRefusal(0x27);                  // model id type does not match the frame's type
     testReconnect();
     testIdriveReplyFailClosed();
+    testFadeAndReopen();
+    testPauseKeepsInstance();
+    testWheelCursorAndPress();
+    testWheelReopensAfterFade();
+    testNoOpenOnTrack();
+    testNewTrackCursorOnNext();
+    testKombiSelection(2, (int)KombiListClient::kPressNext);
+    testKombiSelection(0, (int)KombiListClient::kPressPrevious);
+    testKombiSelection(1, 0x7F);          // the title row: no action at all
     printf("test_ric_list_client OK\n");
     return 0;
 }

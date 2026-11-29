@@ -2019,6 +2019,16 @@ static void sendMediaKey(uint32_t key, const char* what) {
     g_session.postKeyEvent(key, false);
 }
 
+// A selection the KOMBI reports back on our own list instance (0x2C; no J29 capture has one, so this may never run):
+// the row means the same thing a thumb-wheel press on it means. Only Previous and Next are selectable - the title row
+// is display-only, so it has no action. Client worker thread.
+static void onKombiListSelect(int action, void*) {
+    if (action == (int)nbt::ricown::KombiListClient::kPressPrevious)
+        sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "cluster list selection: Previous");
+    else if (action == (int)nbt::ricown::KombiListClient::kPressNext)
+        sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list selection: Next");
+}
+
 // The gesture camera's two-finger gesture (capture thread, once per gesture; native audio only). iDrive got the same
 // gesture and skips its own active source, which in native audio is the browser source with nothing behind it.
 static void onCameraGesture(int id, void*) {
@@ -2140,12 +2150,28 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         }
         return;                                   // st == 2: the hold already minimized AA, swallow the release
     }
-    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn: only remembered, for the press below
+    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn (fkt C30, rest 7f)
         g_wheelTurns.turn((uint8_t)(ev.delta + 0x7F), monoMs());
+        if (g_kombiList.handlesWheel()) {
+            // One step per excursion away from 7f: a single notch arrives as 7f -> 83 -> 80 -> 7f (or 7c -> 7d), so only
+            // the frame that LEAVES 7f counts; the way back is the same notch, not a second one.
+            static int s_lastDelta = 0;
+            const int prev = s_lastDelta;
+            s_lastDelta = ev.delta;
+            if (ev.delta != 0 && prev == 0) g_kombiList.wheelTurn(ev.delta);
+        }
         return;
     }
-    if (ev.what && !strcmp(ev.what, "MFL_WHEEL")) {   // thumb-wheel press: the row under the cluster list's cursor
+    if (ev.what && !strcmp(ev.what, "MFL_WHEEL")) {   // thumb-wheel press (fkt C31, 01 down / 00 up)
         if (!ev.down) { g_wheelTurns.touch(monoMs()); return; }
+        if (g_kombiList.handlesWheel()) {             // our own list instance is up: its cursor row decides
+            const nbt::ricown::KombiListClient::WheelAction a = g_kombiList.wheelPress();
+            if (a == nbt::ricown::KombiListClient::kPressPrevious)
+                sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "cluster list: Previous");
+            else if (a == nbt::ricown::KombiListClient::kPressNext)
+                sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list: Next");
+            return;
+        }
         if (!g_wheelMediaKeys) {
             printf("[Media] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
             return;
@@ -2648,8 +2674,10 @@ int main(int argc, char* argv[]) {
     // An explicit fallback setting or a measured BMW profile selects the two-second roll-and-press policy.
     g_useProfileWheelPolicy = f15Wheel || nbt::envFlag("NBT_MFL_WHEEL_FALLBACK") == 1;   // =0 must not count as on
     g_kombiMedia.start(audio_mode != nbt::AUDIO_MODE_BT, NULL, f15Wheel);
-    if (nbt::ricown::KombiListClient::enabled())
+    if (nbt::ricown::KombiListClient::enabled()) {
+        g_kombiList.setSelectHook(&onKombiListSelect, NULL);   // a 0x2C selection from the KOMBI, if one ever comes
         g_kombiList.start(nbt::ricown::KombiListClient::hostFromEnv(), nbt::ricown::KombiListClient::portFromEnv());
+    }
     else
         printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=1 turns it on)\n");
     if (audio_mode == nbt::AUDIO_MODE_BT)
