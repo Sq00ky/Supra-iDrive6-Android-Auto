@@ -129,6 +129,7 @@
 #include "tile_process.hpp"
 #include "cluster/nav_core.hpp"
 #include "cluster/ric_media.hpp"
+#include "cluster/ric_list_client.hpp"
 #include "gesture_sniff.hpp"
 #include <termios.h>
 
@@ -164,6 +165,7 @@ static nbt::AASession g_session;
 static nbt::kombinav::KombiNav g_kombiNav;   // Android Auto turn arrows on the J29 cluster / HUD (opt-in)
 static nbt::gesture::Sniffer g_gestureSniff;     // two-finger gesture -> next track in native audio (gesture_sniff.hpp)
 static nbt::riclist::KombiMedia g_kombiMedia;
+static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (NBT_KOMBI_LIST=1)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
@@ -1978,6 +1980,7 @@ static void resetMedia(const char* why) {
     pthread_mutex_unlock(&g_mediaMutex);
     g_kombiNav.setNowPlaying(std::string());
     g_kombiMedia.update(std::string(), false);
+    g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
     printf("[Media] cleared (%s)\n", why);
 }
 
@@ -1997,8 +2000,14 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
         }
     }
     const std::string line = changed ? nbt::mediaClusterLine(g_media) : std::string();
+    // The cluster's own list instance (NBT_KOMBI_LIST): title / artist / album as three rows, the app name as its
+    // header. update() only takes a mutex - the worker rate-limits and does the network.
+    const std::string listSong = g_media.song, listArtist = g_media.artist, listAlbum = g_media.album,
+                      listSource = g_media.source;
+    const bool listPlaying = g_media.state == 2;                  // 2 = playing
     pthread_mutex_unlock(&g_mediaMutex);
     if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
+    g_kombiList.update(listSong, listArtist, listAlbum, listSource, listPlaying);
 }
 
 // One press: a media key acts on the down edge, and the phone expects the release too.
@@ -2639,6 +2648,10 @@ int main(int argc, char* argv[]) {
     // An explicit fallback setting or a measured BMW profile selects the two-second roll-and-press policy.
     g_useProfileWheelPolicy = f15Wheel || nbt::envFlag("NBT_MFL_WHEEL_FALLBACK") == 1;   // =0 must not count as on
     g_kombiMedia.start(audio_mode != nbt::AUDIO_MODE_BT, NULL, f15Wheel);
+    if (nbt::ricown::KombiListClient::enabled())
+        g_kombiList.start(nbt::ricown::KombiListClient::hostFromEnv(), nbt::ricown::KombiListClient::portFromEnv());
+    else
+        printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=1 turns it on)\n");
     if (audio_mode == nbt::AUDIO_MODE_BT)
         printf("[Gesture] two-finger gesture capture off: audio mode is Bluetooth (iDrive skips the phone itself)\n");
     else if (nbt::envFlag("NBT_GESTURE_SNIFF") == 0)
@@ -3179,6 +3192,7 @@ int main(int argc, char* argv[]) {
     voice.deactivate("shutdown");   // never leave the car mic scenario active behind us
     g_gestureSniff.stop();
     g_kombiMedia.stop();
+    g_kombiList.stop();             // closes our pop-up and disposes the list instance
     g_kombiNav.stop();              // clears a cluster/HUD arrow (one quick attempt)
     printf("[Main] [+%.2f s] cluster/HUD arrows stopped\n", upSec() - t0);
     tcp_server.stop();         // no more onClientConnected -> no session can start behind our back
