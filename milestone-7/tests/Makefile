@@ -31,6 +31,7 @@ SRC_test_favourite_composition :=
 SRC_test_favourite_ready :=
 SRC_test_favourite_retry :=
 SRC_test_favourite_release :=
+SRC_test_favourite_owner :=
 SRC_test_favourite_press :=
 SRC_test_favourite_colour :=
 SRC_test_favourite_picker :=
@@ -38,6 +39,7 @@ SRC_test_aa_sensor_msg     :=
 SRC_test_alt_wifi          := src/wireless_setup.cpp
 SRC_test_ap_candidates     := src/wireless_setup.cpp
 SRC_test_audio_acks        := src/audio/audio_acks.cpp
+SRC_test_audio_backlog     :=
 SRC_test_audio_channels    :=
 SRC_test_audio_config      := src/audio/config.cpp
 SRC_test_audio_format      := src/sdr_builder.cpp
@@ -65,6 +67,7 @@ SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
 SRC_test_hud_terminal      := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_hudterm           :=
+SRC_test_hudprobe          :=
 SRC_test_j29_golden        := $(SRC_KOMBI_NAV)
 SRC_test_frame_queue       :=
 SRC_test_input_activity    := src/car/input_activity.cpp src/car/ccs_input.cpp src/most/client.cpp tests/fake_dsi_client.cpp
@@ -79,6 +82,9 @@ SRC_test_mfl               :=
 SRC_test_mmr_launch        :=
 SRC_test_mmr_pps           :=
 SRC_test_most_client       := src/most/client.cpp tests/fake_dsi_client.cpp
+SRC_test_most_consumers    := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp \
+                             src/car/ccs_input.cpp src/car/input_activity.cpp src/car/volume_input.cpp \
+                             src/car/gps.cpp src/car/geoid.cpp src/car/vehicle.cpp
 SRC_test_most_msg          :=
 SRC_test_most_reassembler  :=
 SRC_test_most_registry     :=
@@ -135,8 +141,12 @@ TESTS := $(patsubst SRC_%,%,$(filter SRC_test_%,$(.VARIABLES)))
 .PHONY: all check tsan clean $(TESTS) $(addprefix run-,$(TESTS)) run-test_media_payload run-test_aa_proto32 run-test_schema
 all: $(TESTS)
 
-check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_rhmi_actions run-test_settings_refresh tsan
+check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh tsan
 	@echo "[CHECK] all host tests passed"
+
+.PHONY: run-test_text_ids
+run-test_text_ids:
+	@python3 test_text_ids.py
 
 .PHONY: run-test_favourite_resources
 run-test_favourite_resources:
