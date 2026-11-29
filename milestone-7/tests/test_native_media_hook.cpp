@@ -13,6 +13,8 @@ int main() {
         assert(!noAudioShape(window,mode,1,rows,kBuild66));
         assert(!noAudioShape(window,mode,3,rows,kBuild66));
         assert(!noAudioShape(window,mode,2,0,kBuild66));
+        assert(!noAudioShape(window,50,2,rows,kBuild66)); // Rear-control priority also excludes No Audio.
+        assert(!noAudioShape(window,51,2,rows,kBuild66));
         for (unsigned i = 0; i != 2; ++i) {
             RowShape original = rows[i];
             rows[i].id = 9; assert(!noAudioShape(window,mode,2,rows,kBuild66)); rows[i] = original;
@@ -28,6 +30,39 @@ int main() {
     const uint32_t foreignModes[] = {0,1,18,19,30,44,49,50};
     for (unsigned i = 0; i != sizeof(foreignModes)/sizeof(*foreignModes); ++i)
         assert(!noAudioShape(0xc491,foreignModes[i],2,rows,kBuild66));
+    const uint32_t inputContexts[][3] = {
+        {0,49,0}, {0,44,0}, {0xc495,49,0}, {0xc491,20,0},
+        {0xc364,1,1}, {0xc43d,20,1}, {0xc43c,20,1}, {0xc49d,44,0}
+    };
+    for (unsigned i = 0; i != sizeof(inputContexts)/sizeof(*inputContexts); ++i) {
+        const uint32_t* c = inputContexts[i];
+        assert(mediaInputContext(c[0],c[1],c[2] != 0,false,kBuild66));
+        assert(!mediaInputContext(c[0],c[1],c[2] != 0,true,kBuild66));
+        assert(!mediaInputContext(c[0],50,c[2] != 0,false,kBuild66));
+    }
+    const uint32_t foreignInputWindows[] = {0xc352,0xc35f,0xc48d,0xc47d,49};
+    for (unsigned i = 0; i != sizeof(foreignInputWindows)/sizeof(*foreignInputWindows); ++i)
+        assert(!mediaInputContext(foreignInputWindows[i],20,false,false,kBuild66));
+    assert(!mediaInputContext(0xc49d,20,false,false,kBuild66));
+    assert(!mediaInputContext(0xc364,1,false,false,kBuild66));
+    assert(!mediaInputContext(0,51,false,false,kBuild66));
+    // Exact Build66 primary table: include both destructors and preserve the secondary RTTI boundary.
+    uint32_t input[12] = {0,0x02ec3a68,0x02377848,0x023778f0,0x023774b8,0x0237773c,
+                         0x02377948,0x023774c4,0x02377958,0x023774d4,0x023774e0,0x023774ec};
+    uint32_t inputClone[12] = {};
+    assert(cloneInputVtable(input,0x24681357,inputClone,kBuild66));
+    for (unsigned i = 0; i != 12; ++i)
+        assert(inputClone[i] == (i == 5 ? 0x24681357 : input[i]));
+    input[0] = 4;
+    assert(!cloneInputVtable(input,0x24681357,inputClone,kBuild66));
+    input[0] = 0; input[1]++;
+    assert(!cloneInputVtable(input,0x24681357,inputClone,kBuild66));
+    input[1]--; input[5]++;
+    assert(!cloneInputVtable(input,0x24681357,inputClone,kBuild66));
+    input[5]--;
+    assert(!cloneInputVtable(0,0x24681357,inputClone,kBuild66));
+    assert(!cloneInputVtable(input,0,inputClone,kBuild66));
+    assert(!cloneInputVtable(input,0x24681357,0,kBuild66));
     uint32_t original[20], clone[20] = {};
     for (unsigned i = 0; i != 20; ++i) original[i] = 0x1000 + i;
     original[0] = 0; original[1] = 0x02ec0284; original[18] = 0x0235b634;
@@ -84,5 +119,5 @@ int main() {
     assert(restoreMask(true,true,false) == 1);
     assert(restoreMask(true,false,false) == 0);
     assert(restoreMask(false,true,true) == 0); // A different native window cannot receive cached labels.
-    puts("native media context/private Content, Info and Position vtables/subscribers/restore: PASS");
+    puts("native media input/context/private vtables/subscribers/restore: PASS");
 }

@@ -40,9 +40,15 @@ boundary("inline compatibility::Identity identifyHmi(", r'''compatibility::Ident
     out.processBound=fixtureIdentityKind!=4; out.arm32Executable=true; return out;''')
 boundary("inline bool runtimeProfile(", "++fixtureRuntimeChecks; return fixtureRuntimeValid && identity.processBound && identity.arm32Executable;")
 boundary("inline bool saveCompatibilityReport(", "fixtureReport=report; return true;")
-boundary("inline void* context(", "return fixtureContext(content);")
 boundary("inline void* findIC(", "return fixtureIC;")
 boundary("inline bool readRecord(", "out = fixtureRecord(); return __atomic_load_n(&fixtureInputValid, __ATOMIC_ACQUIRE);")
+source = source.replace("((CurrentWindow)addresses().currentWindow)(app)", "fixtureCurrentWindow(app)")
+source = source.replace("((GetWindow)addresses().getWindow)", "fixtureLookupWindow")
+source = source.replace("((ShowWindow)addresses().showWindow)", "fixtureShowWindow")
+source = source.replace("((RestoreWindow)addresses().restoreWindow)", "fixtureRestoreWindow")
+source = source.replace("((IsAudioWindow)addresses().isAudioWindow)", "fixtureIsAudioWindow")
+source = source.replace("(const uint32_t*)(addresses().inputVtable - 8)", "fixtureInputVtable")
+source = source.replace("(NativeInput)addresses().inputHandler", "fixtureNativeInput")
 source = source.replace("((SetText)addresses().setText)", "fixtureSetText")
 source = source.replace("((HighUpdate)addresses().highUpdate)", "fixtureHighUpdate")
 source = source.replace("(const uint32_t*)(addresses().contentVtable-8)", "fixtureVtable")
@@ -65,13 +71,19 @@ prefix = r'''
 #include <string>
 #include <vector>
 
-static unsigned char fixtureOwnerBytes[1024], fixtureRows[48], fixtureAppBytes[1024], fixtureICBytes[64];
+static unsigned char fixtureOwnerBytes[1024], fixtureRows[72], fixtureAppBytes[2304], fixtureICBytes[1024];
+static unsigned char fixtureHandleBytes[64], fixtureRootBytes[64], fixtureInputBytes[32], fixtureForeignInputBytes[32];
 static void* fixtureOwner = fixtureOwnerBytes;
 static void* fixtureGlobalOwner = fixtureOwnerBytes;
 static void* fixtureApp = fixtureAppBytes;
 static void* fixtureIC = fixtureICBytes;
 static void* fixtureCurrent = fixtureApp;
 static uint32_t fixtureVtable[20], fixtureInfoVtable[16], fixturePositionVtable[16], fixtureNow = 1000;
+static uint32_t fixtureInputVtable[12], fixtureLookupMethod=0x0236d4c8;
+static unsigned fixtureNativeInputCalls, fixtureNativeSourceActions, fixtureWindowShows, fixtureWindowRestores;
+static unsigned fixtureLastInputKey, fixtureFactoryWindow=0xc49d;
+static bool fixtureLastInputDown, fixtureLastInputFlag, fixtureNativeInputResult, fixtureRootAvailable=true;
+static void* fixtureLastInputAuxiliary;
 static uint32_t fixtureWindow = 0xc495;
 static pthread_t fixtureMain;
 static bool fixturePumpEnabled = true;
@@ -88,7 +100,7 @@ static int fixtureInputValid = 1;
 static uint16_t fixtureSubs[3][2] = {{0x1234,0x5678},{0x1234,0x5678},{0x1234,0x5678}};
 static unsigned fixtureSubCount[3] = {2,2,2};
 static unsigned fixtureFailKind, fixtureFailRemaining;
-static bool fixtureSerializeFailure;
+static bool fixtureSerializeFailure, fixtureNativeFailure;
 struct Publication {
     unsigned kind, first, selector, mode, destination, generation, count, focus;
     bool shadow, dirtyBefore, succeeded;
@@ -100,7 +112,12 @@ static nbt::NativeMediaSnapshot fixtureInput;
 static uint32_t fixtureWord(uintptr_t);
 static void* fixturePointer(uintptr_t);
 static bool fixtureBuild();
-static void* fixtureContext(void*);
+static unsigned fixtureCurrentWindow(void*);
+static void* fixtureLookupWindow(void*, unsigned);
+static void fixtureShowWindow(void*, unsigned, unsigned);
+static void fixtureRestoreWindow(void*, bool);
+static bool fixtureIsAudioWindow(unsigned);
+static bool fixtureNativeInput(void*, unsigned, bool, bool, void*);
 static nbt::NativeMediaSnapshot fixtureRecord();
 static bool fixtureSetText(void*, unsigned, const void*);
 static bool fixtureHighUpdate();
@@ -152,14 +169,35 @@ static bool fixtureEqual(const void* a, const void* b) {
 static uint32_t fixtureWord(uintptr_t p) {
     ++fixturePrivateReads;
     // Native memory is simulated independently of the selected profile.
-    if (p < (uintptr_t)fixtureOwner || p >= (uintptr_t)fixtureOwner + sizeof(fixtureOwnerBytes)) return 0xe58432e8;
-    uint32_t out; memcpy(&out, (void*)p, 4); return out;
+    const uintptr_t bases[] = {(uintptr_t)fixtureOwner, (uintptr_t)fixtureRows,
+        (uintptr_t)fixtureApp, (uintptr_t)fixtureIC, (uintptr_t)fixtureHandleBytes,
+        (uintptr_t)fixtureRootBytes, (uintptr_t)fixtureInputBytes, (uintptr_t)fixtureForeignInputBytes};
+    const size_t sizes[] = {sizeof(fixtureOwnerBytes), sizeof(fixtureRows),
+        sizeof(fixtureAppBytes), sizeof(fixtureICBytes), sizeof(fixtureHandleBytes),
+        sizeof(fixtureRootBytes), sizeof(fixtureInputBytes), sizeof(fixtureForeignInputBytes)};
+    if (p==0x02ec21e0+0xe8) return fixtureLookupMethod;
+    for (unsigned i=0;i!=sizeof(bases)/sizeof(*bases);++i) {
+        if (p >= bases[i] && p <= bases[i]+sizes[i]-4) {
+            uint32_t out; memcpy(&out, (void*)p, 4); return out;
+        }
+    }
+    return 0xe58432e8;
 }
 static void* fixturePointer(uintptr_t p) {
     ++fixturePrivateReads;
     if (p == 0x038302c0 + 0xd4) return fixtureGlobalOwner;
-    if (p == (uintptr_t)fixtureOwner + 0x33c + 0x30) return fixtureRows;
-    if (p == (uintptr_t)fixtureApp + 0x2e8) return fixtureApp;
+    if (p == (uintptr_t)fixtureHandleBytes) return (void*)(uintptr_t)fixtureWord(p);
+    const uintptr_t addresses[] = {(uintptr_t)fixtureOwner+0x33c+0x30, (uintptr_t)fixtureIC+0x3e8,
+        (uintptr_t)fixtureApp+0x18, (uintptr_t)fixtureApp+0x2e8, (uintptr_t)fixtureRootBytes+0x20};
+    void* values[] = {fixtureRows,fixtureApp,fixtureHandleBytes,fixtureApp,fixtureInputBytes};
+    for (unsigned i=0;i!=sizeof(addresses)/sizeof(*addresses);++i) {
+        if (p == addresses[i]) {
+            const uint32_t value=fixtureWord(p);
+            if (!value) return 0;
+            assert(value==(uint32_t)(uintptr_t)values[i]);
+            return values[i];
+        }
+    }
     const unsigned offsets[] = {0x33c,0x374,0x2ec};
     for (unsigned i=0;i!=3;++i) {
         if (p == (uintptr_t)fixtureOwner+offsets[i]+0x1c) return fixtureSubs[i];
@@ -172,19 +210,23 @@ static bool fixtureBuild() {
     state.ctor = fixtureCtor; state.copy = fixtureCopy;
     state.dtor = fixtureDtor; state.equal = fixtureEqual; return true;
 }
-static void* fixtureContext(void* content) {
-    if (content && content != (char*)fixtureOwner + 0x33c) return 0;
-    RowShape rows[2];
-    for (unsigned i=0;i!=2;++i) {
-        const uint32_t* r=(const uint32_t*)(fixtureRows+i*24);
-        rows[i].id=(uint16_t)r[0]; rows[i].type=r[1]; rows[i].format2=r[2];
-        rows[i].format1=r[3]; rows[i].symbol=r[5];
-    }
-    return state.installed && fixtureGlobalOwner == fixtureOwner && state.hookedOwner == fixtureOwner &&
-        fixtureWord((uintptr_t)fixtureOwner+0x33c)==(uint32_t)(uintptr_t)(state.vtable+2) &&
-        fixtureWord((uintptr_t)fixtureOwner+0x2ec)==(uint32_t)(uintptr_t)(state.infoVtable+2) &&
-        fixtureWord((uintptr_t)fixtureOwner+0x374)==(uint32_t)(uintptr_t)(state.positionVtable+2) &&
-        noAudioShape(fixtureWindow, fixtureWindow == 0xc495 ? 49 : 20, 2, rows, kBuild66) ? fixtureOwner : 0;
+static unsigned fixtureCurrentWindow(void* app) {
+    assert(app==fixtureApp);
+    return fixtureWindow;
+}
+static void* fixtureLookupWindow(void* handle, unsigned window) {
+    assert(fixtureCurrent==fixtureIC && handle==fixtureHandleBytes && window==0xc352);
+    return fixtureRootAvailable ? fixtureRootBytes : 0;
+}
+static bool fixtureIsAudioWindow(unsigned window) {
+    // Build66's native tables contain radio/Active, but not the CarPlay C49D window.
+    return window==0xc364 || window==0xc43c || window==0xc43d;
+}
+static bool fixtureNativeInput(void* controller, unsigned key, bool down, bool flag, void* auxiliary) {
+    assert(controller==fixtureInputBytes && fixtureCurrent==fixtureIC);
+    ++fixtureNativeInputCalls; fixtureLastInputKey=key; fixtureLastInputDown=down;
+    fixtureLastInputFlag=flag; fixtureLastInputAuxiliary=auxiliary;
+    return fixtureNativeInputResult;
 }
 static nbt::NativeMediaSnapshot fixtureRecord() {
     pthread_mutex_lock(&fixtureMutex);
@@ -216,20 +258,20 @@ static int fixturePublishProperty(void* property, unsigned kind, unsigned first,
         out.count=byte(property,0x2c);
         // The production frame encodes an ARM32 pointer. Recover its actual host address from its container,
         // while still checking the low 32 bits that the native ABI serializes.
-        const uint32_t* rows=out.shadow ? ((Frame*)property)->rows : (const uint32_t*)fixtureRows;
-        assert(((const uint32_t*)property)[0x30/4]==(uint32_t)(uintptr_t)rows);
-        if (out.shadow) {
+        const uint32_t* rows=out.count ? (out.shadow ? ((Frame*)property)->rows : (const uint32_t*)fixtureRows) : 0;
+        if (out.count) assert(((const uint32_t*)property)[0x30/4]==(uint32_t)(uintptr_t)rows);
+        if (out.shadow && out.count) {
             const uint32_t expected[18]={1,3,1,0,rows[4],2, 2,2,1,0,rows[10],0, 3,3,1,0,rows[16],1};
             assert(out.count==3 && !memcmp(rows,expected,sizeof(expected)));
             assert(fixtureString(rows[4]).size()==1 && fixtureString(rows[16]).size()==1);
-        } else assert(out.count==2);
-        out.title=fixtureString(rows[(out.shadow ? 1 : 0)*6+4]);
+        } else assert(out.count==0 || out.count==2);
+        out.title=out.count ? fixtureString(rows[(out.shadow ? 1 : 0)*6+4]) : std::vector<uint16_t>(1,0);
         // Preserve the native boundary's error return for unsupported selectors and absent row IDs.
         if (mode==0 && (selector==1 || selector>7 || first>out.count)) out.succeeded=false;
     } else if (kind==2) {
         out.count=((const uint16_t*)property)[0x2a/2];
         out.focus=((const uint16_t*)property)[0x2e/2];
-        if (out.shadow) assert(out.count==3 && ((const uint16_t*)property)[0x2c/2]==0);
+        if (out.shadow) assert((out.count==0 || out.count==3) && ((const uint16_t*)property)[0x2c/2]==0);
     } else {
         out.artist=fixtureString(((const uint32_t*)property)[0x38/4]);
         if (out.shadow) {
@@ -242,7 +284,7 @@ static int fixturePublishProperty(void* property, unsigned kind, unsigned first,
         // No original flag may be committed before the complete Content/Position/Info transaction succeeds.
         for (unsigned i=1;i!=4;++i) assert(byte(fixtureProperty(i),0x1a)==1);
     }
-    if (out.shadow && mode==1 && fixtureFailKind==kind && fixtureFailRemaining) {
+    if ((out.shadow || fixtureNativeFailure) && mode==1 && fixtureFailKind==kind && fixtureFailRemaining) {
         --fixtureFailRemaining; out.succeeded=false;
     }
     fixtureCalls.push_back(out); ++fixturePublishes;
@@ -272,10 +314,10 @@ static bool fixtureHighUpdate() {
         if (byte(fixtureProperty(kind),0x28)!=generation) dirty(fixtureProperty(kind),1);
         *((unsigned char*)fixtureProperty(kind)+0x28)=generation;
     }
-    const bool content=publishHook(fixtureProperty(1),0,0,1,0xffff)!=0;
+    publishHook(fixtureProperty(1),0,0,1,0xffff);
     fixturePublishPosition(fixtureProperty(2),1,0xffff);
     fixturePublishInfo(fixtureProperty(3),1,0xffff);
-    return content;
+    return true;
 }
 typedef void (*Callback)(void*, unsigned, unsigned, unsigned short);
 struct Event { void* object; Callback fn; };
@@ -344,6 +386,57 @@ static void fixtureFactoryRow(unsigned row, const char* value) {
     fixtureSetText((char*)fixtureOwner + 0x33c,row,&text);
     fixtureCurrent = old; fixtureDtor(&text);
 }
+static void fixtureShowWindow(void* app, unsigned window, unsigned timeout) {
+    assert(fixtureCurrent==fixtureIC && app==fixtureApp && window==0xc495 && timeout==4000);
+    ++fixtureWindowShows; fixtureWindow=window;
+    if (*(uint32_t*)(fixtureRows+64)) fixtureDtor(fixtureRows+64);
+    fixtureOwnerBytes[0x368]=2;
+    fixtureFactoryRow(0,"Factory title"); fixtureFactoryRow(1,"Factory artist");
+    ((uint32_t*)fixtureProperty(3))[0x2c/4]=0;
+    ((uint32_t*)fixtureProperty(3))[0x44/4]=1;
+    ((uint32_t*)fixtureProperty(3))[0x48/4]=2;
+    for (unsigned kind=1;kind!=4;++kind) dirty(fixtureProperty(kind),1);
+    assert(fixtureHighUpdate());
+}
+static void fixtureRestoreWindow(void* app, bool flag) {
+    assert(fixtureCurrent==fixtureIC && app==fixtureApp && !flag);
+    ++fixtureWindowRestores; fixtureWindow=fixtureFactoryWindow;
+    fixtureOwnerBytes[0x368]=2;
+    fixtureFactoryRow(0,"Current native title"); fixtureFactoryRow(1,"Current native artist");
+    for (unsigned kind=1;kind!=4;++kind) dirty(fixtureProperty(kind),1);
+    assert(fixtureHighUpdate());
+}
+static void fixtureCloseWindow() {
+    fixtureWindow=0; fixtureOwnerBytes[0x368]=0;
+    fixtureFactoryRow(0,""); fixtureFactoryRow(1,"");
+    for (unsigned offset=0x2a;offset!=0x30;offset+=2)
+        *(uint16_t*)((char*)fixtureProperty(2)+offset)=0;
+    *(uint16_t*)((char*)fixtureProperty(2)+0x2a)=2; // The native empty list retains the factory two-position model.
+    ((uint32_t*)fixtureProperty(3))[0x2c/4]=0;
+    ((uint32_t*)fixtureProperty(3))[0x44/4]=1;
+    ((uint32_t*)fixtureProperty(3))[0x48/4]=2;
+    const unsigned labels[]={0x38,0x3c}; const uint16_t empty[]={0};
+    for (unsigned i=0;i!=2;++i) {
+        void* label=(char*)fixtureProperty(3)+labels[i]; fixtureDtor(label); fixtureCtor(label,empty);
+    }
+}
+static bool fixtureDispatchInput(unsigned key, bool down=true, bool flag=false, void* auxiliary=0) {
+    assert(fixtureCurrent==fixtureIC);
+    const uint32_t vptr=fixtureWord((uintptr_t)fixtureInputBytes);
+    bool consumed;
+    if (vptr==(uint32_t)(uintptr_t)(state.inputVtable+2)) {
+        assert(state.inputVtable[5]==(uint32_t)(uintptr_t)&inputHook);
+        consumed=inputHook(fixtureInputBytes,key,down,flag,auxiliary);
+    } else {
+        assert(vptr==0x02ec3a10);
+        consumed=fixtureNativeInput(fixtureInputBytes,key,down,flag,auxiliary);
+    }
+    // The real IC MFL callback opens the selected factory source when the controller did not consume it.
+    if (!consumed && (key==54 || key==55 || (key==56 && down))) {
+        ++fixtureNativeSourceActions; fixtureWindow=fixtureFactoryWindow;
+    }
+    return consumed;
+}
 static void fixtureInit() {
     fixtureMain = pthread_self();
     uint32_t ownerVptr=0x02c98cd0, infoVptr=0x02ec0068, contentVptr=0x02ec0178, positionVptr=0x02ec0028;
@@ -355,6 +448,20 @@ static void fixtureInit() {
     fixturePositionVtable[14]=0x02359b6c; fixturePositionVtable[15]=0x01f7439c;
     static void* timers[4] = {0,0,0,(void*)fixtureGetTimer};
     *(void***)fixtureIC = timers;
+    *(uint32_t*)(fixtureICBytes+0x3e8)=(uint32_t)(uintptr_t)fixtureApp;
+    *(uint32_t*)fixtureAppBytes=0x02c8e9d0;
+    *(uint32_t*)(fixtureAppBytes+0x18)=(uint32_t)(uintptr_t)fixtureHandleBytes;
+    *(uint32_t*)(fixtureAppBytes+0x2e8)=(uint32_t)(uintptr_t)fixtureApp;
+    *(uint32_t*)(fixtureAppBytes+0x69c)=0x02c8f858;
+    *(uint32_t*)(fixtureAppBytes+0x6d8)=fixtureWindow==0xc495 ? 49 : 20;
+    *(uint32_t*)(fixtureAppBytes+0x824)=0x2c;
+    *(uint32_t*)fixtureHandleBytes=0x02ec21e0;
+    *(uint32_t*)fixtureRootBytes=0x02ec21e0;
+    *(uint32_t*)(fixtureRootBytes+0x20)=(uint32_t)(uintptr_t)fixtureInputBytes;
+    *(uint32_t*)fixtureInputBytes=0x02ec3a10;
+    const uint32_t inputWords[12]={0,0x02ec3a68,0x02377848,0x023778f0,0x023774b8,0x0237773c,
+        0x02377948,0x023774c4,0x02377958,0x023774d4,0x023774e0,0x023774ec};
+    memcpy(fixtureInputVtable,inputWords,sizeof(inputWords));
     for (unsigned i=0;i!=2;++i) {
         uint32_t* r=(uint32_t*)(fixtureRows+i*24);
         r[0]=i+1; r[1]=2; r[2]=r[3]=1; r[5]=0;
@@ -395,6 +502,7 @@ static std::vector<uint16_t> fixtureExpected(const char* text) {
 static void fixtureDirectRecord(bool active=true) {
     fixtureSetInput(active);
     pthread_mutex_lock(&state.mutex); state.record=fixtureInput; pthread_mutex_unlock(&state.mutex);
+    ++state.generation;
 }
 static void fixtureInstallDirect() {
     assert(fixtureBuild()); state.getUnit=fixtureGetUnit; state.setTimer=fixtureSetTimer;
@@ -412,6 +520,64 @@ static void fixtureStopDirect() {
 static void fixtureSeed() {
     assert(setTexts(fixtureOwner,&state.record));
     for (unsigned k=1;k!=4;++k) dirty(fixtureProperty(k),1);
+}
+static void fixtureNativeContext() {
+    assert(!context());
+    fixtureBuild(); state.unit=fixtureIC; fixtureCurrent=fixtureIC;
+    assert(context()==fixtureOwner && context(fixtureProperty(1))==fixtureOwner);
+    assert(!context(fixtureProperty(2)));
+    state.unit=0; assert(!context()); state.unit=fixtureIC;
+    fixtureGlobalOwner=0; assert(!context()); fixtureGlobalOwner=fixtureOwner;
+
+    uint32_t* required[] = {(uint32_t*)fixtureOwner, (uint32_t*)fixtureProperty(1),
+        (uint32_t*)fixtureProperty(2), (uint32_t*)fixtureProperty(3),
+        (uint32_t*)fixtureApp, (uint32_t*)(fixtureAppBytes+0x69c)};
+    for (unsigned i=0;i!=sizeof(required)/sizeof(*required);++i) {
+        const uint32_t old=*required[i]; *required[i]^=1;
+        assert(!context()); *required[i]=old; assert(context()==fixtureOwner);
+    }
+    uint32_t* pointers[] = {(uint32_t*)(fixtureOwnerBytes+0x36c),
+        (uint32_t*)(fixtureICBytes+0x3e8), (uint32_t*)(fixtureAppBytes+0x18)};
+    for (unsigned i=0;i!=sizeof(pointers)/sizeof(*pointers);++i) {
+        const uint32_t old=*pointers[i]; *pointers[i]=0;
+        assert(!context()); *pointers[i]=old; assert(context()==fixtureOwner);
+    }
+
+    // These captured native states are not the two placeholders the production adapter accepts.
+    fixtureOwnerBytes[0x368]=0; assert(!context());
+    uint32_t third[6]={3,2,1,1,0,0}; memcpy(fixtureRows+48,third,sizeof(third));
+    fixtureOwnerBytes[0x368]=3; assert(!context());
+    fixtureOwnerBytes[0x368]=2; assert(context()==fixtureOwner);
+    for (unsigned row=0;row!=2;++row) {
+        const unsigned offsets[]={0,4,8,12,20};
+        for (unsigned i=0;i!=sizeof(offsets)/sizeof(*offsets);++i) {
+            uint32_t* field=(uint32_t*)(fixtureRows+row*24+offsets[i]);
+            const uint32_t old=*field; *field=old+1;
+            assert(!context()); *field=old;
+        }
+    }
+
+    const uint32_t window=fixtureWindow, mode=*(uint32_t*)(fixtureAppBytes+0x6d8);
+    const uint32_t foreignWindows[]={0,0xc43c,0xc43d,0xc48d};
+    for (unsigned i=0;i!=sizeof(foreignWindows)/sizeof(*foreignWindows);++i) {
+        fixtureWindow=foreignWindows[i]; *(uint32_t*)(fixtureAppBytes+0x6d8)=50;
+        assert(!context());
+    }
+    fixtureWindow=0xc491;
+    *(uint32_t*)(fixtureAppBytes+0x6d8)=49; assert(!context());
+    *(uint32_t*)(fixtureAppBytes+0x6d8)=50; assert(!context());
+    *(uint32_t*)(fixtureAppBytes+0x6d8)=20; assert(context()==fixtureOwner);
+    fixtureWindow=window; *(uint32_t*)(fixtureAppBytes+0x6d8)=mode;
+
+    fixtureInstallDirect(); assert(context()==fixtureOwner);
+    state.installed=0; assert(!context()); state.installed=1;
+    for (unsigned kind=1;kind!=4;++kind) {
+        uint32_t* vptr=(uint32_t*)fixtureProperty(kind);
+        const uint32_t old=*vptr; *vptr^=1;
+        assert(!context()); *vptr=old; assert(context()==fixtureOwner);
+    }
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS production context: native memory, empty/three-row models, app/owner/vtables, source and priority guards");
 }
 static void fixtureAssertFrame(unsigned start, unsigned focus, unsigned gen) {
     assert(fixtureFrames.size()==start+3);
@@ -517,11 +683,34 @@ static void fixtureSubscribers(bool mismatch) {
     fixtureStopDirect(); fixtureFinish();
     puts("PASS subscriber preflight: native fallback, no synthetic frame or retry loop");
 }
+static void fixtureCohortRecovery() {
+    fixtureInstallDirect(); fixtureDirectRecord(); fixtureSubCount[1]=0;
+    wake(); assert(fixturePump());
+    assert(state.saved && !state.frameActive && state.handledGeneration==state.generation);
+    const unsigned updates=fixtureUpdates, generation=state.generation;
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureUpdates==updates && !state.frameActive);
+    fixtureSubCount[1]=2; ++fixtureSubs[1][1];
+    assert(publishHook(fixtureProperty(1),0,0,0,0x2244));
+    assert(!fixtureCalls.back().shadow && state.pending); assert(fixturePump());
+    assert(fixtureUpdates==updates && !state.frameActive && !state.pending);
+    fixtureSubs[1][1]=fixtureSubs[0][1];
+    assert(publishHook(fixtureProperty(1),0,0,0,0x2244));
+    assert(!fixtureCalls.back().shadow && state.pending && fixtureUpdates==updates);
+    const unsigned frames=fixtureFrames.size(); assert(fixturePump());
+    assert(state.generation==generation && fixtureUpdates==updates+1 && state.frameActive);
+    fixtureAssertFrame(frames,3,byte(fixtureProperty(1),0x34));
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureUpdates==updates+1 && fixtureFrames.size()==frames+3 && !state.pending);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS cohort recovery: native Get restores rich frame once without metadata/MFL changes; missing/mismatched/stable cohorts do not redraw");
+}
 static void fixtureFailure(unsigned kind, bool inTimer, bool serialization) {
     fixtureInstallDirect(); fixtureDirectRecord(); wake(); assert(fixturePump()); assert(state.frameActive);
     const unsigned failureStart=fixtureFrames.size();
     const unsigned failedGeneration=(unsigned char)(byte(fixtureProperty(1),0x34)+1);
     state.record.cursor=nbt::kNativeMediaCursorPrev; state.record.cursorMs=fixtureNow;
+    ++state.generation;
     fixtureFailKind=kind; fixtureFailRemaining=1;
     fixtureSerializeFailure=serialization;
     if (inTimer) { wake(); assert(fixturePump()); }
@@ -543,6 +732,7 @@ static void fixtureFailure(unsigned kind, bool inTimer, bool serialization) {
     assert(!publishHook(fixtureProperty(1),3,0,0,0x2244) && !fixtureCalls.back().shadow);
     // A later external selection change can reactivate after the one-shot native repair.
     state.record.cursor=nbt::kNativeMediaCursorNext; state.record.cursorMs=fixtureNow;
+    ++state.generation;
     const unsigned start=fixtureFrames.size(); wake(); assert(fixturePump());
     assert(state.frameActive); fixtureAssertFrame(start,3,byte(fixtureProperty(1),0x34));
     fixtureStopDirect(); fixtureFinish();
@@ -555,6 +745,7 @@ static void fixtureCursor() {
     unsigned previous=byte(fixtureProperty(1),0x34);
     for (unsigned i=0;i!=4;++i) {
         state.record.cursor=values[i]; state.record.cursorMs=fixtureNow;
+        ++state.generation;
         const unsigned start=fixtureFrames.size(); wake(); assert(fixturePump());
         const unsigned gen=byte(fixtureProperty(1),0x34);
         assert(gen==(unsigned char)(previous+1)); previous=gen;
@@ -570,13 +761,14 @@ static void fixtureLifetime(const char* which) {
     else if (!strcmp(which,"stale")) fixtureNow+=nbt::kMediaStaleMs;
     else if (!strcmp(which,"cursor-retained")) {
         state.record.cursor=nbt::kNativeMediaCursorNext; state.record.cursorMs=fixtureNow;
+        ++state.generation;
         wake(); assert(fixturePump()); assert(state.presented.cursor==nbt::kNativeMediaCursorNext);
         fixtureNow+=4001; state.record.updatedMs=fixtureNow; // The popup closed; playback and its remembered button remain.
     }
     const unsigned start=fixtureFrames.size(); wake(); assert(fixturePump());
     if (!strcmp(which,"cursor-retained")) {
         assert(state.frameActive && state.presented.cursor==nbt::kNativeMediaCursorNext);
-        fixtureAssertFrame(start,3,byte(fixtureProperty(1),0x34));
+        assert(fixtureFrames.size()==start);
     } else {
         assert(!state.frameActive && fixtureText(0,"Factory title") && fixtureText(1,"Factory artist"));
         for (unsigned i=start;i!=fixtureFrames.size();++i) assert(!fixtureFrames[i].shadow);
@@ -619,8 +811,8 @@ static void fixtureSnapshotFailure() {
     for (unsigned i=frames;i!=fixtureFrames.size();++i) assert(fixtureFrames[i].shadow);
     pthread_mutex_unlock(&state.mutex);
     const unsigned resumed=fixtureFrames.size(); assert(fixturePump());
-    assert(fixtureUpdates==updates+2 && state.frameActive && !state.pending && fixtureEvents.empty());
-    fixtureAssertFrame(resumed,3,byte(fixtureProperty(1),0x34));
+    assert(fixtureUpdates==updates+1 && state.frameActive && !state.pending && fixtureEvents.empty());
+    assert(fixtureFrames.size()==resumed); // A queued retry after a cached transaction is not a metadata change.
 
     // Cached presentation is not a lease: its original TTL still expires while the reader is busy.
     fixtureNow=state.presented.updatedMs+nbt::kMediaStaleMs;
@@ -647,6 +839,7 @@ static void fixtureRecoveryContext(const char* which) {
     fixtureInstallDirect(); fixtureDirectRecord(); wake(); assert(fixturePump()); assert(state.frameActive);
     fixtureFailKind=2; fixtureFailRemaining=1;
     state.record.cursor=nbt::kNativeMediaCursorPrev; state.record.cursorMs=fixtureNow;
+    ++state.generation;
     wake(); assert(fixturePump()); assert(state.recovering && state.pending && !state.frameActive);
     const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates;
     const uint32_t window=fixtureWindow;
@@ -654,7 +847,7 @@ static void fixtureRecoveryContext(const char* which) {
     const bool stopping=!strcmp(which,"recovery-context-stop");
     static unsigned char foreign[1024];
     if (ownerLost) fixtureGlobalOwner=foreign;
-    else fixtureWindow=0xc43d;
+    else { fixtureWindow=0xc43d; fixtureAppBytes[0x8e2]=1; }
     if (stopping) state.stopping=1;
     assert(fixturePump());
     assert(!state.frameActive && !state.recovering && !state.pending && fixtureEvents.empty());
@@ -670,13 +863,13 @@ static void fixtureRecoveryContext(const char* which) {
         assert(fixtureStrings.size()==4); fixtureFinish();
     } else if (stopping) {
         assert(state.stopped && !state.installed && !state.saved);
-        fixtureWindow=window; fixtureCurrent=fixtureApp; fixtureSetInput(false);
+        fixtureWindow=window; fixtureAppBytes[0x8e2]=0; fixtureCurrent=fixtureApp; fixtureSetInput(false);
         assert(start(0)); // A completed cleanup must not leave a pending retry blocking restart.
         for (unsigned i=0;i!=30;++i) { fixturePump(); usleep(1000); }
         stop(); assert(state.stopped && !state.installed && !state.pending);
         fixtureFinish();
     } else {
-        fixtureWindow=window; fixtureStopDirect(); fixtureFinish();
+        fixtureWindow=window; fixtureAppBytes[0x8e2]=0; fixtureStopDirect(); fixtureFinish();
     }
     puts("PASS recovery context loss: discard stale repair, no repeated timer, cleanup/restart remains available");
 }
@@ -823,6 +1016,357 @@ static void fixtureCancelFingerprint() {
     assert(state.stopped && !state.running && !state.installed && !state.pending && fixtureFrames.empty());
     fixtureFinish();puts("PASS fingerprint cancellation: app shutdown joins worker without private callbacks");
 }
+static void fixtureInputFrame(const char* title="Трек", const char* artist="Автор") {
+    assert(fixtureFrames.size()>=3 && state.frameActive);
+    const unsigned start=fixtureFrames.size()-3, generation=state.presentedGeneration;
+    for (unsigned i=0;i!=3;++i) {
+        assert(fixtureFrames[start+i].shadow && fixtureFrames[start+i].kind==i+1);
+        assert(fixtureFrames[start+i].generation==generation);
+    }
+    assert(fixtureFrames[start].title==fixtureExpected(title));
+    assert(fixtureFrames[start+2].artist==fixtureExpected(artist));
+}
+static void fixtureInputModel(unsigned window, unsigned count, unsigned mode) {
+    fixtureWindow=window; fixtureOwnerBytes[0x368]=(unsigned char)count;
+    *(uint32_t*)(fixtureAppBytes+0x6d8)=mode;
+    fixtureFactoryRow(0,count==3 ? "Активно" : "Previous CarPlay title");
+    fixtureFactoryRow(1,count==3 ? "Управление с рул." : "Previous CarPlay artist");
+    if (count==3) {
+        uint32_t* row=(uint32_t*)(fixtureRows+48); row[0]=3; row[1]=2; row[2]=row[3]=1; row[5]=0;
+        uint16_t text[26]; nbt::nativeMediaText("колеса невозм.!",text); fixtureCtor(row+4,text);
+    }
+}
+static void fixtureInputTakeover(const char* which) {
+    fixtureInstallDirect(); assert(state.inputInstalled);
+    const bool radio=!strcmp(which,"input-radio"), active=!strcmp(which,"input-active");
+    fixtureFactoryWindow=radio ? 0xc364 : 0xc49d;
+    fixtureInputModel(active ? 0xc43d : radio ? 0xc364 : 0, active ? 3 : 0, radio ? 1 : 44);
+    fixtureDirectRecord();
+    const uint32_t mode=fixtureWord((uintptr_t)fixtureApp+0x6d8), source=fixtureWord((uintptr_t)fixtureApp+0x824);
+    assert(fixtureDispatchInput(55)); fixtureInputFrame();
+    assert(fixtureWindow==0xc495 && fixtureWindowShows==1 && !fixtureNativeInputCalls && !fixtureNativeSourceActions);
+    assert(fixtureWord((uintptr_t)fixtureApp+0x6d8)==mode && fixtureWord((uintptr_t)fixtureApp+0x824)==source);
+    for (unsigned i=0;i!=12;++i)
+        assert(state.inputVtable[i]==(i==5 ? (uint32_t)(uintptr_t)&inputHook : fixtureInputVtable[i]));
+    int aux=7; fixtureNativeInputResult=true;
+    assert(fixtureDispatchInput(12,false,true,&aux));
+    assert(fixtureNativeInputCalls==1 && fixtureLastInputKey==12 && !fixtureLastInputDown &&
+        fixtureLastInputFlag && fixtureLastInputAuxiliary==&aux && fixtureWindowShows==1);
+    fixtureNativeInputResult=false;
+    state.record.active=false; ++state.generation; wake(); assert(fixturePump());
+    assert(!state.frameActive && !state.ownsInputWindow && fixtureWindowRestores==1);
+    assert(fixtureWindow==fixtureFactoryWindow && fixtureText(0,"Current native title"));
+    assert(!fixtureDispatchInput(54) && fixtureNativeSourceActions==1);
+    fixtureInputModel(0,0,44); fixtureDirectRecord();
+    state.record.writerPid=88; strcpy(state.record.song,"Latest AA title"); strcpy(state.record.artist,"Latest AA artist");
+    ++state.generation; wake(); assert(fixturePump());
+    assert(fixtureWindowShows==1); // Fresh metadata never opens a closed popup.
+    assert(fixtureDispatchInput(54)); fixtureInputFrame("Latest AA title","Latest AA artist");
+    assert(state.presented.writerPid==88 && fixtureNativeSourceActions==1 && fixtureWindowShows==2);
+    fixtureStopDirect(); assert(fixtureWord((uintptr_t)fixtureInputBytes)==0x02ec3a10);
+    fixtureFinish(); puts("PASS native input takeover: empty/CP/radio/Active, latest writer, source fields, foreign keys and factory restoration");
+}
+static void fixtureInputGuard(const char* which) {
+    fixtureInstallDirect(); fixtureInputModel(0xc49d,0,44); fixtureDirectRecord();
+    if (!strncmp(which,"input-priority",14)) fixtureAppBytes[0x8e2+(which[14]-'0')]=1;
+    else if (!strcmp(which,"input-rear")) *(uint32_t*)(fixtureAppBytes+0x6d8)=50;
+    else if (!strcmp(which,"input-foreign")) fixtureWindow=0xc48d;
+    else if (!strcmp(which,"input-inactive")) state.record.active=false;
+    else if (!strcmp(which,"input-stale")) fixtureNow+=nbt::kMediaStaleMs;
+    else assert(false);
+    assert(!fixtureDispatchInput(55) && fixtureNativeInputCalls==1 && fixtureNativeSourceActions==1);
+    assert(!fixtureWindowShows && fixtureFrames.empty());
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS native input guard: priority/rear/foreign/inactive/stale passed unchanged to native controller");
+}
+static void fixtureInputPush() {
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord();
+    assert(fixtureDispatchInput(56)); assert(state.inputPush && fixtureWindowShows==1);
+    state.record.active=false; fixtureAppBytes[0x8e2]=1;
+    assert(fixtureDispatchInput(56,false));
+    assert(!state.inputPush && !fixtureNativeInputCalls && fixtureWindowShows==1);
+    assert(!fixtureDispatchInput(56,false) && fixtureNativeInputCalls==1);
+    fixtureAppBytes[0x8e2]=0; fixtureStopDirect(); fixtureFinish();
+    puts("PASS captured push release: consumed once after source/priority change without reopening or native action");
+}
+static void fixtureInputBusy() {
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord();
+    wake(); assert(fixturePump()); assert(!fixtureWindowShows && state.inputRecord.active);
+    pthread_mutex_lock(&state.mutex);
+    assert(fixtureDispatchInput(55)); fixtureInputFrame();
+    pthread_mutex_unlock(&state.mutex);
+    while (fixturePump()) {}
+    const unsigned shows=fixtureWindowShows;
+    fixtureNow+=nbt::kMediaStaleMs;
+    pthread_mutex_lock(&state.mutex);
+    assert(!fixtureDispatchInput(55) && fixtureNativeInputCalls==1 && fixtureWindowShows==shows);
+    pthread_mutex_unlock(&state.mutex);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS busy native input: fresh IC-owned cache paints once; expired cache passes through");
+}
+static void fixtureInputInstall(const char* which) {
+    const bool missing=!strcmp(which,"input-missing-root");
+    if (missing) fixtureRootAvailable=false;
+    else if (!strcmp(which,"input-bad-controller")) *(uint32_t*)fixtureInputBytes=0x44556677;
+    else if (!strcmp(which,"input-bad-lookup")) ++fixtureLookupMethod;
+    else if (!strcmp(which,"input-bad-table")) ++fixtureInputVtable[1];
+    else assert(false);
+    fixtureInstallDirect(); assert(!state.inputInstalled); fixtureDirectRecord();
+    wake(); assert(fixturePump());
+    const unsigned updates=fixtureUpdates, frames=fixtureFrames.size();
+    for (unsigned i=0;i!=5;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureUpdates==updates && fixtureFrames.size()==frames && !fixtureWindowShows);
+    if (missing) {
+        fixtureRootAvailable=true; wake(); assert(fixturePump());
+        assert(state.inputInstalled && fixtureUpdates==updates+1 && fixtureFrames.size()==frames+3 && !fixtureWindowShows);
+        const unsigned native=fixtureInputVtable[1];
+        for (unsigned i=0;i!=12;++i) assert(state.inputVtable[i]==(i==5 ? (uint32_t)(uintptr_t)&inputHook : fixtureInputVtable[i]));
+        assert(native==0x02ec3a68);
+        *(uint32_t*)fixtureInputBytes=0x55667788; wake(); assert(fixturePump());
+        assert(!state.inputInstalled && fixtureWord((uintptr_t)fixtureInputBytes)==0x55667788);
+    }
+    fixtureStopDirect();
+    if (!strcmp(which,"input-bad-controller")) assert(fixtureWord((uintptr_t)fixtureInputBytes)==0x44556677);
+    fixtureFinish(); puts("PASS native input install: fail closed, bounded retries, late root and foreign vtable ownership");
+}
+static void fixtureInputOwnerLoss() {
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord(); assert(fixtureDispatchInput(55));
+    fixtureGlobalOwner=0; fixtureStopDirect();
+    assert(fixtureWindowRestores==1 && fixtureWindow==fixtureFactoryWindow && !state.inputInstalled);
+    assert(fixtureWord((uintptr_t)fixtureInputBytes)==0x02ec3a10);
+    fixtureGlobalOwner=fixtureOwner; fixtureFinish();
+    puts("PASS high-owner loss: stop still restores current native window and independent input vtable");
+}
+static void fixtureInputPushStop() {
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord(); assert(fixtureDispatchInput(56));
+    state.stopping=1; wake(); assert(fixturePump());
+    assert(!state.installed && state.inputInstalled && !state.stopped && !state.pending && state.inputPush);
+    assert(fixtureWindowRestores==1 && fixtureWindowShows==1);
+    assert(fixtureDispatchInput(56,false));
+    for (unsigned n=0;fixturePump();++n) assert(n<8);
+    assert(state.stopped && !state.inputInstalled && !state.inputPush && !fixtureNativeInputCalls);
+    assert(fixtureWord((uintptr_t)fixtureInputBytes)==0x02ec3a10 && fixtureWindowShows==1);
+    fixtureFinish(); puts("PASS Stop between push edges: paired release consumed through real vtable before unhook");
+}
+static void fixtureInputContextRecovery() {
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord();
+    wake(); assert(fixturePump()); assert(!fixtureWindowShows);
+    fixtureInputModel(0xc43d,2,44); fixtureAppBytes[0x8e2]=1;
+    for (unsigned kind=1;kind!=4;++kind) dirty(fixtureProperty(kind),1);
+    assert(fixtureHighUpdate()); while(fixturePump()) {}
+    assert(!fixtureWindowShows && !state.frameActive);
+    fixtureAppBytes[0x8e2]=0; fixtureInputModel(0xc49d,2,44);
+    for (unsigned kind=1;kind!=4;++kind) dirty(fixtureProperty(kind),1);
+    assert(fixtureHighUpdate()); assert(state.pending); // Native source publication, no AA key or title change.
+    while(fixturePump()) {}
+    assert(fixtureWindowShows==1 && !fixtureNativeInputCalls); fixtureInputFrame();
+    const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates;
+    for (unsigned i=0;i!=5;++i) {
+        fixtureNow+=100; state.record.updatedMs=fixtureNow;
+        wake(); assert(fixturePump());
+    }
+    assert(fixtureWindowShows==1 && fixtureFrames.size()==frames && fixtureUpdates==updates);
+    fixtureWindow=0; fixtureOwnerBytes[0x368]=0;
+    for (unsigned i=0;i!=5;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureWindowShows==1 && fixtureFrames.size()==frames && fixtureUpdates==updates);
+    assert(fixtureDispatchInput(55)); assert(fixtureWindowShows==2); fixtureInputFrame();
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS unchanged-track recovery: native CP publication reacquires once; heartbeat/closed popup never reopen");
+}
+struct FixtureReceiver {
+        Publication view[3], pending[3];
+        unsigned mask, generation, commits, consumed;
+        FixtureReceiver() : mask(0), generation(0), commits(0), consumed(0) {}
+        void receive() {
+            while (consumed<fixtureFrames.size()) {
+                const Publication& p=fixtureFrames[consumed++];
+                if (p.mode!=1) continue;
+                if (p.generation!=generation) { generation=p.generation; mask=0; }
+                pending[p.kind-1]=p; mask|=1u<<(p.kind-1);
+                if (mask==7) {
+                    for (unsigned i=0;i!=3;++i) view[i]=pending[i];
+                    ++commits; mask=0;
+                }
+            }
+        }
+};
+static void fixtureClosedWithdraw() {
+    FixtureReceiver receiver;
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord();
+    assert(fixtureDispatchInput(55)); receiver.receive();
+    assert(receiver.commits==1 && receiver.view[0].count==3 && receiver.view[1].count==3);
+    assert(receiver.view[0].title==fixtureExpected("Трек") && receiver.view[2].artist==fixtureExpected("Автор"));
+    const unsigned oldGeneration=receiver.view[0].generation, shows=fixtureWindowShows;
+    fixtureCloseWindow(); dirty(fixtureProperty(1),1);
+    assert(fixturePublish(fixtureProperty(1),0,0,1,0xffff)); receiver.receive();
+    assert(receiver.commits==1 && receiver.view[2].artist==fixtureExpected("Автор"));
+    fixtureNow+=100; state.record.updatedMs=fixtureNow; wake(); while(fixturePump()) {}
+    assert(!state.frameActive && fixtureWindow==0 && fixtureWindowShows==shows);
+    receiver.receive(); assert(receiver.commits==1);
+    state.record.active=false; ++state.generation; wake(); while(fixturePump()) {}
+    receiver.receive();
+    assert(receiver.commits==2 && receiver.view[0].generation!=oldGeneration);
+    assert(receiver.view[0].generation==receiver.view[1].generation && receiver.view[1].generation==receiver.view[2].generation);
+    assert(receiver.view[0].count==0 && receiver.view[1].count==2 && receiver.view[1].focus==0);
+    assert(receiver.view[0].title==fixtureExpected("") && receiver.view[2].artist==fixtureExpected(""));
+    assert(!receiver.view[0].shadow && !receiver.view[1].shadow && !receiver.view[2].shadow);
+    const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates;
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureFrames.size()==frames && fixtureUpdates==updates && fixtureWindow==0 && fixtureWindowShows==shows);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS closed native withdrawal: complete receiver triplet clears AAD header/content without opening popup or repeated inactive publication");
+}
+static void fixtureClosedPublished(FixtureReceiver& receiver) {
+    fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord();
+    assert(fixtureDispatchInput(55)); receiver.receive();
+    assert(receiver.commits==1 && receiver.view[0].title==fixtureExpected("Трек"));
+    fixtureCloseWindow(); fixtureNow+=100; state.record.updatedMs=fixtureNow;
+    wake(); while(fixturePump()) {}
+    assert(!state.frameActive && state.publishedOwner==fixtureOwner && fixtureWindow==0);
+    state.record.active=false; ++state.generation;
+}
+static void fixtureAssertNativeEmpty(const FixtureReceiver& receiver) {
+    assert(receiver.commits>=2 && receiver.view[0].count==0 && receiver.view[1].count==2);
+    assert(receiver.view[0].title==fixtureExpected("") && receiver.view[2].artist==fixtureExpected(""));
+    assert(receiver.view[0].generation==receiver.view[1].generation &&
+           receiver.view[1].generation==receiver.view[2].generation);
+    for (unsigned i=0;i!=3;++i) assert(!receiver.view[i].shadow);
+}
+static void fixtureFactoryCloseBeforeWithdraw() {
+    FixtureReceiver receiver; fixtureInstallDirect(); fixtureInputModel(0,0,44); fixtureDirectRecord();
+    assert(fixtureDispatchInput(55)); receiver.receive(); assert(receiver.commits==1);
+    const unsigned shows=fixtureWindowShows;
+    fixtureCloseWindow(); dirty(fixtureProperty(1),1); assert(fixtureHighUpdate());
+    receiver.receive(); fixtureAssertNativeEmpty(receiver);
+    assert(receiver.commits==2 && state.publishedOwner==fixtureOwner);
+    const unsigned closedGeneration=receiver.view[0].generation;
+    fixtureNow+=100; state.record.updatedMs=fixtureNow; wake(); while(fixturePump()) {}
+    assert(!state.frameActive && state.publishedOwner==fixtureOwner && fixtureWindow==0 && fixtureWindowShows==shows);
+    state.record.active=false; ++state.generation; wake(); while(fixturePump()) {}
+    receiver.receive(); fixtureAssertNativeEmpty(receiver);
+    assert(receiver.commits==3 && receiver.view[0].generation!=closedGeneration && !state.publishedOwner);
+    const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates;
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureFrames.size()==frames && fixtureUpdates==updates && fixtureWindow==0 && fixtureWindowShows==shows);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS native popup closure: empty factory triplet retains the AA lease until a fresh explicit source withdrawal");
+}
+static void fixtureWithdrawGuard(const char* which) {
+    FixtureReceiver receiver; fixtureClosedPublished(receiver);
+    const bool empty=!strcmp(which,"withdraw-empty"), mismatch=!strcmp(which,"withdraw-mismatch");
+    const bool owner=!strcmp(which,"withdraw-owner"), priority=!strcmp(which,"withdraw-priority");
+    if (empty) fixtureSubCount[1]=0;
+    else if (mismatch) ++fixtureSubs[1][1];
+    else if (owner) fixtureGlobalOwner=0;
+    else if (priority) fixtureAppBytes[0x8e2]=1;
+    else if (!strcmp(which,"withdraw-foreign")) fixtureWindow=0xc48d;
+    else assert(false);
+    const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates, shows=fixtureWindowShows;
+    for (unsigned i=0;i!=4;++i) {
+        wake(); for (unsigned n=0;fixturePump();++n) assert(n<4);
+    }
+    assert(fixtureFrames.size()==frames && fixtureUpdates==updates && fixtureWindowShows==shows && !state.pending);
+    if (empty || mismatch) {
+        assert(state.publishedOwner==fixtureOwner);
+        fixtureSubCount[1]=2; fixtureSubs[1][1]=fixtureSubs[0][1];
+        assert(publishHook(fixtureProperty(1),0,0,0,0x2244) && state.pending);
+        for (unsigned n=0;fixturePump();++n) assert(n<4);
+        receiver.receive(); fixtureAssertNativeEmpty(receiver); assert(!state.publishedOwner);
+    }
+    fixtureStopDirect(); fixtureGlobalOwner=fixtureOwner; fixtureFinish();
+    puts("PASS withdrawal guard: unsafe owner/priority/cohort never publishes; restored cohort and native Get retry the retained lease");
+}
+static void fixtureWithdrawFreshNative(bool priority) {
+    FixtureReceiver receiver; fixtureClosedPublished(receiver);
+    if (priority) { fixtureFactoryWindow=0xc35f; fixtureAppBytes[0x8e2]=1; }
+    fixtureRestoreWindow(fixtureApp,false); receiver.receive();
+    assert(receiver.view[0].count==2 && receiver.view[0].title==fixtureExpected("Current native title"));
+    const unsigned frames=fixtureFrames.size(), shows=fixtureWindowShows;
+    fixtureCloseWindow(); // The fresh native frame can outlive its own popup too.
+    for (unsigned i=0;i!=3;++i) { wake(); for (unsigned n=0;fixturePump();++n) assert(n<4); }
+    receiver.receive();
+    assert(fixtureFrames.size()==frames && fixtureWindowShows==shows && fixtureWindow==0);
+    assert(receiver.view[0].count==2 && receiver.view[0].title==fixtureExpected("Current native title"));
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS newer native frame: withdrawal never erases the current CarPlay/priority receiver cache after its popup closes");
+}
+static void fixtureWithdrawFailure(unsigned kind) {
+    FixtureReceiver receiver; fixtureClosedPublished(receiver);
+    fixtureNativeFailure=true; fixtureSerializeFailure=true; fixtureFailKind=kind; fixtureFailRemaining=1;
+    const unsigned calls=fixtureCalls.size();
+    wake(); assert(fixturePump());
+    assert(fixtureFailRemaining==0 && state.publishedOwner==fixtureOwner);
+    unsigned attempted=0;
+    for (unsigned i=calls;i!=fixtureCalls.size();++i)
+        if (!fixtureCalls[i].shadow && fixtureCalls[i].mode==1) attempted|=1u<<(fixtureCalls[i].kind-1);
+    assert(attempted==7); // A failed Content/Position send must not short-circuit the other native properties.
+    for (unsigned i=0;state.publishedOwner && i!=4;++i) { wake(); assert(fixturePump()); }
+    assert(!state.publishedOwner);
+    receiver.receive(); fixtureAssertNativeEmpty(receiver);
+    const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates;
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureFrames.size()==frames && fixtureUpdates==updates && !state.pending);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS native withdrawal failure: every sender is checked, lease survives a false return, retry commits a complete native triplet once");
+}
+static void fixtureWithdrawBoundedFailure() {
+    FixtureReceiver receiver; fixtureClosedPublished(receiver);
+    fixtureNativeFailure=true; fixtureSerializeFailure=true; fixtureFailKind=1; fixtureFailRemaining=100;
+    wake(); unsigned attempts=0;
+    while (fixturePump()) assert(++attempts<5);
+    assert(state.publishedOwner==fixtureOwner && !state.pending);
+    const unsigned frames=fixtureFrames.size(), updates=fixtureUpdates;
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureFrames.size()==frames && fixtureUpdates==updates && !state.pending);
+    fixtureNativeFailure=false; fixtureFailRemaining=0;
+    assert(publishHook(fixtureProperty(1),0,0,0,0x2244) && state.pending);
+    for (unsigned n=0;fixturePump();++n) assert(n<4);
+    receiver.receive(); fixtureAssertNativeEmpty(receiver); assert(!state.publishedOwner);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS bounded native withdrawal retries: persistent failure stays quiet, a later native Get retries the pending lease");
+}
+static void fixtureWithdrawPendingRecovery() {
+    FixtureReceiver receiver; fixtureInstallDirect(); fixtureDirectRecord();
+    wake(); assert(fixturePump()); receiver.receive();
+    assert(state.frameActive && !state.ownsInputWindow && receiver.commits==1);
+    fixtureFailKind=2; fixtureFailRemaining=1; fixtureSerializeFailure=true;
+    state.record.cursor=nbt::kNativeMediaCursorPrev; state.record.cursorMs=fixtureNow; ++state.generation;
+    wake(); assert(fixturePump());
+    assert(state.recovering && state.pending && state.publishedOwner==fixtureOwner && !state.ownsInputWindow);
+    state.record.active=false; ++state.generation;
+    for (unsigned n=0;fixturePump();++n) assert(n<4);
+    receiver.receive();
+    assert(!state.recovering && !state.pending && !state.frameActive && !state.publishedOwner);
+    assert(receiver.view[0].title==fixtureExpected("Factory title") &&
+           receiver.view[2].artist==fixtureExpected("Factory device"));
+    assert(!receiver.view[0].shadow && !receiver.view[1].shadow && !receiver.view[2].shadow);
+    assert(receiver.view[0].generation==receiver.view[1].generation &&
+           receiver.view[1].generation==receiver.view[2].generation && !fixtureWindowRestores);
+    const unsigned updates=fixtureUpdates, frames=fixtureFrames.size();
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureUpdates==updates && fixtureFrames.size()==frames && !state.pending);
+    fixtureStopDirect(); fixtureFinish();
+    puts("PASS inactive before queued repair: native withdrawal clears the lease and cancels recovery without a retry loop");
+}
+static void fixtureWithdrawStop(bool persistent) {
+    FixtureReceiver receiver; fixtureClosedPublished(receiver);
+    fixtureNativeFailure=true; fixtureSerializeFailure=true; fixtureFailKind=1;
+    fixtureFailRemaining=persistent ? 100 : 1;
+    const unsigned updates=fixtureUpdates;
+    state.stopping=1; wake(); assert(fixturePump());
+    assert(state.installed && state.publishedOwner==fixtureOwner && state.withdrawAttempts==1 && state.pending && !state.stopped);
+    assert(fixturePump()); receiver.receive();
+    assert(!state.installed && !state.inputInstalled && state.stopped && !state.pending && fixtureUpdates==updates+2);
+    if (persistent) {
+        assert(receiver.commits==1 && receiver.view[0].title==fixtureExpected("Трек"));
+    } else {
+        fixtureAssertNativeEmpty(receiver); assert(!state.publishedOwner);
+    }
+    for (unsigned i=0;i!=3;++i) { wake(); assert(fixturePump()); }
+    assert(fixtureUpdates==updates+2 && !state.pending && fixtureWord((uintptr_t)fixtureProperty(1))==0x02ec0178);
+    fixtureFinish();
+    puts("PASS plugin Stop withdrawal: one retry runs before unhook; persistent send failure cannot keep shutdown pending");
+}
 static void fixtureLifecycle() {
     fixtureSetInput(true);
     assert(start(0)); assert(start(0)); fixtureWait(true);
@@ -870,7 +1414,27 @@ static void fixtureLifecycle() {
 int main(int argc, char** argv) {
     fixtureWindow=argc>2 ? 0xc491 : 0xc495;
     fixtureInit(); const char* test=argc>1 ? argv[1] : "lifecycle";
-    if (!strcmp(test,"lifecycle")) fixtureLifecycle();
+    if (!strcmp(test,"native-context")) fixtureNativeContext();
+    else if (!strcmp(test,"input-carplay") || !strcmp(test,"input-radio") || !strcmp(test,"input-active")) fixtureInputTakeover(test);
+    else if (!strncmp(test,"input-priority",14) || !strcmp(test,"input-rear") || !strcmp(test,"input-foreign") ||
+             !strcmp(test,"input-inactive") || !strcmp(test,"input-stale")) fixtureInputGuard(test);
+    else if (!strcmp(test,"input-push")) fixtureInputPush();
+    else if (!strcmp(test,"input-busy")) fixtureInputBusy();
+    else if (!strcmp(test,"input-missing-root") || !strcmp(test,"input-bad-controller") ||
+             !strcmp(test,"input-bad-lookup") || !strcmp(test,"input-bad-table")) fixtureInputInstall(test);
+    else if (!strcmp(test,"input-owner-loss")) fixtureInputOwnerLoss();
+    else if (!strcmp(test,"input-push-stop")) fixtureInputPushStop();
+    else if (!strcmp(test,"input-context-recovery")) fixtureInputContextRecovery();
+    else if (!strcmp(test,"closed-withdraw")) fixtureClosedWithdraw();
+    else if (!strcmp(test,"factory-close-withdraw")) fixtureFactoryCloseBeforeWithdraw();
+    else if (!strcmp(test,"withdraw-empty") || !strcmp(test,"withdraw-mismatch") || !strcmp(test,"withdraw-foreign") ||
+             !strcmp(test,"withdraw-owner") || !strcmp(test,"withdraw-priority")) fixtureWithdrawGuard(test);
+    else if (!strcmp(test,"withdraw-new-cp") || !strcmp(test,"withdraw-new-priority")) fixtureWithdrawFreshNative(!strcmp(test,"withdraw-new-priority"));
+    else if (!strncmp(test,"withdraw-failure",16)) fixtureWithdrawFailure((unsigned)(test[16]-'0'));
+    else if (!strcmp(test,"withdraw-bounded")) fixtureWithdrawBoundedFailure();
+    else if (!strcmp(test,"withdraw-pending-recovery")) fixtureWithdrawPendingRecovery();
+    else if (!strcmp(test,"withdraw-stop-once") || !strcmp(test,"withdraw-stop-persistent")) fixtureWithdrawStop(!strcmp(test,"withdraw-stop-persistent"));
+    else if (!strcmp(test,"lifecycle")) fixtureLifecycle();
     else if (!strcmp(test,"unknown-version") || !strcmp(test,"unknown-hash") || !strcmp(test,"unbound-process")) fixtureUnsupportedProfile(test);
     else if (!strcmp(test,"diagnostic")) fixtureDiagnosticCheck();
     else if (!strcmp(test,"cancel-fingerprint")) fixtureCancelFingerprint();
@@ -883,6 +1447,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(test,"subscription")) fixturePositionSubscription();
     else if (!strcmp(test,"empty")) fixtureSubscribers(false);
     else if (!strcmp(test,"mismatch")) fixtureSubscribers(true);
+    else if (!strcmp(test,"cohort-recovery")) fixtureCohortRecovery();
     else if (!strcmp(test,"cursor")) fixtureCursor();
     else if (!strcmp(test,"pause") || !strcmp(test,"stale") || !strcmp(test,"cursor-retained")) fixtureLifetime(test);
     else if (!strcmp(test,"unhook-content")) fixtureUnhook(1);
@@ -903,9 +1468,17 @@ with tempfile.TemporaryDirectory(prefix="native-hook-lifecycle-") as temp:
     cpp.write_text(prefix + source + suffix)
     subprocess.run([compiler, "-std=c++98", "-Wall", "-pthread", "-I" + str(ROOT / "src"),
                     "-I" + str(ROOT / "include"), "-I" + str(ROOT / "rhmiapp"), str(cpp), "-o", str(exe)], check=True)
-    cases = ["unknown-version","unknown-hash","unbound-process","diagnostic","cancel-fingerprint","lifecycle", "reader-next", "reader-none", "reader-incomplete", "reader-incomplete-clear", "transaction", "get", "subscription", "empty", "mismatch", "cursor", "pause", "stale",
+    cases = ["native-context","unknown-version","unknown-hash","unbound-process","diagnostic","cancel-fingerprint","lifecycle", "reader-next", "reader-none", "reader-incomplete", "reader-incomplete-clear", "transaction", "get", "subscription", "empty", "mismatch", "cursor", "pause", "stale",
              "cursor-retained", "unhook-content", "unhook-position", "unhook-info", "snapshot", "owner"]
-    cases += ["recovery-context", "recovery-context-stop", "recovery-owner"]
+    cases += ["recovery-context", "recovery-context-stop", "recovery-owner", "cohort-recovery", "closed-withdraw", "factory-close-withdraw"]
+    cases += ["withdraw-empty","withdraw-mismatch","withdraw-owner","withdraw-priority","withdraw-foreign",
+              "withdraw-new-cp","withdraw-new-priority","withdraw-bounded"]
+    cases += ["withdraw-pending-recovery","withdraw-stop-once","withdraw-stop-persistent"]
+    cases += ["withdraw-failure"+str(i) for i in (1,2,3)]
+    cases += ["input-carplay","input-radio","input-active","input-push","input-push-stop","input-context-recovery","input-busy","input-owner-loss",
+              "input-rear","input-foreign","input-inactive","input-stale",
+              "input-missing-root","input-bad-controller","input-bad-lookup","input-bad-table"]
+    cases += ["input-priority"+str(i) for i in range(4)]
     cases += [f"failure{stage}{where}" for stage in (1, 2, 3) for where in ("", "t")]
     cases += [f"failure{stage}{where}s" for stage in (1, 2, 3) for where in ("", "t")]
     failures = []

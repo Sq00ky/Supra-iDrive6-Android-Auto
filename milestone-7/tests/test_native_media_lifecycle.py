@@ -434,8 +434,61 @@ int main() {
 }
 '''.replace("BLOCK", block).replace("KEY", source[key_start:key_end]).replace("KNOB", source[knob_start:knob_end])
 
+# Exercise the actual eligibility method against the real route policy and configuration defaults.
+browser_source = (ROOT / "src/audio/browser_audio.cpp").read_text()
+start = browser_source.index("bool BrowserAudio::mediaListActive() {")
+end = browser_source.index("\nvoid BrowserAudio::", start)
+eligibility_harness = r'''
+#include "audio/config.hpp"
+#include "audio/route_policy.hpp"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+class BrowserAudio {
+public:
+    enum { MEDIA = 0 };
+    uint32_t conn_;
+    bool pcm_failed_;
+    struct Stream { struct Input { bool started; } in; } stream_[1];
+    pthread_mutex_t lock_;
+    nbt::RoutePolicy route_policy_;
+    BrowserAudio(uint32_t connection) : conn_(connection), pcm_failed_(false) {
+        stream_[MEDIA].in.started = true;
+        assert(pthread_mutex_init(&lock_, NULL) == 0);
+    }
+    ~BrowserAudio() { assert(pthread_mutex_destroy(&lock_) == 0); }
+    bool mediaListActive();
+};
+METHOD
+int main() {
+    const nbt::BrowserConfig defaults;
+    assert(defaults.ent && defaults.conn == nbt::kBrowserEntConn);
+    BrowserAudio audio(defaults.conn);
+    assert(audio.route_policy_.tryBuild(1)); audio.route_policy_.granted(2);
+    assert(!audio.mediaListActive()); // Entertainment has no verified native-list context.
+    audio.conn_ = nbt::kBrowserConnDefault;
+    assert(audio.mediaListActive());
+    audio.pcm_failed_ = true; assert(!audio.mediaListActive()); audio.pcm_failed_ = false;
+    audio.stream_[0].in.started = false; assert(!audio.mediaListActive()); audio.stream_[0].in.started = true;
+    audio.conn_ = 0; assert(!audio.mediaListActive());
+    audio.conn_ = 0x123; assert(!audio.mediaListActive());
+    audio.conn_ = nbt::kBrowserConnDefault;
+    assert(audio.route_policy_.state() == nbt::RoutePolicy::ROUTED); // Observation does not change audio routing.
+    assert(audio.route_policy_.startRelease(3)); assert(!audio.mediaListActive());
+    audio.route_policy_.released(); assert(!audio.mediaListActive());
+    assert(audio.route_policy_.tryBuild(4)); assert(!audio.mediaListActive());
+    audio.route_policy_.granted(5); assert(audio.mediaListActive());
+    puts("PASS native media eligibility: actual method accepts granted legacy Browser only; upstream Entertainment default unchanged");
+}
+'''.replace("METHOD", browser_source[start:end])
+
 with tempfile.TemporaryDirectory(prefix="native-media-lifecycle-") as temp:
     work = Path(temp)
+    cpp, exe = work / "eligibility.cpp", work / "eligibility"
+    cpp.write_text(eligibility_harness)
+    subprocess.run([compiler, "-std=gnu++0x", "-Wall", "-pthread", "-I" + str(ROOT / "src"),
+                    str(cpp), str(ROOT / "src/audio/config.cpp"), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], cwd=work, check=True)
     cpp, exe = work / "lifecycle.cpp", work / "lifecycle"
     cpp.write_text(harness)
     subprocess.run([compiler, "-std=gnu++0x", "-Wall", "-pthread", "-I" + str(ROOT / "src"),

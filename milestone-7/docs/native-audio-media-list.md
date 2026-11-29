@@ -9,6 +9,63 @@ Android Auto title and artist while Browser Audio owns the media route. It uses
 the existing native high publisher and subscribers. Raw input decoding and
 audio-source selection are unchanged.
 
+Upstream v1.9.124 defaults Native Audio to the Entertainment route `0x1d0`.
+This adapter retains the verified legacy Browser route `0xb8` guard: select
+**Disable Entertainment audio source**, or set `NBT_BROWSER_ENT=0`, to use the
+tested list path. The upstream source default and A2I fallback stay unchanged.
+Entertainment and custom routes do not mark the media record active for this
+adapter; their native windows and media handoff need separate vehicle evidence.
+
+## Native list ownership after CarPlay or radio
+
+The high-list text decorator alone does not select the factory list controller.
+CarPlay can leave its previous title in the HUD while the Android Auto media
+record is current. The native IC input handler can also open the radio list and
+act on its selected station while the daemon sends the same physical key to AA.
+
+For the verified Build66 profile, the adapter also retains the root audio
+window's existing input handler through a per-object vtable copy. On the IC
+thread, fresh Native Audio playback redirects only decoded media keys54–56 to
+the native C495 placeholder window and consumes their factory action. The
+daemon remains the sole sender of Android Auto media commands; raw MOST input,
+AA key codes, console handling and audio-source routing are unchanged. This
+prevents the factory radio/CarPlay action from accompanying the AA action.
+
+An already open audio popup can change to the AA list when the record becomes
+active. A closed popup remains closed until wheel activity; metadata heartbeats
+and input-hook installation retries do not reopen or repeatedly repaint it.
+CarPlay window C49D/mode44 has an explicit profile guard because the factory
+audio-window classifier does not include it. Rear control mode50, all four
+native priority flags, foreign windows and other keys retain native handling.
+The source mode and selected-mode fields are never overwritten.
+
+When AA withdraws, the adapter restores the current factory list through its
+native selector only if the displayed window is still the adapter's C495. It
+does not reopen a closed popup or restore cached CarPlay text into a new source.
+A PUSH release captured by the adapter remains consumed across source loss;
+final hook removal waits for that release, retaining the callback library.
+
+The last outgoing AA frame is tracked separately from popup visibility. If AA
+withdraws after the popup has closed, the adapter requests one complete current
+factory Content/Position/Info transaction with a fresh common generation. This
+also covers CarPlay without new music metadata. All three native send results
+are checked; HighUpdate's return value alone does not confirm them. One immediate
+retry is allowed, then a later native publication/Get can retry the pending
+withdrawal without a timer loop. Priority windows and invalid owner/subscriber
+layouts defer publication. A complete newer nonempty factory frame releases the
+AA lease, so later withdrawal does not erase that source's cached title. Empty
+popup closure retains the lease until AA withdraws, even if the factory sent an
+empty frame during closure. Native property
+values, including the empty model's retained Position count, are not normalized.
+These are sender receipts, not physical HUD acknowledgements.
+
+This ownership path is specific to the fingerprinted Build66 IC controller. It
+does not add a general audio-source observer or change the daemon's existing
+media-key policy for inactive sources, J29, F15 or A2I. Offline tests cover the
+controller and native high-list protocol. The owner confirmed the forward
+CarPlay-to-AA media handoff and radio suppression on `32215b6`; withdrawal after
+AA-to-CarPlay without music needs a separate car check for this follow-up.
+
 ## Two different native states
 
 | Window | Native role | Observed Russian rows |
@@ -88,7 +145,7 @@ Closing the popup keeps the chosen button; the informational title is never sele
 Before the first selection, Next is shown and used by a press. Playback heartbeats
 do not reopen the popup. Pause, source loss, player change, metadata expiry
 and shutdown clear the presentation state. No native Bluetooth or CarPlay input
-controller is activated and no additional key callback is installed.
+controller is activated; the daemon's Android Auto key callback is unchanged.
 Previous sends the existing Android Auto Previous command once; restart-from-beginning
 versus previous-track behavior remains the phone player's decision.
 
