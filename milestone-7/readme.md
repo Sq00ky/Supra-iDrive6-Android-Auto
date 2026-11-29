@@ -1099,7 +1099,7 @@ Leave these unset unless you are testing.
 | `NBT_AA_BROWSE=1` | Experiment, off: advertises the Android Auto media browser service (channel 17, descriptor field 11) with an empty config and logs every message the phone sends there. Nothing else uses it. See the v1.9.37 entry |
 | `NBT_GPS_ACCURACY_M` | A fixed accuracy for every car GPS fix, in metres, 2 to 499 (default: HDOP x 5 m, at least 2 m; 10 m when a fix has no usable HDOP) |
 | `NBT_NIGHT_MODE=0/1`, `NBT_DRIVING_STATUS=0` | Sensor values. Night mode follows the car by default (`vehicle.dayNightChangeOver` via the iDrive app); `NBT_NIGHT_MODE` forces day (0) or night (1) |
-| `NBT_BT_ADDR` | The car's own Bluetooth adapter address (`AA:BB:CC:DD:EE:FF`), advertised to the phone in service discovery. Calls are Bluetooth HFP, never an Android Auto channel, so in native audio and over USB this is what makes the phone connect hands-free to the car; without it calls stay on the handset (issue #385). Also read from `/var/opt/aa/bt-addr` |
+| `NBT_BT_ADDR` | The car's own Bluetooth adapter address (`AA:BB:CC:DD:EE:FF`), advertised to the phone in service discovery. Calls are Bluetooth HFP, never an Android Auto channel, so in native audio and over USB this is what makes the phone connect hands-free to the car; without it calls stay on the handset (issue #385). Also read from `/var/opt/aa/bt-addr`. Normally not needed: the daemon reads the car's own address from the head unit (`/var/opt/conn/bdaddr.txt`, the file its Bluetooth stack declares in `pss_config.cfg`) |
 | `NBT_CAR_MAKE/MODEL/YEAR`, `NBT_VEHICLE_ID`, `NBT_HU_MAKE/MODEL`, `NBT_SW_VERSION` | Single identity fields |
 | `NBT_DRIVER_SIDE` | `left` or `right`: the driver's side Android Auto is told (default: left; nothing reads it from the car) |
 | `NBT_CARPLAY_INI` | Read a different `carplay.ini` (never the factory template in `/opt/conn/data/carplay/`) |
@@ -1336,10 +1336,15 @@ picker offers only handset and loudspeaker.
 
 - Daemon log: `[AASession] ServiceDiscovery identity: ... (BT channel: none)` means the address is missing, and
   `[AASession] no Bluetooth channel: call audio is Bluetooth HFP ...` says so in native audio mode.
-- Give it once: the car's own Bluetooth address, as the phone shows it for the car (Bluetooth settings, the car's
-  entry), in `NBT_BT_ADDR=AA:BB:CC:DD:EE:FF` in `nbt-aad.env`, or in a one-line file `/var/opt/aa/bt-addr`. With the
+- Normally nothing to do: the daemon reads the car's own address from the head unit itself,
+  `/var/opt/conn/bdaddr.txt` (`/fs/sda1/opt/conn/bdaddr.txt`), the file its Bluetooth stack names in
+  `Bluetooth.BT_ADDR_FILE` in `/var/opt/conn/pss_config.cfg` and rewrites at every start from the Bluetooth chip.
+  The log names the file: `[SDR] car Bluetooth address from /var/opt/conn/bdaddr.txt: AA:BB:CC:DD:EE:FF`. With the
   address the phone connects HFP to the car by itself and calls come through the car's speakers and microphone; the
   log then shows `BT channel: <address>` and `BluetoothPairingRequest on Channel 15 ... answering already_paired=1`.
+- If a car has no such file (`BT channel: none` stays, and the daemon log says the address file could not be read),
+  set the address the phone shows for the car (Bluetooth settings, the car's entry) in
+  `NBT_BT_ADDR=AA:BB:CC:DD:EE:FF` in `nbt-aad.env`, or in a one-line file `/var/opt/aa/bt-addr`.
 - No address at hand: keeping the phone connected over Bluetooth in iDrive (Mobile devices → the phone → Connect)
   while Android Auto runs over USB does the same, it just has to be reconnected by hand.
 

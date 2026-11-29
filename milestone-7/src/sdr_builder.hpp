@@ -21,6 +21,19 @@ SdrIdentity dhuIdentity();
 // (tests/test_bt_addr.cpp). Needed because call audio is Bluetooth HFP, never an AA channel (see SdrIdentity).
 bool parseBtAddress(const char* s, std::string* out);
 
+// The head unit's own adapter address, read from the car (issue #385). The Connectivity stack keeps it in a plain
+// text file that it declares itself - `Bluetooth.BT_ADDR_FILE` in <root>/var/opt/conn/pss_config.cfg, which the
+// 18-03 dump resolves to /fs/sda1/opt/conn/bdaddr.txt (`/var` is sda1 on the HU) - and rewrites it at every start
+// from the chip (GAP 'LocalAddressGet'), so it is the address the car actually uses, not a setting. The config's
+// path is tried first, then the known locations. false (and *addr empty) when the car has none we can read.
+// `source` (optional) gets the path that answered; `root` (tests only) is prefixed to every path.
+bool huBtAddress(std::string* addr, std::string* source, const char* root = 0);
+
+// Pure (host-tested): the path in a `Bluetooth.BT_ADDR_FILE = <path>` line of pss_config.cfg; false when the key is
+// absent or its value is not absolute. Separated from the reading so spaces, CRLF and trailing text are covered
+// without a car.
+bool btAddrPathFromConfig(const char* cfg, char* out, size_t n);
+
 // The manifest as Google's Desktop Head Unit advertises it, with `id` as its identity, plus a Bluetooth channel when
 // id.btAdapterAddress is set. dhuIdentity() gives exactly the DHU's bytes (tests/dhu_sdp.h).
 ServiceDiscovery referenceManifest(const SdrIdentity& id);

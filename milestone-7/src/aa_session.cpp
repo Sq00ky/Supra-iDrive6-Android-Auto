@@ -910,8 +910,10 @@ bool AASession::sendServiceDiscoveryResponse() {
     // when someone is looking for it.
     if (ident.btAdapterAddress.empty() && !btAudioEnabled()) {
         printf("[AASession] no Bluetooth channel: call audio is Bluetooth HFP, never an AA channel, so the phone keeps "
-               "calls on the handset. Put the car's Bluetooth address (AA:BB:CC:DD:EE:FF, as the phone shows it for "
-               "the car) in %s or NBT_BT_ADDR, or keep the phone connected over Bluetooth in iDrive.\n",
+               "calls on the handset. The car's own address file (/var/opt/conn/bdaddr.txt, named by "
+               "Bluetooth.BT_ADDR_FILE in pss_config.cfg) could not be read; set the address (AA:BB:CC:DD:EE:FF, as "
+               "the phone shows it for the car) in %s or NBT_BT_ADDR, or keep the phone connected over Bluetooth in "
+               "iDrive.\n",
                dataFile(kBtAddrName).c_str());
     }
     const ServiceDiscovery manifest = sessionManifest(ident);
