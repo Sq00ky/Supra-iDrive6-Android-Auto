@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Included inside Control: these helpers share its sockets and reply state.
 // Every operation uses the same absolute deadline for header/body progress.
 // Cleanup may ignore a stop request, but it still obeys its bounded deadline.
@@ -176,7 +178,7 @@ int message(int socket_fd, uint8_t* packet, unsigned capacity, bool cleanup = fa
                       false, cleanup)) {
             return -1;
         }
-        if (!skip_cookies || get32(packet) != 0xffff8000) {
+        if (!skip_cookies || !nbt::kombinav::isServerCookie(packet)) {
             return int(encoded_length + SomeIpLengthBase);
         }
     }
@@ -209,15 +211,14 @@ bool finish_guidance(int socket_fd, uint32_t deadline, bool cleanup, uint32_t* r
         }
         unsigned message_size = reply_size;
         reply_used = reply_size = 0;
-        if (get32(reply_bytes) == 0xffff8000 && message_size == SomeIpHeaderBytes) {
+        if (nbt::kombinav::isServerCookie(reply_bytes) && message_size == SomeIpHeaderBytes) {
             continue;
         }
         // Only the exact outstanding request is admissible. Unrelated replies
         // are protocol errors, not something to skip until a request matches.
         // 0xb006 is Guidance; 0x434e is our client ID; protocol/interface
         // versions are 1. Types 0x80/0x81 are response/error response.
-        if (get32(reply_bytes) != (0xb0060000u | pending_method) ||
-            get16(reply_bytes + 8) != 0x434e || get16(reply_bytes + 10) != pending_session ||
+        if (!nbt::kombinav::matchesGuidanceRequest(reply_bytes, pending_method, 0x434e, pending_session) ||
             reply_bytes[12] != 1 || reply_bytes[13] != 1 ||
             (reply_bytes[14] != 0x80 && reply_bytes[14] != 0x81)) {
             broken_stream = true;
@@ -225,7 +226,7 @@ bool finish_guidance(int socket_fd, uint32_t deadline, bool cleanup, uint32_t* r
         }
         pending_reply = false;
         // A matching error response or nonzero return code ends this RPC.
-        if (reply_bytes[14] != 0x80 || reply_bytes[15]) {
+        if (!nbt::kombinav::guidanceReplyOk(reply_bytes)) {
             return false;
         }
         if (returned_handle) {
@@ -324,26 +325,11 @@ bool guidance_start(int socket_fd, uint32_t& handle, unsigned& session,
     if (!guidance_call(socket_fd, 1, body, size + 12, session++, &handle)) {
         return false;
     }
-    // PiP resource: resource type 2 / variant 3, fixed two-u16 dimensions,
-    // followed by the two native one-byte configuration enums.
-    const uint32_t resource = 0x02000000;
-    put32(body, handle);
-    put32(body + 4, resource);
-    body[8] = 2;
-    // Method 2 is ric_checkResource; method 3 below sets its configuration.
-    if (!guidance_call(socket_fd, 2, body, 9, session++)) {
-        return false;
-    }
-    put32(body + 9, 11);
-    put32(body + 13, 3);
-    put32(body + 17, resource);
-    body[21] = 2;
-    put16(body + 22, resource_profile.width);
-    put16(body + 24, resource_profile.height);
-    body[26] = resource_profile.color_depth;
-    body[27] = resource_profile.packaging;
-    if (!guidance_call(socket_fd, 3, body, 28, session++) ||
-        !guidance_call(socket_fd, 4, body, 4, session++)) {
+    uint8_t descriptor[PipDescriptorBytes];
+    encodePipResource(descriptor, handle, resource_profile);
+    if (!guidance_call(socket_fd, 2, descriptor, PipCheckBytes, session++) ||
+        !guidance_call(socket_fd, 3, descriptor, PipDescriptorBytes, session++) ||
+        !guidance_call(socket_fd, 4, descriptor, 4, session++)) {
         return false;
     }
     for (unsigned i = 0; i < nbt::kombinav::tmpl::phase_b_count; ++i) {
@@ -359,7 +345,7 @@ bool guidance_start(int socket_fd, uint32_t& handle, unsigned& session,
         put32(body, handle);
         // Detailed maneuver's high-guidance resource (not the trailing model ID).
         if (frame.method == 11 && frame.len == 71 && body[8] == 7) {
-            put32(body + 35, resource);
+            put32(body + 35, PipResourceId);
         }
         // Synthetic 1000 m GS3 threshold, greater than this route's 180 m distance.
         if (frame.method == 10 && frame.len == 59 && body[8] == 34) {
@@ -384,7 +370,7 @@ bool guidance_start(int socket_fd, uint32_t& handle, unsigned& session,
 bool sink_ready(int socket_fd, bool initial = true) {
     uint8_t packet[64];
     int message_size = message(socket_fd, packet, sizeof(packet), false, initial);
-    if (!initial && message_size == 16 && get32(packet) == 0xffff8000) {
+    if (!initial && message_size == 16 && nbt::kombinav::isServerCookie(packet)) {
         return true;
     }
     if (message_size != 29) {
@@ -411,5 +397,5 @@ bool guidance_heartbeat(int socket_fd) {
     // No guidance RPC is outstanding while streaming. Consume the server's
     // periodic cookie so it cannot accumulate in front of the later Stop reply.
     return message(socket_fd, packet, sizeof(packet), false, false) == 16 &&
-           get32(packet) == 0xffff8000;
+           nbt::kombinav::isServerCookie(packet);
 }

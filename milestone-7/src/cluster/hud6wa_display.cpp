@@ -1,14 +1,42 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/hud6wa_display.hpp"
+#include "cluster/mapbox_hud.hpp"   // Mapbox maneuver glyphs (NBT_HUD_GLYPHS); falls back to the parametric shapes
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>   // getenv (NBT_HUD_UNICODE, NBT_HUD_CYRILLIC)
+#include <string.h>   // strcmp
+
+#include "nbt_paths.hpp"
 
 namespace nbt {
 namespace kombinav {
 
 using namespace hudterm;
+
+// Which letters the street and idle texts keep (cluster/hudterm.hpp TextScripts). By default the extended set: every
+// script with no ASCII form (Hangul, CJK, Cyrillic, Greek, ...), as the factory navigation shows the market's own names
+// in the same HUD; a text the font refuses falls back to Latin by itself (health()). ASCII only when the Settings box
+// "Extended character set in HUD" is unticked (flag hud-ascii) or NBT_HUD_UNICODE=0 (the env wins: =1 keeps the
+// extended set even with the box unticked). With ASCII only, NBT_HUD_CYRILLIC=1 still lets Cyrillic through.
+static bool envOff(const char* e) {
+    return e && *e && (strcmp(e, "0") == 0 || strcmp(e, "off") == 0 || strcmp(e, "no") == 0 || strcmp(e, "false") == 0);
+}
+
+int hudTextScripts() {
+    const char* u = getenv("NBT_HUD_UNICODE");
+    const bool extended = (u && *u) ? !envOff(u) : !nbt::flagSet(nbt::kHudAsciiFlagName);
+    if (extended) return kTextAll;
+    const char* c = getenv("NBT_HUD_CYRILLIC");
+    return (c && *c && !envOff(c)) ? kTextCyrillic : kTextLatin;
+}
+
+static bool hasNonAscii(const std::string& s) {
+    for (size_t i = 0; i < s.size(); ++i)
+        if ((unsigned char)s[i] >= 0x80) return true;
+    return false;
+}
 
 const char* hudUnitText(int aa_unit) {
     switch (aa_unit) {
@@ -23,17 +51,52 @@ const char* hudUnitText(int aa_unit) {
 
 // The state machine has already shortened the distance and put "-" where there is none yet: the 6WA shows nothing
 // then, rather than a character its font may not have.
-HudTexts hudTexts(const NavView& v, const HudProfile& p) {
+HudTexts hudTexts(const NavView& v, const HudProfile& p) { return hudTexts(v, p, hudTextScripts()); }
+
+HudTexts hudTexts(const NavView& v, const HudProfile& p, int scripts) {
     HudTexts t;
-    t.street = toClusterText(v.road, p.streetPunct, p.streetChars, false);
+    t.street = toClusterText(v.road, p.streetPunct, p.streetChars, false, scripts);
     if (v.dist_text != "-") t.distance = toClusterText(v.dist_text, ".", p.distanceChars, true);
     if (!t.distance.empty()) t.unit = hudUnitText(v.aa_unit);
     return t;
 }
 
+bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].size() != b[i].size()) return false;
+        for (size_t k = 0; k < a[i].size(); ++k)
+            if (a[i][k].shape != b[i][k].shape || a[i][k].highlighted != b[i][k].highlighted) return false;
+    }
+    return true;
+}
+
+namespace {
+// A picture's items into handle h: the fill colour set whenever it changes (it applies to the items added after it).
+void addItems(Batch& b, uint16_t h, const Picture& pic) {
+    int fill = -1;
+    for (size_t i = 0; i < pic.size(); ++i) {
+        if (pic[i].colour != fill) {
+            fill = pic[i].colour;
+            b.add(kSetFillColor, setFillColor(h, pic[i].colour));
+        }
+        b.add(kAddPolygon, addPolygon(h, (uint16_t)i, pic[i].poly.type, pic[i].poly.pts));
+    }
+}
+// Hide the surfaces the cluster draws over the panel itself during guidance (NBT_HUD_HIDE, e.g. 0x15/0x16): on every
+// picture (after frame-on) and every distance update, so the strip never shows back through our drawing.
+void addHides(Batch& b, const HudProfile& p) {
+    for (int i = 0; i < p.nHide; i++) b.add(kSetVisibility, setVisibility(p.hide[i], false));
+}
+}
+
 Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
-    : port_(port), p_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
-      redraw_(false), held_(false), visible_(p.bufB), epoch_(0) {}
+    : port_(port), p_(p), base_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
+      redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0), barRange_(0), barLevel_(-1),
+      laid_out_(false), layout_type_(0), has_layout_(false),
+      near_(false), near_shown_(false), near_m_(0), stage_(0), stage_shown_(0), route_visible_(p.routeB),
+      route_dirty_(false), lane_visible_(p.laneB), lanes_dirty_(false), idle_(false), idle_t_(0),
+      scripts_(hudTextScripts()), refusals_seen_(0) {}
 
 void Hud6waDisplay::log(const char* fmt, ...) {
     char buf[320];
@@ -45,16 +108,64 @@ void Hud6waDisplay::log(const char* fmt, ...) {
 }
 
 // The terminal's state as a draw result. The epoch is read first, so work dropped after this read shows next time.
+// A guidance session that has drawn nothing yet takes the HUD from a navigation gone quiet with its route still on
+// screen (Port::claim: what CarPlay Advanced leaves when its session ends mid-route), and draws everything afresh:
+// the step it missed while yielding may already count as shown.
 ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
+    if (claim_ && !shadow_ && port_.status() == kNavActive && port_.claim()) {
+        log("a quiet navigation still held the HUD: taken for our new guidance, drawn afresh");
+        redraw_ = true;
+        fresh_ = true;
+    }
     uint32_t e = port_.epoch();
     if (epoch) *epoch = e;
     Status st = port_.status();
     if (st == kFailed) return kRejected;
     if (st == kOffline) return kLink;
+    // The cluster's own picture-buffer size, once the terminal has it: the canvas becomes it, and the glyph box moves
+    // where the profile's would be cut off (fitMeasured; env pins still win). On the F30's 126x77 HUD that moves the
+    // F20-sized defaults to the factory arrow's place; on a buffer they fit, nothing moves.
+    int mw, mh;
+    if (port_.measuredSize(mw, mh) && (mw != measured_w_ || mh != measured_h_)) {
+        p_.canvas = base_.canvas;   // from the profile as given: the HUD's box must not stay in the cluster's field
+        p_.glyph = base_.glyph;
+        fitMeasured(mw, mh, p_);
+        measured_w_ = mw;
+        measured_h_ = mh;
+        log("HUD picture buffer measured %dx%d: canvas %d,%d-%d,%d glyph %d,%d-%d,%d", mw, mh, p_.canvas.x0, p_.canvas.y0,
+            p_.canvas.x1, p_.canvas.y1, p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
+        fitLayout();
+        if (sent_any_ && !shadow_ && !redraw_) {   // something is up at the old geometry: draw it again, fitted
+            redraw_ = true;
+            fresh_ = true;
+            stage_shown_ = 0;
+            if (lanes_dirty_ || !lanes_shown_.empty()) { lanes_shown_.clear(); lanes_dirty_ = true; }
+        }
+    }
+    // The cluster refused a street or idle text: when it carried letters beyond ASCII, its font lacks them. Send the
+    // texts again in Latin letters, for the rest of this run (the font does not change).
+    uint16_t refusedHandle = 0;
+    uint32_t refusals = port_.textRefusals(&refusedHandle);
+    if (refusals != refusals_seen_) {
+        refusals_seen_ = refusals;
+        if (scripts_ != kTextLatin && refusedHandle == p_.street && hasNonAscii(shown_.street)) {   // maneuver or idle
+            scripts_ = kTextLatin;
+            log("the cluster refused a street text with non-Latin letters: Latin letters only from now on");
+            if (sent_any_ && !shadow_) {
+                redraw_ = true;
+                fresh_ = true;
+            }
+        }
+    }
     if (st == kReady && sent_any_ && !shadow_ && e != epoch_ && !redraw_) {
         log("the cluster may have lost what we drew: drawing it again");
         redraw_ = true;
         fresh_ = true;
+        stage_shown_ = 0;                    // the route and the lanes too, once the picture is back
+        if (lanes_dirty_ || !lanes_shown_.empty()) {
+            lanes_shown_.clear();
+            lanes_dirty_ = true;
+        }
     }
     return kOk;
 }
@@ -63,40 +174,119 @@ bool Hud6waDisplay::factoryActive() { return port_.status() == kNavActive; }
 
 bool Hud6waDisplay::ready() { return port_.status() == kReady; }
 
-Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& spec) const {
-    Batch b(isNew ? "maneuver" : "redraw", true);
-    uint16_t hidden = visible_ == p_.bufA ? p_.bufB : p_.bufA;
-    Shape design, fitted;
-    drawShape(spec, design);
-    fitShape(design, p_.glyph, fitted);
-    b.add(kRemoveAllItems, removeAllItems(hidden));
-    b.add(kSetFillColor, setFillColor(hidden, p_.fill));
-    for (size_t i = 0; i < fitted.size(); ++i)
-        b.add(kAddPolygon, addPolygon(hidden, (uint16_t)i, fitted[i].type, fitted[i].pts));
-    b.add(kSwitchVisibility, switchVisibility(visible_, hidden));
-    b.add(kRemoveAllItems, removeAllItems(visible_));
+JunctionColours Hud6waDisplay::colours() const {
+    JunctionColours c = { p_.edge, p_.road, p_.route };
+    return c;
+}
+
+Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute) const {
+    Batch b(label, true, kSlotMain);
+    const uint16_t target = p_.singlePicture || visible_ == p_.bufA ? p_.bufB : p_.bufA;
+    b.add(kRemoveAllItems, removeAllItems(target));
+    addItems(b, target, pic);
+    if (p_.singlePicture) {
+        if (fresh_) {
+            b.add(kSetVisibility, setVisibility(p_.bufA, false));
+            b.add(kSetVisibility, setVisibility(target, true));
+        }
+    } else {
+        b.add(kSwitchVisibility, switchVisibility(visible_, target));
+        b.add(kRemoveAllItems, removeAllItems(visible_));
+    }
+    if (emptyRoute && routeInOverlay()) {
+        b.add(kRemoveAllItems, removeAllItems(p_.routeA));
+        b.add(kRemoveAllItems, removeAllItems(p_.routeB));
+    }
+    if (p_.panelBeforeText) b.add(kSetVisibility, setVisibility(p_.frame, true));
     if (fresh_) {
         b.add(kSetVisibility, setVisibility(p_.street, true));
         b.add(kSetVisibility, setVisibility(p_.distance, true));
         b.add(kSetVisibility, setVisibility(p_.unit, true));
     }
-    b.add(kTextareaSetText, setText(p_.street, t.street.c_str()));
+    b.add(kTextareaSetText, setText(p_.street, t.street.c_str()), p_.panelBeforeText);
     b.add(kTextareaSetText, setText(p_.distance, t.distance.c_str()));
     b.add(kTextareaSetText, setText(p_.unit, t.unit.c_str()));
-    b.add(kSetVisibility, setVisibility(p_.frame, true));
+    if (!p_.panelBeforeText) b.add(kSetVisibility, setVisibility(p_.frame, true));
+    addHides(b, p_);                                    // kill the cluster's own strips (0x15/0x16) after frame-on
+    return b;
+}
+
+namespace {
+void arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic) {
+    if (mbxManeuver(spec, p, pic)) return;   // Mapbox glyph/roundabout (NBT_HUD_GLYPHS); else the parametric shape below
+    Shape design, fitted;
+    drawShape(spec, design);
+    fitShape(design, p.glyph, fitted);
+    for (size_t i = 0; i < fitted.size(); ++i) {
+        Item it;
+        it.colour = p.fill;
+        it.poly = fitted[i];
+        pic.push_back(it);
+    }
+}
+}
+
+Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& spec) const {
+    Picture pic;
+    arrowPicture(spec, p_, pic);
+    return pictureBatch(isNew ? "maneuver" : "redraw", pic, t, false);
+}
+
+Batch Hud6waDisplay::routeBatch(const Picture& pic) const {
+    Batch b("route", true, kSlotRoute);
+    uint16_t hidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
+    b.add(kRemoveAllItems, removeAllItems(hidden));
+    addItems(b, hidden, pic);
+    b.add(kSwitchVisibility, switchVisibility(route_visible_, hidden));
+    b.add(kRemoveAllItems, removeAllItems(route_visible_));
+    return b;
+}
+
+Batch Hud6waDisplay::lanesBatch(const Picture& pic) const {
+    if (pic.empty()) {
+        Batch b("lanes off", true, kSlotLanes);
+        b.add(kRemoveAllItems, removeAllItems(p_.laneA));
+        b.add(kRemoveAllItems, removeAllItems(p_.laneB));
+        return b;
+    }
+    Batch b("lanes", true, kSlotLanes);
+    uint16_t hidden = lane_visible_ == p_.laneA ? p_.laneB : p_.laneA;
+    b.add(kRemoveAllItems, removeAllItems(hidden));
+    addItems(b, hidden, pic);
+    b.add(kSwitchVisibility, switchVisibility(lane_visible_, hidden));
+    b.add(kRemoveAllItems, removeAllItems(lane_visible_));
     return b;
 }
 
 Batch Hud6waDisplay::clearBatch() const {
-    Batch b("clear", true);
-    b.add(kSetVisibility, setVisibility(p_.frame, false));
-    b.add(kRemoveAllItems, removeAllItems(p_.bufA));
+    Batch b("clear", true, kSlotAll);
+    if (!p_.panelBeforeText) b.add(kSetVisibility, setVisibility(p_.frame, false));
+    if (!p_.singlePicture) b.add(kRemoveAllItems, removeAllItems(p_.bufA));
     b.add(kRemoveAllItems, removeAllItems(p_.bufB));
-    b.add(kSwitchVisibility, switchVisibility(p_.bufA, p_.bufB));   // always: after a restart or lost work we may not know
-    b.add(kTextareaSetText, setText(p_.street, ""));
-    b.add(kTextareaSetText, setText(p_.distance, ""));
-    b.add(kTextareaSetText, setText(p_.unit, ""));
-    b.add(kSetVisibility, setVisibility(p_.street, false));
+    if (!p_.singlePicture) b.add(kSwitchVisibility, switchVisibility(p_.bufA, p_.bufB));
+    if (s_.hud_bar && p_.distanceBar) b.add(kSetVisibility, setVisibility(p_.distanceBar, false));
+    if (s_.junction && routeInOverlay()) {
+        b.add(kRemoveAllItems, removeAllItems(p_.routeA));
+        b.add(kRemoveAllItems, removeAllItems(p_.routeB));
+        b.add(kSwitchVisibility, switchVisibility(p_.routeA, p_.routeB));
+    }
+    if (lanesOn()) {
+        b.add(kRemoveAllItems, removeAllItems(p_.laneA));
+        b.add(kRemoveAllItems, removeAllItems(p_.laneB));
+        b.add(kSwitchVisibility, switchVisibility(p_.laneA, p_.laneB));
+    }
+    if (p_.panelBeforeText) {
+        // This terminal can drop empty text writes during cleanup. Each fresh draw restores and replaces its fields.
+        b.add(kSetVisibility, setVisibility(p_.street, false));
+        b.add(kSetVisibility, setVisibility(p_.distance, false));
+        b.add(kSetVisibility, setVisibility(p_.unit, false));
+        b.add(kSetVisibility, setVisibility(p_.frame, false), true);
+    } else {
+        b.add(kTextareaSetText, setText(p_.street, ""));
+        b.add(kTextareaSetText, setText(p_.distance, ""));
+        b.add(kTextareaSetText, setText(p_.unit, ""));
+        b.add(kSetVisibility, setVisibility(p_.street, false));
+    }
     return b;
 }
 
@@ -113,9 +303,135 @@ bool Hud6waDisplay::submit(const Batch& b, SubmitResult* r) {
     return *r == kQueued || *r == kReplaced || *r == kMerged;
 }
 
-bool Hud6waDisplay::sameManeuver(const NavView&, double) {
+// ---- the junction view --------------------------------------------------------------------------------------------
+
+// Due from the main prompt, as the state machine times it (the phone's seconds, or an off-ramp's or a fork's distance),
+// or within near_m whatever the approach rule. A position stored before the step changed may be the last step's.
+bool Hud6waDisplay::nearDue(const NavView& v, double* m) const {
+    if (m) *m = 0;
+    if (!s_.junction || !has_layout_) return false;
+    bool stale = v.pos_seq != 0 && v.pos_seq == v.step_pos_seq;
+    double d = 0;
+    bool has_m = !stale && distanceMetres(v, d);
+    if (m && has_m) *m = d;
+    if (has_m && d <= s_.near_m) return true;
+    if (stale || s_.approach != kApproachTime || s_.main_s <= 0) return false;
+    if (v.has_step_s && v.step_s <= s_.main_s) return true;
+    return has_m && motorwayTurn(v.aa_type) && d <= s_.mway_main_m;
+}
+
+void Hud6waDisplay::startManeuver(const NavView& v) {
+    laid_out_ = s_.junction && junctionLayout(v.aa_type, v.has_exit_angle, v.exit_angle, v.has_exit_number,
+                                              v.exit_number, k6wa.glyph, k6wa.canvas.y1, layout_);
+    layout_type_ = v.aa_type;
+    fitLayout();
+    near_ = false;
+    near_m_ = 0;
+    stage_ = 0;
+    stage_shown_ = 0;
+    double m;
+    if (nearDue(v, &m)) {
+        near_ = true;
+        near_m_ = m;
+    }
+    updateStage(v);
+}
+
+// On each buffer the layout is drawn scaled (fitJunction); where its way would still be cut off, the plain arrow.
+// Once it fits again, the time rule finds the junction view due on the next step.
+void Hud6waDisplay::fitLayout() {
+    has_layout_ = laid_out_ && junctionShows();
+    if (laid_out_ && !has_layout_)
+        log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
+            p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
+    if (!has_layout_) near_ = false;
+}
+
+// The stage only ever goes down on one maneuver: traffic or a detour doesn't grow the route back.
+void Hud6waDisplay::updateStage(const NavView& v) {
+    if (!near_) {
+        stage_ = 0;
+        return;
+    }
+    bool stale = v.pos_seq != 0 && v.pos_seq == v.step_pos_seq;
+    double m = 0;
+    bool has_m = !stale && distanceMetres(v, m);
+    if (has_m && near_m_ <= 0) near_m_ = m;
+    int q = kStages;
+    if (has_m && near_m_ > 0) {
+        double x = kStages * m / near_m_;
+        q = (int)x;
+        if (q < x) ++q;
+        if (q < 1) q = 1;
+        if (q > kStages) q = kStages;
+    }
+    stage_ = stage_ == 0 || q < stage_ ? q : stage_;
+}
+
+ClusterDisplay::Result Hud6waDisplay::sendRoute() {
+    if (!near_ || !near_shown_ || !routeInOverlay() || redraw_ || held_ || stage_ == 0 || stage_ == stage_shown_)
+        return kOk;
+    if (!shadow_ && port_.waiting(kSlotRoute)) return kOk;   // drawn on a later step, from the newest stage
+    Picture pic;
+    int tail = tailFor(layout_, stage_, kStages);
+    drawRoute(layout_, tail, colours(), kJunctionStyle, pic);
+    fitJunction(pic);
+    Batch b = routeBatch(pic);
+    log("ROUTE stage %d/%d, tail %d | %u calls%s", stage_, (int)kStages, tail, (unsigned)b.calls.size(),
+        shadow_ ? " (shadow: not sent)" : "");
+    SubmitResult sr;
+    bool ok = submit(b, &sr);
+    sent_any_ = true;
+    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    route_visible_ = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
+    route_dirty_ = true;
+    stage_shown_ = stage_;
+    return kOk;
+}
+
+ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
+    if (!lanesOn() || redraw_ || held_) return kOk;
+    Picture pic;
+    bool draw = !v.lanes.empty() && drawLanes(v.lanes, p_.lanes, p_.road, p_.route, pic);
+    if (!draw) {
+        if (!lanes_dirty_) return kOk;
+        pic.clear();
+    } else if (lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) {
+        return kOk;
+    }
+    if (!shadow_ && port_.waiting(kSlotLanes)) return kOk;
+    Batch b = lanesBatch(pic);
+    log("LANES %u%s | %u calls%s", (unsigned)(draw ? v.lanes.size() : 0), draw ? "" : " (off)",
+        (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
+    SubmitResult sr;
+    bool ok = submit(b, &sr);
+    sent_any_ = true;
+    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (draw) {
+        lane_visible_ = lane_visible_ == p_.laneA ? p_.laneB : p_.laneA;
+        lanes_dirty_ = true;
+        lanes_shown_ = v.lanes;
+    } else {
+        lanes_dirty_ = false;
+        lanes_shown_.clear();
+    }
+    return kOk;
+}
+
+// ---- the driver -----------------------------------------------------------------------------------------------------
+
+bool Hud6waDisplay::sameManeuver(const NavView& v, double) {
     health(NULL);
-    return redraw_ || held_;
+    double m;
+    if (!near_ && nearDue(v, &m)) {
+        near_ = true;
+        near_m_ = m;
+        log("NEAR type %d: %lld s, %.0f m: junction view", v.aa_type, (long long)(v.has_step_s ? v.step_s : -1), m);
+    }
+    updateStage(v);
+    bool junction = near_ && !near_shown_;
+    bool stageInPicture = near_ && near_shown_ && !routeInOverlay() && stage_ != stage_shown_;
+    return redraw_ || held_ || junction || stageInPicture;
 }
 
 ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, bool isNew, bool) {
@@ -123,39 +439,177 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     Result r = health(&e);
     if (r != kOk) return r;
     if (port_.status() == kNavActive) return kOk;   // the state machine yields on its next tick
-    if (!shadow_ && port_.waiting()) {
-        // Only we add batches and the transport only takes them away, so once nothing waits, every batch before this
-        // one runs (or is dropped, which changes the epoch and redraws everything).
+    if (isNew) {
+        startManeuver(v);
+        if (near_) log("NEAR type %d: %lld s, %.0f m: junction view at once", v.aa_type,
+                       (long long)(v.has_step_s ? v.step_s : -1), near_m_);
+    } else {
+        updateStage(v);
+    }
+    if (!shadow_ && port_.measuring()) {   // the guidance may have moved: drawn on the new buffer's size
+        if (!held_) log("HOLD type %d: the picture buffer is being measured, drawn once its size is in", v.aa_type);
+        held_ = true;
+        return kOk;
+    }
+    if (!shadow_ && port_.waiting(kSlotMain)) {
+        // Only we add batches and the transport only takes them away, so once nothing of the slot waits, every batch
+        // before this one runs (or is dropped, which changes the epoch and redraws everything).
         if (!held_) log("HOLD type %d: a batch is still waiting, drawn once it goes out", v.aa_type);
         held_ = true;
         return kOk;
     }
-    HudTexts t = hudTexts(v, p_);
+    HudTexts t = hudTexts(v, p_, scripts_);
     ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
-    Batch b = showBatch(isNew, t, spec);
+    bool junction = near_ && has_layout_;
+    Picture pic;
+    std::string what;
+    if (junction) {
+        drawRoads(layout_, colours(), kJunctionStyle, pic);
+        if (!routeInOverlay()) drawRoute(layout_, tailFor(layout_, stage_, kStages), colours(), kJunctionStyle, pic);
+        fitJunction(pic);
+        what = "junction view, " + describeSpec(spec);
+        if (layout_.exitNumber) {
+            char n[24];
+            snprintf(n, sizeof(n), " exit %d", layout_.exitNumber);
+            what += n;
+        }
+    } else {
+        arrowPicture(spec, p_, pic);
+        what = describeSpec(spec);
+    }
+    bool emptyRoute = !junction && route_dirty_;
+    Batch b = pictureBatch(isNew ? "maneuver" : "redraw", pic, t, emptyRoute);
+    if (isNew) barRange_ = 0;
+    const int level = distanceBarLevel(v);
+    appendDistanceBar(b, level, true);
     log("%s type %d -> %s | '%s' '%s' | road '%s' -> '%s' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
-        describeSpec(spec).c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), t.street.c_str(),
-        (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
+        what.c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), t.street.c_str(), (unsigned)b.calls.size(),
+        shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
     if (!ok) return sr == kRefused ? kInternal : health(NULL);
-    visible_ = visible_ == p_.bufA ? p_.bufB : p_.bufA;
+    if (!p_.singlePicture) visible_ = visible_ == p_.bufA ? p_.bufB : p_.bufA;
     fresh_ = false;
     redraw_ = false;
     held_ = false;
+    claim_ = false;
     epoch_ = e;
     shown_ = t;
+    barLevel_ = level;
+    near_shown_ = junction;
+    idle_ = false;                                    // the maneuver's street text has replaced the idle text
+    if (emptyRoute) route_dirty_ = false;
+    if (!junction) stage_shown_ = 0;
+    else if (!routeInOverlay()) stage_shown_ = stage_;
+    r = sendRoute();
+    if (r != kOk) return r;
+    return sendLanes(v);
+}
+
+// ---- the idle text ("now playing") ----
+
+std::string Hud6waDisplay::idleText(const std::string& utf8) const {
+    return toClusterText(utf8, p_.streetPunct, p_.streetChars, false, scripts_);
+}
+
+// Full: everything we show while idle. The picture buffers, and a route or lane layer a maneuver may have left, are
+// emptied so that nothing is left under the text.
+Batch Hud6waDisplay::idleBatch(const std::string& line) const {
+    Batch b("media", true, kSlotMain);
+    if (!p_.singlePicture) b.add(kRemoveAllItems, removeAllItems(p_.bufA));
+    b.add(kRemoveAllItems, removeAllItems(p_.bufB));
+    if (route_dirty_ && routeInOverlay()) {
+        b.add(kRemoveAllItems, removeAllItems(p_.routeA));
+        b.add(kRemoveAllItems, removeAllItems(p_.routeB));
+    }
+    if (lanes_dirty_ && p_.laneA && p_.laneB) {
+        b.add(kRemoveAllItems, removeAllItems(p_.laneA));
+        b.add(kRemoveAllItems, removeAllItems(p_.laneB));
+    }
+    if (p_.panelBeforeText) b.add(kSetVisibility, setVisibility(p_.frame, true));
+    if (fresh_) {
+        b.add(kSetVisibility, setVisibility(p_.street, true));
+        b.add(kSetVisibility, setVisibility(p_.distance, true));
+        b.add(kSetVisibility, setVisibility(p_.unit, true));
+    }
+    b.add(kTextareaSetText, setText(p_.street, line.c_str()), p_.panelBeforeText, p_.panelBeforeText);
+    b.add(kTextareaSetText, setText(p_.distance, ""), false, p_.panelBeforeText);
+    if (s_.hud_bar && p_.distanceBar) b.add(kSetVisibility, setVisibility(p_.distanceBar, false));
+    b.add(kTextareaSetText, setText(p_.unit, ""), false, p_.panelBeforeText);
+    if (!p_.panelBeforeText) b.add(kSetVisibility, setVisibility(p_.frame, true));
+    return b;
+}
+
+ClusterDisplay::Result Hud6waDisplay::showIdleText(const std::string& line, double now) {
+    uint32_t e;
+    Result r = health(&e);
+    if (r != kOk || port_.status() == kNavActive || line.empty()) return r;
+    const bool whole = !idle_ || redraw_;
+    const bool changed = !whole && line != shown_.street;
+    const bool refresh = !whole && !changed && s_.media_refresh_s > 0 && now - idle_t_ >= s_.media_refresh_s;
+    if (!whole && !changed && !refresh) return kOk;
+    // Like a maneuver, the whole picture is built on what the batches before it leave: it waits for the queue.
+    if (whole && !shadow_ && port_.waiting(kSlotMain)) return kOk;
+    Batch b = whole ? idleBatch(line) : Batch(changed ? "media-text" : "media-refresh");
+    if (changed && p_.panelBeforeText) {
+        b.add(kSetVisibility, setVisibility(p_.frame, true));
+        b.add(kSetVisibility, setVisibility(p_.street, true));
+        b.add(kTextareaSetText, setText(p_.street, line.c_str()), true, true);
+    } else if (!whole) {
+        if (changed) b.add(kTextareaSetText, setText(p_.street, line.c_str()));
+        b.add(kSetVisibility, setVisibility(p_.frame, true));
+    }
+    if (refresh) log("MEDIA panel on again%s", shadow_ ? " (shadow: not sent)" : "");
+    else log("MEDIA '%s' | %u calls%s", line.c_str(), (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
+    SubmitResult sr;
+    bool ok = submit(b, &sr);
+    sent_any_ = true;
+    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (whole) {
+        fresh_ = false;
+        redraw_ = false;
+        held_ = false;
+        epoch_ = e;
+        shown_ = HudTexts();
+        route_dirty_ = false;
+        lanes_dirty_ = false;
+        near_shown_ = false;
+        stage_shown_ = 0;
+    }
+    shown_.street = line;
+    barLevel_ = -1;
+    barRange_ = 0;
+    idle_ = true;
+    idle_t_ = now;
     return kOk;
+}
+
+int Hud6waDisplay::distanceBarLevel(const NavView& v) {
+    double metres;
+    if (!s_.hud_bar || !p_.distanceBar || departHere(v) ||
+        !distanceMetres(v, metres) || !(metres >= 0 && metres < 100000000.0)) return -1;
+    if (metres > barRange_) barRange_ = metres;
+    return barRange_ > 0 ? (int)(255.0 * (metres / barRange_) + 0.5) : -1;
+}
+
+void Hud6waDisplay::appendDistanceBar(Batch& b, int level, bool redraw) const {
+    if (!s_.hud_bar || !p_.distanceBar || (!redraw && level == barLevel_)) return;
+    if (level >= 0) b.add(kPotentiometerSetValue, setBarValue(p_.distanceBar, (uint8_t)level));
+    if (redraw || (level >= 0) != (barLevel_ >= 0))
+        b.add(kSetVisibility, setVisibility(p_.distanceBar, level >= 0));
 }
 
 ClusterDisplay::Result Hud6waDisplay::updateDistance(const NavView& v, double) {
     Result r = health(NULL);
     if (r != kOk || port_.status() == kNavActive) return r;
-    HudTexts t = hudTexts(v, p_);
+    HudTexts t = hudTexts(v, p_, scripts_);
     Batch b("distance");
     if (t.distance != shown_.distance) b.add(kTextareaSetText, setText(p_.distance, t.distance.c_str()));
     if (t.unit != shown_.unit) b.add(kTextareaSetText, setText(p_.unit, t.unit.c_str()));
+    const int level = distanceBarLevel(v);
+    appendDistanceBar(b, level, false);
+    addHides(b, p_);                                    // the cluster redraws its strips as the distance changes
     if (b.calls.empty()) return kOk;
     log("DIST '%s' '%s'%s", t.distance.c_str(), t.unit.c_str(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
@@ -164,10 +618,19 @@ ClusterDisplay::Result Hud6waDisplay::updateDistance(const NavView& v, double) {
     if (!ok) return sr == kRefused ? kInternal : health(NULL);
     shown_.distance = t.distance;
     shown_.unit = t.unit;
+    barLevel_ = level;
     return kOk;
 }
 
-ClusterDisplay::Result Hud6waDisplay::keepUp(const NavView&, double) { return health(NULL); }
+// Each step on the maneuver shown: the route's next stage, and the phone's lanes.
+ClusterDisplay::Result Hud6waDisplay::keepUp(const NavView& v, double) {
+    Result r = health(NULL);
+    if (r != kOk || port_.status() == kNavActive) return r;
+    updateStage(v);
+    r = sendRoute();
+    if (r != kOk) return r;
+    return sendLanes(v);
+}
 
 // Partial, so it never takes a waiting maneuver's place: merged into it, or sent after it.
 ClusterDisplay::Result Hud6waDisplay::remind(const NavView& v, double) {
@@ -175,6 +638,7 @@ ClusterDisplay::Result Hud6waDisplay::remind(const NavView& v, double) {
     if (r != kOk || port_.status() == kNavActive || !sent_any_) return r;
     Batch b("remind");
     b.add(kSetVisibility, setVisibility(p_.frame, true));
+    addHides(b, p_);
     log("REMIND type %d: panel on again%s", v.aa_type, shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
     if (!submit(b, &sr)) return sr == kRefused ? kInternal : health(NULL);
@@ -182,6 +646,7 @@ ClusterDisplay::Result Hud6waDisplay::remind(const NavView& v, double) {
 }
 
 bool Hud6waDisplay::clear(std::string* detail) {
+    claim_ = true;                                    // our guidance ends: the next one starts a new session
     Status st = port_.status();
     if (st == kNavActive) {
         log("the factory navigation has the panel: it clears it itself");
@@ -203,6 +668,15 @@ bool Hud6waDisplay::clear(std::string* detail) {
         return false;
     }
     visible_ = p_.bufB;
+    barLevel_ = -1;
+    barRange_ = 0;
+    route_visible_ = p_.routeB;
+    route_dirty_ = false;
+    if (lanesOn()) {
+        lane_visible_ = p_.laneB;
+        lanes_dirty_ = false;
+        lanes_shown_.clear();
+    }
     if (shadow_) return true;
     if (port_.waitIdle(kClearWaitMs)) return true;
     if (detail) *detail = std::string("no answer to every call, HUDTerminal ") + statusName(port_.status());
@@ -210,12 +684,28 @@ bool Hud6waDisplay::clear(std::string* detail) {
 }
 
 void Hud6waDisplay::forget() {
+    barLevel_ = -1;
+    barRange_ = 0;
     sent_any_ = false;
+    claim_ = true;
     fresh_ = true;
     redraw_ = false;
     held_ = false;
     visible_ = p_.bufB;                               // where a clear or the navigation's end of route leaves it
     shown_ = HudTexts();
+    laid_out_ = false;
+    has_layout_ = false;
+    near_ = false;
+    near_shown_ = false;
+    near_m_ = 0;
+    stage_ = 0;
+    stage_shown_ = 0;
+    route_visible_ = p_.routeB;
+    route_dirty_ = false;
+    lanes_shown_.clear();
+    lane_visible_ = p_.laneB;
+    lanes_dirty_ = false;
+    idle_ = false;
 }
 
 } // namespace kombinav

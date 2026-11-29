@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // NBT's Screen 6.5 SP1 binding: its header is absent from the base SDP 6.5.
 // Keep these car-verified property values independent of other Screen versions.
 #pragma once

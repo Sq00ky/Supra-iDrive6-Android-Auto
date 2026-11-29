@@ -23,7 +23,7 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
     ev.kind = 1;
     ev.keycode = e.keycode;
     ev.down = e.down;
-    ev.delta = 0;
+    ev.delta = e.turn;
     ev.what = e.what;
     ev.cancel = 0;
     return ev;
@@ -31,7 +31,7 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
 
 } // namespace
 
-CcsInput::CcsInput() : pttAssistant_(false), cb_(NULL), user_(NULL), statusLogged_(0), ccsLogged_(0) {}
+CcsInput::CcsInput() : pttAssistant_(false), lastRotary_(-1), cb_(NULL), user_(NULL), statusLogged_(0), ccsLogged_(0) {}
 
 bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {
     cb_ = cb;
@@ -51,7 +51,8 @@ bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb,
         printf("[MFL] steering-wheel keys:");
         if (!mc.n) printf(" none mapped");
         for (int i = 0; i < mc.n; ++i) {
-            if (mc.b[i].value < 0) printf(" %s=%03X->%u", mc.b[i].what, mc.b[i].fkt, mc.b[i].key);
+            if (mc.b[i].key == kMflWheelKey) printf(" %s=%03X->cluster media selection", mc.b[i].what, mc.b[i].fkt);
+            else if (mc.b[i].value < 0) printf(" %s=%03X->%u", mc.b[i].what, mc.b[i].fkt, mc.b[i].key);
             else printf(" %s=%03X:%02X->%u", mc.b[i].what, mc.b[i].fkt, (unsigned)mc.b[i].value, mc.b[i].key);
         }
         printf(", recon log %s\n", mc.log ? "on (NBT_MFL_LOG=0 silences)" : "off");
@@ -74,6 +75,7 @@ void CcsInput::linkTramp(most::LinkState s, void* self) { static_cast<CcsInput*>
 void CcsInput::onLink(most::LinkState s) {
     if (s == most::kUp) return;
     ptt_.reset();
+    mfl_.reset();
     CcsEvent ev[CCS_MAX_RESET_EVENTS];
     int n = dec_.reset(ev, CCS_MAX_RESET_EVENTS);
     for (int i = 0; i < n; ++i) {
@@ -82,8 +84,8 @@ void CcsInput::onLink(most::LinkState s) {
     }
 }
 
-// The steering-wheel voice button: see car/ptt.hpp. Observe-only unless NBT_PTT_ASSISTANT=1, which sends the Assistant
-// key (AA keycode 84 SEARCH, advertised on input channel 7) after a long press.
+// The steering-wheel voice button: see car/ptt.hpp. A long press sends the Assistant key (AA keycode 84 SEARCH,
+// advertised on input channel 7) unless NBT_PTT_ASSISTANT=0; a short press is only logged (iDrive's voice).
 void CcsInput::onPtt(const most::View& m) {
     if (m.len == 0) return;
     unsigned v = m.data[0];
@@ -96,7 +98,7 @@ void CcsInput::onPtt(const most::View& m) {
     if (r.kind == PttTracker::kCancelled) { printf("[PTT] voice button cancelled\n"); return; }
     bool lng = r.kind == PttTracker::kReleasedLong;
     printf("[PTT] voice button released after %u ms (%s press%s)\n", (unsigned)r.heldMs, lng ? "long" : "short",
-           lng ? (pttAssistant_ ? ": Google Assistant" : "; NBT_PTT_ASSISTANT=1 would start the Assistant") : ": iDrive voice");
+           lng ? (pttAssistant_ ? ": Google Assistant" : ": nothing sent (NBT_PTT_ASSISTANT=0)") : ": iDrive voice");
     if (lng && pttAssistant_ && cb_) {
         CcsEvent ev;
         ev.kind = 1; ev.keycode = AAK_SEARCH; ev.delta = 0; ev.what = "PTT"; ev.cancel = 0;
@@ -109,10 +111,21 @@ void CcsInput::onPtt(const most::View& m) {
 // function the block carries once, so the mapping can be read off a single drive (car/mfl.hpp).
 void CcsInput::onMfl(const most::View& m) {
     if (m.fkt == kFktPttButton1) return;   // pttTramp owns it
+    // Thumb-wheel rotation (fkt C30, rest 7f): each new value goes out as "MFL_ROTARY", delta = value - 7f. Never a key
+    // for the phone: the daemon uses it to tell which row of the cluster's track list a press means (issue #299).
+    if (m.fkt == 0xC30 && m.len >= 1 && (int)m.data[0] != lastRotary_) {
+        lastRotary_ = m.data[0];
+        if (cb_) {
+            CcsEvent r;
+            r.kind = 2; r.keycode = 0; r.down = 0; r.delta = (int)m.data[0] - 0x7F; r.what = "MFL_ROTARY"; r.cancel = 0;
+            cb_(r, user_);
+        }
+    }
     MflEvent ev[2];
-    int n = mfl_.feed(m.fkt, m.op, m.len ? m.data : NULL, m.len, ev, 2);
+    int n = mfl_.feed(m.fkt, m.op, m.len ? m.data : NULL, m.len, ev, 2, m.rxMs);
     for (int i = 0; i < n; ++i) {
-        printf("[MFL] %s %s -> AA key %u\n", ev[i].what, ev[i].down ? "down" : "up", ev[i].keycode);
+        if (ev[i].keycode == kMflWheelKey) printf("[MFL] %s %s\n", ev[i].what, ev[i].down ? "down" : "up");
+        else printf("[MFL] %s %s -> AA key %u\n", ev[i].what, ev[i].down ? "down" : "up", ev[i].keycode);
         if (cb_) cb_(makeMflCcsEvent(ev[i]), user_);
     }
 }

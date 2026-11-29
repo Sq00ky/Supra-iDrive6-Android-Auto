@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+     Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) -->
+
 # G30 PiP regression tests
 
 From `milestone-7`:

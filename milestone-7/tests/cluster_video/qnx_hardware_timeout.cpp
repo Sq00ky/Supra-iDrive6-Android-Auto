@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Real-kernel regression for the native adapter, not a TimerTimeout mock.
 // Build/run in the isolated QNX SDK VM; no Screen service or car is needed.
 #include "cluster/video/native/renderer_api.hpp"

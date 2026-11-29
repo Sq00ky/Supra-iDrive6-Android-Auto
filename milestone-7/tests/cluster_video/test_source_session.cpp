@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Real AASession parsing/reassembly/ACK dispatch, scripted phone, stub TLS.
 #include "aa_session.hpp"
 #include "aa_manifest.hpp"
@@ -145,7 +147,10 @@ static void expect_ack(int descriptor, unsigned channel, unsigned session) {
            field(message.data() + 2, message.size() - 2, 1, 99) == session &&
            field(message.data() + 2, message.size() - 2, 2, 99) == 1);
 }
-static void main_frame(uint32_t, const uint8_t *, size_t, uint64_t, void *) {
+static void main_frame(uint32_t, Bytes& frame, size_t offset, size_t size, uint64_t, void *) {
+    const uint8_t expected[] = {0, 0, 0, 1, 0x65, 99};
+    assert(size == sizeof(expected) && offset + size <= frame.size());
+    assert(!memcmp(&frame[offset], expected, size));
     __sync_fetch_and_add(&main_frames, 1);
 }
 static void main_config(const uint8_t *, size_t, void *) {

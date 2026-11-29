@@ -7,7 +7,7 @@
 // this library, the UI description (NbtAad.xml) and the text/image DBs. The XML declares one entry button; its
 // placement comes from the XML (applicationType="Custom" + insertStateID/insertAfterFocusID, like ActiveSeating),
 // so iDrive itself creates and places the menu row. Pressing it opens our own menu (hmiState 10, pure XML hmiAction):
-//   Start Android Auto  (raAction 21) - launches /opt/aa/nbt-aad, or brings a running one to the front ("show");
+//   Start Android Auto  (raAction 21) - launches nbt-aad, or brings a running one to the front ("show");
 //                                       the row reads "Connecting..." / "Open Android Auto" with the daemon state
 //   Force Stop          (raAction 22) - "quit", then SIGTERM after 3 s, SIGKILL after 10 s
 //   Restart             (raAction 23) - Force Stop, then Start
@@ -29,6 +29,11 @@
 //   PluginApp::addHandler(actionId, Delegate<bool, const Parcel&>{obj, stub})
 // Our app object is a bmw::PluginApp built with the framework's own constructor; it gets its own copy of the
 // PluginApp vtable with onInit/onError/onFinalize replaced (what a C++ subclass would do - we have no BMW headers).
+//
+// Files (rhmiapp-65): src/nbt_paths.hpp. The daemon and the hand-made switches (*.disable, a touched flag) are in the
+// app dir, the checkbox flags and the bootloop guard in the data dir, nbt-aad.env in the conf dir: /opt/aa, /var/opt/aa
+// and /opt/aa on a hand install, the NBTApps agent's folders in a package install. Which one it is, libraryLoaded()
+// decides once, before create() and before any path is read.
 //
 // Logs (rhmiapp-10): slog major 0x4e41 always. Nothing is kept in RAM: with the "Save logs to USB" checkbox on, app
 // lines go to <stick>/nbt-aad-app.log and the daemon writes <stick>/nbt-aad.log itself (src/usb_log.hpp); the
@@ -62,13 +67,17 @@
 #include "overlay_watch.hpp"
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
+#include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
+#include "../src/favourite_colour.hpp"
+#include "../src/status_hint.hpp"
+#include <vector>
 #ifdef __QNX__
 #include <sys/slog.h>
 #include <sys/slogcodes.h>
 #include <string>
 #endif
 
-#define NBT_AAD_APP_VERSION "rhmiapp-65-g30-map (" __DATE__ " " __TIME__ ")"
+#define NBT_AAD_APP_VERSION "rhmiapp-101 (" __DATE__ " " __TIME__ ")"
 
 extern char** environ;
 
@@ -206,9 +215,7 @@ private:
 
 namespace {
 
-const char* const kDaemon     = "/opt/aa/nbt-aad";
-const char* const kDisable    = "/opt/aa/app.disable";
-const char* const kDaemonEnv  = "/opt/aa/nbt-aad.env";
+const char* const kDisable    = "app.disable";              // in the app dir; the daemon is nbt::daemonPath()
 const char* const kDaemonLog  = "/dev/null";               // the daemon opens its own USB log (usb_log.hpp)
 const unsigned    kEntryAction = 2;          // <entryButton action="2"> / <raAction id="2"/> in NbtAad.xml
 const char* const kGearProperty = "driving.gear";   // CDS property (libhmiremoting.so property table)
@@ -224,7 +231,7 @@ const char* const kDayNightFile     = "/dev/shmem/nbt-aad-daynight";
 const char* const kPdcFile     = "/dev/shmem/nbt-aad-pdc";
 const uint16_t    kDaemonCtlPort = 52790;    // nbt-aad control port (UDP 127.0.0.1)
 const char* const kStateFile   = "/dev/shmem/nbt-aad-state";   // written by nbt-aad: "<idle|connecting|connected> <pid>"
-const char* const kStatusOff   = "/opt/aa/status.disable";      // keep the entry text static
+const char* const kStatusOff   = "status.disable";             // in the app dir: keep the entry text static
 const unsigned    kEntryTextModel = 3;       // <entryButton model="3"> = textIdModel 3 in NbtAad.xml
 const unsigned    kTextDefault    = 1;       // "Android Auto"           (NbtAad_ALL_Texts.zip, make_db.py)
 const unsigned    kTextConnecting = 2;       // "Android Auto: Connecting..."
@@ -238,6 +245,31 @@ const unsigned    kActStart       = 21;      // <raAction id="21"/> row "Start A
 const unsigned    kActStop        = 22;      // <raAction id="22"/> row "Force Stop"
 const unsigned    kActRestart     = 23;      // <raAction id="23"/> row "Restart"
 const unsigned    kStartRowModel  = 31;      // textIdModel of the Start row
+// Status wording (rhmiapp-98): the entry row and the Start row say what nbt-aad is doing. Static text ids, because
+// those rows are textIdModels; the daemon's status token picks which one.
+const unsigned    kTextAaDefault    = 320;
+const unsigned    kTextAaConnecting = 321;
+const unsigned    kTextAaConnected  = 322;
+const unsigned    kTextAaWaiting    = 323;
+const unsigned    kTextAaNoWfd      = 324;
+const unsigned    kTextAaNoCarplay  = 325;
+// 326-331: the measured chain (carplay.ini -> wfd0 -> USB), emitted by the daemon as "state|carplay|wfd|usb|transport"
+const unsigned    kTextAaCarplayWifi = 326;
+const unsigned    kTextAaWfd         = 327;
+const unsigned    kTextAaUsbOnly     = 328;
+const unsigned    kTextAaWifiOk      = 329;
+const unsigned    kTextAaUsbOk       = 330;
+const unsigned    kTextAaConnecting2 = 331;
+const unsigned    kTextAaWaitUsb     = 332;
+const unsigned    kTextAaWaitCarplay = 333;
+const unsigned    kTextAaWaitWfd     = 334;
+const unsigned    kTextAaWaitWfdNet  = 335;   // waiting, Wi-Fi Direct is the network offered (rhmiapp-100)
+const unsigned    kTextAaNoBt        = 336;   // phone on Bluetooth, never opened the Android Auto link: re-pair
+const unsigned    kTextAaNoJoin      = 337;   // phone took the Wi-Fi details, never joined: re-pair
+const unsigned    kTextAaCoding      = 338;
+const unsigned    kTextAaNoWifi      = 340;   // no usable Wi-Fi in the car: use USB (rhmiapp-91)
+const unsigned    kTextAaNoSsid      = 341;   // Wi-Fi Direct up, no group name: set it by hand (rhmiapp-91)
+const unsigned    kTextAaNoPhone     = 339;   // no phone connected over Bluetooth (rhmiapp-90)   // car keeps refusing the link (ServiceRequestError): coding
 const unsigned    kTextStart      = 10;      // "Start Android Auto"
 const unsigned    kTextRowConnecting = 13;   // "Connecting..."
 const unsigned    kTextRowOpen    = 14;      // "Open Android Auto"
@@ -275,46 +307,60 @@ const unsigned    kPropWaiting     = 8;       // LABEL_WAITINGANIMATION
 // phone that connects on its own gets Android Auto without opening the menu. The About row (hmiAction 25 -> hmiState
 // 12) is XML only.
 // The flag lives on the persistence partition: /var/opt is /fs/sda1/opt (qnx6, mounted rw at boot by create_sdc.sh,
-// survives reboots; HmiMain3D itself writes /var/opt/hmi/data/ID5/RHMI-Cache there). /opt/aa is usually on the
-// read-only application partition, so it is only READ (a hand-made `touch /opt/aa/autostart` also counts).
+// survives reboots; HmiMain3D itself writes /var/opt/hmi/data/ID5/RHMI-Cache there), in the data dir. /opt/aa is
+// usually on the read-only application partition, so the app dir is only READ (a hand-made `touch /opt/aa/autostart`
+// also counts). The same goes for every checkbox flag below: each constant is the file's name in both dirs.
 const unsigned    kActAutostart    = 24;
 const unsigned    kAutostartModel  = 34;
-const char* const kAutostartDir    = "/var/opt/aa";
-const char* const kAutostartFile   = "/var/opt/aa/autostart";
-const char* const kAutostartManual = "/opt/aa/autostart";
+const char* const kAutostartFlag   = "autostart";
 const long        kAutostartDelayS = 15;
 // About page (hmiState 12): a non-selectable <list> on a Richtext raListModel holding a 1x1 table whose cell is
 // TextID 17. The HMI wraps that text to the screen width and honours "\n" in the text DB. Same pattern as BMW's
 // ActiveSeating intro (libActiveSeating StateTutorial::startWidgetInit: DataTableBase(&map, 1), map[0] = TextID(0x58),
 // updateModel(274, table); state property 24 = 3). Plain labels / Richtext labels are one row, cut at ~34 characters.
 const unsigned    kAboutModel      = 37;
+// HUD profile (rhmiapp-82): radio buttons, BMW's own pattern (SecurityMenu.xml:1159). The
+// choice is one word in /var/opt/aa/cluster; nbt-aad reads it when NBT_CLUSTER is unset. 6WB has no display
+// driver yet, so it is offered with that stated and the daemon says so rather than quietly doing 6WA's job.
+const char* const kClusterFlag       = "cluster";
+const unsigned    kClusterState      = 54;
+// Car manufacturer choice (rhmiapp-96): /var/opt/aa/vehicle -> the daemon exports NBT_VEHICLE at start, and
+// car_config.hpp then skips carplay.ini. "auto" keeps today's behaviour (carplay.ini decides).
+// In the data dir (nbt_paths.hpp), so a package install's daemon finds what this page wrote.
+static nbt::FilePath vehicleChoiceFile() { return nbt::dataFile("vehicle"); }
+const char* const kVehicleNames[5]   = { "auto", "bmw", "toyota", "mini", "rollsroyce" };
+const char* const kVehicleLabels[5]  = { "Auto (carplay.ini)", "BMW", "Toyota", "MINI", "Rolls-Royce" };
+const unsigned    kVehicleActions[5] = { 421, 422, 423, 424, 425 };
+const unsigned    kVehicleModels[5]  = { 450, 451, 452, 453, 454 };
+const unsigned    kVehicleState      = 18;
+const unsigned    kStatusModel       = 430;
+std::string g_vehicleAtEntry;
+const unsigned    kClusterModels[4]  = { 401, 402, 403, 455 };
+const char* const kClusterValues[4]  = { "j29", "6wa", "6wb", "6wa-f15" };
 const unsigned    kAboutText       = 17;
 // "Save logs to USB" checkbox (rhmiapp-10): <checkbox action="26" model="38"> in hmiState 14, flag
-// /var/opt/aa/usblog (nbt::usblog). Off = no log files at all; on = both logs on the first /mnt/umass* stick.
+// usblog (nbt::usblog). Off = no log files at all; on = both logs on the first /mnt/umass* stick.
 const unsigned    kActUsbLog       = 26;
 const unsigned    kUsbLogModel     = 38;
 // "MENU key opens iDrive" checkbox (rhmiapp-14): <checkbox action="27" model="42"> in hmiState 14, flag file read by
 // nbt-aad on every MENU press. Off (default) = MENU opens Android Auto's menu and iDrive is put back on the blank state.
 const unsigned    kActMenuIdrive   = 27;
 const unsigned    kMenuIdriveModel = 42;
-const char* const kMenuIdriveFlag   = "/var/opt/aa/menu-idrive";
-const char* const kMenuIdriveManual = "/opt/aa/menu-idrive";
+const char* const kMenuIdriveFlag   = "menu-idrive";
 // "Show driving mode changes" checkbox (rhmiapp-21): <checkbox action="28" id="69" model="44" textModel="45">, off by
 // default. CDS driving.mode / driving.mode35up ('{"mode":%d}', libhmiremoting CCdsPropertyDrivingMode::onStatus;
 // 15 / 63 = not valid; which one a car publishes depends on its variant) go to the daemon as "drivemode <prop> <n>";
 // with the box ticked the daemon steps aside like in reverse so iDrive's driving-mode popup shows, then comes back.
 const unsigned    kActDriveMode     = 28;
 const unsigned    kDriveModeModel   = 44;
-const char* const kDriveModeFlag    = "/var/opt/aa/show-drivemode";
-const char* const kDriveModeManual  = "/opt/aa/show-drivemode";
+const char* const kDriveModeFlag    = "show-drivemode";
 const char* const kDriveModeProps[2] = { "driving.mode", "driving.mode35up" };
 // "Turn arrows in cluster/HUD" checkbox: <checkbox action="29" id="72" model="46" textModel="47">, off by default.
 // Flag file read by nbt-aad once a second (kombi_nav): when on, Android Auto's turn-by-turn shows in the J29 cluster
 // and HUD.
 const unsigned    kActKombiNav      = 29;
 const unsigned    kKombiNavModel    = 46;
-const char* const kKombiNavFlag     = "/var/opt/aa/kombi-nav";
-const char* const kKombiNavManual   = "/opt/aa/kombi-nav";
+const char* const kKombiNavFlag     = "kombi-nav";
 const long        kUsbLogRecheckS  = 5;   // stick lookup cache: a stick plugged in later is found within 5 s
 // "Show iDrive warnings" checkbox (rhmiapp-32): <checkbox action="30" id="73" model="48" textModel="49">, off by
 // default. While Android Auto holds state 13, CDS hmi.graphicalContext publishes
@@ -326,46 +372,39 @@ const long        kUsbLogRecheckS  = 5;   // stick lookup cache: a stick plugged
 // CarPlay. Unticked: the context is still logged, which is the cheapest way to learn the ids.
 const unsigned    kActWarnings     = 30;
 const unsigned    kWarnModel       = 48;
-const char* const kWarnFlag        = "/var/opt/aa/show-warnings";
-const char* const kWarnManual      = "/opt/aa/show-warnings";
-// "Android Auto over USB (beta)" checkbox (rhmiapp-40): <checkbox action="83" id="86" model="84" textModel="85"> on the
+const char* const kWarnFlag        = "show-warnings";
+// "Android Auto over USB" checkbox (rhmiapp-40): <checkbox action="83" id="86" model="84" textModel="85"> on the
 // Settings page, off by default. Flag file read by nbt-aad once at start (nbt_env.hpp usbEnabled(); NBT_USB in
 // nbt-aad.env wins either way), so a change applies at the next Start / Restart.
 const unsigned    kActUsbAa        = 83;
 const unsigned    kUsbAaModel      = 84;
-const char* const kUsbAaFlag       = "/var/opt/aa/usb-aa";
-const char* const kUsbAaManual     = "/opt/aa/usb-aa";
+const char* const kUsbAaFlag       = "usb-aa";
 // "Use Phone GPS" and "Use WiFi Direct Network" checkboxes (rhmiapp-44) on the Settings page, both off by default:
 // <checkbox action="87" id="90" model="88" textModel="89"> and <checkbox action="91" id="94" model="92" textModel="93">.
 // Flag files read by nbt-aad at start (nbt_env.hpp phoneGpsEnabled(), alt_wifi.hpp altWifiMode()); NBT_PHONE_GPS /
 // NBT_ALT_WIFI in nbt-aad.env win either way, so a change applies at the next Start / Restart.
 const unsigned    kActPhoneGps     = 87;
 const unsigned    kPhoneGpsModel   = 88;
-const char* const kPhoneGpsFlag    = "/var/opt/aa/phone-gps";
-const char* const kPhoneGpsManual  = "/opt/aa/phone-gps";
+const char* const kPhoneGpsFlag    = "phone-gps";
 const unsigned    kActWfdOnly      = 91;
 const unsigned    kWfdOnlyModel    = 92;
-const char* const kWfdOnlyFlag     = "/var/opt/aa/wifi-direct";
-const char* const kWfdOnlyManual   = "/opt/aa/wifi-direct";
-// "Use Native Audio instead of Bluetooth" and "Media Controls for LCI Steering Wheels" (rhmiapp-45), both off by default:
+const char* const kWfdOnlyFlag     = "wifi-direct";
+// "Use Native Audio instead of Bluetooth" and "Native Functionality Media Controls Restore" (rhmiapp-45), both off by default:
 // <checkbox action="120" id="123" model="121" textModel="122"> and <checkbox action="124" id="127" model="125"
 // textModel="126">. Flag files read by nbt-aad at start (audio/config.hpp nativeAudioFlagSet(), nbt_env.hpp
 // lciMediaKeysEnabled()); NBT_AUDIO_MODE / NBT_AUDIO_BT and NBT_LCI_MEDIA in nbt-aad.env win.
 const unsigned    kActNativeAudio  = 120;
 const unsigned    kNativeAudioModel = 121;
-const char* const kNativeAudioFlag = "/var/opt/aa/native-audio";
-const char* const kNativeAudioManual = "/opt/aa/native-audio";
+const char* const kNativeAudioFlag = "native-audio";
 const unsigned    kActLciMedia     = 124;
 const unsigned    kLciMediaModel   = 125;
-const char* const kLciMediaFlag    = "/var/opt/aa/lci-media";
-const char* const kLciMediaManual  = "/opt/aa/lci-media";
+const char* const kLciMediaFlag    = "lci-media";
 // "CarPlay compatibility" (rhmiapp-54-cpcompat), off by default: <checkbox action="159" id="162" model="160"
 // textModel="161">. Flag file read by nbt-aad at start (nbt_env.hpp cpCompatEnabled()); NBT_CP_COMPAT in nbt-aad.env
 // wins. Ids 155-158 are left to PR #167.
 const unsigned    kActCpCompat     = 159;
 const unsigned    kCpCompatModel   = 160;
-const char* const kCpCompatFlag    = "/var/opt/aa/carplay-compat";
-const char* const kCpCompatManual  = "/opt/aa/carplay-compat";
+const char* const kCpCompatFlag    = "carplay-compat";
 // Firewall (pf_aa) rows on the Settings page (rhmiapp-47), under a separator after the checkboxes, worked like Start /
 // Force Stop / Restart: <button action="132" id="135" model="134"> Install PF Rules, <button action="136" id="140"
 // model="138"> Check PF Rules, <button action="137" id="141" model="139"> Uninstall PF Rules. Each press runs
@@ -386,14 +425,43 @@ const unsigned    kAppVerModel      = 164;   // raDataModel Richtext: this app
 const unsigned    kActAnyDist       = 167;   // checkbox raAction
 const unsigned    kAnyDistModel     = 170;   // raBoolModel (checkbox state)
 const unsigned    kAnyDistTextModel = 168;   // textIdModel (checkbox label)
-const char* const kAnyDistFlag      = "/var/opt/aa/kombi-nav-anydist";
-const char* const kAnyDistManual    = "/opt/aa/kombi-nav-anydist";
+const char* const kAnyDistFlag      = "kombi-nav-anydist";
+// "Song title in gauge cluster", off by default: <checkbox action="470" id="473" model="471" textModel="472">. Flag
+// read by nbt-aad once a second (kombi_nav, cluster/nav_core.hpp mediaEnabledNow()): the song the phone plays is
+// the cluster's idle text (the 6WA's street line) while no turn is up. NBT_KOMBI_MEDIA in nbt-aad.env wins.
+const unsigned    kActKombiMedia    = 470;
+const unsigned    kKombiMediaModel  = 471;
+const char* const kKombiMediaFlag   = "kombi-media";
+// "Switch 2 Finger Gesture to Mute", off by default: <checkbox action="474" id="477" model="475" textModel="476">.
+// Off: in native audio nbt-aad turns the two-finger gesture into next track. On: it sends nothing (two fingers is set
+// to mute in iDrive, which mutes by itself). Flag read by nbt-aad at every gesture (src/nbt_env.hpp
+// gestureSkipEnabled()), so no restart. NBT_GESTURE_SKIP in nbt-aad.env wins.
+const unsigned    kActGestureMute   = 474;
+const unsigned    kGestureMuteModel = 475;
+const char* const kGestureMuteFlag  = "gesture-mute";
+// "Nav prompts mixed into Music", off by default: <checkbox action="478" id="481" model="479" textModel="480">. Ticked =
+// the marker exists = while AA music plays, prompts stay in the music mix (music ducked); unticked = prompts on the
+// car's nav prompt channel (src/audio/config.hpp navPromptOwnChannel(), read by nbt-aad at every prompt, so no
+// restart). NBT_SPEECH_OWN_CHANNEL in nbt-aad.env wins.
+const unsigned    kActNavPromptOwn  = 478;
+const unsigned    kNavPromptOwnModel = 479;
+const char* const kNavPromptMixFlag = "nav-prompt-mix";
+// "Disable Entertainment audio source", unticked by default: <checkbox action="486" id="489" model="487" textModel="488">.
+// Native audio music plays on the car's Entertainment source (0x1d0 via A2I /input_stereo_0) by default; ticked = the
+// browser source 0xb8 as before v1.9.124 (src/audio/config.hpp browserEntSetting, read by nbt-aad at start:
+// leaving Settings restarts it).
+const unsigned    kActBrowserEnt    = 486;
+const unsigned    kBrowserEntModel  = 487;
+const char* const kBrowserEntFlag   = "no-browser-ent";
 const unsigned    kActNoLog         = 173;   // "Disable logging (performance test)" checkbox
-const unsigned    kActKombiVideo    = 177;
-const unsigned    kKombiVideoModel  = 179;
+const unsigned    kActKombiVideo    = 490;
+const unsigned    kKombiVideoRow    = 491;
+const unsigned    kKombiVideoModel  = 492;
 const unsigned    kNoLogModel       = 175;   // raBoolModel
-const char* const kNoLogFlag        = "/var/opt/aa/no-log";
-const char* const kNoLogManual      = "/opt/aa/no-log";
+const unsigned    kActSpeechBt      = 174;   // "Prompts on car radio (BT, beta)" checkbox
+const unsigned    kSpeechBtModel    = 177;   // raBoolModel
+const char* const kSpeechBtFlag     = "speech-bt";
+const char* const kNoLogFlag        = "no-log";
 const unsigned    kPfRowButton[3]  = { 135, 140, 141 };
 const unsigned    kPfRowLabel[3]   = { 29, 30, 31 };      // Install / Check / Uninstall PF Rules
 enum { kTxtPfWriting = 32, kTxtPfWritten = 33, kTxtPfActive = 34, kTxtPfChecking = 35, kTxtPfInPlace = 36,
@@ -406,6 +474,9 @@ const char* const kGctxFile        = "/dev/shmem/nbt-aad-gctx";
 // DSC / DTC button: "same as sport mode" - CDS driving.DSCActive flips when the button changes the stability
 // program, so the daemon steps aside for iDrive's own display for a few seconds, like a driving-mode change.
 const char* const kDscProperty     = "driving.DSCActive";
+
+// nbt-aad.env in the conf dir (src/nbt_paths.hpp), NULL when there is none.
+FILE* openDaemonEnv() { return fopen(nbt::confFile(nbt::kDaemonEnvName).c_str(), "r"); }
 
 // PluginApp vtable slots (index from the address point)
 enum { kSlotOnError = 21, kSlotOnInit = 22, kSlotOnFinalize = 23, kVtblSlots = 34 };
@@ -462,9 +533,9 @@ bool loggingOff() {
     s = 0;
     const char* e = getenv("NBT_NO_LOG");
     if (e && *e) s = (e[0] != '0');
-    else if (access("/var/opt/aa/no-log", F_OK) == 0 || access("/opt/aa/no-log", F_OK) == 0) s = 1;
+    else if (nbt::flagSet(kNoLogFlag)) s = 1;
     else {
-        FILE* f = fopen("/opt/aa/nbt-aad.env", "r");
+        FILE* f = openDaemonEnv();
         if (f) {
             char line[160];
             while (fgets(line, sizeof(line), f))
@@ -534,18 +605,18 @@ pid_t launchDaemon() {
     time_t now = time(NULL);
     if (g_lastLaunch && now - g_lastLaunch < 3) { alog("launch ignored (pressed again within 3 s)"); return -1; }
     g_lastLaunch = now;
-    if (!fileExists(kDaemon)) { alog("launch: %s not found", kDaemon); return -1; }
+    if (!fileExists(nbt::daemonPath())) { alog("launch: %s not found", nbt::daemonPath()); return -1; }
 
-    static char envbuf[16][160];
-    char* envp[16 + 64];
+    static char envbuf[64][160];   // PATH + up to 63 settings of nbt-aad.env
+    char* envp[64 + 96];
     int ne = 0;
     strcpy(envbuf[0], "PATH=/bin:/usr/bin:/opt/os/bin:/opt/sys/bin:/opt/core/bin:/opt/car/bin:/fs/sda0/opt/mm/bin");
     envp[ne++] = envbuf[0];
     int nb = 1;
-    FILE* f = fopen(kDaemonEnv, "r");
+    FILE* f = openDaemonEnv();
     if (f) {
         char line[160];
-        while (nb < 16 && fgets(line, sizeof(line), f)) {
+        while (nb < 64 && fgets(line, sizeof(line), f)) {
             size_t l = strlen(line);
             while (l && (line[l - 1] == '\n' || line[l - 1] == '\r' || line[l - 1] == ' ')) line[--l] = 0;
             if (!l || line[0] == '#' || !strchr(line, '=')) continue;
@@ -563,7 +634,7 @@ pid_t launchDaemon() {
     }
     envp[ne] = NULL;
 
-    char* argv[] = { const_cast<char*>(kDaemon), NULL };
+    char* argv[] = { const_cast<char*>(nbt::daemonPath()), NULL };
     int in  = open("/dev/null", O_RDONLY);
     int out = open(kDaemonLog, O_WRONLY | O_CREAT | O_APPEND, 0666);
     if (in < 0 || out < 0) {
@@ -580,7 +651,7 @@ pid_t launchDaemon() {
     inh.pgroup = SPAWN_NEWPGROUP;
     sigfillset(&inh.sigdefault);
     sigemptyset(&inh.sigmask);
-    pid_t pid = spawn(kDaemon, 3, fdmap, &inh, argv, envp);
+    pid_t pid = spawn(nbt::daemonPath(), 3, fdmap, &inh, argv, envp);
 #else
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -588,14 +659,15 @@ pid_t launchDaemon() {
     posix_spawn_file_actions_adddup2(&fa, out, 1);
     posix_spawn_file_actions_adddup2(&fa, out, 2);
     pid_t pid = -1;
-    if (posix_spawn(&pid, kDaemon, &fa, NULL, argv, envp) != 0) pid = -1;
+    if (posix_spawn(&pid, nbt::daemonPath(), &fa, NULL, argv, envp) != 0) pid = -1;
     posix_spawn_file_actions_destroy(&fa);
 #endif
     int e = errno;
     close(in);
     close(out);
-    if (pid < 0) alog("launch: spawn %s failed (errno %d)", kDaemon, e);
-    else alog("launch: started %s pid %d (%d env overrides, output -> %s)", kDaemon, (int)pid, nb, kDaemonLog);
+    if (pid < 0) alog("launch: spawn %s failed (errno %d)", nbt::daemonPath(), e);
+    else alog("launch: started %s pid %d (%d env overrides, output -> %s)", nbt::daemonPath(), (int)pid, nb,
+              kDaemonLog);
     return pid;
 }
 
@@ -749,7 +821,7 @@ long monoSec() {
     return (long)ts.tv_sec;
 }
 
-bool driveModeOn() { return fileExists(kDriveModeFlag) || fileExists(kDriveModeManual); }
+bool driveModeOn() { return nbt::flagSet(kDriveModeFlag); }
 
 bool onDriveMode(int prop, const bmw::BasicString<unsigned short>& value) {
     char text[160];
@@ -782,7 +854,7 @@ bool onDriveMode0(void*, const bmw::BasicString<unsigned short>& v) { return onD
 bool onDriveMode1(void*, const bmw::BasicString<unsigned short>& v) { return onDriveMode(1, v); }
 
 // ---- "Show iDrive warnings" (rhmiapp-32) and DSC -> daemon ----------------------------------------------------------
-bool warningsOn() { return fileExists(kWarnFlag) || fileExists(kWarnManual); }
+bool warningsOn() { return nbt::flagSet(kWarnFlag); }
 
 // {"graphicalContext":{"visibleContext":13,"focusIndex":0,"listIndex":-1,"widgetType":"list","menuTitle":"..."}}
 void jsonStr(const char* json, const char* key, char* out, size_t n) {
@@ -846,7 +918,7 @@ bool onGraphicalContext(void*, const bmw::BasicString<unsigned short>&);
 
 void runnableRun(void* /*self*/) {
     if (!g_runApp) return;
-    if (!fileExists("/opt/aa/gear.disable")) {
+    if (!fileExists(nbt::appFile("gear.disable").c_str())) {
         bmw::BasicString<char> prop(kGearProperty);
         bmw::CdsDelegate d;
         d.object = g_runApp;
@@ -935,6 +1007,8 @@ struct DaemonState {
     int overlay;        // 1 = Android Auto on screen, knob goes to the phone; 2 = same, BACK held (v1.8.26+);
                         // 3 = same, MENU / COM / MEDIA / NAV / MAP just went to the phone (v1.8.29+ / v1.8.34+): re-hold;
                         // 4 = same, another car control in the last 3 s; 5 = same, only the knob turned / pushed (v1.9.19+)
+    bool favouritePeek; // optional fourth field: temporarily reveal the native favourite preview
+    uint32_t srcBuildMs; // optional sixth field (v1.9.124+): nbt-aad's last audio source build, nowMs() clock; 0 = none
 };
 
 bool pidAlive(int pid) {
@@ -946,53 +1020,74 @@ bool pidAlive(int pid) {
 // Independent of the state file: a running nbt-aad answers "ping" on UDP 127.0.0.1:52790.
 // Probing with bind() stole that port when the state file was read in the same instant the daemon
 // rewrote it, so the menu then started a second daemon.
-bool controlPortBusy() {
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return false;
+//
+// Never wait here by default (#364). Every iDrive plugin's callbacks run on one shared pool of bmw::Looper threads
+// (libCoreFramework Dispatcher, prio 11, above the HMI main thread). The old 200 ms select() ran on that pool on every
+// 1 s status poll whenever the state file was missing (nbt-aad not started), and on every hmi.graphicalContext
+// change. With another plugin busy on the same pool (iDriveDeck ShiftDeck/BoostDeck) HmiMain3D froze within ~15 s
+// (G30, 2026-11-26; the same apps without this plugin did not). Now one persistent non-blocking socket: each call
+// collects the pongs to earlier pings, sends a new ping and answers from the last pong (< 3 s old).
+// wait = true keeps the old 200 ms answer for one-off driver actions (Start / Stop / entry button / autostart).
+uint32_t nowMs();
+bool controlPortBusy(bool wait = false) {
+    static int s_fd = -1;
+    static uint32_t s_pongMs = 0;                        // nowMs() of the last pong; 0 = never
+    if (s_fd < 0) {
+        s_fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s_fd < 0) return false;
+        fcntl(s_fd, F_SETFD, FD_CLOEXEC);                // not into nbt-aad / lm children (#341)
+        fcntl(s_fd, F_SETFL, fcntl(s_fd, F_GETFL) | O_NONBLOCK);
+    }
+    char buf[8];
+    ssize_t n;
+    while ((n = recv(s_fd, buf, sizeof(buf), 0)) >= 0)  // non-blocking: answers to earlier pings
+        if (n >= 4 && memcmp(buf, "pong", 4) == 0) s_pongMs = nowMs() | 1;
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_port = htons(kDaemonCtlPort);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    const char ping[] = "ping";
-    bool busy = false;
-    if (sendto(fd, ping, 4, 0, (struct sockaddr*)&a, sizeof(a)) == 4) {
+    if (sendto(s_fd, "ping", 4, 0, (struct sockaddr*)&a, sizeof(a)) == 4 && wait) {
         fd_set rf;
         FD_ZERO(&rf);
-        FD_SET(fd, &rf);
+        FD_SET(s_fd, &rf);
         struct timeval tv;
         tv.tv_sec = 0;
         tv.tv_usec = 200000;
-        if (select(fd + 1, &rf, NULL, NULL, &tv) > 0) {
-            char buf[8];
-            ssize_t n = recv(fd, buf, sizeof(buf), 0);
-            busy = (n >= 4 && memcmp(buf, "pong", 4) == 0);
-        }
+        if (select(s_fd + 1, &rf, NULL, NULL, &tv) > 0)
+            while ((n = recv(s_fd, buf, sizeof(buf), 0)) >= 0)
+                if (n >= 4 && memcmp(buf, "pong", 4) == 0) return (s_pongMs = nowMs() | 1), true;
+        return false;
     }
-    close(fd);
-    return busy;
+    return s_pongMs && (uint32_t)(nowMs() - s_pongMs) < 3000u;
 }
 
 // pid > 0: running with a known pid. pid == -1: running (control port taken) but no usable state file.
-DaemonState readDaemonState() {
+// fresh = true: wait up to 200 ms for the control-port answer (driver actions only; see controlPortBusy).
+DaemonState readDaemonState(bool fresh = false) {
     DaemonState d;
     strcpy(d.state, "idle");
     d.pid = 0;
     d.overlay = 0;
+    d.favouritePeek = false;
+    d.srcBuildMs = 0;
     FILE* f = fopen(kStateFile, "r");
     if (f) {
         char st[24] = "";
-        int pid = 0, ov = 0;
-        int n = fscanf(f, "%23s %d %d", st, &pid, &ov);
+        int pid = 0, ov = 0, favourite = 0;
+        unsigned mask = 0, srcBuild = 0;
+        int n = fscanf(f, "%23s %d %d %d %u %u", st, &pid, &ov, &favourite, &mask, &srcBuild);
         fclose(f);
         if (n >= 2 && pidAlive(pid)) {
             strcpy(d.state, st);
             d.pid = pid;
             d.overlay = (n >= 3) ? ov : 0;
+            d.favouritePeek = n >= 4 && favourite == 1;
+            d.srcBuildMs = n >= 6 ? (uint32_t)srcBuild : 0u;
             return d;
         }
     }
-    if (controlPortBusy()) {
+    if (controlPortBusy(fresh)) {
         static bool s_logged = false;
         if (!s_logged) { alog("nbt-aad is running but %s is missing or stale (old daemon build?)", kStateFile); s_logged = true; }
         strcpy(d.state, "running");
@@ -1004,10 +1099,11 @@ DaemonState readDaemonState() {
 bool g_focusKnown = false;     // a focus notification for our menu arrived at least once
 bool g_menuFocused = false;    // focus notification of hmiState 10 (the menu itself)
 bool g_settingsFocused = false; // focus notification of hmiState 14 (the Settings page under it, rhmiapp-39)
+bool g_colourFocused = false;
 // "The driver is in our own UI" (menu or its Settings page). Used by the hold: coming back to either is not a car
 // screen taking over. g_menuFocused alone stays the answer to "is the menu itself on top", which is what the
 // connected-after-Start return to the main menu tests (a driver reading Settings must not be pulled out of it).
-bool inOurMenu() { return g_menuFocused || g_settingsFocused; }
+bool inOurMenu() { return g_menuFocused || g_settingsFocused || g_colourFocused; }
 bool g_wantHome = false;       // Start was pressed: return to the main menu once the phone is connected
 bool g_entryStart = false;     // the Open Android Auto entry started nbt-aad: show it on connect if our menu is on top
 pid_t g_autostartPid = 0;     // automatic launch waiting for its first projection handoff
@@ -1020,9 +1116,9 @@ time_t g_stopTime = 0;
 int g_stopStage = 0;           // 0 quit sent, 1 SIGTERM sent, 2 SIGKILL sent
 bool g_restartAfterStop = false;
 
-// Where to go once connected: NBT_MENU_RETURN in /opt/aa/nbt-aad.env = home (default) | media | off.
+// Where to go once connected: NBT_MENU_RETURN in nbt-aad.env = home (default) | media | off.
 unsigned menuReturnEvent() {
-    FILE* f = fopen(kDaemonEnv, "r");
+    FILE* f = openDaemonEnv();
     if (!f) return kEvGoHome;
     char line[160];
     unsigned ev = kEvGoHome;
@@ -1038,7 +1134,7 @@ unsigned menuReturnEvent() {
 }
 
 bool envFlagOn(const char* name, bool def) {
-    FILE* f = fopen(kDaemonEnv, "r");
+    FILE* f = openDaemonEnv();
     if (!f) return def;
     char line[160];
     size_t n = strlen(name);
@@ -1081,7 +1177,7 @@ void owInit() {
     static bool s_done = false;
     if (s_done) return;
     s_done = true;
-    FILE* f = fopen(kDaemonEnv, "r");
+    FILE* f = openDaemonEnv();
     char line[160];
     char list[160] = "";
     while (f && fgets(line, sizeof(line), f)) {
@@ -1111,7 +1207,7 @@ void onCameraContext(int vc, const char* widget, const char* title) {
     static int s_list[16];
     static int s_n = -1;
     if (s_n < 0) {
-        FILE* f = fopen(kDaemonEnv, "r");
+        FILE* f = openDaemonEnv();
         char line[160];
         char list[160] = "";
         while (f && fgets(line, sizeof(line), f)) {
@@ -1151,7 +1247,16 @@ void onCameraContext(int vc, const char* widget, const char* title) {
     }
 }
 
+bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value);
 bool onGraphicalContext(void*, const bmw::BasicString<unsigned short>& value) {
+    const uint32_t t0 = nowMs();
+    bool r = onGraphicalContextBody(value);
+    const uint32_t dt = nowMs() - t0;
+    if (dt > 20) alog("slow %s handler: %u ms", kGctxProperty, dt);
+    return r;
+}
+
+bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     char text[300];
     size_t n = 0;
     const unsigned short* p = value.raw();
@@ -1211,7 +1316,7 @@ bool hideOnHardKey() {
 }
 
 void fireHold(bmw::PluginApp* app, const char* why);
-DaemonState readDaemonState();
+DaemonState readDaemonState(bool fresh);
 
 bool onAaFocus(void*, const bmw::Parcel& p) {
     bool f = false;
@@ -1226,7 +1331,7 @@ bool onAaFocus(void*, const bmw::Parcel& p) {
     // knob does not drive iDrive's main menu under the picture until the next poll.
     if (!f && g_runApp && holdEnabled() && g_holding && !callActive()) {
         DaemonState d = readDaemonState();
-        if (d.pid > 0 && d.overlay == 3) fireHold(g_runApp, "a hard key went to Android Auto (immediate)");
+        if (d.pid > 0 && d.overlay == 3 && !d.favouritePeek) fireHold(g_runApp, "a hard key went to Android Auto (immediate)");
     }
     return true;
 }
@@ -1242,7 +1347,7 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
     // Auto, as with CarPlay: bring it to the front. Not in reverse / park assist / a call.
     if (v && !g_holding && holdEnabled() && !callActive() && g_lastGear != kReverseGear && !pdcOwnsScreen()) {
         DaemonState d = readDaemonState();
-        if (d.pid > 0 && !d.overlay && !strcmp(d.state, "connected")) {
+        if (d.pid > 0 && !d.overlay && !d.favouritePeek && !strcmp(d.state, "connected")) {
             alog("hold: iDrive went back to the Android Auto screen: asking nbt-aad to come to the front");
             g_ow.reset(nowMs());
             sendShow();
@@ -1306,7 +1411,9 @@ void stepAsideForCar(const char* what) {
     g_popupAside = true;
     g_hideSent = true;
     g_holding = false;
-    sendToDaemon("hide");
+    char msg[32];
+    snprintf(msg, sizeof(msg), "hide car %d", g_ow.current());
+    sendToDaemon(msg);
     alog("car screen: iDrive %s with no driver input (%s): Android Auto steps aside until the entry is chosen",
          what, ctx[0] ? ctx : "no graphicalContext yet");
 }
@@ -1317,11 +1424,27 @@ void stepAsideForOverlay() {
     g_popupAside = true;
     g_hideSent = true;
     g_holding = false;
-    sendToDaemon("hide");
+    char msg[32];
+    snprintf(msg, sizeof(msg), "hide popup %d", g_ow.aside());
+    sendToDaemon(msg);
 }
 
 void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
     if (!holdEnabled()) return;
+    static bool favouriteAside = false;
+    if (d.pid > 0 && d.favouritePeek && !strcmp(d.state, "connected")) {
+        // Suspend focus enforcement while the native strip is shown. v2 keeps AA visible;
+        // remember its actual logical visibility so a genuine exit/camera transition is still handled.
+        g_prevOverlay = d.overlay ? 1 : 0;
+        favouriteAside = true;
+        return;
+    }
+    if (favouriteAside) {
+        favouriteAside = false;
+        // Driver navigation or another owner cancelled the peek: remain native, but let BACK/history
+        // re-enter AA through the normal onAaVisible path later. Do not issue a spurious Go Home event.
+        if (!d.overlay) g_holding = false;
+    }
     bool overlay = d.pid > 0 && d.overlay;
     bool rose = overlay && !g_prevOverlay, fell = !overlay && g_prevOverlay;
     g_prevOverlay = overlay ? 1 : 0;
@@ -1330,6 +1453,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         bool aa = overlay && !strcmp(d.state, "connected");
         bool reverse = g_lastGear == kReverseGear, pdc = pdcOwnsScreen(), call = callActive();
         int ctx = g_ow.current();
+        g_ow.ownSource(d.pid > 0 ? d.srcBuildMs : 0u);
         switch (g_ow.poll(nowMs(), aa, aa && driverInputNow(d), reverse || pdc || call, aa && knobInputNow(d))) {
         case nbt::OverlayWatch::STEP_ASIDE:
             stepAsideForOverlay();
@@ -1349,6 +1473,15 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         case nbt::OverlayWatch::BLOCKED:
             alog("warnings: iDrive context %d during reverse / park assist / a call: left to that logic", ctx);
             break;
+        case nbt::OverlayWatch::OWN_SOURCE:
+            // iDrive opened its media screen because nbt-aad built the Entertainment audio source (after Assistant,
+            // on music start): ours, not a warning. Put iDrive straight back on state 13 (fresh fireHold budget).
+            alog("warnings: iDrive context %d came up %d ms after nbt-aad built its audio source: not a popup, Android "
+                 "Auto keeps the screen", ctx, g_ow.sourceLagMs());
+            if (!g_holding || callActive()) break;
+            g_holdTries = 0;
+            fireHold(app, "iDrive opened its media screen for our audio source: Android Auto keeps the screen");
+            return;
         default:
             break;
         }
@@ -1501,7 +1634,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         s_leftSeen = 0;
         g_hideSent = true;
         g_holding = false;
-        sendToDaemon("hide");
+        sendToDaemon("hide key");
         alog("hold: iDrive left state %u (hard key): asked nbt-aad to step aside", kAaState);
     }
 }
@@ -1510,7 +1643,7 @@ void startDaemonOrShow() {
     g_autostartPid = 0;                               // the driver is taking over the automatic handoff
     g_popupAside = false;                            // the driver asked for Android Auto: clear a warning step-aside
     g_ow.reset(nowMs());
-    DaemonState d = readDaemonState();
+    DaemonState d = readDaemonState(true);               // the driver pressed Start: never launch a second daemon
     g_wantHome = true;
     g_startTime = time(NULL);
     if (d.pid != 0) {
@@ -1531,7 +1664,7 @@ void startDaemonOrShow() {
 
 void beginStop(bool restart) {
     g_autostartPid = 0;
-    DaemonState d = readDaemonState();
+    DaemonState d = readDaemonState(true);               // driver action
     g_restartAfterStop = restart;
     if (d.pid == 0) {
         alog("%s: nbt-aad is not running", restart ? "restart" : "force stop");
@@ -1713,13 +1846,118 @@ void setConnectingAnimation(bmw::PluginApp* app, bool on) {
     }
 }
 
+// ---- checkbox flag files ------------------------------------------------------------------------------------------
+// A checkbox pressed: its flag files are the state (src/nbt_paths.hpp). On: both are removed, <data dir>/<name> and
+// the hand-made <app dir>/<name> (which may sit on a read-only partition). Off: <data dir>/<name> is created, with
+// "1\n" in it when `one`. `what` starts the log lines.
+void flipFlag(const char* name, const char* what, bool one) {
+    const nbt::FilePath flag = nbt::dataFile(name), manual = nbt::appFile(name);
+    if (fileExists(flag.c_str()) || fileExists(manual.c_str())) {
+        if (fileExists(flag.c_str()) && unlink(flag.c_str()) != 0)
+            alog("%s: cannot remove %s (errno %d)", what, flag.c_str(), errno);
+        if (fileExists(manual.c_str()) && unlink(manual.c_str()) != 0)
+            alog("%s: cannot remove %s (errno %d, read-only?): remove it by hand", what, manual.c_str(), errno);
+    } else {
+        nbt::makeDataDir();                              // EEXIST is fine
+        int fd = open(flag.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) alog("%s: cannot create %s (errno %d)", what, flag.c_str(), errno);
+        else {
+            if (one) { ssize_t w = write(fd, "1\n", 2); (void)w; }
+            close(fd);
+        }
+    }
+}
+
 // ---- start with the car --------------------------------------------------------------------------------------------
 time_t g_initTime = 0;
 bool g_autostartDone = false;
 bool g_autostartShown = false;
 
-bool autostartOn() { return fileExists(kAutostartFile) || fileExists(kAutostartManual); }
+bool autostartOn() { return nbt::flagSet(kAutostartFlag); }
 
+extern bmw::PluginApp* g_app;      // defined further down the file
+void writeClusterChoice(const char* value) {
+    nbt::makeDataDir();
+    FILE* f = fopen(nbt::dataFile(kClusterFlag).c_str(), "w");
+    if (!f) { alog("cluster: cannot write %s", nbt::dataFile(kClusterFlag).c_str()); return; }
+    fprintf(f, "%s\n", value);
+    fclose(f);
+    alog("cluster: chose %s (applies at the next Start / Restart)", value);
+}
+
+int clusterChoice() {
+    char v[24];
+    if (!nbt::flagText(kClusterFlag, v, sizeof(v))) return -1;
+    for (int i = 0; i < 4; ++i) if (!strcmp(v, kClusterValues[i])) return i;
+    return -1;
+}
+
+void showClusterType(bmw::PluginApp* app) {
+    const int sel = clusterChoice();
+    for (int i = 0; i < 4; ++i) app->updateModel(kClusterModels[i], i == sel);
+    alog("settings: HUD profile %s", sel < 0 ? "(unset: NBT_CLUSTER or j29)" : kClusterValues[sel]);
+}
+
+bool onClusterPick(int which) {
+    writeClusterChoice(kClusterValues[which]);
+    if (g_app) showClusterType(g_app);      // the tick must move on the press, not on re-entry
+    return true;
+}
+bool onClusterJ29(void*, const bmw::Parcel&) { return onClusterPick(0); }
+bool onCluster6wa(void*, const bmw::Parcel&) { return onClusterPick(1); }
+bool onCluster6wb(void*, const bmw::Parcel&) { return onClusterPick(2); }
+const int kF15Choice = 3;
+bool onCluster6waF15(void*, const bmw::Parcel&) { return onClusterPick(kF15Choice); }
+bool onClusterFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) showClusterType(g_app);
+    return true;
+}
+
+// The stored choice, always a known value ("auto" when the file is missing or odd).
+std::string readVehicleChoice() {
+    FILE* f = fopen(vehicleChoiceFile().c_str(), "r");
+    if (!f) return "auto";
+    char v[24] = {0};
+    if (fscanf(f, "%23s", v) != 1) v[0] = 0;
+    fclose(f);
+    for (int i = 0; i < 5; ++i) if (!strcmp(v, kVehicleNames[i])) return std::string(v);
+    return "auto";
+}
+bool writeVehicleChoice(const char* v) {
+    nbt::makeDataDir();
+    const nbt::FilePath nextPath = nbt::dataFile("vehicle.next");
+    const char* next = nextPath.c_str();
+    FILE* f = fopen(next, "w");
+    if (!f) { alog("vehicle: cannot save errno=%d", errno); return false; }
+    bool ok = fprintf(f, "%s\n", v) > 0;
+    if (fclose(f) != 0) ok = false;
+    if (ok && rename(next, vehicleChoiceFile().c_str()) == 0) return true;
+    unlink(next); alog("vehicle: save failed errno=%d", errno);
+    return false;
+}
+void showVehicleChoice(bmw::PluginApp* app) {
+    if (!app) return;
+    const std::string cur = readVehicleChoice();
+    for (int i = 0; i < 5; ++i) app->updateModel(kVehicleModels[i], cur == kVehicleNames[i]);
+    g_vehicleAtEntry = cur;
+}
+template <int Mode> bool onVehiclePick(void*, const bmw::Parcel&) {
+    if (writeVehicleChoice(kVehicleNames[Mode])) {
+        alog("vehicle choice -> %s (nbt-aad reads it at its next start)", kVehicleNames[Mode]);
+        if (g_app) showVehicleChoice(g_app);
+    }
+    return true;
+}
+bool onVehicleFocus(void*, const bmw::Parcel& p) {
+    bool f = false; p.readBool(f);
+    if (f && g_app) showVehicleChoice(g_app);
+    return true;
+}
+
+// Live status line: the daemon writes a short token with every UI-state record, and this turns it into a sentence.
+// The daemon's own state file decides "not running", so the line cannot claim a session that is not there.
 void showAutostart(bmw::PluginApp* app) {
     bool on = autostartOn();
     app->updateModel(kAutostartModel, on);
@@ -1730,17 +1968,7 @@ void showAutostart(bmw::PluginApp* app) {
 // file is the state, and the checkbox is set from it afterwards.
 bool onAutostartToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = autostartOn();
-    if (on) {
-        if (fileExists(kAutostartFile) && unlink(kAutostartFile) != 0)
-            alog("start with the car: cannot remove %s (errno %d)", kAutostartFile, errno);
-        if (fileExists(kAutostartManual) && unlink(kAutostartManual) != 0)
-            alog("start with the car: cannot remove %s (errno %d, read-only?): remove it by hand", kAutostartManual, errno);
-    } else {
-        mkdir(kAutostartDir, 0755);                      // EEXIST is fine
-        int fd = open(kAutostartFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("start with the car: cannot create %s (errno %d)", kAutostartFile, errno);
-        else { ssize_t w = write(fd, "1\n", 2); (void)w; close(fd); }
-    }
+    flipFlag(kAutostartFlag, "start with the car", true);
     bool now = autostartOn();
     alog("menu: start with the car %s -> %s", on ? "on" : "off", now ? "on" : "off");
     if (g_runApp) showAutostart(g_runApp);
@@ -1758,19 +1986,8 @@ void showUsbLog(bmw::PluginApp* app) {
 // Same pattern as the autostart checkbox: the flag file is the state. The daemon notices within 5 s.
 bool onUsbLogToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = nbt::usblog::enabled();
-    if (on) {
-        alog("menu: save logs to USB -> off");             // last line into the USB app log
-        if (fileExists(nbt::usblog::kFlag) && unlink(nbt::usblog::kFlag) != 0)
-            alog("save logs to USB: cannot remove %s (errno %d)", nbt::usblog::kFlag, errno);
-        if (fileExists(nbt::usblog::kFlagManual) && unlink(nbt::usblog::kFlagManual) != 0)
-            alog("save logs to USB: cannot remove %s (errno %d, read-only?): remove it by hand",
-                 nbt::usblog::kFlagManual, errno);
-    } else {
-        mkdir(nbt::usblog::kFlagDir, 0755);               // EEXIST is fine
-        int fd = open(nbt::usblog::kFlag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("save logs to USB: cannot create %s (errno %d)", nbt::usblog::kFlag, errno);
-        else { ssize_t w = write(fd, "1\n", 2); (void)w; close(fd); }
-    }
+    if (on) alog("menu: save logs to USB -> off");     // last line into the USB app log
+    flipFlag(nbt::usblog::kFlagName, "save logs to USB", true);
     usbLogRecheck();
     char path[192];
     bool now = nbt::usblog::enabled();
@@ -1797,17 +2014,7 @@ void showWarnings(bmw::PluginApp* app) {
 
 bool onWarningsToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = warningsOn();
-    if (on) {
-        if (fileExists(kWarnFlag) && unlink(kWarnFlag) != 0)
-            alog("show iDrive warnings: cannot remove %s (errno %d)", kWarnFlag, errno);
-        if (fileExists(kWarnManual) && unlink(kWarnManual) != 0)
-            alog("show iDrive warnings: cannot remove %s (errno %d, read-only?): remove it by hand", kWarnManual, errno);
-    } else {
-        mkdir(kAutostartDir, 0755);                      // /var/opt/aa, EEXIST is fine
-        int fd = open(kWarnFlag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("show iDrive warnings: cannot create %s (errno %d)", kWarnFlag, errno);
-        else close(fd);
-    }
+    flipFlag(kWarnFlag, "show iDrive warnings", false);
     bool now = warningsOn();
     alog("menu: show iDrive warnings %s -> %s%s", on ? "on" : "off", now ? "on" : "off",
          now ? " (a visible iDrive context now steps Android Auto aside for good)" : " (context is only logged)");
@@ -1825,17 +2032,7 @@ void showDriveMode(bmw::PluginApp* app) {
 
 bool onDriveModeToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = driveModeOn();
-    if (on) {
-        if (fileExists(kDriveModeFlag) && unlink(kDriveModeFlag) != 0)
-            alog("show driving mode: cannot remove %s (errno %d)", kDriveModeFlag, errno);
-        if (fileExists(kDriveModeManual) && unlink(kDriveModeManual) != 0)
-            alog("show driving mode: cannot remove %s (errno %d, read-only?): remove it by hand", kDriveModeManual, errno);
-    } else {
-        mkdir(kAutostartDir, 0755);
-        int fd = open(kDriveModeFlag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("show driving mode: cannot create %s (errno %d)", kDriveModeFlag, errno);
-        else close(fd);
-    }
+    flipFlag(kDriveModeFlag, "show driving mode", false);
     bool now = driveModeOn();
     alog("menu: show driving mode changes %s -> %s", on ? "on" : "off", now ? "on" : "off");
     if (g_runApp) showDriveMode(g_runApp);
@@ -1844,7 +2041,7 @@ bool onDriveModeToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
 
 // ---- Turn arrows in cluster/HUD ------------------------------------------------------------------------------------
 bool g_kombiNavShown = false;
-bool kombiNavOn() { return fileExists(kKombiNavFlag) || fileExists(kKombiNavManual); }
+bool kombiNavOn() { return nbt::flagSet(kKombiNavFlag); }
 
 void showKombiNav(bmw::PluginApp* app) {
     app->updateModel(kKombiNavModel, kombiNavOn());
@@ -1853,27 +2050,16 @@ void showKombiNav(bmw::PluginApp* app) {
 
 bool onKombiNavToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = kombiNavOn();
-    if (on) {
-        if (fileExists(kKombiNavFlag) && unlink(kKombiNavFlag) != 0)
-            alog("cluster/HUD arrows: cannot remove %s (errno %d)", kKombiNavFlag, errno);
-        if (fileExists(kKombiNavManual) && unlink(kKombiNavManual) != 0)
-            alog("cluster/HUD arrows: cannot remove %s (errno %d, read-only?): remove it by hand", kKombiNavManual,
-                 errno);
-    } else {
-        mkdir(kAutostartDir, 0755);                      // /var/opt/aa, EEXIST is fine
-        int fd = open(kKombiNavFlag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("cluster/HUD arrows: cannot create %s (errno %d)", kKombiNavFlag, errno);
-        else { ssize_t w = write(fd, "1\n", 2); (void)w; close(fd); }
-    }
+    flipFlag(kKombiNavFlag, "cluster/HUD arrows", true);
     bool now = kombiNavOn();
     alog("menu: turn arrows in cluster/HUD %s -> %s", on ? "on" : "off", now ? "on" : "off");
     if (g_runApp) showKombiNav(g_runApp);
     return true;
 }
 
-// ---- Android Auto over USB (beta) -------------------------------------------------------------------------------
+// ---- Android Auto over USB -------------------------------------------------------------------------------
 bool g_usbAaShown = false;
-bool usbAaOn() { return fileExists(kUsbAaFlag) || fileExists(kUsbAaManual); }
+bool usbAaOn() { return nbt::flagSet(kUsbAaFlag); }
 
 void showUsbAa(bmw::PluginApp* app) {
     app->updateModel(kUsbAaModel, usbAaOn());
@@ -1882,17 +2068,7 @@ void showUsbAa(bmw::PluginApp* app) {
 
 bool onUsbAaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = usbAaOn();
-    if (on) {
-        if (fileExists(kUsbAaFlag) && unlink(kUsbAaFlag) != 0)
-            alog("Android Auto over USB: cannot remove %s (errno %d)", kUsbAaFlag, errno);
-        if (fileExists(kUsbAaManual) && unlink(kUsbAaManual) != 0)
-            alog("Android Auto over USB: cannot remove %s (errno %d, read-only?): remove it by hand", kUsbAaManual, errno);
-    } else {
-        mkdir(kAutostartDir, 0755);                      // /var/opt/aa, EEXIST is fine
-        int fd = open(kUsbAaFlag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("Android Auto over USB: cannot create %s (errno %d)", kUsbAaFlag, errno);
-        else { ssize_t w = write(fd, "1\n", 2); (void)w; close(fd); }
-    }
+    flipFlag(kUsbAaFlag, "Android Auto over USB", true);
     bool now = usbAaOn();
     alog("menu: Android Auto over USB %s -> %s (applies at the next Start / Restart; NBT_USB in nbt-aad.env wins)",
          on ? "on" : "off", now ? "on" : "off");
@@ -1901,64 +2077,55 @@ bool onUsbAaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
 }
 
 // ---- Use Phone GPS / Use WiFi Direct Network (rhmiapp-44) ---------------------------------------------------------
-// Flip a checkbox flag: remove both files when on, create the /var one when off. Returns the new state.
-bool toggleFlagFile(const char* flag, const char* manual, const char* what) {
-    bool on = fileExists(flag) || fileExists(manual);
-    if (on) {
-        if (fileExists(flag) && unlink(flag) != 0) alog("%s: cannot remove %s (errno %d)", what, flag, errno);
-        if (fileExists(manual) && unlink(manual) != 0)
-            alog("%s: cannot remove %s (errno %d, read-only?): remove it by hand", what, manual, errno);
-    } else {
-        mkdir(kAutostartDir, 0755);                      // /var/opt/aa, EEXIST is fine
-        int fd = open(flag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("%s: cannot create %s (errno %d)", what, flag, errno);
-        else { ssize_t w = write(fd, "1\n", 2); (void)w; close(fd); }
-    }
-    bool now = fileExists(flag) || fileExists(manual);
+// Flip a checkbox flag (flipFlag) and log it. Returns the new state.
+bool toggleFlagFile(const char* name, const char* what) {
+    bool on = nbt::flagSet(name);
+    flipFlag(name, what, true);
+    bool now = nbt::flagSet(name);
     alog("menu: %s %s -> %s (applies at the next Start / Restart)", what, on ? "on" : "off", now ? "on" : "off");
     return now;
 }
 
 bool g_phoneGpsShown = false;
-bool phoneGpsOn() { return fileExists(kPhoneGpsFlag) || fileExists(kPhoneGpsManual); }
+bool phoneGpsOn() { return nbt::flagSet(kPhoneGpsFlag); }
 void showPhoneGps(bmw::PluginApp* app) {
     app->updateModel(kPhoneGpsModel, phoneGpsOn());
     g_phoneGpsShown = true;
 }
 bool onPhoneGpsToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kPhoneGpsFlag, kPhoneGpsManual, "Use Phone GPS (NBT_PHONE_GPS in nbt-aad.env wins)");
+    toggleFlagFile(kPhoneGpsFlag, "Use Phone GPS (NBT_PHONE_GPS in nbt-aad.env wins)");
     if (g_runApp) showPhoneGps(g_runApp);
     return true;
 }
 
 bool g_wfdOnlyShown = false;
-bool wfdOnlyOn() { return fileExists(kWfdOnlyFlag) || fileExists(kWfdOnlyManual); }
+bool wfdOnlyOn() { return nbt::flagSet(kWfdOnlyFlag); }
 void showWfdOnly(bmw::PluginApp* app) {
     app->updateModel(kWfdOnlyModel, wfdOnlyOn());
     g_wfdOnlyShown = true;
 }
 bool onWfdOnlyToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kWfdOnlyFlag, kWfdOnlyManual, "Use WiFi Direct Network (NBT_ALT_WIFI in nbt-aad.env wins)");
+    toggleFlagFile(kWfdOnlyFlag, "Use WiFi Direct Network (own password; NBT_ALT_WIFI in nbt-aad.env wins)");
     if (g_runApp) showWfdOnly(g_runApp);
     return true;
 }
 
-// ---- Use Native Audio instead of Bluetooth / Media Controls for LCI Steering Wheels (rhmiapp-45) -----------------
+// ---- Use Native Audio instead of Bluetooth / Native Functionality Media Controls Restore (rhmiapp-45) -----------------
 bool g_nativeAudioShown = false;
-bool nativeAudioOn() { return fileExists(kNativeAudioFlag) || fileExists(kNativeAudioManual); }
+bool nativeAudioOn() { return nbt::flagSet(kNativeAudioFlag); }
 void showNativeAudio(bmw::PluginApp* app) {
     app->updateModel(kNativeAudioModel, nativeAudioOn());
     g_nativeAudioShown = true;
 }
 bool onNativeAudioToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kNativeAudioFlag, kNativeAudioManual,
+    toggleFlagFile(kNativeAudioFlag,
                    "Use Native Audio instead of Bluetooth (NBT_AUDIO_MODE / NBT_AUDIO_BT in nbt-aad.env win)");
     if (g_runApp) showNativeAudio(g_runApp);
     return true;
 }
 
 bool g_lciMediaShown = false;
-bool lciMediaOn() { return fileExists(kLciMediaFlag) || fileExists(kLciMediaManual); }
+bool lciMediaOn() { return nbt::flagSet(kLciMediaFlag); }
 void showLciMedia(bmw::PluginApp* app) {
     app->updateModel(kLciMediaModel, lciMediaOn());
     g_lciMediaShown = true;
@@ -1983,7 +2150,7 @@ void pfRowText(bmw::PluginApp* app, int op, unsigned text, bool busy) {
 
 // nbt-aad carries pf_aa (v1.9.44+): its binary holds the embedded banner text. Read on each press; ~1 MB.
 bool daemonHasPfAa() {
-    FILE* f = fopen(kDaemon, "rb");
+    FILE* f = fopen(nbt::daemonPath(), "rb");
     if (!f) return false;
     static char buf[65536 + 32];
     const size_t m = strlen(kPfAaEmbedMark);
@@ -2014,13 +2181,13 @@ void startPfOp(int op) {
     g_pfNext = 0;
     g_pfLabelMs = 0;
     if (!daemonHasPfAa()) {
-        alog("menu: %s: %s has no pf_aa built in (older than v1.9.44): update nbt-aad", kNames[op], kDaemon);
+        alog("menu: %s: %s has no pf_aa built in (older than v1.9.44): update nbt-aad", kNames[op], nbt::daemonPath());
         pfRowText(g_runApp, op, kTxtPfFailed, false);
         g_pfLabelMs = nowMs() + 8000;
         return;
     }
     char* argv[4];
-    argv[0] = const_cast<char*>(kDaemon);
+    argv[0] = const_cast<char*>(nbt::daemonPath());
     argv[1] = const_cast<char*>(op == kPfInstall ? "--pf-install" : op == kPfCheck ? "--pf-check" : "--pf-uninstall");
     argv[2] = op == kPfCheck ? NULL : const_cast<char*>("--load");
     argv[3] = NULL;
@@ -2043,21 +2210,21 @@ void startPfOp(int op) {
         posix_spawn_file_actions_adddup2(&fa, in, 0);
         posix_spawn_file_actions_adddup2(&fa, out, 1);
         posix_spawn_file_actions_adddup2(&fa, out, 2);
-        if (posix_spawn(&pid, kDaemon, &fa, NULL, argv, envp) != 0) pid = -1;
+        if (posix_spawn(&pid, nbt::daemonPath(), &fa, NULL, argv, envp) != 0) pid = -1;
         posix_spawn_file_actions_destroy(&fa);
     }
     int err = errno;
     if (in >= 0) close(in);
     if (out >= 0) close(out);
     if (pid <= 0) {
-        alog("menu: %s: cannot start %s %s (errno %d)", kNames[op], kDaemon, argv[1], err);
+        alog("menu: %s: cannot start %s %s (errno %d)", kNames[op], nbt::daemonPath(), argv[1], err);
         pfRowText(g_runApp, op, kTxtPfFailed, false);
         g_pfLabelMs = nowMs() + 8000;
         return;
     }
     g_pfPid = pid;
     g_pfStart = time(NULL);
-    alog("menu: %s -> %s %s%s (pid %d)", kNames[op], kDaemon, argv[1], argv[2] ? " --load" : "", (int)pid);
+    alog("menu: %s -> %s %s%s (pid %d)", kNames[op], nbt::daemonPath(), argv[1], argv[2] ? " --load" : "", (int)pid);
     pfRowText(g_runApp, op, op == kPfInstall ? kTxtPfWriting : op == kPfCheck ? kTxtPfChecking : kTxtPfRemoving, true);
 }
 
@@ -2120,26 +2287,26 @@ void servicePfOps(bmw::PluginApp* app) {
 }
 
 bool onLciMediaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kLciMediaFlag, kLciMediaManual, "Media Controls for LCI Steering Wheels (NBT_LCI_MEDIA in nbt-aad.env wins)");
+    toggleFlagFile(kLciMediaFlag, "Native Functionality Media Controls Restore (NBT_LCI_MEDIA in nbt-aad.env wins)");
     if (g_runApp) showLciMedia(g_runApp);
     return true;
 }
 
 bool g_cpCompatShown = false;
-bool cpCompatOn() { return fileExists(kCpCompatFlag) || fileExists(kCpCompatManual); }
+bool cpCompatOn() { return nbt::flagSet(kCpCompatFlag); }
 void showCpCompat(bmw::PluginApp* app) {
     app->updateModel(kCpCompatModel, cpCompatOn());
     g_cpCompatShown = true;
 }
 bool onCpCompatToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kCpCompatFlag, kCpCompatManual,
+    toggleFlagFile(kCpCompatFlag,
                    "CarPlay compatibility (applies at the next Start / Restart; NBT_CP_COMPAT in nbt-aad.env wins)");
     if (g_runApp) showCpCompat(g_runApp);
     return true;
 }
 
 bool g_menuIdriveShown = false;
-bool menuIdriveOn() { return fileExists(kMenuIdriveFlag) || fileExists(kMenuIdriveManual); }
+bool menuIdriveOn() { return nbt::flagSet(kMenuIdriveFlag); }
 
 void showMenuIdrive(bmw::PluginApp* app) {
     app->updateModel(kMenuIdriveModel, menuIdriveOn());
@@ -2148,17 +2315,7 @@ void showMenuIdrive(bmw::PluginApp* app) {
 
 bool onMenuIdriveToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     bool on = menuIdriveOn();
-    if (on) {
-        if (fileExists(kMenuIdriveFlag) && unlink(kMenuIdriveFlag) != 0)
-            alog("MENU opens iDrive: cannot remove %s (errno %d)", kMenuIdriveFlag, errno);
-        if (fileExists(kMenuIdriveManual) && unlink(kMenuIdriveManual) != 0)
-            alog("MENU opens iDrive: cannot remove %s (errno %d, read-only?): remove it by hand", kMenuIdriveManual, errno);
-    } else {
-        mkdir(kAutostartDir, 0755);                      // /var/opt/aa, EEXIST is fine
-        int fd = open(kMenuIdriveFlag, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) alog("MENU opens iDrive: cannot create %s (errno %d)", kMenuIdriveFlag, errno);
-        else { ssize_t w = write(fd, "1\n", 2); (void)w; close(fd); }
-    }
+    flipFlag(kMenuIdriveFlag, "MENU opens iDrive", true);
     bool now = menuIdriveOn();
     alog("menu: MENU key opens iDrive %s -> %s (%s)", on ? "on" : "off", now ? "on" : "off",
          now ? "MENU minimizes Android Auto" : "MENU opens Android Auto's menu");
@@ -2175,7 +2332,7 @@ bool onMenuIdriveToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
 // 15 min only happen when something resets the unit. With the RTC unset (1980, common at boot: issue #84) the stamps
 // have no age, so the file counts boots with no window (boot_guard.hpp); rhmiapp-20..31 skipped counting there and
 // the guard never tripped on those cars.
-const char* const kBootGuardFile = "/var/opt/aa/bootguard";
+const char* const kBootGuardName = "bootguard";   // in the data dir
 const int  kBootGuardMax = 3;
 const long kBootGuardWindowS = 15 * 60;
 
@@ -2186,7 +2343,8 @@ bool bootGuardAllows() {
         alog("bootloop guard: wall clock not set (%ld): counting boots with no time window", (long)now);
     long raw[8], t[8];
     int nr = 0;
-    FILE* f = fopen(kBootGuardFile, "r");
+    const nbt::FilePath guard = nbt::dataFile(kBootGuardName);
+    FILE* f = fopen(guard.c_str(), "r");
     if (f) {
         long v;
         while (nr < 8 && fscanf(f, "%ld", &v) == 1) raw[nr++] = v;
@@ -2199,9 +2357,10 @@ bool bootGuardAllows() {
              n, kBootGuardWindowS / 60);
         return false;
     }
-    f = fopen(kBootGuardFile, "w");
+    if (nbt::packaged()) nbt::makeDataDir();             // a hand install never made /var/opt/aa here
+    f = fopen(guard.c_str(), "w");
     if (!f) {
-        alog("bootloop guard: cannot write %s (errno %d): not counting this boot", kBootGuardFile, errno);
+        alog("bootloop guard: cannot write %s (errno %d): not counting this boot", guard.c_str(), errno);
         return true;
     }
     int from = n >= kBootGuardMax ? n - kBootGuardMax + 1 : 0;
@@ -2215,7 +2374,7 @@ bool bootGuardAllows() {
 }
 
 void bootGuardReset(const char* why) {
-    if (unlink(kBootGuardFile) == 0) alog("bootloop guard reset (%s)", why);
+    if (unlink(nbt::dataFile(kBootGuardName).c_str()) == 0) alog("bootloop guard reset (%s)", why);
 }
 
 // Monotonic seconds of the autostart (0 = none this HMI run). A reset loop restarts the HMI within a minute or two, so
@@ -2234,9 +2393,11 @@ void serviceAutostart() {
     g_autostartDone = true;
     if (!autostartOn()) return;
     DaemonState d = readDaemonState();
+    if (d.pid == 0) d = readDaemonState(true);          // once per boot, before launching: a real answer
     if (d.pid != 0) { alog("start with the car: nbt-aad already running (pid %d)", d.pid); return; }
     if (!bootGuardAllows()) return;
-    alog("start with the car: launching nbt-aad (%s)", fileExists(kAutostartFile) ? kAutostartFile : kAutostartManual);
+    const nbt::FilePath flag = nbt::dataFile(kAutostartFlag), manual = nbt::appFile(kAutostartFlag);
+    alog("start with the car: launching nbt-aad (%s)", fileExists(flag.c_str()) ? flag.c_str() : manual.c_str());
     pid_t pid = launchDaemon();
     if (pid > 0) {
         g_autostartPid = pid;                             // wait for this daemon's first projection
@@ -2275,32 +2436,103 @@ bool serviceAutostartHandoff(bmw::PluginApp* app, const DaemonState& d, bool con
 bool g_anyDistShown = false;
 bool g_kombiVideoShown = false;
 void showKombiVideo(bmw::PluginApp* app) {
-    app->updateModel(kKombiVideoModel,aa_cluster::setting_enabled());
-    g_kombiVideoShown=true;
+#ifdef NBT_CLUSTER_VIDEO
+    app->updateModel(kKombiVideoModel, aa_cluster::setting_enabled());
+#else
+    bmw::Parcel hidden(false);
+    app->setProperty(kKombiVideoRow, 3, hidden); // RHMI visible property
+#endif
+    g_kombiVideoShown = true;
 }
-bool onKombiVideoToggle(void*,const bmw::Parcel&) {
-    bool on=aa_cluster::setting_enabled();
-    bool ok=aa_cluster::setting_write(!on);
-    alog("menu: instrument cluster map %s -> %s (live)%s",on?"on":"off",
-         aa_cluster::setting_enabled()?"on":"off",ok?"":"; preference write failed");
-    if(g_runApp)showKombiVideo(g_runApp);
+
+bool onKombiVideoToggle(void*, const bmw::Parcel&) {
+#ifdef NBT_CLUSTER_VIDEO
+    const bool enabled = aa_cluster::setting_enabled();
+    if (!aa_cluster::setting_write(!enabled))
+        alog("menu: could not save instrument cluster map preference");
+    if (g_runApp) showKombiVideo(g_runApp);
+#endif
     return true;
 }
-bool anyDistOn() { return fileExists(kAnyDistFlag) || fileExists(kAnyDistManual); }
+bool anyDistOn() { return nbt::flagSet(kAnyDistFlag); }
 void showAnyDist(bmw::PluginApp* app) { app->updateModel(kAnyDistModel, anyDistOn()); g_anyDistShown = true; }
 bool g_noLogShown = false;
-bool noLogOn() { return fileExists(kNoLogFlag) || fileExists(kNoLogManual) || loggingOff(); }
+bool noLogOn() { return nbt::flagSet(kNoLogFlag) || loggingOff(); }
 void showNoLog(bmw::PluginApp* app) { app->updateModel(kNoLogModel, noLogOn()); g_noLogShown = true; }
 bool onNoLogToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kNoLogFlag, kNoLogManual,
+    toggleFlagFile(kNoLogFlag,
                    "Disable logging (performance test; NBT_NO_LOG in nbt-aad.env wins)");
     resetLoggingOff();                                   // the cached answer is stale after the flags changed
     if (g_runApp) showNoLog(g_runApp);
     return true;
 }
 
+bool speechBtOn() { return nbt::flagSet(kSpeechBtFlag); }
+bool g_speechBtShown = false;
+void showSpeechBt(bmw::PluginApp* app) {
+    app->updateModel(kSpeechBtModel, speechBtOn());
+    g_speechBtShown = true;
+}
+bool onSpeechBtToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kSpeechBtFlag,
+                   "Prompts on car radio (Bluetooth beta: nav prompter + eSRC_NAV_AUTO; NBT_SPEECH_BT in nbt-aad.env wins)");
+    if (g_runApp) showSpeechBt(g_runApp);
+    return true;
+}
+
+bool g_kombiMediaShown = false;
+bool kombiMediaOn() { return nbt::flagSet(kKombiMediaFlag); }
+void showKombiMedia(bmw::PluginApp* app) {
+    app->updateModel(kKombiMediaModel, kombiMediaOn());
+    g_kombiMediaShown = true;
+}
+bool onKombiMediaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kKombiMediaFlag,
+                   "Song title in gauge cluster (NBT_KOMBI_MEDIA in nbt-aad.env wins; nbt-aad reads it every second)");
+    if (g_runApp) showKombiMedia(g_runApp);
+    return true;
+}
+
+bool g_gestureMuteShown = false;
+bool gestureMuteOn() { return nbt::flagSet(kGestureMuteFlag); }
+void showGestureMute(bmw::PluginApp* app) {
+    app->updateModel(kGestureMuteModel, gestureMuteOn());
+    g_gestureMuteShown = true;
+}
+bool onGestureMuteToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kGestureMuteFlag, "Switch 2 Finger Gesture to Mute (native audio; off = two fingers is next track; "
+                                     "nbt-aad reads it at every gesture; NBT_GESTURE_SKIP in nbt-aad.env wins)");
+    if (g_runApp) showGestureMute(g_runApp);
+    return true;
+}
+
+bool g_navPromptOwnShown = false;
+bool navPromptMixOn() { return nbt::flagSet(kNavPromptMixFlag); }
+void showNavPromptOwn(bmw::PluginApp* app) {
+    app->updateModel(kNavPromptOwnModel, navPromptMixOn());
+    g_navPromptOwnShown = true;
+}
+bool onNavPromptOwnToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kNavPromptMixFlag, "Nav prompts mixed into Music (native audio; off = the car's nav prompt channel; "
+                                      "nbt-aad reads it at every prompt; NBT_SPEECH_OWN_CHANNEL in nbt-aad.env wins)");
+    if (g_runApp) showNavPromptOwn(g_runApp);
+    return true;
+}
+
+bool g_browserEntShown = false;
+void showBrowserEnt(bmw::PluginApp* app) {
+    app->updateModel(kBrowserEntModel, nbt::flagSet(kBrowserEntFlag));
+    g_browserEntShown = true;
+}
+bool onBrowserEntToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kBrowserEntFlag, "Disable Entertainment audio source (native audio: ticked = the browser source 0xb8 "
+                                    "instead of 0x1d0 via A2I /input_stereo_0; read by nbt-aad at start; NBT_BROWSER_ENT in nbt-aad.env wins)");
+    if (g_runApp) showBrowserEnt(g_runApp);
+    return true;
+}
+
 bool onAnyDistToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kAnyDistFlag, kAnyDistManual,
+    toggleFlagFile(kAnyDistFlag,
                    "Show directions at any distance (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)");
     if (g_runApp) showAnyDist(g_runApp);
     return true;
@@ -2336,7 +2568,7 @@ void showVersions(bmw::PluginApp* app) {
     if (!app) return;
     char ver[48];
     char l[64];
-    if (scanFileFor("/opt/aa/nbt-aad", "NBT-AAD-VERSION=", ver, sizeof(ver)) && ver[0]) {
+    if (scanFileFor(nbt::daemonPath(), "NBT-AAD-VERSION=", ver, sizeof(ver)) && ver[0]) {
         snprintf(l, sizeof(l), "Android Auto: %s", ver);
     } else {
         snprintf(l, sizeof(l), "Android Auto: not installed");
@@ -2354,11 +2586,29 @@ void showVersions(bmw::PluginApp* app) {
 }
 bool onVersionFocus(void* /*app*/, const bmw::Parcel& /*p*/) { showVersions(g_runApp); return false; }
 
+bool g_hudCyrillicShown = false;
+void showHudCyrillic(bmw::PluginApp* app);
+
+void statusRunBody(bmw::PluginApp* app);
+
+// The poll runs on iDrive's shared plugin thread pool (see controlPortBusy); log any tick slower than 20 ms
+// (nbt-aad-app.log stays readable over SSH even while iDrive is frozen).
 void statusRun(void* /*self*/) {
     bmw::PluginApp* app = g_runApp;
     if (!app) return;                                   // finalized: stop polling
+    const uint32_t t0 = nowMs();
+    statusRunBody(app);
+    const uint32_t dt = nowMs() - t0;
+    if (dt > 20) alog("slow status tick: %u ms", dt);
+}
+
+void statusRunBody(bmw::PluginApp* app) {
     if (!g_anyDistShown) showAnyDist(app);
     if (!g_kombiVideoShown) showKombiVideo(app);
+    if (!g_kombiMediaShown) showKombiMedia(app);
+    if (!g_gestureMuteShown) showGestureMute(app);
+    if (!g_navPromptOwnShown) showNavPromptOwn(app);
+    if (!g_browserEntShown) showBrowserEnt(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
     if (!g_usbLogShown) showUsbLog(app);
@@ -2372,6 +2622,8 @@ void statusRun(void* /*self*/) {
     if (!g_nativeAudioShown) showNativeAudio(app);
     if (!g_lciMediaShown) showLciMedia(app);
     if (!g_cpCompatShown) showCpCompat(app);
+    if (!g_speechBtShown) showSpeechBt(app);
+    if (!g_hudCyrillicShown) showHudCyrillic(app);
     servicePfOps(app);
     if (!g_stopPid) recoverScreenIfUnclean();            // killed / crashed outside Force Stop
     serviceStop();
@@ -2380,15 +2632,42 @@ void statusRun(void* /*self*/) {
     DaemonState d = readDaemonState();
     bool connecting = !strcmp(d.state, "connecting"), connected = !strcmp(d.state, "connected");
 
-    unsigned want = connecting ? kTextConnecting : kTextDefault;          // the Media/Radio entry row
+    // "state|carplay|wfd|usb|transport", written by the daemon from measured facts. The chain is
+    // carplay.ini -> wfd0 -> USB, so the row names the link that is missing and the setting that fixes it.
+    char rec[72] = {0};
+    { FILE* sf = fopen("/dev/shmem/nbt-aad-status", "r");
+      if (sf) { if (fscanf(sf, "%71s", rec) != 1) rec[0] = 0; fclose(sf); } }
+    char st[24] = {0}, tr[8] = {0};
+    int hasIni = 0, hasWfd = 0, hasUsb = 0;
+    sscanf(rec, "%23[^|]|%d|%d|%d|%7s", st, &hasIni, &hasWfd, &hasUsb, tr);
+    // "net|hint" (status_hint.hpp; absent from an older daemon): the network offered and why a phone is stuck.
+    char net[8] = {0}, hint[8] = {0};
+    { FILE* hf = fopen("/dev/shmem/nbt-aad-hint", "r");
+      if (hf) { char hrec[24] = {0}; if (fscanf(hf, "%23s", hrec) == 1) sscanf(hrec, "%7[^|]|%7s", net, hint); fclose(hf); } }
+    unsigned statusText = kTextAaDefault;
+    if (!strcmp(st, "connected"))       statusText = !strcmp(tr, "usb") ? kTextAaUsbOk : kTextAaWifiOk;
+    else if (!strcmp(st, "connecting")) statusText = !strcmp(hint, "nojoin") ? kTextAaNoJoin : kTextAaConnecting2;
+    else if (d.pid > 0) {
+        // Which link the driver should use: the USB-only setting wins, then carplay.ini, then Wi-Fi Direct.
+        // usbAaOn() is the same flag file the daemon reads, so both sides agree without a second channel.
+        // A hint (stuck on Bluetooth / Wi-Fi / refused by the car) comes before the network name.
+        static const unsigned kWaitText[] = { kTextAaWaitUsb, kTextAaCoding, kTextAaNoJoin, kTextAaNoBt,
+                                              kTextAaWaitWfdNet, kTextAaWaitCarplay, kTextAaWaitWfd, kTextAaUsbOnly,
+                                              kTextAaNoPhone, kTextAaNoWifi, kTextAaNoSsid };
+        statusText = kWaitText[nbt::waitingKind(usbAaOn(), net, hint, hasIni != 0, hasWfd != 0)];
+    }
+    unsigned want = statusText;                                          // the Media/Radio entry row
     if (want != g_shownText) {
         bmw::TextID text(want);
         app->updateModel(kEntryTextModel, text);
         alog("entry text -> %u (%s)", want, want == kTextConnecting ? "connecting" : "default");
         g_shownText = want;
     }
-    if (!fileExists("/opt/aa/spinner.disable")) setConnectingAnimation(app, connecting);
+    // A try that already failed to join: say re-pair (no spinner) even while the phone keeps retrying.
+    if (connecting && statusText == kTextAaNoJoin) connecting = false;
+    if (!fileExists(nbt::appFile("spinner.disable").c_str())) setConnectingAnimation(app, connecting);
     unsigned row = connected ? kTextRowOpen : connecting ? kTextRowConnecting : kTextStart;   // our menu's Start row
+    if (!connected && !connecting && statusText != kTextAaDefault) row = statusText;   // waiting or missing link: say why
     if (row != g_shownRow) {
         bmw::TextID text(row);
         app->updateModel(kStartRowModel, text);
@@ -2424,7 +2703,11 @@ void statusRun(void* /*self*/) {
 }
 
 void startStatusPolling(bmw::PluginApp* app) {
-    if (fileExists(kStatusOff)) { alog("status polling disabled by %s (no live texts, no return to menu, no stop timeouts)", kStatusOff); return; }
+    const nbt::FilePath statusOff = nbt::appFile(kStatusOff);
+    if (fileExists(statusOff.c_str())) {
+        alog("status polling disabled by %s (no live texts, no return to menu, no stop timeouts)", statusOff.c_str());
+        return;
+    }
     void** base = reinterpret_cast<void**>(dlsym(RTLD_DEFAULT, "_ZTVN3bmw8RunnableE"));
     if (base) memcpy(g_statusVtbl, base, sizeof(g_statusVtbl));
     else { g_statusVtbl[0] = NULL; g_statusVtbl[1] = NULL; }
@@ -2447,7 +2730,7 @@ bool onEntryAction(void* self, const bmw::Parcel& /*args*/) {
     // Fire event 53 from the app that owns our menu (g_runApp: the one whose events 50-52 are car-proven); `self` is
     // this entry's own pluginApp, which may be a separate instance without event 53.
     bmw::PluginApp* app = g_runApp ? g_runApp : static_cast<bmw::PluginApp*>(self);
-    DaemonState d = readDaemonState();
+    DaemonState d = readDaemonState(true);               // driver action: may launch
     bool connected = d.pid != 0 && !strcmp(d.state, "connected");
     nbt::entrykey::Action a = nbt::entrykey::decide(d.pid != 0, connected, d.pid != 0 && d.overlay != 0, g_stopPid != 0);
     alog("entry button pressed (raAction %u): nbt-aad %s (pid %d, overlay %d%s)", kEntryAction, d.state, d.pid,
@@ -2507,14 +2790,93 @@ bool onRestartRow(void*, const bmw::Parcel&) {
     return true;
 }
 
+// ---- restart after a Settings change (rhmiapp-68, settings_watch.hpp) ----------------------------------------------
+// Snapshot of every checkbox when the Settings page is entered; compared when iDrive comes back to the Android Auto
+// main page. Anything different and nbt-aad running = Restart (the same path as the Restart row), so a change applies
+// at once instead of "at the next Start / Restart". The snapshot stays pending if Settings is left another way (a hard
+// key), and is compared the next time the main page shows. NBT_SETTINGS_RESTART=0 in nbt-aad.env turns it off.
+const char* const kSettingsFlags[] = {
+    kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kAnyDistFlag, kNoLogFlag,
+    kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
+    nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
+    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag,
+};
+// Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus three choices
+// that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar.
+const size_t kSettingsFlagCount = sizeof(kSettingsFlags) / sizeof(kSettingsFlags[0]);
+bool settingFlagSet(const char* name) { return nbt::flagSet(name); }
+std::string g_setSnap;
+bool g_setSnapPending = false;
+time_t g_setSnapTime = 0;
+
+int g_clusterAtEntry = -1;
+bool g_favOffAtEntry = false;
+
+void settingsPageEntered() {
+    if (g_setSnapPending) return;                        // keep the snapshot of the first visit since the last check
+    g_setSnap = nbt::settingsSnapshot(kSettingsFlags, kSettingsFlagCount, &settingFlagSet);
+    g_vehicleAtEntry = readVehicleChoice();
+    g_clusterAtEntry = clusterChoice();
+    g_favOffAtEntry = fileExists(nbt::favouriteDisabledPath().c_str());
+    g_setSnapPending = true;
+    g_setSnapTime = time(NULL);
+}
+
+void settingsBackOnMainPage() {
+    if (!g_setSnapPending) return;
+    g_setSnapPending = false;
+    const std::string now = nbt::settingsSnapshot(kSettingsFlags, kSettingsFlagCount, &settingFlagSet);
+    std::string diff = nbt::settingsDiff(kSettingsFlags, kSettingsFlagCount, g_setSnap, now);
+    const std::string vehicleNow = readVehicleChoice();
+    if (!g_vehicleAtEntry.empty() && vehicleNow != g_vehicleAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        diff += "car manufacturer " + g_vehicleAtEntry + " -> " + vehicleNow;
+    }
+    const int clusterNow = clusterChoice();
+    if (clusterNow != g_clusterAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        diff += std::string("HUD profile ") + (g_clusterAtEntry < 0 ? "unset" : kClusterValues[g_clusterAtEntry]) + " -> " +
+                (clusterNow < 0 ? "unset" : kClusterValues[clusterNow]);
+    }
+    const bool favOffNow = fileExists(nbt::favouriteDisabledPath().c_str());
+    if (favOffNow != g_favOffAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        diff += favOffNow ? "favourites bar off" : "favourites bar on";
+    }
+    DaemonState d = readDaemonState();
+    nbt::SettingsRestart r = nbt::settingsRestartDecide(
+        !diff.empty(), envFlagOn("NBT_SETTINGS_RESTART", true), d.pid != 0,
+        g_lastLaunch != 0 && g_lastLaunch >= g_setSnapTime, g_stopPid != 0);
+    switch (r) {
+    case nbt::SR_NONE: return;
+    case nbt::SR_OFF:
+        alog("settings changed (%s): NBT_SETTINGS_RESTART=0, they apply at the next Start / Restart", diff.c_str());
+        return;
+    case nbt::SR_NOT_RUNNING:
+        alog("settings changed (%s): nbt-aad is not running, the next Start reads them", diff.c_str());
+        return;
+    case nbt::SR_STARTED_SINCE:
+        alog("settings changed (%s): nbt-aad was started after the change and already has them", diff.c_str());
+        return;
+    case nbt::SR_BUSY:
+        alog("settings changed (%s): a stop/restart is already under way", diff.c_str());
+        return;
+    case nbt::SR_RESTART:
+        alog("settings changed (%s) -> restarting nbt-aad (pid %d, %s)", diff.c_str(), d.pid, d.state);
+        beginStop(true);
+        return;
+    }
+}
+
 bool onMenuFocus(void*, const bmw::Parcel& p) {
     bool f = false;
     p.readBool(f);
     g_focusKnown = true;
     g_menuFocused = f;
-    if (f) g_settingsFocused = false;   // the menu itself is on top: the Settings page is not (see onSettingsFocus)
+    if (f) { g_settingsFocused = false; g_colourFocused = false; }
     alog("menu state %u focus -> %d", kMenuState, (int)f);
     if (f) g_ow.onOwnState(nbt::OverlayWatch::kMenuState, nowMs());   // iDrive is on our menu (CDS: 50000)
+    if (f) settingsBackOnMainPage();                     // back from Settings: restart if a checkbox changed
     // BACK and tilt-left also reach iDrive and pop it from the blank state 13 to its parent, our menu. Until the 1 s
     // status poll put it back, knob turns / pushes drove our menu rows under the Android Auto picture (car
     // 2026-10-28, nbt-aad-app-11: ten pops in 10 s). Put iDrive back on state 13 right here instead.
@@ -2535,9 +2897,45 @@ bool onMenuFocus(void*, const bmw::Parcel& p) {
 }
 
 // Settings page (hmiState 14, rhmiapp-39): pure XML navigation (hmiAction 80 -> state 14), like the About page. The
-// focus notification is used for two things: the twelve checkbox models are refreshed from their flag files every time
-// the page is shown (a flag changed by hand, or a model the HMI dropped, then still shows the truth), and the page
-// counts as "our own UI" for the hold and for the overlay watch.
+// Settings controls are initialized by the status poll and updated when toggled. The focus callback only handles
+// screen ownership and takes the settings snapshot for the restart decision.
+// Favourites bar switch (rhmiapp-98): one checkbox on the Settings page, no submenu. It reads
+// "Disable Favorites Bar" and is ticked exactly when the disabled marker exists - the file is the state, the tick
+// only reflects it, the same rule every other row on this page follows.
+void showFavouriteBar(bmw::PluginApp* app) {
+    if (app) app->updateModel(250, fileExists(nbt::favouriteDisabledPath().c_str()));
+}
+bool onFavouriteBarToggle(void*,const bmw::Parcel&) {
+    if(fileExists(nbt::favouriteDisabledPath().c_str()))unlink(nbt::favouriteDisabledPath().c_str());   // unticked: bar back on
+    else {
+        nbt::makeDataDir();int fd=open(nbt::favouriteDisabledPath().c_str(),O_WRONLY|O_CREAT|O_TRUNC,0666);
+        if(fd>=0)close(fd);else alog("favourites bar: cannot save switch errno=%d",errno);
+    }
+    alog("favourites bar %s", fileExists(nbt::favouriteDisabledPath().c_str()) ? "disabled" : "enabled");
+    if(g_app)showFavouriteBar(g_app);
+    return true;
+}
+// "Extended character set in HUD" (6WA street names and song title in Hangul, CJK, Cyrillic, Greek, ...): ticked by
+// default. Unticking writes <data dir>/hud-ascii, which hud6wa_display.cpp reads (ASCII only); NBT_HUD_UNICODE in
+// nbt-aad.env still wins. The old opt-in file hud-cyrillic is not read any more, so it changes nothing.
+void showHudCyrillic(bmw::PluginApp* app) {
+    app->updateModel(251, !nbt::flagSet(nbt::kHudAsciiFlagName));
+    g_hudCyrillicShown = true;
+}
+bool onHudCyrillicToggle(void*,const bmw::Parcel&) {
+    const char* n = nbt::kHudAsciiFlagName;
+    if (nbt::flagSet(n)) {                                        // ticked again: the extended set is back
+        unlink(nbt::dataFile(n).c_str());
+        unlink(nbt::appFile(n).c_str());
+    } else {                                                      // unticked: ASCII only
+        nbt::makeDataDir();
+        int fd=open(nbt::dataFile(n).c_str(),O_WRONLY|O_CREAT|O_TRUNC,0666);
+        if(fd>=0)close(fd);else alog("hud characters: cannot save switch errno=%d",errno);
+    }
+    alog("HUD extended character set %s", nbt::flagSet(n) ? "off (ASCII only)" : "on");
+    if(g_app)showHudCyrillic(g_app);
+    return true;
+}
 bool onSettingsFocus(void*, const bmw::Parcel& p) {
     bool f = false;
     p.readBool(f);
@@ -2545,8 +2943,18 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
     g_settingsFocused = f;
     alog("settings state %u focus -> %d", kSettingsState, (int)f);
     if (!f) return true;
+    g_colourFocused=false;
+    const bool f15 = clusterChoice() == kF15Choice;
+    if (f15 && readDaemonState().overlay) {
+        // Settings is native iDrive UI. Release the picture and exclusive focus while the phone stays connected.
+        g_holding = false;
+        g_hideSent = true;
+        sendToDaemon("hide settings");
+        alog("settings: moved Android Auto to the background");
+    }
     g_ow.onOwnState(nbt::OverlayWatch::kSettingsState, nowMs());   // iDrive is in our menu, not on a car screen
-    if (g_app) {
+    settingsPageEntered();                               // checkbox snapshot for the restart on leaving
+    if (g_app && !f15) {
         showAutostart(g_app);
         showUsbLog(g_app);
         showMenuIdrive(g_app);
@@ -2555,6 +2963,8 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         showKombiVideo(g_app);
         showAnyDist(g_app);
         showNoLog(g_app);
+        showHudCyrillic(g_app);
+        showClusterType(g_app);
         showWarnings(g_app);
         showUsbAa(g_app);
         showPhoneGps(g_app);
@@ -2562,8 +2972,10 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         showNativeAudio(g_app);
         showLciMedia(g_app);
         showCpCompat(g_app);
-        alog("settings: twelve checkbox models refreshed");
+        showSpeechBt(g_app);
+        alog("settings: thirteen checkbox models refreshed");
     }
+    if (g_app) showFavouriteBar(g_app);  // Refresh the externally editable Favorites marker on re-entry.
     return true;
 }
 
@@ -2596,6 +3008,17 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActMenuIdrive, &onMenuIdriveToggle);
     addAction(self, kActDriveMode, &onDriveModeToggle);
     addAction(self, kActKombiNav, &onKombiNavToggle);
+    addAction(self, 411, &onClusterJ29);
+    addAction(self, 412, &onCluster6wa);
+    addAction(self, 413, &onCluster6wb);
+    addAction(self, 415, &onCluster6waF15);
+    addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
+    addAction(self, 423, &onVehiclePick<2>); addAction(self, 424, &onVehiclePick<3>);
+    addAction(self, 425, &onVehiclePick<4>);
+    {
+        bmw::ActionDelegate veh; veh.object = self; veh.stub = &onVehicleFocus;
+        self->addHandler(kVehicleState, kHandlerFocus, veh);
+    }
     addAction(self, kActWarnings, &onWarningsToggle);
     addAction(self, kActUsbAa, &onUsbAaToggle);
     addAction(self, kActPhoneGps, &onPhoneGpsToggle);
@@ -2604,11 +3027,18 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActLciMedia, &onLciMediaToggle);
     addAction(self, kActCpCompat, &onCpCompatToggle);
     addAction(self, kActAnyDist, &onAnyDistToggle);
+    addAction(self, kActKombiMedia, &onKombiMediaToggle);
+    addAction(self, kActGestureMute, &onGestureMuteToggle);
+    addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
+    addAction(self, kActBrowserEnt, &onBrowserEntToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
     addAction(self, kActKombiVideo, &onKombiVideoToggle);
+    addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);
     addAction(self, kActPfCheck, &onPfCheckRow);
     addAction(self, kActPfUninstall, &onPfUninstallRow);
+    addAction(self,248,&onFavouriteBarToggle);
+    addAction(self,426,&onHudCyrillicToggle);
     g_initTime = time(NULL);
     {
         bmw::ActionDelegate d;
@@ -2619,6 +3049,10 @@ bool appOnInit(bmw::PluginApp* self) {
         s.object = self;
         s.stub = &onSettingsFocus;
         self->addHandler(kSettingsState, kHandlerFocus, s);
+        bmw::ActionDelegate cluster;
+        cluster.object = self;
+        cluster.stub = &onClusterFocus;
+        self->addHandler(kClusterState, kHandlerFocus, cluster);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;
@@ -2656,7 +3090,8 @@ void appOnFinalize(bmw::PluginApp* self) {
 
 bmw::PluginApp* createApp(bmw::IDispatcher& dispatcher, const char* name, const bmw::Bundle& params, const bmw::Bundle& config) {
     alog("create(name=%s) %s", name ? name : "(null)", NBT_AAD_APP_VERSION);
-    if (fileExists(kDisable)) { alog("disabled by %s", kDisable); return NULL; }
+    const nbt::FilePath disable = nbt::appFile(kDisable);
+    if (fileExists(disable.c_str())) { alog("disabled by %s", disable.c_str()); return NULL; }
     if (g_app) { alog("create: already created"); return NULL; }
 
     void* mem = ::operator new(bmw::kPluginAppStorage);
@@ -2687,10 +3122,16 @@ void destroyApp(void* app) {
 }
 
 __attribute__((constructor)) void libraryLoaded() {
+    // Hand install or NBTApps package (src/nbt_paths.hpp), decided here and only here. The loader runs this inside
+    // dlopen, before the HMI can look up pluginAppInfo and call create(), and before any thread of ours exists (the
+    // ones started later see the value through pthread_create). alog() just below already reads the logging flags.
+    nbt::initPathsForApp();
     alog("library loaded into pid %d, %s", (int)getpid(), NBT_AAD_APP_VERSION);
     char v[96];
     nbt::huVersion(v, sizeof(v));
     alog("HU software / nav version: %s", v);
+    alog("files: %s (daemon %s, settings %s, nbt-aad.env %s)", nbt::installName(), nbt::daemonPath(), nbt::dataDir(),
+         nbt::confDir());
 }
 
 } // namespace

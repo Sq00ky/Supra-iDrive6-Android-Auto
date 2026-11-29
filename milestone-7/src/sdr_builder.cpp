@@ -16,7 +16,7 @@ namespace nbt {
 SdrIdentity::SdrIdentity()
     : carMake("Toyota"), carModel("GR Supra"), carYear("2020"),
       vehicleId("6f1c2a40-5a1e-4c7e-9e21-0a90bd51e0a7"),
-      huMake("Toyota"), huModel("NBT Evo ID6"), swBuild("nbt-aad"), swVersion("1.3.33") {
+      huMake("Toyota"), huModel("NBT Evo ID6"), swBuild("nbt-aad"), swVersion("1.9.122") {
     // BMW group cars (carplay.ini logo / Manufacturer, or NBT_VEHICLE=bmw|mini|rollsroyce): the phone shows the
     // make on its exit icon. Own vehicle id per make so the phone keeps separate per-car settings.
     // NBT_CAR_* / NBT_HU_* still override.
@@ -624,7 +624,9 @@ int retypeGuidanceSink(ServiceDiscovery& m) {
             printf("[SDR] NBT_GUIDANCE_BT=1 ignored in browser audio mode: channel 8 stays GUIDANCE\n");
         return 0;
     }
-    bool on = (g < 0) ? nbt::btAudioEnabled() : (g == 1);
+    // Unset follows Bluetooth audio mode, except under "Prompts on car radio (BT, beta)": that checkbox needs channel 8
+    // to stay GUIDANCE, which is exactly what NBT_GUIDANCE_BT=0 does. An explicit value still wins.
+    bool on = (g < 0) ? (nbt::btAudioEnabled() && !nbt::speechBtEnabled()) : (g == 1);
     if (!on) return 0;
     AaChannel* c = findChannel(m, AA_CH_GUIDANCE_AUDIO);
     if (!c || c->service != AaChannel::AUDIO_SINK || c->audioSink.audioType != AUDIO_TYPE_GUIDANCE) return 0;

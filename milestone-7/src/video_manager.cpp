@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "video_manager.hpp"
+#include "log_privacy.hpp"
 #include "nbt_env.hpp"
 #include "car_config.hpp"
 #include "lm_geometry.hpp"
+#include "favourite_strip.hpp"
+#include "favourite_composition.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -157,12 +160,15 @@ VideoManager::VideoManager()
       idr_dropped_(0),
       idr_wanted_(false),
       decoder_gen_(0), frames_in_gen_(0), window_ready_(false), overlay_surface_(0), overlay_verified_(false),
-      overlay_failed_(false), aa_surface_seen_(false), aa_surface_logged_(false), aa_surface_ticks_(0),
-      cp_ctx_(NULL), cp_detached_(false) {
+      overlay_failed_(false), favourite_preview_(false), favourite_verified_(false), favourite_failed_(false),
+      aa_surface_seen_(false), aa_surface_logged_(false), aa_surface_ticks_(0),
+      cp_ctx_(NULL), cp_detached_(false), frame_queue_(nbt::videoQueueCapacity()) {
     memset(&sink_, 0, sizeof(sink_));
     pthread_mutex_init(&queue_mutex_, NULL);
     pthread_mutex_init(&decoder_mutex_, NULL);
     pthread_cond_init(&queue_cond_, NULL);
+    printf("[VideoManager] video queue capacity=%u frames (NBT_VIDEO_QUEUE; default 15)\n",
+           static_cast<unsigned int>(frame_queue_.capacity()));
 }
 
 VideoManager::~VideoManager() {
@@ -1335,6 +1341,14 @@ bool VideoManager::hideVideoWindow() {
     return r1 == 0;
 }
 
+bool VideoManager::setFavouritePreview(bool active) {
+    // The shared CarPlay path has different geometry ownership; leave AA intact on that legacy path.
+    bool wanted = active && !favourite_failed_ && !sharesCarPlaySurface();
+    if (wanted == favourite_preview_) return false;
+    favourite_preview_ = wanted;
+    return true;
+}
+
 void VideoManager::setVisible(bool visible) {
     sink_.is_visible = visible;
     if (visible && mmr_hidden_ && mmr_win_) {
@@ -1363,20 +1377,21 @@ void VideoManager::setVisible(bool visible) {
     char cmd[768];
     if (visible) {
         const nbt::CarConfig& cc = nbt::carConfig();
-        // The plain order first (car-proven); with the pill's surface the two-surface order follows at once, so a
-        // LayerManagerControl that refused the list has still put the picture up.
+        // AA always keeps its full geometry. A separate transparent surface copies BMW's live top strip.
         const unsigned aa = (unsigned)aaSurface();
-        char pill[160] = "";
-        if (overlay_surface_ > 0)
-            snprintf(pill, sizeof(pill), "%s set layer 0x80000000 render order 0x%x,0x%x 2>/dev/null; ", L,
-                     (unsigned)overlay_surface_, aa);
+        const nbt::FavouriteStripRegion r = nbt::favouriteStripRegion(cc.screenW, cc.screenH, false,
+                                                                                    vidEnvInt("NBT_FAVOURITE_BAR_HEIGHT", 0));
+        char order[80], nativeFirst[100] = "";
+        nbt::favouriteRenderOrder(order, sizeof(order), aa, overlay_surface_, favourite_preview_);
+        if (favourite_preview_) snprintf(nativeFirst, sizeof(nativeFirst), "%s set surface 256 visibility 1 2>/dev/null; ", L);
         snprintf(cmd, sizeof(cmd),
-                 "%s set layer 0x80000000 render order 0x%x 2>/dev/null; %s"
-                 "%s set surface %u source region 0 0 %d %d 2>/dev/null; "
-                 "%s set surface %u destination region 0 0 %d %d 2>/dev/null; "
-                 "%s set surface 256 visibility 0 2>/dev/null; "
+                 "%s%s set layer 0x80000000 render order %s 2>/dev/null; "
+                 "%s set surface %u source region %d %d %d %d 2>/dev/null; "
+                 "%s set surface %u destination region %d %d %d %d 2>/dev/null; "
+                 "%s set surface 256 visibility %d 2>/dev/null; "
                  "%s set surface %u visibility 1 2>/dev/null",
-                 L, aa, pill, L, aa, cc.screenW, cc.screenH, L, aa, cc.screenW, cc.screenH, L, L, aa);
+                 nativeFirst, L, order, L, aa, r.x, r.y, r.w, r.h, L, aa, r.x, r.y, r.w, r.h,
+                 L, favourite_preview_ ? 1 : 0, L, aa);
     } else {
         snprintf(cmd, sizeof(cmd),
                  "%s set layer 0x80000000 render order 0x100 2>/dev/null; "
@@ -1390,8 +1405,29 @@ void VideoManager::setVisible(bool visible) {
     printf("[VideoManager] Screen overlay visibility changed: %s (Z-Order: %d, %ld ms)%s\n",
            visible ? "VISIBLE" : "HIDDEN", z_order, ms, (visible && overlay_surface_ > 0) ? " [volume pill on top]" : "");
     if (visible && overlay_surface_ > 0 && !overlay_verified_) verifyOverlayOrder();
+    if (visible && favourite_preview_ && !favourite_verified_) verifyFavouritePreview();
     if (visible) fixCarPlayLayer();  // both no-ops on Android Auto's own surface
     else restoreFactoryGeometry();   // NBT_AA_SURFACE=1280 shares CarPlay's surface: give it its own regions back
+}
+
+void VideoManager::refreshFavouritePreview() {
+    if (!window_ready_ || sharesCarPlaySurface()) return;
+    static nbt::FavouriteComposition composition;
+    struct timespec before, after;
+    clock_gettime(CLOCK_MONOTONIC, &before);
+    if (composition.apply((unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
+        clock_gettime(CLOCK_MONOTONIC, &after);
+        long ms = (long)(after.tv_sec-before.tv_sec)*1000 + (after.tv_nsec-before.tv_nsec)/1000000;
+        printf("[Favourites] atomic composition preview=%d duration=%ld ms\n", favourite_preview_, ms);
+        return;
+    }
+    char order[80], cmd[512];
+    nbt::favouriteRenderOrder(order, sizeof(order), (unsigned)aaSurface(), overlay_surface_, favourite_preview_);
+    snprintf(cmd, sizeof(cmd),
+             "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s >/dev/null 2>&1; "
+             "/opt/sys/bin/LayerManagerControl set surface 256 visibility %d >/dev/null 2>&1",
+             order, favourite_preview_ ? 1 : 0);
+    system(cmd); // Preview changes layer order only; never touches AA window visibility or geometry.
 }
 
 // Surface ids after "surface render order:" in `LayerManagerControl get layer` output, e.g.
@@ -1410,6 +1446,37 @@ static int parseLayerRenderOrder(const char* dump, int* ids, int max) {
         while (*k && *k != ',' && *k != '\n') ++k;   // skip "(0x501)"
     }
     return n;
+}
+
+void VideoManager::verifyFavouritePreview() {
+    char command[256], dump[4096];
+    snprintf(command, sizeof(command), "/opt/sys/bin/LayerManagerControl get surface %d 2>&1; "
+             "/opt/sys/bin/LayerManagerControl get layer 0x80000000 2>&1", aaSurface());
+    FILE* pipe = popen(command, "r");
+    size_t n = pipe ? fread(dump, 1, sizeof(dump) - 1, pipe) : 0;
+    if (pipe) pclose(pipe);
+    dump[n] = 0;
+    int ids[8], aaIndex = -1, hmiIndex = -1;
+    int count = parseLayerRenderOrder(dump, ids, 8);
+    for (int i = 0; i < count; ++i) {
+        if (ids[i] == aaSurface()) aaIndex = i;
+        if (ids[i] == 256) hmiIndex = i;
+    }
+    const nbt::CarConfig& cc = nbt::carConfig();
+    const nbt::FavouriteStripRegion r = nbt::favouriteStripRegion(cc.screenW, cc.screenH, false,
+                                                                            vidEnvInt("NBT_FAVOURITE_BAR_HEIGHT", 0));
+    const nbt::LmGeometry g = nbt::lmParseSurface(dump);
+    bool regions = g.src.valid && g.dst.valid && g.src.x == r.x && g.src.y == r.y && g.src.w == r.w && g.src.h == r.h &&
+                   g.dst.x == r.x && g.dst.y == r.y && g.dst.w == r.w && g.dst.h == r.h;
+    if (aaIndex >= 0 && hmiIndex > aaIndex && regions) {
+        favourite_verified_ = true;
+        printf("[Favourites] full AA geometry retained; separate live-label overlay supplies preview\n");
+        return;
+    }
+    printf("[Favourites] top strip composition could not be verified; retaining full AA picture, preview disabled\n");
+    favourite_failed_ = true;
+    favourite_preview_ = false;
+    setVisible(true);
 }
 
 void VideoManager::verifyOverlayOrder() {
@@ -1444,23 +1511,18 @@ void VideoManager::verifyOverlayOrder() {
            hasAa ? "" : ", without the Android Auto surface");
     overlay_failed_ = true;
     overlay_surface_ = 0;
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order 0x%x 2>/dev/null",
-             (unsigned)aa);
+    char cmd[192], order[80];
+    nbt::favouriteRenderOrder(order, sizeof(order), aa, 0, favourite_preview_);
+    snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s 2>/dev/null", order);
     system(cmd);
 }
 
 bool VideoManager::applyOverlayOrder() {
     if (!window_ready_ || !sink_.is_visible) return false;   // hidden: the hide order holds neither surface
-    char cmd[160];
+    char cmd[192], order[80];
     const unsigned aa = (unsigned)aaSurface();
-    if (overlay_surface_ > 0)
-        snprintf(cmd, sizeof(cmd),
-                 "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order 0x%x,0x%x 2>/dev/null",
-                 (unsigned)overlay_surface_, aa);
-    else
-        snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order 0x%x 2>/dev/null",
-                 aa);
+    nbt::favouriteRenderOrder(order, sizeof(order), aa, overlay_surface_, favourite_preview_);
+    snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s 2>/dev/null", order);
     system(cmd);
     if (overlay_surface_ > 0 && !overlay_verified_) verifyOverlayOrder();
     return true;
@@ -1658,6 +1720,14 @@ static FILE* g_dump = NULL;
 static int g_dumpState = 0;        // 0 = not yet decided, 1 = active, 2 = off
 static size_t g_dumpBytes = 0;
 static int g_dumpFrames = 0;
+static bool videoDumpMayRun() {
+    if (g_dumpState == 1) return true;
+    if (g_dumpState == 2) return false;
+    const char* e = getenv("NBT_VIDEO_DUMP");
+    if (!e || !*e) { g_dumpState = 2; return false; }
+    return true;
+}
+
 static void dumpVideo(const uint8_t* d, size_t n, bool is_config) {
     if (g_dumpState == 0) {
         const char* e = getenv("NBT_VIDEO_DUMP");
@@ -1715,14 +1785,28 @@ static bool looksLikeIdr(const uint8_t* d, size_t n) {
     return false;
 }
 
-bool VideoManager::postVideoFrame(const uint8_t* data, size_t length, uint64_t pts) {
-    if (!data || length == 0) return false;
+bool VideoManager::postVideoFrame(std::vector<uint8_t>& frame_data, size_t offset, size_t length, uint64_t pts) {
+    if (length == 0 || offset > frame_data.size() || length > frame_data.size() - offset) return false;
+    const uint8_t* data = &frame_data[offset];
+
+    // IDR detection scans the H.264 access unit. Do that once, before taking queue_mutex_, so the network receive
+    // thread does not hold the decoder worker behind the scan.
+    const bool is_idr = looksLikeIdr(data, length);
+
+    // Video dumping is opt-in and may block on storage. Preserve the usual gating while keeping file I/O outside the
+    // queue lock; in normal runs this branch is skipped entirely.
+    if (videoDumpMayRun()) {
+        pthread_mutex_lock(&queue_mutex_);
+        const bool should_dump = accepting_ && (!wait_idr_ || is_idr);
+        pthread_mutex_unlock(&queue_mutex_);
+        if (should_dump) dumpVideo(data, length, false);
+    }
 
     // Non-blocking enqueue: network thread pushes frame and returns immediately!
     pthread_mutex_lock(&queue_mutex_);
     if (!accepting_) { pthread_mutex_unlock(&queue_mutex_); return false; }
     if (wait_idr_) {
-        if (!looksLikeIdr(data, length)) { ++idr_dropped_; pthread_mutex_unlock(&queue_mutex_); return true; }
+        if (!is_idr) { ++idr_dropped_; pthread_mutex_unlock(&queue_mutex_); return true; }
         wait_idr_ = false;
         printf("[VideoManager] keyframe after the decoder rebuild (%u frames without one dropped)\n", idr_dropped_);
     }
@@ -1730,18 +1814,24 @@ bool VideoManager::postVideoFrame(const uint8_t* data, size_t length, uint64_t p
     item.raw_size = length;
     item.inline_config_size = cached_codec_config_.size();
     item.has_inline_config = item.inline_config_size != 0;
-    if (item.has_inline_config) {
-        item.data.resize(item.inline_config_size + length);
-        memcpy(&item.data[0], &cached_codec_config_[0], item.inline_config_size);
-        memcpy(&item.data[item.inline_config_size], data, length);
+    if (item.inline_config_size <= VideoQueueItem::kInlineConfigCapacity) {
+        if (item.inline_config_size)
+            memcpy(item.inline_config_data, &cached_codec_config_[0], item.inline_config_size);
     } else {
-        item.data.assign(data, data + length);
+        item.large_inline_config.assign(cached_codec_config_.begin(), cached_codec_config_.end());
     }
+    item.data_offset = offset;
+    item.data_length = length;
+    item.data.swap(frame_data);   // hand off the decrypted AA message without copying the H.264 access unit
     item.pts = pts;
     item.is_config = false;
-    item.is_idr = looksLikeIdr(data, length);
+    item.is_idr = is_idr;
     // The queue takes the bytes (no copy), and drops the oldest plain frame when it is full (frame_queue.hpp).
     const FrameQueue::PushResult pushed = frame_queue_.push(item);
+    // The slot's previous allocation (or the rejected input allocation) is now back in the session-thread scratch
+    // vector. Keep its capacity for the next decrypted message instead of freeing it with this stack item.
+    frame_data.swap(item.data);
+    frame_data.clear();
     const size_t queued_before_push = frame_queue_.size() - (pushed == FrameQueue::kRejectedFullOfConfig ? 0 : 1);
     const size_t dropped_size = frame_queue_.lastDroppedSize();
     if (pushed != FrameQueue::kRejectedFullOfConfig) {
@@ -1763,7 +1853,6 @@ bool VideoManager::postVideoFrame(const uint8_t* data, size_t length, uint64_t p
         printf("[VideoManager] Warning: video queue full; dropped oldest non-config frame (%u bytes), queued=%u.\n",
                static_cast<unsigned int>(dropped_size), static_cast<unsigned int>(queued_before_push));
     }
-    dumpVideo(data, length, false);
     return true;
 }
 
@@ -1796,7 +1885,7 @@ void VideoManager::workerLoop() {
                 // into that dispatcher, even when it is later reported unchanged.
                 bool ok = sendMdevSync() &&
                           sendMdevFormat((uint32_t)nbt::videoCanvasWidth(), (uint32_t)vidEnvInt("NBT_VID_SRC_H", nbt::videoCanvasHeight()), sink_.config.fps) &&
-                          sendMdevConfig(&item.data[0], item.data.size());
+                          sendMdevConfig(&item.data[item.data_offset], item.data_length);
                 mdev_initialized_ = ok;
                 if (!ok) {
                     printf("[VideoManager] Warning: mdev initialization handshake failed; frames will wait for retry.\n");
@@ -1822,7 +1911,7 @@ void VideoManager::workerLoop() {
 
                 memset(&hdr, 0, sizeof(hdr));
                 hdr.msg_code = 3; // 3 = MDEV_PACKET_DATA
-                hdr.payload_len = static_cast<uint32_t>(item.data.size() + 8);
+                hdr.payload_len = static_cast<uint32_t>(item.inline_config_size + item.data_length + 8);
 
                 // Always calculate microsecond PTS matching local QNX CLOCK_MONOTONIC timebase
                 // (Matches mdev_streamer FUN_00015828 clock_gettime(2, &ts) / GraphClock)
@@ -1830,16 +1919,23 @@ void VideoManager::workerLoop() {
                 clock_gettime(CLOCK_MONOTONIC, &ts);
                 uint64_t pts = static_cast<uint64_t>(ts.tv_sec) * 1000000ULL + ts.tv_nsec / 1000ULL;
 
-                iov_t iov[3];
+                iov_t iov[4];
                 SETIOV(&iov[0], &hdr, sizeof(hdr));
                 SETIOV(&iov[1], &pts, sizeof(pts));
-                SETIOV(&iov[2], &item.data[0], item.data.size());
+                int iov_count = 3;
+                if (item.inline_config_size) {
+                    SETIOV(&iov[2], item.inlineConfigData(), item.inline_config_size);
+                    SETIOV(&iov[3], &item.data[item.data_offset], item.data_length);
+                    iov_count = 4;
+                } else {
+                    SETIOV(&iov[2], &item.data[item.data_offset], item.data_length);
+                }
 
                 uint32_t next_frame = frame_count + 1;
-                if (next_frame <= 35 || (next_frame % 30) == 0) {
+                if (nbt::logVerbose() && (next_frame <= 35 || (next_frame % 30) == 0)) {
                     printf("[VideoManager] mdev frame #%u BEGIN (%u bytes%s, raw=%u, cfg=%u, queue_after_pop=%u)\n",
                            next_frame,
-                           static_cast<unsigned int>(item.data.size()),
+                           static_cast<unsigned int>(item.inline_config_size + item.data_length),
                            item.has_inline_config ? " incl-config" : "",
                            static_cast<unsigned int>(item.raw_size),
                            static_cast<unsigned int>(item.inline_config_size),
@@ -1858,7 +1954,7 @@ void VideoManager::workerLoop() {
                                  _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY,
                                  NULL, &send_timeout_ns, NULL);
                     errno = 0;
-                    ret = MsgSendvs_r(mdev_fd_, iov, 3, NULL, 0);
+                    ret = MsgSendvs_r(mdev_fd_, iov, iov_count, NULL, 0);
                     if (ret == 0) break;
                     err = (ret < 0) ? -ret : errno;
                     break;
@@ -1876,9 +1972,9 @@ void VideoManager::workerLoop() {
                     if (!frame_queue_.hasKeyframe()) idr_wanted_ = true;
                     pthread_mutex_unlock(&queue_mutex_);
                 }
-                if (ret != 0 || frame_count <= 35 || (frame_count % 30) == 0) {
+                if (ret != 0 || (nbt::logVerbose() && (frame_count <= 35 || (frame_count % 30) == 0))) {
                     printf("[VideoManager] mdev frame #%u END (%u bytes%s, raw=%u, cfg=%u, pts=%llu, elapsed=%llu us) -> MsgSendvs_r ret=%d (status: %s)\n",
-                           frame_count, static_cast<unsigned int>(item.data.size()),
+                           frame_count, static_cast<unsigned int>(item.inline_config_size + item.data_length),
                            item.has_inline_config ? " incl-config" : "",
                            static_cast<unsigned int>(item.raw_size),
                            static_cast<unsigned int>(item.inline_config_size),

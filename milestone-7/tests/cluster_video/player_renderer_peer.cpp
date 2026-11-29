@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Link the player to the production renderer session with deterministic Screen
 // pictures. Advance capture once per submitted frame, on a later player poll.
 #include "hardware_peer.hpp"

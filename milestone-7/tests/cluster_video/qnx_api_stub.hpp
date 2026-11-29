@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 // Minimal QNX-shaped test API. Each test supplies its own in-memory peers;
 // these declarations are never available on the production include path.

@@ -5,16 +5,17 @@
 // follows describes the J29 path.
 //
 // The phone's navigation status (ch 10, via AASession's nav-status callback) is turned into the KOMBI's own
-// route-guidance graph, sent from the OMAP straight to the KOMBI (cluster/guidance/client.hpp):
+// route-guidance graph, sent from the OMAP straight to the KOMBI (cluster/j29_client.hpp):
 //   guidance starts         -> full template graph with maneuver 0 patched (direction, distance + unit, road)
 //   distance text changes   -> one in-place distance frame
 //   next maneuver           -> in-place maneuver-0 update (the factory's update block, no route rebuild); the full
 //                              graph after a guidance gap (reroute), a clear, or if the KOMBI rejects the update
 //   guidance off for 8 s, Android Auto session end, the setting turned off, daemon exit, fatal signal
 //                           -> the factory cancel (arrow cleared)
-// Off by default. On with the iDrive menu checkbox "Turn arrows in cluster/HUD" (flag file /var/opt/aa/kombi-nav; a
-// hand-made /opt/aa/kombi-nav also counts) or NBT_KOMBI_NAV=1; NBT_KOMBI_NAV=0 forces it off. The flag is checked
-// once a second, so unticking the box clears the arrow at once.
+// Off by default. On with the iDrive menu checkbox "Turn arrows in cluster/HUD" (flag file kombi-nav in the data dir,
+// /var/opt/aa on a hand install; a hand-made one in the app dir, /opt/aa, also counts: nbt_paths.hpp) or
+// NBT_KOMBI_NAV=1; NBT_KOMBI_NAV=0 forces it off. The flag is checked once a second, so unticking the box clears the
+// arrow at once.
 // Fail closed: a frame the KOMBI rejects stops the feature for the rest of the Android Auto session (wrong car or
 // stale instance handle are rejected at the first frame). Factory navigation wins: when an iDrive route starts
 // (seen in the system log) kombi_nav stops writing without a cancel, until the next Android Auto route.
@@ -32,10 +33,10 @@
 #include "cluster/display.hpp"
 #include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_terminal.hpp"
-#include "cluster/guidance/display.hpp"
+#include "cluster/j29_display.hpp"
 #include "cluster/nav_msg.hpp"
-#include "cluster/guidance/graph.hpp"
-#include "cluster/guidance/client.hpp"
+#include "cluster/j29_graph.hpp"
+#include "cluster/j29_client.hpp"
 
 namespace nbt {
 namespace kombinav {
@@ -49,7 +50,13 @@ public:
     Core(ClusterDisplay& d, const Settings& s, LogFn log = NULL, void* log_user = NULL);
 
     // One tick. v = the next maneuver, or NULL when there is no guidance (or it went stale).
-    void step(const NavView* v, double now, const char* why_none = "guidance ended");
+    void step(const NavView* v, double now, const char* why_none = "guidance ended", bool ended = false);
+    // After step(): the line to show while no maneuver is up (what the phone is playing), "" for none. A maneuver
+    // has the panel to itself: nothing is done while one is shown, and the line comes back once it is cleared.
+    // With media_show_s set, a line is taken down again that long after it came up and stays away until it changes
+    // (the next track, or playback starting again): the panel covers the cluster's own display while it is on.
+    void idle(const std::string& utf8, double now);
+    bool idleShown() const { return idle_shown_; }
     // Clears the arrow if we drew anything.
     void clear(const char* why);
     // An iDrive route is active: forget our state WITHOUT a cancel (the factory graph replaces ours).
@@ -69,6 +76,10 @@ public:
 
 private:
     enum Stage { kHidden = 0, kWarned, kMain };
+    // v is the maneuver shown (same type, road and exit), and not a new step that only looks like it.
+    bool isShown(const NavView& v) const { return has_shown_ && !renew_ && v.sameManeuver(shown_); }
+    bool renewedStep(const NavView& v);
+    void drawn(const NavView& v);
     bool approachHold(const NavView& v, double now);
     bool timeHold(const NavView& v, double now);
     bool distanceHold(const NavView& v);
@@ -101,6 +112,18 @@ private:
     bool timed_;            // it was shown by the time rule (not the distance fallback): it stays until the next one
     bool remind_;           // the main prompt is due on the maneuver shown
     bool fallback_;
+    bool idle_shown_;       // the idle text is up (and no maneuver)
+    std::string idle_line_; // the line that is up
+    double idle_since_;     // when it came up
+    std::string idle_done_; // media_show_s: the line that had its time, not shown again until it changes
+    // A next step that looks like the one shown (two right turns onto roads with the same name): the step body changed
+    // since the draw and the distance jumped up from the nearest it got. renew_ holds from then until it is drawn or
+    // cleared, so it is judged and drawn as a new maneuver.
+    uint32_t drawn_step_seq_;   // NavView::step_seq of the last draw
+    bool has_min_m_;
+    double min_m_;              // the nearest the maneuver shown got since it was drawn
+    bool renew_;
+    bool depart_;               // the last step was a DEPART at 0 m (logged once per run of them)
 };
 
 // iDrive route detection from the system log (NavNBTEvoController / MapViewer lines, car-seen 2026-10-31):
@@ -137,7 +160,7 @@ public:
     KombiNav();
     ~KombiNav();
 
-    // Reads NBT_CLUSTER, NBT_HUDTERM and NBT_KOMBI_NAV_*, and starts the worker (idle until the setting is on). Call
+    // Reads NBT_CLUSTER, NBT_HUDTERM, NBT_HUD_* and NBT_KOMBI_NAV_*, and starts the worker (idle until the setting is on). Call
     // once from main(), before the MOST client starts: the 6WA driver attaches to it.
     void start(most::Client* most = NULL);
     // Stops the worker and clears the arrow (one quick attempt). Safe to call twice.
@@ -148,6 +171,9 @@ public:
 
     // AASession nav-status callback (session thread): copies the message and returns.
     static void navStatusCallback(uint16_t msg_id, const uint8_t* body, size_t len, void* user);
+    // What the phone is playing, as one line ("" = nothing playing), from the media status callback (session thread).
+    // Shown as the cluster's idle text when "now playing in the cluster" is on and the driver has one (the 6WA).
+    void setNowPlaying(const std::string& line);
     // From onSessionEnded (session thread).
     void onSessionEnded();
     // From the fatal-signal handler: async-signal-safe cancel if an arrow may be up.
@@ -155,9 +181,18 @@ public:
 
     // The effective on/off: NBT_KOMBI_NAV if set, else the flag files.
     static bool settingOn();
-    // Paths (variables so host tests can point them elsewhere before start()).
-    static const char* kFlagFile;     // /var/opt/aa/kombi-nav (iDrive menu checkbox)
-    static const char* kManualFile;   // /opt/aa/kombi-nav
+    // Paths (variables so host tests can point them elsewhere before start()). The two flag paths are NULL unless a
+    // test sets them: then the flag is nbt::flagSet("kombi-nav") (<data dir>/kombi-nav from the iDrive menu
+    // checkbox, or <app dir>/kombi-nav made by hand).
+    static const char* kFlagFile;
+    static const char* kManualFile;
+    // "Now playing in the cluster": off by default; NBT_KOMBI_MEDIA if set, else these flag files. It does not need
+    // the arrows to be on. NBT_KOMBI_MEDIA_SHOW_S (0..600, default 0) takes a line down again that long after it
+    // came up (0 = it stays while it plays); NBT_KOMBI_MEDIA_REFRESH_S (0..600, default 0) switches its panel on
+    // again that often.
+    static bool mediaSettingOn();
+    static const char* kMediaFlagFile;    // <data dir>/kombi-media
+    static const char* kMediaManualFile;  // /opt/aa/kombi-media
     static const char* kShownFile;    // /dev/shmem/nbt-aad-kombi-nav.shown: an arrow may be up (survives a SIGKILL)
     // How `sloginfo -w` is started, tried in this order until one works (the HU's posix_spawn refused all paths on
     // the car, 2026-11-01): posix_spawn with file actions, QNX spawn() with an fd map (QNX only), popen.
@@ -178,10 +213,12 @@ private:
     static void logLine(const char* line, void* user);
     static bool quitting(void* self);
     bool enabledNow() const;
+    bool mediaEnabledNow() const;
     void markShown(bool on, bool force = false);
 
     pthread_mutex_t mu_;
     NavMessages msgs_;           // guarded by mu_
+    std::string now_playing_;    // guarded by mu_
     double last_msg_t_;          // guarded by mu_
     bool session_ended_;         // guarded by mu_
     bool quit_;                  // guarded by mu_
@@ -194,9 +231,11 @@ private:
     uint16_t port_;
     bool yield_enabled_;
     int forced_;                 // NBT_KOMBI_NAV: -1 unset, 0 off, 1 on
+    int media_forced_;           // NBT_KOMBI_MEDIA: -1 unset, 0 off, 1 on
 
     // worker-thread state
     bool enabled_;
+    bool media_enabled_;
     double t_setting_;
     bool prev_guidance_;
     bool disabled_session_;      // KOMBI rejected a frame: off until the next session
@@ -221,6 +260,7 @@ private:
     bool createDisplay(const char* id, most::Client* most);   // the place to add a cluster
     void readApproach();                                      // NBT_KOMBI_NAV_APPROACH* into settings_
     std::string approachText() const;                         // for the start-up line
+    std::string junctionText() const;                         // and the 6WA's junction view, for it too
 
     Graph* graph_;                   // shared Guidance
     KombiClient* client_;            // shared Guidance

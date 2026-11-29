@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
-#include "cluster/guidance/client.hpp"
+#include "cluster/j29_client.hpp"
+#include "cluster/j29_guidance_reply.hpp"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -76,10 +77,6 @@ int readMessage(int fd, Bytes& out) {
     if (len < 8 || len > kMaxReply) return -2;
     out.resize(8 + len);
     return len > 8 ? recvExact(fd, &out[16], len - 8) : 0;
-}
-
-bool isCookie(const Bytes& m) {
-    return m.size() >= 4 && m[0] == 0xFF && m[1] == 0xFF && m[2] == 0x80 && m[3] == 0x00;
 }
 
 void setTimeouts(int fd, int ms) {
@@ -159,12 +156,10 @@ bool KombiClient::sendFrame(int fd, uint16_t method, const Bytes& body, uint16_t
         if (e == -1) { setDetail(detail, "connection closed by the KOMBI"); return false; }
         if (e == -2) { setDetail(detail, "invalid SOME/IP length"); return false; }
         if (e) { setDetail(detail, "no reply", e); return false; }
-        if (!isCookie(reply)) break;
+        if (!isServerCookie(&reply[0])) break;
         if (cookies >= kMaxCookies) { setDetail(detail, "only magic cookies received"); return false; }
     }
-    uint16_t svc = (uint16_t)((reply[0] << 8) | reply[1]), rm = (uint16_t)((reply[2] << 8) | reply[3]);
-    uint16_t cid = (uint16_t)((reply[8] << 8) | reply[9]), rs = (uint16_t)((reply[10] << 8) | reply[11]);
-    if (svc != 0xB006 || rm != method || cid != kClientId || rs != session || reply[14] != 0x80 || reply[15] != 0x00) {
+    if (!matchesGuidanceRequest(&reply[0], method, kClientId, session) || !guidanceReplyOk(&reply[0])) {
         *rejected = true;
         if (detail) {
             char b[120];
@@ -299,7 +294,7 @@ void KombiClient::emergencyCancel() {
                 left -= k;
             }
             if (cookies < 0) break;
-            if (!(h[0] == 0xFF && h[1] == 0xFF && h[2] == 0x80 && h[3] == 0x00) || ++cookies > kMaxCookies) break;
+            if (!isServerCookie(h) || ++cookies > kMaxCookies) break;
         }
         if (cookies < 0) break;
     }

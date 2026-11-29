@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Native owner of the player's process, temporary producer address and lease.
 // Commands use argv directly; no shell or installed supervisor script is used.
 #include "supervisor.hpp"

@@ -52,18 +52,32 @@ const char* submitResultName(SubmitResult r) {
 Core::Core(const Config& cfg)
     : cfg_(cfg), linkUp_(false), self_(0), host_(0), failed_(false), navActive_(false), routeOn_(false),
       frameOff_(false),
-      lastNavMs_(0), status_(kOffline), changed_(false), haveCurrent_(false), havePending_(false),
-      nextCall_(0), batchStartMs_(0), recent_(cfg.replyMs), tag_(1), epoch_(0) {
+      lastNavMs_(0), status_(kOffline), changed_(false), haveCurrent_(false),
+      nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
+      measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
+      haveMovedTo_(false), textRefusals_(0), lastRefusedText_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     memset(&stats_, 0, sizeof(stats_));
 }
 
+bool Core::measuredSize(int& w, int& h) const {
+    if (!haveSize_) return false;
+    w = sizeW_;
+    h = sizeH_;
+    return true;
+}
+
+uint32_t Core::textRefusals(uint16_t* lastHandle) const {
+    if (lastHandle) *lastHandle = lastRefusedText_;
+    return textRefusals_;
+}
+
 void Core::dropWork(uint32_t now) {
-    stats_.batchesDropped += (haveCurrent_ ? 1 : 0) + (havePending_ ? 1 : 0);
-    if (haveCurrent_ || havePending_) ++epoch_;
-    haveCurrent_ = havePending_ = false;
+    stats_.batchesDropped += (haveCurrent_ ? 1 : 0) + (uint32_t)pending_.size();
+    if (haveCurrent_ || !pending_.empty()) ++epoch_;
+    haveCurrent_ = false;
     current_ = Batch();
-    pending_ = Batch();
+    pending_.clear();
     nextCall_ = 0;
     for (size_t i = 0; i < inFlight_.size(); ++i) {
         InFlight f = inFlight_[i];
@@ -73,17 +87,34 @@ void Core::dropWork(uint32_t now) {
     inFlight_.clear();
 }
 
-// An answer to a call dropped within replyMs: taken off the list. Older entries are let go.
-bool Core::takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now) {
+void Core::expireDropped(uint32_t now) {
     size_t k = 0;
     for (size_t i = 0; i < dropped_.size(); ++i)
         if (left(dropped_[i].sentMs, cfg_.replyMs, now) > 0) dropped_[k++] = dropped_[i];
     dropped_.resize(k);
+}
+
+// An answer to a call dropped within replyMs: taken off the list. Older entries are let go.
+bool Core::takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now) {
+    expireDropped(now);
     for (size_t i = 0; i < dropped_.size(); ++i) {
         if (dropped_[i].fkt != fkt || (byHandle && dropped_[i].handle != handle)) continue;
         dropped_.erase(dropped_.begin() + i);
         return true;
     }
+    return false;
+}
+
+// A call of ours still waiting for this function and handle, or dropped within replyMs: a message from the host to
+// another address is its copy. A cold cluster sends the copy late, and before our answer.
+bool Core::awaited(const most::View& m, uint32_t now) const {
+    if (m.len < 2) return false;
+    uint16_t h = rdBe16(m.data);
+    for (size_t i = 0; i < inFlight_.size(); ++i)
+        if (inFlight_[i].fkt == m.fkt && inFlight_[i].handle == h) return true;
+    for (size_t i = 0; i < dropped_.size(); ++i)
+        if (dropped_[i].fkt == m.fkt && dropped_[i].handle == h && left(dropped_[i].sentMs, cfg_.replyMs, now) > 0)
+            return true;
     return false;
 }
 
@@ -94,6 +125,8 @@ void Core::refresh(const char* why, uint32_t now) {
     printf("[HudTerm] %s -> %s (%s)\n", statusName(status_), statusName(s), why);
     if (status_ == kReady) ++epoch_;          // what we drew may be gone or overdrawn: the driver redraws
     if (s != kReady) dropWork(now);
+    if (s == kReady && cfg_.measureHandle && !haveSize_) measureDue_ = true;   // ask the buffer size once we can send
+    if (status_ == kReady && s != kReady) measureInFlight_ = measureLate_ = false;   // a pending measure is dropped; re-ask later
     status_ = s;
     changed_ = true;
 }
@@ -143,6 +176,9 @@ void Core::setHost(uint16_t host, uint32_t now) {
     recent_.clear();
     dropWork(now);
     dropped_.clear();                          // answers from the old host are not ours to match
+    haveSize_ = false;                         // a new host's buffer is measured afresh
+    measureInFlight_ = measureLate_ = false;
+    measureDue_ = false;                        // refresh() re-arms it if the new host is ready
     refresh(why, now);
 }
 
@@ -175,52 +211,88 @@ SubmitResult Core::submit(const Batch& b, uint32_t) {
         batchStartMs_ = 0;
         return kQueued;
     }
-    if (!havePending_) {
+    if (b.slot == kSlotAll) {                         // a clear: nothing waiting is wanted any more
+        bool any = !pending_.empty();
         ++stats_.batches;
-        pending_ = b;
-        havePending_ = true;
+        if (any) ++stats_.replaced;
+        pending_.clear();
+        pending_.push_back(b);
+        return any ? kReplaced : kQueued;
+    }
+    size_t k = 0;
+    while (k < pending_.size() && pending_[k].slot != b.slot) ++k;
+    if (k == pending_.size()) {
+        ++stats_.batches;
+        pending_.push_back(b);
         return kQueued;
     }
-    if (b.full) {
+    if (b.full) {                                     // to the back: what it is drawn on goes out first
         ++stats_.batches;
         ++stats_.replaced;
-        pending_ = b;
+        pending_.erase(pending_.begin() + k);
+        pending_.push_back(b);
         return kReplaced;
     }
-    if (!merge(b)) {
+    if (!merge(pending_[k], b)) {
         ++stats_.refused;
         printf("[HudTerm] batch '%s' refused: merged into '%s' it would be over %u calls\n", b.label.c_str(),
-               pending_.label.c_str(), cfg_.maxBatch);
+               pending_[k].label.c_str(), cfg_.maxBatch);
         return kRefused;
     }
     ++stats_.merged;
     return kMerged;
 }
 
-// A partial batch into the waiting one: a text for a handle it already sets replaces that payload where it stands
-// (the newest text wins, in the waiting batch's order), anything else is appended. Nothing changes if the result would
-// be too long.
-bool Core::merge(const Batch& b) {
-    Batch m = pending_;
+bool Core::waiting(int slot) const {
+    for (size_t i = 0; i < pending_.size(); ++i)
+        if (pending_[i].slot == slot || pending_[i].slot == kSlotAll) return true;
+    return false;
+}
+
+// A partial batch into its slot's waiting one: a text for a handle it already sets replaces that payload where it
+// stands (the newest text wins, in the waiting batch's order), anything else is appended. Nothing changes if the result
+// would be too long.
+bool Core::merge(Batch& into, const Batch& b) {
+    Batch m = into;
     for (size_t i = 0; i < b.calls.size(); ++i) {
         const Call& c = b.calls[i];
         size_t k = 0;
-        if (c.fkt == kTextareaSetText)
-            while (k < m.calls.size() && !(m.calls[k].fkt == kTextareaSetText && m.calls[k].handle() == c.handle())) ++k;
+        if (c.fkt == kTextareaSetText || c.fkt == kPotentiometerSetValue)
+            while (k < m.calls.size() && !(m.calls[k].fkt == c.fkt && m.calls[k].handle() == c.handle())) ++k;
         else
             k = m.calls.size();
-        if (k < m.calls.size()) m.calls[k].payload = c.payload;
-        else m.calls.push_back(c);
+        if (k < m.calls.size()) {
+            m.calls[k].payload = c.payload;
+            m.calls[k].allowTimeout = c.allowTimeout;
+        } else m.calls.push_back(c);
     }
     if (m.calls.size() > cfg_.maxBatch) return false;
-    pending_ = m;
+    into = m;
     return true;
 }
 
 bool Core::next(uint32_t now, most::Msg& out) {
-    if (status_ != kReady || !haveCurrent_ || nextCall_ >= current_.calls.size()) return false;
+    if (status_ != kReady) return false;
     if (inFlight_.size() >= cfg_.maxInFlight) return false;
+    // The one-shot buffer measurement goes first, ahead of any drawing and outside inFlight_: its answer is captured in
+    // onAnswer, also a late one (tick() only notes the timeout), and no answer never fails the terminal. recent_.add so
+    // the cluster's copy to the navigation is known as ours.
+    if (cfg_.measureHandle && measureDue_ && !measureInFlight_) {
+        Call mc(kGetSize, getSize(cfg_.measureHandle));
+        if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
+            ++tag_;
+            measureDue_ = false;
+            measureInFlight_ = true;
+            measureSentMs_ = now;
+            recent_.add(kGetSize, cfg_.measureHandle, now);
+            ++stats_.calls;
+            return true;
+        }
+        measureDue_ = false;                   // cannot build (host or handle): keep the defaults
+    }
+    if (!haveCurrent_ || nextCall_ >= current_.calls.size()) return false;
     const Call& c = current_.calls[nextCall_];
+    if (c.afterReplies && !inFlight_.empty()) return false;
     if (!buildCall(host_, c, tag_, cfg_.handles, out)) {   // checked at submit: only a host change could do this
         fail("a queued call no longer builds", now);
         return false;
@@ -232,6 +304,7 @@ bool Core::next(uint32_t now, most::Msg& out) {
     f.fkt = c.fkt;
     f.handle = c.handle();
     f.sentMs = now;
+    f.allowTimeout = c.allowTimeout;
     inFlight_.push_back(f);
     recent_.add(c.fkt, f.handle, now);
     ++stats_.calls;
@@ -247,13 +320,12 @@ void Core::finishIfDone(uint32_t now) {
         printf("[HudTerm] batch '%s': %u calls answered in %u ms\n", current_.label.c_str(),
                (unsigned)current_.calls.size(), now - batchStartMs_);
     haveCurrent_ = false;
-    if (!havePending_) {
+    if (pending_.empty()) {
         current_ = Batch();
         return;
     }
-    current_ = pending_;
-    pending_ = Batch();
-    havePending_ = false;
+    current_ = pending_.front();
+    pending_.erase(pending_.begin());
     haveCurrent_ = true;
     nextCall_ = 0;
 }
@@ -266,7 +338,10 @@ void Core::onMessage(const most::View& m, uint32_t now) {
         return;
     }
     if (m.src != host_ && m.dst != host_) return;             // not this terminal
-    if (m.src == host_ && recent_.isCopy(m.fkt, m.data, m.len, now)) {
+    // The cluster's copy of an answer to us. A late answer to the measurement is past recent_'s window, and its copy
+    // may come before our own: while it is awaited, a size for the measured handle is ours too, not the navigation.
+    bool measureCopy = measureInFlight_ && m.fkt == kGetSize && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle;
+    if (m.src == host_ && (measureCopy || recent_.isCopy(m.fkt, m.data, m.len, now) || awaited(m, now))) {
         ++stats_.copies;
         return;
     }
@@ -278,13 +353,33 @@ void Core::onMessage(const most::View& m, uint32_t now) {
 // an answer to a call we dropped a moment ago is let go (see the header).
 void Core::onAnswer(const most::View& m, uint32_t now) {
     if (m.op == most::kOpProcessingAck || m.op == most::kOpProcessing) return;   // still working: the timeout stands
+    bool sized = (m.op == most::kOpResultAck || m.op == most::kOpStatus) && (m.len == 6 || m.len == 7);
+    if (m.fkt == kGetSize && measureInFlight_ && (!sized || rdBe16(m.data) == cfg_.measureHandle)) {
+        // The buffer measurement, outside inFlight_ (a size for another handle is not it: matched below, a stray).
+        if (sized) {
+            const uint8_t* a = m.data + (m.len == 7 ? 3 : 2);   // skip the handle, and the 6WB form's 01 byte
+            int w = (a[0] << 8) | a[1], h = (a[2] << 8) | a[3];
+            if (w > 0 && h > 0) { sizeW_ = w; sizeH_ = h; haveSize_ = true; }
+            if (measureLate_)
+                printf("[HudTerm] ImageGetSize answered late, after %u ms: %dx%d\n", (unsigned)(now - measureSentMs_), w,
+                       h);
+        }
+        measureInFlight_ = measureLate_ = false;        // answered (or a form we don't read): keep the defaults, don't fail
+        recent_.add(kGetSize, cfg_.measureHandle, now);  // its copy to the navigation may follow: ours
+        ++stats_.answers;
+        return;
+    }
     bool error = m.op != most::kOpResultAck && m.op != most::kOpStatus;
     bool byHandle = m.op != most::kOpError && m.len >= 2;
     uint16_t h = byHandle ? rdBe16(m.data) : 0;
     size_t i = 0;
     while (i < inFlight_.size() && !(inFlight_[i].fkt == m.fkt && (!byHandle || inFlight_[i].handle == h))) ++i;
     bool matched = i < inFlight_.size();
-    if (matched) inFlight_.erase(inFlight_.begin() + i);
+    if (matched) {
+        if (now - inFlight_[i].sentMs > cfg_.copyMs) ++stats_.slow;
+        inFlight_.erase(inFlight_.begin() + i);
+    }
+    if (byHandle) recent_.add(m.fkt, h, now);        // its copy to the navigation may follow: ours
     if (error && !matched && takeDropped(m.fkt, byHandle, h, now)) {
         ++stats_.lateErrors;
         printf("[HudTerm] %s(%X) to %03X %s handle %u, a call dropped when the terminal left ready: not a failure\n",
@@ -298,6 +393,16 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
                          matched ? "" : " (matches no call in flight)");
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
+        if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue)) {
+            printf("[HudTerm] %s: %s refused, guidance kept\n", why,
+                   m.fkt == kTextareaSetText ? "text" : "distance bar");
+            if (m.fkt == kTextareaSetText) {           // the driver may send that text again in letters the font has
+                ++textRefusals_;
+                lastRefusedText_ = h;
+            }
+            finishIfDone(now);                          // matched only: an unrelated error still fails the terminal
+            return;
+        }
         fail(why, now);
         return;
     }
@@ -342,13 +447,61 @@ void Core::onNav(const most::View& m, uint32_t now) {
     refresh(why, now);
 }
 
+// The guidance moved between the HUD and the cluster, whose picture buffers differ: ask ImageGetSize again, ahead of
+// the next drawing. The last size stands until the answer (a driver refits only on a change).
+// Only the cluster's own message counts (an answer from the navigation would be on the same function), and only a
+// place other than the last one: with the factory navigation coded in but not licensed, the function arrived many times
+// a second from the start on (F30, #264), and asking on each one sent ImageGetSize at bus speed. The first one after a
+// start asks once.
+void Core::guidanceMoved(const most::View& m) {
+    if (!cfg_.measureHandle || !host_ || m.src != host_) return;
+    if (haveMovedTo_ && m.len == movedTo_.size() && (m.len == 0 || memcmp(m.data, &movedTo_[0], m.len) == 0)) return;
+    movedTo_.assign(m.data, m.data + m.len);
+    haveMovedTo_ = true;
+    measureInFlight_ = measureLate_ = false;
+    measureDue_ = true;
+    ++stats_.remeasures;
+}
+
+// A navigation we yield to holds the HUD until its frame goes off and it is quiet (tick): a parked route is quiet too,
+// and is not to be drawn over. But a navigation that went without its frame-off would hold it for good: CarPlay
+// Advanced on the same picture buffers, when the CarPlay session ended mid-route (F30, #264), left its last picture on
+// show and our Android Auto guidance never drew until the daemon restarted. So a new guidance of ours, which has drawn
+// nothing yet (the driver's call, Port::claim), takes the HUD over from a navigation quiet for navQuietMs, route on
+// screen or not. One still drawing keeps it, and drawing again takes it back.
+bool Core::claim(uint32_t now) {
+    if (navActive_ && left(lastNavMs_, cfg_.navQuietMs, now) == 0) {
+        navActive_ = false;
+        routeOn_ = false;
+        frameOff_ = false;
+        refresh("factory navigation quiet with its route on screen: our new guidance takes the HUD", now);
+    }
+    return status_ == kReady;
+}
+
 void Core::tick(uint32_t now) {
-    if (status_ == kReady && !inFlight_.empty() && left(inFlight_[0].sentMs, cfg_.replyMs, now) == 0) {
+    // No answer to ImageGetSize in time. A cold cluster answers it later (after an iDrive restart, #264), so keep
+    // listening and take it then; meanwhile the defaults stand. Never a failure, never asked again.
+    if (measureInFlight_ && !measureLate_ && left(measureSentMs_, cfg_.copyMs, now) == 0) {
+        measureLate_ = true;
+        printf("[HudTerm] no answer to ImageGetSize in %u ms: still listening, the defaults meanwhile\n",
+               (unsigned)cfg_.copyMs);
+    }
+    while (status_ == kReady && !inFlight_.empty() && left(inFlight_[0].sentMs, cfg_.replyMs, now) == 0) {
+        InFlight f = inFlight_.front();
         ++stats_.timeouts;
         char why[96];
-        snprintf(why, sizeof(why), "no answer to %03X %s handle %u in %u ms", inFlight_[0].fkt, fktName(inFlight_[0].fkt),
-                 inFlight_[0].handle, cfg_.replyMs);
-        fail(why, now);
+        snprintf(why, sizeof(why), "no answer to %03X %s handle %u in %u ms", f.fkt, fktName(f.fkt), f.handle, cfg_.replyMs);
+        if (!f.allowTimeout) {
+            fail(why, now);
+            break;
+        }
+        printf("[HudTerm] %s, skipped optional media text\n", why);
+        inFlight_.erase(inFlight_.begin());
+        f.sentMs = now;
+        expireDropped(now);
+        dropped_.push_back(f);
+        finishIfDone(now);
     }
     if (navActive_ && !routeOn_ && left(lastNavMs_, cfg_.navQuietMs, now) == 0) {
         navActive_ = false;
@@ -405,6 +558,7 @@ bool HudTerminal::attach(most::Client& c, bool sending) {
     }
     if (sending && !c.allowSend(kFBlock, kInst)) return false;
     return c.addRoute(kFBlock, kInst, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
+           c.addRoute(kGuidanceFBlock, kGuidanceInst, kGuidanceMovedFkt, most::kAny, &HudTerminal::movedTramp, this) &&
            c.addLinkListener(&HudTerminal::linkTramp, this) && c.addRegistryListener(&HudTerminal::regTramp, this);
 }
 
@@ -470,11 +624,32 @@ uint32_t HudTerminal::epoch() const {
     return e;
 }
 
-bool HudTerminal::waiting() const {
+bool HudTerminal::waiting(int slot) const {
     pthread_mutex_lock(&lock_);
-    bool w = core_.waiting();
+    bool w = core_.waiting(slot);
     pthread_mutex_unlock(&lock_);
     return w;
+}
+
+bool HudTerminal::measuredSize(int& w, int& h) const {
+    pthread_mutex_lock(&lock_);
+    bool ok = core_.measuredSize(w, h);
+    pthread_mutex_unlock(&lock_);
+    return ok;
+}
+
+uint32_t HudTerminal::textRefusals(uint16_t* lastHandle) const {
+    pthread_mutex_lock(&lock_);
+    uint32_t n = core_.textRefusals(lastHandle);
+    pthread_mutex_unlock(&lock_);
+    return n;
+}
+
+bool HudTerminal::measuring() const {
+    pthread_mutex_lock(&lock_);
+    bool m = core_.measuring();
+    pthread_mutex_unlock(&lock_);
+    return m;
 }
 
 // Polled: it is only used for a clear, where a short wait does not matter.
@@ -508,16 +683,32 @@ void HudTerminal::logHealth() {
     uint16_t host = core_.host();
     pthread_mutex_unlock(&lock_);
     printf("[HudTerm] %s, host %04X: batches %u (done %u, dropped %u, replaced %u, merged %u, refused %u), calls %u, "
-           "answers %u, copies %u, strays %u, nav msgs %u, timeouts %u, errors %u (late %u)\n",
+           "answers %u, copies %u, strays %u, nav msgs %u, timeouts %u, errors %u (late %u), remeasures %u, "
+           "slow answers %u\n",
            statusName(s), host, t.batches - l.batches, t.batchesDone - l.batchesDone, t.batchesDropped - l.batchesDropped,
            t.replaced - l.replaced, t.merged - l.merged, t.refused - l.refused, t.calls - l.calls, t.answers - l.answers, t.copies - l.copies,
            t.strays - l.strays, t.navMsgs - l.navMsgs, t.timeouts - l.timeouts, t.errors - l.errors,
-           t.lateErrors - l.lateErrors);
+           t.lateErrors - l.lateErrors, t.remeasures - l.remeasures, t.slow - l.slow);
 }
 
 void HudTerminal::onMessage(const most::View& m) {
     pthread_mutex_lock(&lock_);
     core_.onMessage(m, nowMs());
+    wake();
+    pthread_mutex_unlock(&lock_);
+}
+
+bool HudTerminal::claim() {
+    pthread_mutex_lock(&lock_);
+    bool ready = core_.claim(nowMs());
+    wake();
+    pthread_mutex_unlock(&lock_);
+    return ready;
+}
+
+void HudTerminal::onGuidanceMoved(const most::View& m) {
+    pthread_mutex_lock(&lock_);
+    core_.guidanceMoved(m);
     wake();
     pthread_mutex_unlock(&lock_);
 }
@@ -538,6 +729,7 @@ void HudTerminal::onRegistry(const std::vector<most::RegistryEntry>& reg) {
 }
 
 void HudTerminal::msgTramp(const most::View& m, void* self) { static_cast<HudTerminal*>(self)->onMessage(m); }
+void HudTerminal::movedTramp(const most::View& m, void* self) { static_cast<HudTerminal*>(self)->onGuidanceMoved(m); }
 
 // On the DSI callback thread, after the client released its lock, so selfAddress() is safe here.
 void HudTerminal::linkTramp(most::LinkState s, void* self) {

@@ -17,7 +17,8 @@
 namespace nbt {
 
 typedef void (*SessionEndedCallback)(void* user_data);
-typedef void (*VideoFrameCallback)(uint32_t frame_index, const uint8_t* nal_data, size_t nal_len, uint64_t pts, void* user_data);
+typedef void (*VideoFrameCallback)(uint32_t frame_index, std::vector<uint8_t>& frame_data, size_t data_offset,
+                                   size_t data_len, uint64_t pts, void* user_data);
 typedef void (*CodecConfigCallback)(const uint8_t* config_data, size_t config_len, void* user_data);
 // Android Auto PCM (ch 8 speech / ch 9 media / ch 16 system audio, message 0x0000 = 8-byte PTS + PCM) and stream state.
 typedef void (*AudioFrameCallback)(uint8_t channel, const uint8_t* pcm, size_t pcm_len, uint64_t pts, void* user_data);
@@ -35,6 +36,8 @@ typedef void (*NavStatusCallback)(uint16_t msg_id, const uint8_t* body, size_t l
 // Media playback channel (ch 12: 0x8001 status, 0x8003 metadata, anything else the phone sends there): the message id and
 // its protobuf body (after the 2-byte message id). Session thread: copy what you need and return, never block.
 typedef void (*MediaStatusCallback)(uint16_t msg_id, const uint8_t* body, size_t len, void* user_data);
+// Phone status channel (ch 11): whether a call rings or is active (aa_phone_status.hpp). Session thread.
+typedef void (*PhoneCallCallback)(bool inCall, void* user_data);
 
 class AASession {
 public:
@@ -52,6 +55,7 @@ public:
     void setMicRequestCallback(MicRequestCallback cb, void* user_data = NULL);
     void setNavStatusCallback(NavStatusCallback cb, void* user_data = NULL);
     void setMediaStatusCallback(MediaStatusCallback cb, void* user_data = NULL);
+    void setPhoneCallCallback(PhoneCallCallback cb, void* user_data = NULL);
     bool isActive() const { return isRunning(); }   // true from start() until the session ended or stop()
     // How the phone behaved in the session. Written by the session thread: read it in the session-ended callback.
     enum Outcome {
@@ -127,6 +131,8 @@ private:
 
     bool sendFrame(uint8_t channel, uint8_t flags, const uint8_t* payload, size_t length);
     bool sendAll(const uint8_t* data, size_t length);
+    std::vector<uint8_t> send_frame_scratch_;          // session thread: framed socket output, retains peak capacity
+    std::vector<uint8_t> mic_message_scratch_;         // session thread: timestamped PCM plaintext
     bool sendSslHandshake(const std::vector<uint8_t>& tls_bytes);
     bool sendAuthComplete();
     bool sendServiceDiscoveryResponse();
@@ -210,6 +216,8 @@ private:
     void* nav_user_data_;
     MediaStatusCallback media_cb_;
     void* media_user_data_;
+    PhoneCallCallback phone_cb_;
+    void* phone_user_data_;
     bool mic_open_;                                // guarded by touch_mutex_
     std::vector<std::vector<uint8_t> > mic_queue_; // guarded by touch_mutex_
     uint32_t mic_sent_;                            // session thread

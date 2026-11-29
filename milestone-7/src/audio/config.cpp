@@ -18,15 +18,25 @@ int envInt(const char* name, int def) {
 } // namespace
 
 BrowserConfig::BrowserConfig()
-    : conn(0xb8), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
+    : ent(true), a2i_ep(kBrowserEntEndpoint), conn(kBrowserEntConn), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
       drift(true), drift_pi(true), prio(15), resampler_linear(false), speex_q(5), resampler_file("/tmp/nbt_resampler"),
       refocus(true), shim_path("/opt/mm/lib/libasound/libasound.so"), pcm(NULL), frag(4096), frags(5), duck_db(-12),
       duck_attack_ms(80), duck_release_ms(500), duck_hold_ms(600), media_gain_db(0), guidance_gain_db(0),
-      system_gain_db(0), defer_acks(true), underflow_reports(true) {}
+      system_gain_db(0), defer_acks(true), underflow_reports(true), backlog_trim(true) {
+    speech.enabled = true;
+    speech.endpoint = kNavPromptEndpoint;
+    speech.src = kNavPromptSrc;
+}
 
 BrowserConfig readBrowserConfig() {
     BrowserConfig c;
-    c.conn = (uint32_t)envHex("NBT_BROWSER_CONN", 0xb8);
+    c.ent = browserEntSetting(getenv("NBT_BROWSER_ENT"), flagSet(kBrowserEntOffFlagName));
+    c.a2i_ep = NULL;   // off: the libasound shim
+    if (c.ent) {
+        const char* ep = getenv("NBT_BROWSER_ENT_EP");
+        c.a2i_ep = (ep && *ep) ? ep : kBrowserEntEndpoint;
+    }
+    c.conn = (uint32_t)envHex("NBT_BROWSER_CONN", c.ent ? kBrowserEntConn : kBrowserConnDefault);
     c.want_rate = (uint32_t)envInt("NBT_BROWSER_RATE", 48000);
     {
         const int fr = envInt("NBT_BROWSER_FORCE_RATE", 0);
@@ -79,10 +89,24 @@ BrowserConfig readBrowserConfig() {
     // ran dry (0x800b).
     c.defer_acks = envFlag("NBT_AA_DEFER_ACKS") != 0;
     c.underflow_reports = envFlag("NBT_AA_UNDERFLOW_REPORT") != 0;
+    c.backlog_trim = envFlag("NBT_BROWSER_BACKLOG_TRIM") != 0;   // unset (-1) or on (1): drop a stuck backlog
+    c.speech = readSpeechConfig(true, kNavPromptEndpoint, kNavPromptSrc);
     return c;
 }
 
-SpeechConfig::SpeechConfig() : enabled(false), endpoint(NULL), src(0), sink(0x1) {}
+SpeechConfig::SpeechConfig() : enabled(false), endpoint(NULL), src(0), sink(0x1), hold_ms(500) {}
+
+SpeechConfig readSpeechConfig(bool def_enabled, const char* def_endpoint, uint32_t def_src) {
+    SpeechConfig c;
+    const char* e = getenv("NBT_SPEECH");
+    c.enabled = def_enabled ? envFlag("NBT_SPEECH") != 0 : (e && strcmp(e, "1") == 0);
+    e = getenv("NBT_SPEECH_EP");
+    c.endpoint = e && *e ? e : def_endpoint;
+    c.src = (uint32_t)envHex("NBT_SPEECH_SRC", def_src);
+    c.sink = (uint32_t)envHex("NBT_SPEECH_SINK", 0x1);
+    c.hold_ms = (int)envRange("NBT_SPEECH_HOLD_MS", 500, 0, 5000);
+    return c;
+}
 
 BtConfig::BtConfig()
     : src(0x3a), sink(0x1), conn(0xc7), route_delay_ms(1500), refocus(true), release(false), sdr_drop("9") {}
@@ -110,13 +134,12 @@ BtConfig readBtConfig() {
     c.refocus = envFlag("NBT_BT_REFOCUS") != 0;   // unset stays on
     c.release = getenv("NBT_BT_RELEASE") && strcmp(getenv("NBT_BT_RELEASE"), "1") == 0;
     c.sdr_drop = getenv("NBT_SDR_DROP") ? getenv("NBT_SDR_DROP") : "9";
-    {
-        const char* e = getenv("NBT_SPEECH");
-        c.speech.enabled = e && strcmp(e, "1") == 0;
-    }
-    c.speech.endpoint = getenv("NBT_SPEECH_EP");
-    c.speech.src = (uint32_t)envHex("NBT_SPEECH_SRC", 0);
-    c.speech.sink = (uint32_t)envHex("NBT_SPEECH_SINK", 0x1);
+    // "Prompts on car radio (BT, beta)" (nbt_env.hpp speechBtEnabled): the BT path otherwise leaves speech off and lets
+    // the phone mix prompts into A2DP. With the flag the browser defaults apply (nav prompter, eSRC_NAV_AUTO, speakers)
+    // and retypeGuidanceSink() leaves channel 8 as GUIDANCE, so the prompt audio actually arrives. Explicit NBT_SPEECH*
+    // values still win over the defaults.
+    c.speech = nbt::speechBtEnabled() ? readSpeechConfig(true, kNavPromptEndpoint, kNavPromptSrc)
+                                      : readSpeechConfig(false, NULL, 0);
     return c;
 }
 

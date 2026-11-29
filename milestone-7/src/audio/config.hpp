@@ -33,12 +33,11 @@ namespace nbt {
 //   a2i      the old staged A2I pipeline (a2i_audio.cpp, NBT_AUDIO_STAGE); not audible on the car
 enum AudioMode { AUDIO_MODE_BT = 0, AUDIO_MODE_BROWSER = 1, AUDIO_MODE_A2I = 2 };
 
-// "Use Native Audio instead of Bluetooth" (iDrive Settings checkbox, rhmiapp-45; flag file kNativeAudioFlagFile, a
-// hand-made kNativeAudioManualFile also counts): browser mode, i.e. Android Auto sound over the Android Auto connection
+// "Use Native Audio instead of Bluetooth" (iDrive Settings checkbox, rhmiapp-45; flag kNativeAudioFlagName, a
+// hand-made one also counts, nbt_paths.hpp): browser mode, i.e. Android Auto sound over the Android Auto connection
 // through the car's own audio instead of Bluetooth A2DP. Only when neither NBT_AUDIO_MODE nor NBT_AUDIO_BT is set in
 // nbt-aad.env (those win). Read once per daemon run, so a change applies at the next Start / Restart.
-static const char* const kNativeAudioFlagFile = "/var/opt/aa/native-audio";
-static const char* const kNativeAudioManualFile = "/opt/aa/native-audio";
+static const char* const kNativeAudioFlagName = "native-audio";
 
 // Pure part (host-tested): NBT_AUDIO_MODE's value (NULL = unset), envFlag("NBT_AUDIO_BT") (-1 = unset) and the flag file.
 inline AudioMode audioModeSetting(const char* mode, int bt, bool nativeFlag) {
@@ -54,8 +53,19 @@ inline AudioMode audioModeSetting(const char* mode, int bt, bool nativeFlag) {
 // The checkbox is read once: every audioMode() caller in a run must see the same mode, even if the box is flipped.
 inline bool nativeAudioFlagSet() {
     static int s = -1;
-    if (s < 0) s = (access(kNativeAudioFlagFile, F_OK) == 0 || access(kNativeAudioManualFile, F_OK) == 0) ? 1 : 0;
+    if (s < 0) s = flagSet(kNativeAudioFlagName) ? 1 : 0;
     return s == 1;
+}
+
+// Nav prompts on their own channel unless the iDrive Settings checkbox "Nav prompts mixed into Music" is ticked (the
+// marker below; off by default; NBT_SPEECH_OWN_CHANNEL=1 / 0 wins either way). Browser mode only: on, a nav prompt goes to the car's nav prompt
+// channel (speech_out.hpp) also while Android Auto music plays on the browser source, so it uses the navigation volume
+// like the factory nav; the car mutes the browser source for the prompt. Off = the v1.9.78..v1.9.116 behaviour: while
+// music plays the prompt stays in the browser mix with the music ducked (sabifa, ddb5ad0). Read at every prompt.
+static const char* const kNavPromptMixFlagName = "nav-prompt-mix";
+inline bool navPromptOwnChannelSetting(const char* env, bool mixFlag) { return usbSettingOn(env, !mixFlag); }
+inline bool navPromptOwnChannel() {
+    return navPromptOwnChannelSetting(getenv("NBT_SPEECH_OWN_CHANNEL"), flagSet(kNavPromptMixFlagName));
 }
 
 inline AudioMode audioMode() {
@@ -74,9 +84,39 @@ inline bool browserAudioEnabled() {
     return audioMode() == AUDIO_MODE_BROWSER;
 }
 
+// The car's nav prompter and its focus source (eSRC_NAV_AUTO): browser mode's NBT_SPEECH_EP / NBT_SPEECH_SRC defaults.
+const char* const kNavPromptEndpoint = "/input_mono_0";
+const uint32_t kNavPromptSrc = 0x1a;
+
+// Entertainment source, the default in browser mode: the music mix plays on the car's Entertainment source
+// BON_BROWSER_ENT (ConnectionMaster connection 0x1d0, plugin AuxInOEStream1), written straight to the A2I input that
+// feeds it (/input_stereo_0, car-verified with audioprobe 2026-11-28; sounds better than the browser source on the
+// Supra) instead of the browser source 0xb8 through the libasound shim. The iDrive Settings checkbox
+// "Disable Entertainment audio source" (the marker below, unticked by default) goes back to the browser source; NBT_BROWSER_ENT=1 /
+// 0 wins either way; NBT_BROWSER_CONN and NBT_BROWSER_ENT_EP still override the two. If the A2I input does not open,
+// the device falls back to the shim and the connection to 0xb8 (asound_device.cpp / browser_audio.cpp). Read once per
+// daemon run (leaving Settings restarts nbt-aad).
+static const char* const kBrowserEntOffFlagName = "no-browser-ent";
+const uint32_t kBrowserEntConn = 0x1d0;
+const uint32_t kBrowserConnDefault = 0xb8;
+const char* const kBrowserEntEndpoint = "/input_stereo_0";
+inline bool browserEntSetting(const char* env, bool offFlag) { return usbSettingOn(env, !offFlag); }
+
+// NBT_SPEECH (both audio modes, speech_out.hpp).
+struct SpeechConfig {
+    bool enabled;               // NBT_SPEECH (browser: on unless 0/off/no/false; BT: only "1" turns it on)
+    const char* endpoint;       // NBT_SPEECH_EP (browser kNavPromptEndpoint; BT NULL = the factory alternate nav endpoint)
+    uint32_t src;               // NBT_SPEECH_SRC (browser kNavPromptSrc; BT 0; 0 = no audioconn request)
+    uint32_t sink;              // NBT_SPEECH_SINK (0x1)
+    int hold_ms;                // NBT_SPEECH_HOLD_MS (500, 0..5000)
+    SpeechConfig();
+};
+
 // Browser audio mode (browser_audio.hpp has what each setting does).
 struct BrowserConfig {
-    uint32_t conn;              // NBT_BROWSER_CONN: connection id (0xb8; 0 = do not route, just play)
+    bool ent;                   // Entertainment source (browserEntSetting: NBT_BROWSER_ENT / the browser-ent flag)
+    const char* a2i_ep;         // NBT_BROWSER_ENT_EP: its A2I input (kBrowserEntEndpoint; NULL = the libasound shim)
+    uint32_t conn;              // NBT_BROWSER_CONN: connection id (0xb8, Entertainment 0x1d0; 0 = do not route)
     uint32_t want_rate;         // NBT_BROWSER_RATE: device rate to ask for (48000)
     uint32_t force_rate;        // NBT_BROWSER_FORCE_RATE: experiment, ask for this rate whatever (0 = off)
     int idle_s;                 // NBT_BROWSER_IDLE_S: release after this long without sound once media played (10)
@@ -103,18 +143,13 @@ struct BrowserConfig {
     int system_gain_db;         // NBT_SYSTEM_GAIN_DB (0)
     bool defer_acks;            // NBT_AA_DEFER_ACKS: ack AA audio once played (on)
     bool underflow_reports;     // NBT_AA_UNDERFLOW_REPORT: AudioUnderflowNotification to the phone (on)
+    bool backlog_trim;          // NBT_BROWSER_BACKLOG_TRIM: drop a media backlog a slow route build left (on)
+    SpeechConfig speech;
     BrowserConfig();            // the defaults
 };
 BrowserConfig readBrowserConfig();
-
-// NBT_SPEECH (Bluetooth mode only, speech_out.hpp).
-struct SpeechConfig {
-    bool enabled;               // NBT_SPEECH=1
-    const char* endpoint;       // NBT_SPEECH_EP (NULL / empty = the factory alternate nav endpoint)
-    uint32_t src;               // NBT_SPEECH_SRC (0 = no audioconn request)
-    uint32_t sink;              // NBT_SPEECH_SINK (0x1)
-    SpeechConfig();
-};
+// Unset, empty or unparsable NBT_SPEECH / NBT_SPEECH_EP / NBT_SPEECH_SRC take the given defaults.
+SpeechConfig readSpeechConfig(bool def_enabled, const char* def_endpoint, uint32_t def_src);
 
 // Bluetooth audio mode (bt_audio.hpp).
 struct BtConfig {

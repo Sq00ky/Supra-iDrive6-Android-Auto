@@ -51,7 +51,7 @@ struct Golden {
     Graph g;
     KombiClient c;
     Link link;
-    GuidanceDisplay d;
+    J29Display d;
     Core core;
     size_t seen;
     bool lastShown;

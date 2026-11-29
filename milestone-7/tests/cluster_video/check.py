@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 """Host regressions for the G30 stream, native player lifecycle and pixel contract."""
 
 import json
@@ -93,6 +95,12 @@ def main():
         run("profile-" + profile, [OUTPUT / ("profile-" + profile)])
         passed.append("profile-" + profile)
         print("PASS profile-" + profile, flush=True)
+    run("compile-j29-pip-transport", [*COMPILER, *COMPILER_FLAGS, "-UNBT_CLUSTER_PROFILE_G30",
+        *INCLUDES, "-pthread", HERE / "test_j29_pip_transport.cpp",
+        ROOT / "src/cluster/j29_client.cpp", "-o", OUTPUT / "j29-pip-transport"])
+    run("j29-pip-transport", [OUTPUT / "j29-pip-transport"])
+    passed.append("j29-pip-transport")
+    print("PASS j29-pip-transport", flush=True)
     run("fixture", [sys.executable, HERE / "make_fixture.py", OUTPUT])
 
     for name in TEST_PROGRAMS:

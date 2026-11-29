@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+     Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) -->
+
 # Independent Android Auto cluster video
 
 The shared video backend receives Android Auto's separate instrument-cluster H.264
@@ -15,7 +18,7 @@ labels live in `../../../rhmiapp/`.
 
 Start with `bridge.cpp` for the daemon side and `player.cpp` for the decoder
 side. Vehicle constants are in `../profiles/`; the single reference graph is
-in `../guidance/graph_template.hpp`. The local socket between them carries framed H.264 in RAM; it is separate
+in `../j29_graph_template.hpp`. The local socket between them carries framed H.264 in RAM; it is separate
 from the native BMW services used to acquire the cluster display.
 
 | Files | Responsibility |
@@ -32,7 +35,7 @@ from the native BMW services used to acquire the cluster display.
 | `native/control.hpp`, `native/native_methods.inc`, `native/wire.hpp` | Exchange control messages and Guidance transactions, including partial replies and bounded cancellation. |
 | `native/pip.hpp`, `native/presentation.hpp`, `native/screen_output.hpp` | Coordinate resource acquisition, frame presentation and cleanup. |
 | `../profiles/g30.hpp`, `../profiles/video.hpp` | Define and select the verified output geometry, addresses and metadata. |
-| `../guidance/graph_template.hpp` | Single captured graph shared with the turn-instruction renderer. |
+| `../j29_graph_template.hpp` | Single captured graph shared with the turn-instruction renderer. |
 | `native/native_screen.hpp`, `native/qnx_abi.hpp` | Bind the NBT Screen interface and QNX platform APIs. |
 | `atomic.hpp`, `native/atomic.hpp` | Provide the atomic operations supported by the older QNX ARM compiler. |
 | `inspect.cpp` | Expose the standalone read-only Screen diagnostic. |
@@ -47,11 +50,12 @@ With a licensed QNX SDP 6.5 ARMv7LE toolchain and the normal project link
 libraries, run from `milestone-7`:
 
 ```sh
-make CLUSTER_PROFILE=g30 nbt-aad rhmiapp kombi-player cluster-inspect
+make CLUSTER_PROFILE=g30 all
 ```
 
 Set `QCC` to override the compiler path. Outputs are `nbt-aad`,
-`rhmiapp/libNbtAad.so`, `build/cluster/g30/kombi-player` and `build/cluster/g30/inspect`.
+`rhmiapp/libNbtAad.so` and `build/cluster/g30/kombi-player`. The optional
+`cluster-inspect` target builds the standalone inspector.
 The plugin also requires its matching manifest, XML, text and image bundles
 from `rhmiapp/`. These targets compile source; packaging and installation are
 the user's deployment responsibility. Daemon objects are separated by profile, so switching profiles requires no
@@ -149,6 +153,48 @@ PiP and restores the dial; on requests a fresh map stream. The helper can remain
 available for the same Android Auto session. Video stays in RAM; only the
 two-byte preference at `/var/opt/aa/kombi-video` persists.
 
+## J29 port and factory captures
+
+The G30 reference is NBT Evo 007.039.008. The following values were observed
+with native BMW navigation visibly showing a map.
+
+| Interface | Captured G30 behavior |
+| --- | --- |
+| Guidance, service `0xB006`, instance 1, TCP 30502 | Method 2 checks the PiP resource. Method 3 sets it. Method 11 attaches it to the detailed maneuver model. |
+| Resource | ID `0x02000000`, type 2, variant 3, backing 800×480, color depth 0, packaging type 1. |
+| DisplaySink, service `0xB009`, instance 1, TCP 30503 | Event `0x8001` gives scale, width, height and selection. Selection 1 advertised 620×313 for the cluster. Selection 0 advertised 277×160 for the HUD. |
+| Screen | Factory producer caption 1056, display ID 2, pipeline 2. The AA player uses its own window on this output. Pixels start at x=0, y=1. |
+
+The 28-byte method-3 body is big-endian. It contains the Guidance handle
+(u32), resource ID (u32), type (u8), variant length 11 (u32), variant tag 3
+(u32), repeated ID and type (u32, u8), width and height (two u16), then
+color depth and packaging (two u8). The method-2 body is the first nine bytes.
+In the observed 71-byte detailed model the resource reference is at offset 35.
+Factory detachment writes the unset reference `0xffffffff`.
+
+The first 84 bytes of BGRA producer row 0 contain per-picture metadata.
+Bytes 0–1 hold the advancing big-endian picture counter. Byte 4 selects the
+plane (1 for cluster, 0 for HUD on this G30). Byte 5 is configuration, and
+bytes 16–19 carry a context value that also changed during a cluster capture.
+The G30 templates are in `../profiles/g30.hpp`.
+
+For a J29, record the head-unit firmware, cluster type (6WA or 6WB), and
+cluster firmware. Capture native navigation with the map visibly in the
+cluster, switch HUD navigation on and back where supported, then cancel the
+route. For each transition, compare DisplaySink dimensions/selection, the
+Guidance descriptor and model reference, the active Screen window/display/
+pipeline, and row 0 from several consecutive frames. Record arrow-only
+output explicitly if the factory setup never shows map pixels. A sink
+notification by itself also occurs with vector guidance.
+
+The vector client and video player share the Guidance reply and cookie checks.
+The J29 client uses the existing Guidance handle and restricts its method set.
+The G30 player's startup calls method 1; repeating it on an active G30
+Guidance application can reset its existing model graph. The J29 loopback
+test exercises check, set, attach, detach, reconnect and cancellation through
+`j29_client.cpp` without method 1. A physical J29 test must establish the
+profile and confirm that factory navigation can resume after release.
+
 ### HUD selection and automatic recovery
 
 With **Show map in instrument cluster** enabled, the player follows the G30
@@ -211,5 +257,5 @@ existing `make check`. They exercise the player loop, native renderer protocol a
 parser with controlled renderer and Screen peers, including disconnects, rapid toggles,
 malformed input and partial-startup cleanup. Native build records and
 deployment evidence remain outside this repository.
-The HUD route still needs physical validation. Concurrent factory navigation and other
-firmware/cluster combinations remain untested.
+The reference G30 owner subsequently confirmed HUD map playback on the
+0f81f352 build. Other firmware and cluster variants still need measurements.

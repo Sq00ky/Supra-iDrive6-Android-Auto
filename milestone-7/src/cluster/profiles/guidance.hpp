@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 #include <stdint.h>
 #include <string.h>
@@ -6,7 +8,7 @@ namespace nbt {
 namespace cluster {
 
 // The shared Guidance driver needs an endpoint and the existing controller
-// handle. Video creates its own controller and has a separate output profile.
+// handle. The G30 video setup uses the same configured graph and a separate output profile.
 struct GuidanceProfile {
     const char* name;
     const char* host;

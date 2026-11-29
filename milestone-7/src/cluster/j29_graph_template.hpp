@@ -4,8 +4,8 @@
 // Captured from a J29 head unit's own route start (instance handle 0xC8) and replayed route-free from a second
 // client. Each entry is the SOME/IP method + the request body (no 16-byte header). Road names are replaced
 // by neutral strings of the same length, so every frame keeps the captured layout. Generated, do not edit.
-#ifndef CLUSTER_GUIDANCE_GRAPH_TEMPLATE_HPP
-#define CLUSTER_GUIDANCE_GRAPH_TEMPLATE_HPP
+#ifndef CLUSTER_J29_GRAPH_TEMPLATE_HPP
+#define CLUSTER_J29_GRAPH_TEMPLATE_HPP
 
 #include <stdint.h>
 #include <stddef.h>
@@ -14,13 +14,7 @@ namespace nbt {
 namespace kombinav {
 namespace tmpl {
 
-// Each body begins with the original four-byte controller handle. The native
-// caller patches a working copy with its own handle; these arrays stay exact.
-struct Frame {
-    uint16_t method;
-    const uint8_t* body;
-    size_t len;
-};
+struct Frame { uint16_t method; const uint8_t* body; size_t len; };
 
 static const uint8_t phase_b_0[] = {0,0,0,200,17,0,0,0,17,0,0,0,58,0,0,0,1,17,0,0,0,17,0,0,0,0,0,0,0,0,0,179,0,0,0,6,
     254,255,0,48,0,0,1,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,110,140,0,0,0,0,1,32};
@@ -218,7 +212,6 @@ static const uint8_t cancel_4[] = {0,0,0,200};
 static const uint8_t cancel_5[] = {0,0,0,200,17,0,0,0,17,0,0,0,58,0,0,0,1,17,0,0,0,17,64,176,36,0,0,0,0,0,0,179,0,0,0,
     6,254,255,0,48,0,0,1,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,110,140,0,90,0,0,0,1};
 
-// Startup replay order is part of the captured contract, including repeats.
 static const Frame phase_b[] = {
     { 0x0009, phase_b_0, 75 },
     { 0x0009, phase_b_1, 75 },
@@ -320,7 +313,6 @@ static const Frame phase_b[] = {
 };
 static const size_t phase_b_count = 97;
 
-// Teardown replay order is likewise fixed; await each reply before advancing.
 static const Frame cancel[] = {
     { 0x0009, cancel_0, 59 },
     { 0x0009, cancel_1, 59 },

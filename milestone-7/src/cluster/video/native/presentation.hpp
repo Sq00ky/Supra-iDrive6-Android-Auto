@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Presentation changes to copies of the captured navigation graph.
 #pragma once
 #include "wire.hpp"
@@ -13,6 +15,24 @@ struct NativePipResource {
     // a pixel layout from their numeric representation.
     uint8_t color_depth, packaging;
 };
+
+enum { PipResourceId = 0x02000000, PipCheckBytes = 9, PipDescriptorBytes = 28 };
+
+// The checkResource body is the first nine bytes of setResource.
+inline void encodePipResource(uint8_t (&body)[PipDescriptorBytes], uint32_t handle,
+                              const NativePipResource& profile) {
+    put32(body, handle);
+    put32(body + 4, PipResourceId);
+    body[8] = 2;
+    put32(body + 9, 11);
+    put32(body + 13, 3);
+    put32(body + 17, PipResourceId);
+    body[21] = 2;
+    put16(body + 22, profile.width);
+    put16(body + 24, profile.height);
+    body[26] = profile.color_depth;
+    body[27] = profile.packaging;
+}
 
 // Keep the maneuver geometry/position that selects PiP, but remove the demo
 // road/distance text and distance bar. The vendor capture remains untouched.

@@ -258,8 +258,8 @@ reconnect the phone. Set it to 160 for the original cluster and HUD scale.
 The reference setup is a G30 with NBT Evo 007.039.008. Firmware version is
 reported in the log and does not reject a different version by itself. Live
 network/display checks still apply; other firmware and cluster combinations
-remain unvalidated. HUD map output is experimental and still needs a physical
-test. Run it with BMW route guidance cancelled.
+remain unvalidated. HUD map playback was confirmed on the reference G30 with an earlier release
+of this branch. Cancel BMW route guidance before using the Android Auto map.
 
 For diagnostics, save `/dev/shmem/nbt-aad.log`. Lines from the supervisor and
 decoder carry the `[kombi-player]` prefix in this same file, including successful

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test: kombi_nav state machine + SOME/IP client against a fake KOMBI on 127.0.0.1, the iDrive-route watch,
-// and the daemon runtime end to end (src/cluster/nav_core.cpp, src/cluster/guidance/client.cpp).
-// Build: g++ -std=gnu++98 -Iinclude -Isrc -Itests tests/test_kombi_nav.cpp src/cluster/nav_core.cpp src/cluster/guidance/client.cpp -lpthread
+// and the daemon runtime end to end (src/cluster/nav_core.cpp, src/cluster/j29_client.cpp).
+// Build: g++ -std=gnu++98 -Iinclude -Isrc -Itests tests/test_kombi_nav.cpp src/cluster/nav_core.cpp src/cluster/j29_client.cpp -lpthread
 #include "cluster/nav_core.hpp"
 #include "kombi_nav_test_util.hpp"
 #include <assert.h>
@@ -84,7 +84,7 @@ struct Rig {
     Graph g;
     KombiClient c;
     TestLink l;
-    GuidanceDisplay d;
+    J29Display d;
     Core core;
     explicit Rig(const Settings& s = noApproach())
         : g(0xC8, 255), c("127.0.0.1", k.port()), l(c, g), d(g, l.link), core(d, s, &logFn, NULL) {
@@ -216,6 +216,13 @@ struct Nav {
     NavMessages m;
     Nav() { Bytes s = status(1); m.store(0x8003, &s[0], s.size()); }
     void step(int type, const char* road) { Bytes ns = navState(type, road); m.store(0x8006, &ns[0], ns.size()); }
+    // A step body that differs from step()'s only in the steps after it (the phone's next step looks the same).
+    void stepThen(int type, const char* road, int then_type, const char* then_road) {
+        std::vector<std::pair<int, std::string> > nx(1, std::make_pair(then_type, std::string(then_road)));
+        Bytes ns = navState(type, road, -1, nx);
+        m.store(0x8006, &ns[0], ns.size());
+    }
+    void guidance(int st) { Bytes s = status(st); m.store(0x8003, &s[0], s.size()); }
     void pos(int64_t metres, int secs) {
         std::string d;
         int u;
@@ -376,6 +383,23 @@ static void testTimeApproach() {
         r.feed(n.m, 2.0);
         assert(r.core.shown() && countLog("SHOW ") == 1);
     }
+    // a shown turn's position at the turn without seconds: not a fallback (the phone sends them, just not at 0 m)
+    {
+        Rig r(timeApproach());
+        Nav n;
+        n.step(7, "AT RD");
+        n.pos(300, 15);
+        r.feed(n.m, 0.0);
+        assert(r.core.shown());
+        n.pos(0, -1);                                                // no seconds field (-1: never > 0)
+        r.feed(n.m, 1.0);
+        n.pos(40, -1);
+        r.feed(n.m, 1.5);
+        assert(r.core.shown() && !r.core.takeFallback());
+        n.pos(60, -1);                                               // further out it still counts
+        r.feed(n.m, 2.0);
+        assert(r.core.takeFallback());
+    }
     // a route's first step before any position: not a fallback (no "no seconds" line for every route start)
     {
         Rig r(timeApproach());
@@ -400,6 +424,229 @@ static void testTimeApproach() {
         n.pos(1500, 0);
         r.feed(n.m, 2.0);
         assert(r.core.shown() && countLog("WARN") == 0);
+    }
+}
+
+// The turn is made and the next step looks the same (same type and road): drawn again as a new maneuver, judged by
+// the time rule from scratch, whichever of its body and its position comes first; a same step's body change (lanes)
+// with a little GPS noise is not a new step.
+static void testRenewedStep() {
+    for (int order = 0; order < 2; ++order) {
+        Rig r(timeApproach());
+        Nav n;
+        n.stepThen(8, "SAME RD", 8, "SAME RD");
+        n.pos(600, 30);
+        r.feed(n.m, 0.0);
+        assert(r.core.shown() && countLog("WARN") == 1);
+        n.pos(10, 1);
+        r.feed(n.m, 1.0);
+        if (order == 0) {                                            // body, its old position, then its own
+            n.stepThen(8, "SAME RD", 7, "OTHER ST");
+            r.feed(n.m, 2.0);
+            n.pos(0, 0);
+            r.feed(n.m, 2.5);
+            assert(r.core.shown() && countLog("NEW STEP") == 0);
+            n.pos(1300, 110);
+            r.feed(n.m, 3.0);
+        } else {                                                     // its position, then its body
+            n.pos(1300, 110);
+            r.feed(n.m, 2.0);
+            assert(r.core.shown() && countLog("NEW STEP") == 0);
+            n.stepThen(8, "SAME RD", 7, "OTHER ST");
+            r.feed(n.m, 3.0);
+        }
+        assert(hasLog(order == 0 ? "NEW STEP type 8: looks like the one shown, but 0 m -> 1300 m"
+                                 : "NEW STEP type 8: looks like the one shown, but 10 m -> 1300 m"));
+        if (order == 1) {                                            // its position came first: judged on the next one
+            assert(r.core.shown() && countLog("CLEAR") == 0);
+            n.pos(1250, 75);
+            r.feed(n.m, 3.5);
+        }
+        assert(!r.core.shown() && hasLog("CLEAR (approach)"));
+        n.pos(1200, 70);
+        r.feed(n.m, 4.0);
+        assert(!r.core.shown());
+        n.pos(1000, 50);
+        r.feed(n.m, 5.0);
+        assert(r.core.shown() && countLog("WARN") == 2 && countLog("SHOW ") == 2);
+        n.pos(400, 20);
+        r.feed(n.m, 6.0);
+        assert(countLog("MAIN") == 2 && countLog("NEW STEP") == 1);            // one main prompt each
+    }
+    // the same step: its body changes near the junction and the distance wobbles up a little
+    {
+        Rig r(timeApproach());
+        Nav n;
+        n.step(8, "SAME RD");
+        n.pos(500, 25);
+        r.feed(n.m, 0.0);
+        n.pos(300, 15);
+        r.feed(n.m, 1.0);
+        n.stepThen(8, "SAME RD", 7, "OTHER ST");
+        r.feed(n.m, 1.5);
+        n.pos(360, 16);
+        r.feed(n.m, 2.0);
+        assert(r.core.shown() && countLog("NEW STEP") == 0 && countLog("SHOW ") == 1 && countLog("CLEAR") == 0);
+    }
+    // no approach rule: still drawn again, as a new maneuver
+    {
+        Rig r;
+        Nav n;
+        n.step(8, "SAME RD");
+        n.pos(300, 15);
+        r.feed(n.m, 0.0);
+        n.pos(0, 0);
+        r.feed(n.m, 1.0);
+        n.stepThen(8, "SAME RD", 7, "OTHER ST");
+        n.pos(900, 60);
+        r.feed(n.m, 2.0);
+        assert(r.core.shown() && countLog("NEW STEP") == 1 && countLog("SHOW ") == 2);
+    }
+}
+
+// A DEPART at 0 m (route start, each reroute) is never drawn: the arrow shown stays through the reroute, and goes
+// after the grace time if nothing else comes.
+static void testDepart() {
+    {
+        Rig r(timeApproach());
+        Nav n;
+        n.step(1, "TOWARDS START RD");
+        n.pos(0, 0);
+        r.feed(n.m, 0.0);
+        r.feed(n.m, 0.25);
+        assert(!r.core.shown() && r.k.count() == 0 && countLog("DEPART") == 1 && hasLog("DEPART at 0 m: not shown"));
+        n.step(8, "FIRST RD");
+        n.pos(400, 20);
+        r.feed(n.m, 1.0);
+        assert(r.core.shown() && r.core.current().aa_type == 8 && countLog("SHOW ") == 1);
+        assert(!r.core.takeFallback());                              // the DEPART had no seconds: not a fallback
+        // a reroute: off, then a DEPART, then the new route's first turn
+        n.guidance(2);
+        r.feed(n.m, 2.0);
+        n.guidance(1);
+        n.step(1, "TOWARDS NEW RD");
+        n.pos(0, 0);
+        r.feed(n.m, 2.5);
+        assert(r.core.shown() && r.core.current().aa_type == 8 && countLog("SHOW ") == 1 && countLog("CLEAR") == 0);
+        assert(hasLog("DEPART at 0 m: not shown, the arrow shown stays"));
+        n.step(7, "NEW RD");
+        n.pos(300, 15);
+        r.feed(n.m, 3.0);
+        assert(r.core.shown() && r.core.current().aa_type == 7 && countLog("SHOW ") == 2);
+    }
+    // a DEPART that stays: the arrow shown goes after the grace time, counted from guidance off
+    {
+        Rig r(timeApproach());
+        Nav n;
+        n.step(8, "FIRST RD");
+        n.pos(400, 20);
+        r.feed(n.m, 0.0);
+        n.guidance(2);
+        r.feed(n.m, 1.0);
+        n.guidance(1);
+        n.step(1, "TOWARDS NEW RD");
+        n.pos(0, 0);
+        r.feed(n.m, 2.0);
+        r.feed(n.m, 8.9);
+        assert(r.core.shown());
+        r.feed(n.m, 9.1);
+        assert(!r.core.shown() && hasLog("CLEAR (depart only)"));
+    }
+    // a DEPART with a distance of its own is drawn as before
+    {
+        Rig r;
+        Nav n;
+        n.step(1, "TOWARDS START RD");
+        n.pos(200, 15);
+        r.feed(n.m, 0.0);
+        assert(r.core.shown() && countLog("DEPART") == 0);
+    }
+}
+
+// J29 idle text: the song title as the road name of our own graph (full the first time, in place after), never the
+// template's "600", cleared when playback stops, replaced by a full graph when a real maneuver arrives.
+static std::string idleRoad(const std::vector<Seen>& s, size_t from, int* dir) {
+    std::string road = "<none>";
+    for (size_t i = from; i < s.size(); ++i) {
+        const Bytes& b = s[i].body;
+        if (s[i].method == 0x0003 && modelType(b) == 3 && modelIndex(b) == 0) road = text0(b, NULL);
+        if (dir && s[i].method == 0x000A && modelType(b) == 15 && modelIndex(b) == 0 && b.size() > 33) *dir = b[33];
+    }
+    return road;
+}
+static void testJ29Idle() {
+    {
+        Rig r(inPlace());
+        assert(r.d.idleText("  Sense\t-  Band Maid ") == "Sense - Band Maid");
+        assert(r.d.idleText(std::string(80, 'x')).size() == 40);
+        r.core.idle("Sense - Band Maid", 0.0);
+        assert(r.k.count() == 97);
+        int dir = -1;
+        std::vector<Seen> s = r.k.seen();
+        assert(idleRoad(s, 0, &dir) == "Sense - Band Maid" && dir == 0);
+        for (size_t i = 0; i < s.size(); ++i)
+            if (s[i].method == 0x000A && modelType(s[i].body) == 29 && modelIndex(s[i].body) == 0)
+                assert(text0(s[i].body, NULL) == "");
+        assert(countLog("IDLE 'Sense - Band Maid'") == 1 && r.core.idleShown());
+        r.core.idle("Sense - Band Maid", 1.0);              // unchanged: nothing sent
+        assert(r.k.count() == 97);
+        r.core.idle("Anklebiters - Paramore", 2.0);         // changed: in-place block
+        size_t n = r.k.count();
+        assert(n > 97 && n < 97 + 40);
+        assert(idleRoad(r.k.seen(), 97, NULL) == "Anklebiters - Paramore");
+        r.feed(one(7, "TEST ST", curPos(800, "0.5", 5)), 3.0);   // a real maneuver: full graph over the idle one
+        assert(r.core.shown() && r.k.count() == n + 97);
+        assert(idleRoad(r.k.seen(), n, NULL) == "TEST ST");
+    }
+    {
+        Rig r(inPlace());
+        r.core.idle("Sense", 0.0);
+        assert(r.k.count() == 97);
+        r.core.idle("", 1.0);                                // playback stopped: the factory cancel
+        assert(!r.core.idleShown() && r.k.count() > 97 && countLog("CLEAR (nothing playing)") == 1);
+    }
+    {
+        setenv("NBT_KOMBI_MEDIA_DIR", "1", 1);
+        setenv("NBT_KOMBI_MEDIA_DIST", "--", 1);
+        Rig r(inPlace());
+        r.core.idle("Sense", 0.0);
+        int dir = -1;
+        std::vector<Seen> s = r.k.seen();
+        assert(idleRoad(s, 0, &dir) == "Sense" && dir == 1);
+        unsetenv("NBT_KOMBI_MEDIA_DIR");
+        unsetenv("NBT_KOMBI_MEDIA_DIST");
+    }
+    {   // search mode: the direction steps every NBT_KOMBI_MEDIA_CYCLE_S with its value in front of the title
+        setenv("NBT_KOMBI_MEDIA_CYCLE", "dir", 1);
+        setenv("NBT_KOMBI_MEDIA_CYCLE_FROM", "11", 1);
+        setenv("NBT_KOMBI_MEDIA_CYCLE_TO", "12", 1);
+        setenv("NBT_KOMBI_MEDIA_CYCLE_S", "5", 1);
+        setenv("NBT_KOMBI_MEDIA_UNIT", "7", 1);
+        Rig r(inPlace());
+        r.core.idle("Sense", 100.0);
+        int dir = -1;
+        assert(idleRoad(r.k.seen(), 0, &dir) == "[d 11] Sense" && dir == 11);
+        std::vector<Seen> s = r.k.seen();
+        for (size_t i = 0; i < s.size(); ++i)
+            if (s[i].method == 0x000A && modelType(s[i].body) == 29 && modelIndex(s[i].body) == 0) {
+                int u = -1;
+                assert(text0(s[i].body, &u) == "" && u == 7);
+            }
+        size_t n = r.k.count();
+        r.core.idle("Sense", 102.0);                        // same step: nothing
+        assert(r.k.count() == n);
+        r.core.idle("Sense", 105.5);                        // next step: in place, direction 12
+        dir = -1;
+        assert(r.k.count() > n && idleRoad(r.k.seen(), n, &dir) == "[d 12] Sense" && dir == 12);
+        n = r.k.count();
+        r.core.idle("Sense", 110.5);                        // wraps to 11
+        dir = -1;
+        assert(idleRoad(r.k.seen(), n, &dir) == "[d 11] Sense" && dir == 11);
+        unsetenv("NBT_KOMBI_MEDIA_CYCLE");
+        unsetenv("NBT_KOMBI_MEDIA_CYCLE_FROM");
+        unsetenv("NBT_KOMBI_MEDIA_CYCLE_TO");
+        unsetenv("NBT_KOMBI_MEDIA_CYCLE_S");
+        unsetenv("NBT_KOMBI_MEDIA_UNIT");
     }
 }
 
@@ -446,6 +693,9 @@ int main() {
         setenv("NBT_WIRELESS", "0", 1);
         assert(nbt::wirelessEnabledForTransport() == false);     // NBT_WIRELESS=0 still wins
         // every switch in nbt-aad.env parses the same way
+        assert(nbt::usbSettingOn("1", false) == true);            // NBT_SPEECH_BT=1 / 0 / unset + flag file
+        assert(nbt::usbSettingOn("0", true) == false);
+        assert(nbt::usbSettingOn(NULL, false) == false);
         assert(nbt::usbSettingOn("1", false) == true);
         assert(nbt::usbSettingOn("0", true) == false);           // env forces it off
         assert(nbt::usbSettingOn(NULL, true) == true);           // flag file, no env
@@ -777,7 +1027,7 @@ int main() {
         KombiClient c("127.0.0.1", 9, 500);
         TestLink l(c, g);
         g_log.clear();
-        GuidanceDisplay d(g, l.link);
+        J29Display d(g, l.link);
         Core core(d, noApproach(), &logFn, NULL);
         std::vector<Tick> drive = demoDrive(demoRoute());
         NavView v;
@@ -977,6 +1227,9 @@ int main() {
     yieldThroughChild((1u << KombiNav::kWatchPosixSpawn) | (1u << KombiNav::kWatchQnxSpawn), KombiNav::kWatchPopen);
     yieldThroughChild(7u, -1);                                               // nothing starts: no yield, AA carries on
     testTimeApproach();
+    testRenewedStep();
+    testDepart();
+    testJ29Idle();
     printf("test_kombi_nav OK\n");
     return 0;
 }

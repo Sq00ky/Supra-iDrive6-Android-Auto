@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host fault-injection tests. No QNX, networking or firmware is executed.
 #include "cluster/video/native/screen_output.hpp"
 using namespace kombi::pip::screen;

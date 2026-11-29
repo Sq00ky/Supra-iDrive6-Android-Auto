@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "audio/asound_device.hpp"
+#include "audio/a2i_stream.hpp"
 #include <dlfcn.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,7 +40,8 @@ typedef const char* (*FnStrerror)(int);
 const uint32_t AsoundDevice::kChannels;
 
 AsoundDevice::AsoundDevice()
-    : shim_path_(NULL), want_rate_(48000), force_rate_(0), pcm_sel_(NULL), frag_cfg_(4096), frags_cfg_(5), lib_(NULL),
+    : shim_path_(NULL), want_rate_(48000), force_rate_(0), pcm_sel_(NULL), frag_cfg_(4096), frags_cfg_(5),
+      a2i_ep_(NULL), a2i_(NULL), a2i_fallback_(false), lib_(NULL),
       pcm_(NULL), rate_(0), frag_bytes_(0),
       write_errors_(0), prepares_(0), writes_(0), writes_blocked_(0), lead_min_(0), lead_max_(0), lead_seen_(false) {
     memset(fn_, 0, sizeof(fn_));
@@ -57,6 +60,10 @@ void AsoundDevice::configure(const char* shim_path, uint32_t want_rate, uint32_t
 }
 
 bool AsoundDevice::load() {
+    if (a2i_ep_) {
+        printf("[Browser] output: A2I input %s (Entertainment source), the libasound shim is not used\n", a2i_ep_);
+        return true;
+    }
     if (lib_) return true;
     lib_ = dlopen(shim_path_, RTLD_NOW | RTLD_LOCAL);
     if (!lib_) {
@@ -84,7 +91,53 @@ void AsoundDevice::unload() {
 // (= fragment) size that is a power of two of at least 32 bytes, 1..256 packages, and a whole buffer of at least twice
 // the device period. Car log 2026-11-01: "check_parameter: Invalid uSizeOfPackage: 3528" (20 ms at 44.1 kHz), which
 // snd_pcm_plugin_params reports as -22. A refused open can leave the handle half set up, so every try reopens it.
+// Entertainment source: 4096-byte mixer blocks (23 ms) into a 24 KiB queue (139 ms), drained by the A2I worker in
+// 1 KiB buffers at the input's pace. About the shim's 4096 x5 (116 ms), so the video lip sync stays where it was.
+static const uint32_t kA2iFragBytes = 4096;
+static const size_t kA2iQueueBytes = 24576;
+static const int kA2iWriteWaitMs = 500;   // longer = the worker is stuck: the write fails (50 in a row reopen)
+
+bool AsoundDevice::openA2i() {
+    if (a2i_) return true;
+    A2IPlaybackStream* s = new A2IPlaybackStream("BrowserA2I", kA2iQueueBytes);
+    A2IStreamConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.endpoint = a2i_ep_;
+    cfg.fallback_endpoint = NULL;
+    cfg.sample_rate = A2I_SAMPLE_RATE_44K;
+    cfg.channels = A2I_CHANNELS_STEREO;
+    cfg.buffer_size = A2I_BUFFER_SIZE_STEREO;
+    cfg.cookie_primary = A2I_COOKIE_LEGACY_PLAYBACK;   // what audioprobe opened /input_stereo_0 with on the car
+    cfg.cookie_alternate = A2I_COOKIE_FACTORY;
+    cfg.timeout_ms = 2000;
+    if (!s->open(cfg)) {
+        printf("[Browser] could not open the A2I input %s (Entertainment source)\n", a2i_ep_);
+        delete s;
+        return false;
+    }
+    if (!s->start(true)) {
+        printf("[Browser] the A2I input %s opened but did not start\n", a2i_ep_);
+        s->stop();
+        delete s;
+        return false;
+    }
+    a2i_ = s;
+    rate_ = A2I_SAMPLE_RATE_44K;
+    frag_bytes_ = kA2iFragBytes;
+    printf("[Browser] device setup: A2I input %s, %u Hz x%u, %u-byte blocks, %u-byte queue (Entertainment source)\n",
+           a2i_ep_, (unsigned)rate_, (unsigned)kChannels, (unsigned)frag_bytes_, (unsigned)kA2iQueueBytes);
+    return true;
+}
+
 bool AsoundDevice::open() {
+    if (a2i_ep_) {
+        if (openA2i()) return true;
+        printf("[Browser] Entertainment source unavailable (%s did not open): falling back to the browser source "
+               "through the libasound shim for this run\n", a2i_ep_);
+        a2i_ep_ = NULL;
+        a2i_fallback_ = true;
+        if (!load()) return false;
+    }
     if (pcm_) return true;
     if (!lib_ && !load()) return false;
     int frag = frag_cfg_;     // NBT_BROWSER_FRAG
@@ -189,6 +242,14 @@ bool AsoundDevice::openWith(int frag, int frags) {
 }
 
 void AsoundDevice::close() {
+    if (a2i_) {
+        a2i_->stop();
+        printf("[Browser] A2I input %s closed (%u buffers written, %u underruns)\n", a2i_ep_, (unsigned)a2i_->writes(),
+               (unsigned)a2i_->underruns());
+        delete a2i_;
+        a2i_ = NULL;
+        return;
+    }
     if (!pcm_) return;
     snd_pcm_t* h = (snd_pcm_t*)pcm_;
     if (fn_[F_FLUSH]) ((FnFlush)fn_[F_FLUSH])(h, SND_PCM_CHANNEL_PLAYBACK);
@@ -198,6 +259,16 @@ void AsoundDevice::close() {
 }
 
 bool AsoundDevice::write(const int16_t* buf, size_t frames) {
+    if (a2i_) {
+        const size_t bytes = frames * kChannels * 2;
+        // Wait for room: the A2I worker drains the queue at the input's pace, so this blocks like the shim's write.
+        for (int waited = 0; a2i_->queued() + bytes > a2i_->ringCapacity(); waited += 2) {
+            if (waited >= kA2iWriteWaitMs || !a2i_->isRunning()) { ++write_errors_; return false; }
+            usleep(2000);
+        }
+        a2i_->write(reinterpret_cast<const uint8_t*>(buf), bytes);
+        return true;
+    }
     snd_pcm_t* h = (snd_pcm_t*)pcm_;
     const uint8_t* p = reinterpret_cast<const uint8_t*>(buf);
     size_t left = frames * kChannels * 2;

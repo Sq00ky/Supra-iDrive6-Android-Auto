@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // The only component allowed to own the physical PiP session. Control,
 // ScreenOutput, the selected resource profile and row-0 metadata preserve the protocol and
 // pixel layout verified by the standalone demo in the car.

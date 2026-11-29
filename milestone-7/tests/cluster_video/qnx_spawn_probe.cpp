@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Native QNX regression: spawn the player entry mode from a daemon worker.
 #include "cluster/video/service_spawn.hpp"
 // The offline SDK host is x86/GCC 4.4. Production ARM uses the real ARMv7

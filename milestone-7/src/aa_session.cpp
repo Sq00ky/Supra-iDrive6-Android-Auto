@@ -3,6 +3,7 @@
 #include <time.h>
 #include <fcntl.h>
 #include "nbt_env.hpp"
+#include "log_privacy.hpp"
 #include "sdr_builder.hpp"
 #include "crash_handler.hpp"
 #include <sys/select.h>
@@ -14,6 +15,7 @@
 #endif
 #include "aa_manifest.hpp"
 #include "aa_control_msgs.hpp"
+#include "aa_phone_status.hpp"
 #include "aa_proto.hpp"
 #include "audio/aa_media_msgs.hpp"
 #include <stdio.h>
@@ -108,6 +110,8 @@ AASession::AASession()
     nav_user_data_ = NULL;
     media_cb_ = NULL;
     media_user_data_ = NULL;
+    phone_cb_ = NULL;
+    phone_user_data_ = NULL;
     mic_open_ = false;
     mic_sent_ = 0;
     audio_frames_[0] = audio_frames_[1] = audio_frames_[2] = 0;
@@ -277,6 +281,11 @@ void AASession::setMediaStatusCallback(MediaStatusCallback cb, void* user_data) 
     media_user_data_ = user_data;
 }
 
+void AASession::setPhoneCallCallback(PhoneCallCallback cb, void* user_data) {
+    phone_cb_ = cb;
+    phone_user_data_ = user_data;
+}
+
 bool AASession::micOpen() {
     pthread_mutex_lock(&touch_mutex_);
     bool o = mic_open_;
@@ -310,7 +319,8 @@ bool AASession::sendMicFrame(const std::vector<uint8_t>& pcm) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
-    std::vector<uint8_t> msg;
+    std::vector<uint8_t>& msg = mic_message_scratch_;
+    msg.clear();
     msg.reserve(pcm.size() + 10);
     msg.push_back(0x00);
     msg.push_back(0x00);
@@ -565,7 +575,7 @@ void AASession::checkRxRecord(uint8_t channel, uint8_t flags, const std::vector<
     for (int i = 5; i < 13; ++i) seq = (seq << 8) | p[i];
     bool odd = type != 0x17 || p[1] != 0x03 || p[2] != 0x03 || rlen + 5 != payload.size();
     bool jump = rx_seq_known_ && seq != rx_seq_next_;
-    if (odd || jump || rx_records_ <= 32) {
+    if (odd || jump || (rx_records_ <= 32 && nbt::logVerbose())) {
         char note[64] = "";
         if (jump) snprintf(note, sizeof(note), " SEQUENCE JUMP (expected %llu)", (unsigned long long)rx_seq_next_);
         else if (odd) snprintf(note, sizeof(note), " UNEXPECTED HEADER");
@@ -855,17 +865,14 @@ bool AASession::sendAll(const uint8_t* data, size_t length) {
 }
 
 bool AASession::sendFrame(uint8_t channel, uint8_t flags, const uint8_t* payload, size_t length) {
-    if (length > 0xFFFFU) return false;
-    std::vector<uint8_t> frame;
-    frame.reserve(length + 4);
-    frame.push_back(channel);
-    frame.push_back(flags);
-    frame.push_back(static_cast<uint8_t>((length >> 8) & 0xFF));
-    frame.push_back(static_cast<uint8_t>(length & 0xFF));
-    if (length > 0) {
-        if (!payload) return false;
-        frame.insert(frame.end(), payload, payload + length);
-    }
+    if (length > 0xFFFFU || (length > 0 && !payload)) return false;
+    std::vector<uint8_t>& frame = send_frame_scratch_;
+    frame.resize(length + 4);
+    frame[0] = channel;
+    frame[1] = flags;
+    frame[2] = static_cast<uint8_t>((length >> 8) & 0xFF);
+    frame[3] = static_cast<uint8_t>(length & 0xFF);
+    if (length) memcpy(&frame[4], payload, length);
     return sendAll(&frame[0], frame.size());
 }
 
@@ -1056,9 +1063,9 @@ bool AASession::sendSensorEvent(uint32_t sensor_type) {
         }
         buildLocationEvent(f, plain);
         if (location_sent_++ % 60 == 0)
-            printf("[AASession] >>> Sensor LOCATION event #%u (%.6f, %.6f, accuracy %.1f m, speed %.2f m/s%s, bearing %.1f%s, "
+            printf("[AASession] >>> Sensor LOCATION event #%u (%s, accuracy %.1f m, speed %.2f m/s%s, bearing %.1f%s, "
                    "altitude %.1f m%s)\n",
-                   location_sent_, f.lat_e7 / 1e7, f.lon_e7 / 1e7, f.accuracy_e3 / 1000.0, f.speed_e3 / 1000.0,
+                   location_sent_, nbt::logPosition(f.lat_e7, f.lon_e7).c_str(), f.accuracy_e3 / 1000.0, f.speed_e3 / 1000.0,
                    f.has_speed ? "" : " not sent", f.bearing_e6 / 1e6, f.has_bearing ? "" : " not sent",
                    f.altitude_e2 / 100.0, f.has_altitude ? "" : " not sent");
     } else if (sensor_type == 2) { // COMPASS: the newest heading (postCarCompass)
@@ -1225,6 +1232,14 @@ void AASession::sessionLoop() {
         return;
     }
 
+    // Reuse the input buffer across frames. Encrypted frames leave this vector untouched after decrypting,
+    // which avoids one allocation/free per incoming fragment. unencrypted frames may transfer its storage below.
+    std::vector<uint8_t> payload;
+    // These buffers form a small reusable pool for decrypted, unfragmented messages. Video hands its buffer to the
+    // decoder queue and receives a recycled buffer back through the callback.
+    std::vector<uint8_t> decrypted_chunk;
+    std::vector<uint8_t> frame_data;
+
     // Step 2: Read incoming frames from the phone
     while (isRunning()) {
         // Forced acks are due on time even while video keeps select() from ever timing out.
@@ -1253,9 +1268,11 @@ void AASession::sessionLoop() {
         {
             static unsigned frame_count[256];
             static int verbose = -1;
-            if (verbose < 0) verbose = getenv("NBT_VERBOSE") ? 1 : 0;
-            if (!verbose && (channel == 6 || channel == 9 || channel == 12 || channel == 14 ||
-                             channel == AA_CH_SYSTEM_AUDIO)) {
+            if (verbose < 0) verbose = nbt::logVerbose() ? 1 : 0;   // NBT_VERBOSE=0 used to count as on
+            // Without NBT_VERBOSE no per-frame lines at all (#324): they fill the log, and the message lines below
+            // ("Received ...", "Sent ...") already say what the phone did. Errors are logged either way.
+            if (!verbose) logit = false;
+            else if (channel == 6 || channel == 9 || channel == 12 || channel == 14 || channel == AA_CH_SYSTEM_AUDIO) {
                 unsigned n = frame_count[channel]++;
                 logit = (n < 30) || ((n % 300) == 0);
             }
@@ -1279,7 +1296,7 @@ void AASession::sessionLoop() {
         }
 
         if (length > 0) {
-            std::vector<uint8_t> payload(length);
+            payload.resize(length);
             if (!readExact(&payload[0], length)) {
                 printf("[AASession] Failed to read payload bytes (%u bytes).\n", length);
                 break;
@@ -1287,7 +1304,8 @@ void AASession::sessionLoop() {
 
             // Decrypt payload if frame has encryption flag (0x08)
             g_crumb_stage = 2;
-            std::vector<uint8_t> decrypted_chunk;
+            decrypted_chunk.clear();
+            frame_data.clear();
             if (flags & 0x08) {
                 checkRxRecord(channel, flags, payload);
                 if (!cryptor_.decrypt(&payload[0], payload.size(), decrypted_chunk)) {
@@ -1316,12 +1334,11 @@ void AASession::sessionLoop() {
                 decrypted_any_ = true;
                 undecrypted_ = 0;
             } else {
-                decrypted_chunk = payload;
+                decrypted_chunk.swap(payload);  // this input buffer is no longer needed separately
             }
 
             // Reassemble fragmented frames per channel
             uint8_t frame_type = flags & 0x03; // 0=MIDDLE, 1=FIRST, 2=LAST, 3=BULK
-            std::vector<uint8_t> frame_data;
 
             // Bound reassembly memory: a lost LAST fragment or garbage must not grow it forever.
             if (reassembly_[channel].size() + decrypted_chunk.size() > (8u * 1024u * 1024u)) {
@@ -1340,19 +1357,22 @@ void AASession::sessionLoop() {
                 reassembly_wire_[channel] = length;
                 continue; // Wait for remaining fragments
             } else if (frame_type == 0x00) { // MIDDLE
+                if (reassembly_total_.find(channel) == reassembly_total_.end()) {
+                    printf("[AASession] MIDDLE fragment on channel %u with no FIRST: dropping\n", channel);
+                    continue;
+                }
                 reassembly_[channel].insert(reassembly_[channel].end(),
                                              decrypted_chunk.begin(), decrypted_chunk.end());
                 reassembly_wire_[channel] += length;
                 continue; // Wait for remaining fragments
             } else if (frame_type == 0x02) { // LAST
-                bool had_first = reassembly_total_.find(channel) != reassembly_total_.end() ||
-                                 !reassembly_[channel].empty();
+                bool had_first = reassembly_total_.find(channel) != reassembly_total_.end();
                 reassembly_[channel].insert(reassembly_[channel].end(),
                                              decrypted_chunk.begin(), decrypted_chunk.end());
                 reassembly_wire_[channel] += length;
                 uint32_t expect = reassembly_total_[channel];
                 uint32_t wire = reassembly_wire_[channel];
-                frame_data = reassembly_[channel];
+                frame_data.swap(reassembly_[channel]);
                 reassembly_[channel].clear();
                 reassembly_total_.erase(channel);
                 reassembly_wire_.erase(channel);
@@ -1368,7 +1388,10 @@ void AASession::sessionLoop() {
                     continue;
                 }
             } else { // 0x03 = BULK (Single unfragmented message)
-                frame_data = decrypted_chunk;
+                reassembly_[channel].clear();
+                reassembly_total_.erase(channel);
+                reassembly_wire_.erase(channel);
+                frame_data.swap(decrypted_chunk);
             }
 
             // Dump first bytes in hex
@@ -1485,6 +1508,12 @@ void AASession::sessionLoop() {
                 if (media_cb_)
                     media_cb_(msg_id, frame_data.size() > 2 ? &frame_data[2] : NULL,
                               frame_data.size() > 2 ? frame_data.size() - 2 : 0, media_user_data_);
+            } else if (channel == AA_CH_PHONE_STATUS && msg_id >= 0x8000) {
+                // Phone status: calls and their state. Not an AV channel, so its 0x8001 must not reach the AV start below.
+                if (msg_id == 0x8001 && phone_cb_)
+                    phone_cb_(aaPhoneInCall(frame_data.size() > 2 ? &frame_data[2] : NULL,
+                                            frame_data.size() > 2 ? frame_data.size() - 2 : 0),
+                              phone_user_data_);
             } else if (channel == AA_CH_MEDIA_BROWSER) {
                 // Media browser probe (NBT_AA_BROWSE=1, sdr_builder addMediaBrowserProbe): the phone only opens this
                 // channel if it still serves the service. Log everything it sends, so one drive answers whether a browse
@@ -1564,7 +1593,7 @@ void AASession::sessionLoop() {
                 printf("[AASession] >>> Received VideoFocusIndication on Channel %u.\n", channel);
             } else if (msg_id == 0x0000 || msg_id == 0x0001) { // AV Media Data (Live H.264 video frames)
                 media_frames_++;
-                if ((media_frames_ % 30) == 1) {
+                if (nbt::logVerbose() && (media_frames_ % 30) == 1) {
                     printf("[AASession] >>> Streaming Media Frame %u on Channel %u (%u bytes)\n",
                            media_frames_, channel, static_cast<unsigned int>(frame_data.size()));
                 }
@@ -1630,12 +1659,12 @@ void AASession::sessionLoop() {
                                    static_cast<uint64_t>(p[9]);
                         }
 
-                        // VideoManager owns the hardware decoder feed and performs any
-                        // in-band SPS/PPS prepend next to the mdev Message 3 send. Keep
-                        // AASession limited to protocol parsing and fixed-offset slicing.
+                        // VideoManager owns the hardware decoder feed and sends cached SPS/PPS beside the H.264 bytes
+                        // in the mdev Message 3 iov. Transfer the decrypted message buffer so the access unit is not
+                        // copied just to move it across the callback boundary.
                         if (video_cb_) {
                             g_crumb_stage = 4;
-                            video_cb_(media_frames_, nal_ptr, nal_len, pts, video_user_data_);
+                            video_cb_(media_frames_, frame_data, offset, nal_len, pts, video_user_data_);
                             g_crumb_stage = 3;
                         }
                     }
@@ -1735,7 +1764,7 @@ void AASession::sessionLoop() {
                     printf("[AASession] >>> ByeByeResponse from the phone: ending the session\n");
                     break;
                 } else if (msg_id == 11) { // PingRequest
-                    printf("[AASession] >>> Received PingRequest. Replying with PingResponse...\n");
+                    if (nbt::logVerbose()) printf("[AASession] >>> Received PingRequest. Replying with PingResponse...\n");
                     enum { MSG_PING_RESPONSE = 0x000C, F_TIMESTAMP = 1 };
                     proto::ProtoWriter ping_resp(MSG_PING_RESPONSE);   // echoes the request's timestamp
                     uint64_t timestamp;

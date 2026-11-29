@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Native cluster session: DisplaySink discovery/handshake and Guidance RPCs.
 #pragma once
 #include "pip.hpp"
 #include "qnx_abi.hpp"
 #include "presentation.hpp"
 #include "factory_profile.hpp"
-#include "cluster/guidance/graph_template.hpp"
+#include "cluster/j29_graph_template.hpp"
+#include "cluster/j29_guidance_reply.hpp"
 
 using namespace kombi::pip::detail;
 using nbt::cluster::VideoProfile;
@@ -85,7 +88,7 @@ struct Control {
     bool sink(bool initial) {
         uint8_t packet[64] = {};
         int message_size = message(control, packet, sizeof(packet), false, initial);
-        if (!initial && message_size == SomeIpHeaderBytes && get32(packet) == 0xffff8000) {
+        if (!initial && message_size == SomeIpHeaderBytes && nbt::kombinav::isServerCookie(packet)) {
             return true;
         }
 

@@ -46,6 +46,10 @@
 //   NBT_DUCK_DB          media level while ducked, dB (default -12)
 //   NBT_DUCK_ATTACK_MS / NBT_DUCK_RELEASE_MS / NBT_DUCK_HOLD_MS   ramp down / up / hold (default 80 / 500 / 600)
 //   NBT_MEDIA_GAIN_DB / NBT_GUIDANCE_GAIN_DB / NBT_SYSTEM_GAIN_DB fixed per-stream gains (default 0)
+//   NBT_SPEECH           default on (0 = off): guidance plays on the nav prompt channel (speech_out.hpp) over the radio,
+//                        unless NBT_SPEECH_SRC=0;
+//                        a guidance stream goes into the mix (AA media ducked) when the browser source carries AA
+//                        media (the car mutes it under that focus) or SpeechOut cannot take it at its start
 
 #include "audio/asound_device.hpp"
 #include "audio/audio_route.hpp"
@@ -56,6 +60,7 @@
 #include "audio/mixer.hpp"
 #include "audio/resampler.hpp"
 #include "audio/route_policy.hpp"
+#include "audio/speech_out.hpp"
 #include "audio/stream_input.hpp"
 #include <pthread.h>
 #include <stdint.h>
@@ -81,7 +86,8 @@ public:
     // rate / channels: the format the phone declared for this stream in START_INDICATION (0 = it gave none: the rate
     // is then measured from the timestamps, among the rates offered for the stream).
     virtual void onStreamState(uint8_t channel, bool started, uint32_t rate, uint32_t channels);
-    // Session ended (session thread): stop the mixer, close the device, remove the connection.
+    // Session ended (session thread): stop the mixer, close the device, remove the connection, give the nav prompt
+    // focus back.
     virtual void onSessionEnded();
     // Phone closed the mic (Assistant): refocus("mic closed").
     virtual void onMicClosed();
@@ -89,6 +95,8 @@ public:
     void refocus(const char* why);
     // Live media gain 0..1 (the volume slider). Ramped inside the mixer, safe from any thread; 0 = silent.
     void setMediaGain(float g);
+    // Shutdown starts: drops the queued nav prompt focus requests.
+    virtual void cancelPending();
     // Daemon shutdown.
     virtual void stop();
 
@@ -111,6 +119,10 @@ public:
     void mixerLoop();
     void routeGranted();
     void releaseDone();
+    // CLOCK_MONOTONIC ms, truncated to 32 bits (the iDrive app's nowMs() clock), of the last "audioconn -b" we ran;
+    // 0 = none yet. iDrive opens its Media/Radio screen when the Entertainment source is built (car 2026-11-28: build
+    // 833.05, context 20 at 833.27): the app must not take that screen for an iDrive popup. Read from the main loop.
+    uint32_t lastBuildMs() const { return last_build_ms_; }
 
 private:
     BrowserAudio(const BrowserAudio&);
@@ -124,6 +136,7 @@ private:
     void requestRoute(const char* why);
     void releaseRoute(const char* why);
     bool routedForPlayback();
+    bool mediaOnSource(uint64_t now);   // the browser source carries AA media (RoutePolicy::carriesMedia)
     void logStats(bool force);
     void consumed(int s, size_t bytes);   // reports to consumed_fn_
     void discard(int s);                  // clears stream s's ring, reporting the bytes
@@ -163,6 +176,7 @@ private:
     // config
     uint32_t conn_;
     bool refocus_;
+    volatile uint32_t last_build_ms_;
     DuckConfig duck_cfg_;
 
     // The libasound shim and its device (mixer thread; loaded at init).
@@ -177,6 +191,9 @@ private:
     bool drift_on_;                            // NBT_BROWSER_DRIFT (default on)
     volatile bool drift_reset_;                // set by the session thread at a media start
     int32_t drift_applied_;                    // trim currently set on the media resampler (mixer thread)
+    bool backlog_trim_on_;                     // NBT_BROWSER_BACKLOG_TRIM (default on; backlog_trim.hpp)
+    uint64_t backlog_trim_ms_;                 // when the media backlog was last dropped (mixer thread)
+    unsigned backlog_trims_;                   // media backlog drops this process (mixer thread)
     uint32_t waited_blocks_, waited_ms_;       // stats interval (mixer thread)
     uint64_t waited_blocks_total_;             // session (mixer thread)
     uint32_t preroll_ms_;                      // NBT_BROWSER_PREROLL_MS (0 = off)
@@ -193,7 +210,12 @@ private:
     pthread_mutex_t lock_;
     RoutePolicy route_policy_;
     uint64_t last_sound_ms_;
-    uint64_t last_media_ms_;            // last AA media sound or open media stream (0 = none this session)
+    uint64_t last_media_ms_;            // last AA media sound or open media stream (0 = none this session; lock_)
+
+    // NBT_SPEECH: guidance on the nav prompt channel. Own route: releaseRoute() cancels route_'s pending jobs.
+    AudioRoute speech_route_;
+    SpeechOut speech_;
+    bool guidance_to_speech_;           // the open GUIDANCE stream plays on speech_ (session thread)
 
     // stats
     uint64_t blocks_;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // The native service supplies scaled pixels. Check our buffer request and
 // packing contract without pretending to emulate its filter or acceleration.
 #include "hardware_peer.hpp"

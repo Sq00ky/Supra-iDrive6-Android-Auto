@@ -43,6 +43,7 @@ set(SOURCES
     src/audio/config.cpp
     src/audio/bt_audio.cpp
     src/audio/speech_out.cpp
+    src/audio/speech_focus.cpp
     src/audio/mic_uplink.cpp
     src/audio/a2i_stream.cpp
     src/audio/audio_route.cpp
@@ -64,6 +65,8 @@ set(SOURCES
     src/aa_cryptor.cpp
     src/bluetooth_manager.cpp
     src/wireless_setup.cpp
+    src/wfd_own.cpp
+    src/gcf_client.cpp
     src/touch_probe.cpp
     src/dsi_client.cpp
     src/audio/voice_scenario.cpp
@@ -78,11 +81,13 @@ set(SOURCES
     src/car/vehicle.cpp
     src/sdr_builder.cpp
     src/crash_handler.cpp
-    src/cluster/guidance/client.cpp
-    src/cluster/guidance/display.cpp
+    src/cluster/j29_client.cpp
+    src/cluster/j29_display.cpp
     src/cluster/nav_core.cpp
     src/cluster/hud_terminal.cpp
     src/cluster/hud6wa_display.cpp
+    src/cluster/ric_media.cpp
+    src/gesture_sniff.cpp
     src/volume_osd.cpp
     src/audio/speex.c
 )

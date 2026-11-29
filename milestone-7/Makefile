@@ -40,6 +40,7 @@ SRCS = src/main.cpp \
        src/audio/config.cpp \
        src/audio/bt_audio.cpp \
        src/audio/speech_out.cpp \
+       src/audio/speech_focus.cpp \
        src/audio/mic_uplink.cpp \
        src/audio/a2i_stream.cpp \
        src/audio/audio_route.cpp \
@@ -61,8 +62,11 @@ SRCS = src/main.cpp \
        src/aa_cryptor.cpp \
        src/bluetooth_manager.cpp \
        src/wireless_setup.cpp \
+       src/wfd_own.cpp \
+       src/gcf_client.cpp \
        src/touch_probe.cpp \
        src/dsi_client.cpp \
+       src/favourite_overlay_daemon.cpp \
        src/audio/voice_scenario.cpp \
        src/audio/bt_play.cpp \
        src/most/client.cpp \
@@ -75,12 +79,16 @@ SRCS = src/main.cpp \
        src/car/vehicle.cpp \
        src/sdr_builder.cpp \
        src/crash_handler.cpp \
-       src/cluster/guidance/client.cpp \
-       src/cluster/guidance/display.cpp \
+       src/cluster/j29_client.cpp \
+       src/cluster/j29_display.cpp \
        src/cluster/nav_core.cpp \
        src/cluster/hud_terminal.cpp \
        src/cluster/hud6wa_display.cpp \
-       src/volume_osd.cpp
+       src/cluster/ric_media.cpp \
+       src/gesture_sniff.cpp \
+       src/volume_osd.cpp \
+       src/volume_pill.cpp \
+       src/compat_stdcxx.cpp
 
 # C sources: the vendored speexdsp resampler (third_party/speexdsp, BSD-3), built through src/audio/speex.c.
 CSRCS = src/audio/speex.c
@@ -98,6 +106,11 @@ TARGET = nbt-aad
 
 .PHONY: all clean check $(TARGET)
 
+all: $(TARGET) test_display test_controls plugin rhmiapp wfd_probe pf_aa
+ifeq ($(CLUSTER_PROFILE),g30)
+all: kombi-player
+endif
+
 # Host tests with the Linux g++ (tests/Makefile), not qcc.
 check:
 	$(MAKE) -C tests check
@@ -106,8 +119,6 @@ check:
 check-cluster-video:
 	$(MAKE) -C tests check-cluster-video
 check-g30: check-cluster-video
-
-all: $(TARGET) test_display test_controls plugin rhmiapp wfd_probe pf_aa
 
 $(TARGET): $(CLUSTER_OUT)/$(TARGET)
 	@cmp -s $< $@ || cp $< $@
@@ -141,9 +152,14 @@ RHMI_LIBS = $(wildcard $(RHMI_LIBDIR)/libAppFramework.A.so $(RHMI_LIBDIR)/libCor
 .PHONY: rhmiapp
 rhmiapp: rhmiapp/libNbtAad.so
 
-rhmiapp/libNbtAad.so: rhmiapp/nbt_aad_app.cpp
+.PHONY: rhmiapp/libNbtAad.so
+rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
+	@cmp -s $< $@ || cp $< $@
+
+$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/favourite_colour.hpp src/favourite_picker.hpp
 	@echo [BUILD] PluginApp $@
-	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
+	@mkdir -p $(@D)
+	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
 	@echo [DONE] Built $@ - install with NbtAad.manifest, NbtAad.xml, NbtAad_ALL_*.zip into Plugins/NbtAad
 
 .PHONY: plugin
@@ -177,6 +193,10 @@ $(CLUSTER_OBJECTS)/%.o: %.c $(CLUSTER_PROFILE_HEADERS)
 
 # Standalone read-only probe for the car's Wi-Fi Direct group (NBT_ALT_WIFI=DIRECT): prints ifconfig wfd0, the
 # decoded WFDPass/WFDWps files, raw mwud replies and the Wi-Fi persistency strings. Not part of nbt-aad.
+vinprobe: tools/vinprobe.cpp src/alt_wifi.hpp src/wfd_own.hpp
+	@echo [CXX] tools/vinprobe.cpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/vinprobe.cpp -lsocket -lang-c++
+
 wfd_probe: tools/wfd_probe.cpp src/alt_wifi.hpp src/wireless_setup.hpp
 	@echo [CXX] tools/wfd_probe.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/wfd_probe.cpp -lsocket -lang-c++
@@ -198,7 +218,7 @@ volcap: tools/volcap.cpp src/dsi_client.cpp src/dsi_client.hpp src/most/ids.hpp 
 
 clean:
 	@echo [CLEAN] Removing object files and binaries
-	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) test_display test_controls plugin/libhmiaad.so plugin/plugin_check wfd_probe pf_aa
+	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET) test_display test_controls plugin/libhmiaad.so plugin/plugin_check wfd_probe vinprobe pf_aa hudprobe
 	rm -f $(SRCS:.cpp=.o) $(SRCS:.cpp=.d) $(CSRCS:.c=.o) $(CSRCS:.c=.d)
 	rm -rf build/cluster build/g30
 
@@ -214,6 +234,19 @@ osd1281probe: tools/osd1281probe.cpp
 lmrestore: tools/lmrestore.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/lmrestore.cpp -lang-c++
 
+# ricprobe: one text model to the KOMBI's list service (SOME/IP 0xB00E), to see whether it takes frames from a second
+# client (see tools/ricprobe.cpp). Not part of `all`.
+ricprobe: tools/ricprobe.cpp src/cluster/ric_list.hpp src/cluster/j29_graph.hpp
+	@echo [CXX] tools/ricprobe.cpp
+	$(CXX) $(CXXFLAGS) -o $@ tools/ricprobe.cpp -lsocket -lang-c++
+	@echo [DONE] Built $@
+
+# hudprobe: standalone read-only layout discovery over MOST, with an Ethernet KOMBI reachability check.
+HUDPROBE_SRCS = tools/hudprobe.cpp src/most/client.cpp src/dsi_client.cpp
+
+hudprobe: $(HUDPROBE_SRCS) tools/hudprobe_protocol.hpp tools/hudprobe_visual.hpp tools/hudprobe_text.hpp $(wildcard src/most/*.hpp) src/cluster/hudterm.hpp src/dsi_client.hpp
+	$(CXX) $(CXXFLAGS) -o $@ $(HUDPROBE_SRCS) -lsocket -lang-c++
+
 # kdprobe: the supported overlay path -- KD window + EGL/GLES surface (see tools/kdprobe.cpp).
 kdprobe: tools/kdprobe.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/kdprobe.cpp -L./lib -lscreen -lKD -lEGL -lGLESv2 -lang-c++ -lm
@@ -223,7 +256,7 @@ kdprobe: tools/kdprobe.cpp
 CLUSTER_VIDEO_SRC = src/cluster/video
 CLUSTER_VIDEO_HEADERS = $(wildcard $(CLUSTER_VIDEO_SRC)/*.hpp \
                        $(CLUSTER_VIDEO_SRC)/native/*.hpp $(CLUSTER_VIDEO_SRC)/native/*.inc \
-                       src/cluster/guidance/*.hpp) $(CLUSTER_PROFILE_HEADERS) \
+                       src/cluster/j29_*.hpp) $(CLUSTER_PROFILE_HEADERS) \
                        src/cluster/video_settings.hpp
 CLUSTER_VIDEO_FLAGS = -O2 -Wall -D_QNX_SOURCE -Wc,-std=gnu++0x \
                       -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp \

@@ -89,6 +89,7 @@
 #include "audio/browser_audio.hpp"
 #include "volume.hpp"
 #include "volume_osd.hpp"
+#include "volume_pill.hpp"
 #include "audio/bt_audio.hpp"
 #include "audio/mic_uplink.hpp"
 #include "video_manager.hpp"
@@ -100,11 +101,14 @@
 #include "bluetooth_manager.hpp"
 #include "wireless_setup.hpp"
 #include "alt_wifi.hpp"
+#include "status_hint.hpp"
+#include "wfd_own.hpp"     // DIRECT mode: nbt-aad's own passphrase on the car's Wi-Fi Direct group
 #include "keyframe_ask.hpp"
 #include "touch_probe.hpp"
 #include "aa_keys.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
+#include "car/favourite_preview.hpp"
 #include "car/volume_input.hpp"
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
@@ -115,13 +119,17 @@
 #include "a2i_client.h"
 #include "audio/media_state.hpp"
 #include "audio/voice_scenario.hpp"
+#include "audio/focus_volume_quiet.hpp"
 #include "usb_log.hpp"
 #include "spp_rereg.hpp"
 #include "spp_link_policy.hpp"
 #include "../tools/pf_aa.hpp"
 #include "spp_direction.hpp"
 #include "neutral_resume.hpp"
+#include "tile_process.hpp"
 #include "cluster/nav_core.hpp"
+#include "cluster/ric_media.hpp"
+#include "gesture_sniff.hpp"
 #include <termios.h>
 
 #include <stdio.h>
@@ -154,6 +162,10 @@ static double upSec() {
 static uint32_t upMs() { return (uint32_t)(upSec() * 1000.0); }
 static nbt::AASession g_session;
 static nbt::kombinav::KombiNav g_kombiNav;   // Android Auto turn arrows on the J29 cluster / HUD (opt-in)
+static nbt::gesture::Sniffer g_gestureSniff;     // two-finger gesture -> next track in native audio (gesture_sniff.hpp)
+static nbt::riclist::KombiMedia g_kombiMedia;
+static bool g_useProfileWheelPolicy = false;
+static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
 static nbt::car::CcsInput g_ccs;             // iDrive controller and voice button: a consumer of g_most
 static nbt::car::VolumeInput g_carVolume;    // the car's master volume for the overlay: a consumer of g_most
@@ -161,6 +173,54 @@ static nbt::car::InputActivity g_carInput;   // any car control the driver touch
 static nbt::car::CarGps g_gps;               // the car's GPS fix: a consumer of g_most
 static nbt::car::CarVehicle g_vehicle;       // the car's wheel speed, gear and parking brake: a consumer of g_most
 static nbt::most::Trace g_mostTrace;         // NBT_MOST_LOG=1: logs what g_most sees
+static nbt::car::FavouritePreview g_favouritePreview;
+static volatile sig_atomic_t g_favouritePeek = 0;
+static volatile sig_atomic_t g_favouriteTouchMask = 0;
+static volatile sig_atomic_t g_favouriteInputSerial = 0;
+static volatile sig_atomic_t g_mainWake = 0;   // cuts the main loop's 250 ms sleep short
+// The Settings toggle (rhmiapp-87): the plugin writes /var/opt/aa/favourite-bar.disabled. Checked here, per
+// frame, so the switch works without restarting the daemon (the env only forces the capturer off).
+// The iDrive app's "Disable Favorites Bar" marker, in the data dir (favourite_colour.hpp, nbt_paths.hpp).
+static bool favouriteBarOff() { return access(nbt::dataFile("favourite-bar.disabled").c_str(), F_OK) == 0; }
+namespace nbt { int favouriteOverlayRun(int argc, char** argv); void favouriteOverlayStop(); }
+
+// The favourite strip used to be a second process (nbt-aa-favourites, spawned through TileProcess). It is a thread of
+// this daemon only: the helper binary and its fallback are gone, so an NBTApps package (nbt-aad + the plugin files)
+// has everything.
+static bool g_favInProc = false;
+static pthread_t g_favOverlayThread;
+static bool g_favOverlayRunning = false;
+static void* favouriteOverlayThreadFn(void*) {
+    char a0[] = "nbt-aa-favourites", a1[] = "follow", a2[] = "-", a3[16];
+    snprintf(a3, sizeof(a3), "%d", (int)getpid());
+    char* argv[] = { a0, a1, a2, a3, NULL };          // follow + owner pid: the thread ends with this process
+    nbt::favouriteOverlayRun(4, argv);
+    return NULL;
+}
+
+// NBT_FAVOURITE_PROBE=1: log every status frame from function block 0x15, whatever its function code.
+// The point is to find out whether this car publishes the 8 favourite keys at all, and under which fkt.
+static void onFavouriteProbe(const nbt::most::View& m, nbt::most::MsgClass, void*) {
+    if (m.fblock != 0x15) return;
+    char buf[64]; int n = 0;
+    for (unsigned i = 0; i < m.len && i < 8; ++i) n += snprintf(buf + n, sizeof(buf) - n, "%02x", m.data[i]);
+    if (n == 0) snprintf(buf, sizeof(buf), "-");
+    printf("[FavProbe] inst=0x%02x fkt=0x%03x op=0x%x len=%u data=%s\n",
+           (unsigned)m.inst, (unsigned)m.fkt, (unsigned)m.op, (unsigned)m.len, buf);
+}
+static void onFavouriteTouch(const nbt::most::View& m, void*) {
+    if (favouriteBarOff()) return;
+    if (g_favouritePreview.feed(m.fblock, m.inst, m.fkt, m.op, m.data, m.len, m.rxMs)) {
+        unsigned mask=0;
+        for(unsigned i=0;i<8;++i) if(m.data[i]) mask|=1u<<i;
+        if(mask&&!g_favouriteTouchMask)g_favouriteInputSerial=(sig_atomic_t)(((unsigned)g_favouriteInputSerial+1u)&0x7fffffffu);
+        g_favouriteTouchMask=(sig_atomic_t)mask;
+        g_mainWake = 1;
+        printf("[Favourites] touch rx=%u handled=%u mask=%u%u%u%u%u%u%u%u\n", m.rxMs, upMs(),
+               (unsigned)m.data[0], (unsigned)m.data[1], (unsigned)m.data[2], (unsigned)m.data[3],
+               (unsigned)m.data[4], (unsigned)m.data[5], (unsigned)m.data[6], (unsigned)m.data[7]);
+    }
+}
 
 // ---- Single instance + control port (NBT_CTL=0 disables, NBT_CTL_PORT overrides 52790) -------------------
 // The iDrive menu entry (plugin/libhmiaad.so) simply starts /opt/aa/nbt-aad every time it is selected. The first
@@ -223,14 +283,12 @@ static volatile int g_camera = 0;
 // iDrive menu checkbox "Show driving mode changes" (flag file below, read on every change) a change of mode makes
 // Android Auto step aside for NBT_DRIVEMODE_SHOW_MS (default 3500) so iDrive's own driving-mode popup is visible, then
 // it comes back by itself. The first value after start is only the baseline. Not car-verified.
-static const char* const kDriveModeFlag   = "/var/opt/aa/show-drivemode";
-static const char* const kDriveModeManual = "/opt/aa/show-drivemode";
+static const char* const kDriveModeFlag   = "show-drivemode";   // nbt_paths.hpp flagSet()
 static volatile int g_driveMode = -1;              // last valid mode (-1 = none yet)
 static volatile uint32_t g_dmPeekUntil = 0;        // upMs() until which iDrive keeps the screen (0 = never set)
 static volatile uint32_t g_dmPeekFrom = 0;         // upMs() from which it does (change + NBT_DRIVEMODE_DELAY_MS)
 static volatile sig_atomic_t g_dmShown = 0;        // main loop: currently stepped aside for it
-static volatile sig_atomic_t g_mainWake = 0;       // cuts the main loop's 250 ms sleep short (driving-mode change)
-static bool showDriveModeOn() { return access(kDriveModeFlag, F_OK) == 0 || access(kDriveModeManual, F_OK) == 0; }
+static bool showDriveModeOn() { return nbt::flagSet(kDriveModeFlag); }
 static int driveModeShowMs() {
     const char* e = getenv("NBT_DRIVEMODE_SHOW_MS");
     int v = (e && *e) ? atoi(e) : 3500;
@@ -432,7 +490,23 @@ static void* ctlThread(void*) {
             g_camera = v;
         }
         else if (!strncmp(buf, "quit", 4)) { printf("[Ctl] [%9.3f] 'quit' received.\n", upSec()); g_running = 0; }
-        else if (!strncmp(buf, "hide", 4)) { printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n"); g_hideReq = 1; }
+        else if (!strncmp(buf, "hide", 4)) {
+            // rhmiapp-101+ says why ("hide key", "hide popup <ctx>", "hide car <ctx>", "hide settings"); older apps
+            // send a bare "hide". The old log line blamed a hard key for every one of them (car 2026-11-28).
+            const char* why = buf + 4;
+            while (*why == ' ') ++why;
+            if (!strncmp(why, "popup", 5))
+                printf("[Ctl] 'hide' from the iDrive app: iDrive context %d came up on its own (warning / popup): Android Auto steps aside.\n", atoi(why + 5));
+            else if (!strncmp(why, "car", 3))
+                printf("[Ctl] 'hide' from the iDrive app: iDrive context %d took the focus with no driver input: Android Auto steps aside.\n", atoi(why + 3));
+            else if (!strncmp(why, "key", 3))
+                printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n");
+            else if (!strncmp(why, "settings", 8))
+                printf("[Ctl] 'hide' from the iDrive app: the driver opened iDrive Settings.\n");
+            else
+                printf("[Ctl] 'hide' from the iDrive app (no reason given: older app).\n");
+            g_hideReq = 1;
+        }
         else printf("[Ctl] unknown request '%s' ignored.\n", buf);
     }
     return NULL;
@@ -475,6 +549,20 @@ static bool ctlClaimOrForward() {
 // credentials and our ip:port, and the phone then opens the TCP session itself.
 static uint16_t g_aaPort = 5277;
 static volatile int g_btLink = 0;              // wireless thread: phone's Bluetooth setup link (/dev/btspp0) is open
+static volatile uint32_t g_btIdleSince = 0;     // wireless thread: waiting for that link since (monoSecs; 0 = not waiting)
+static int g_noJoinRun = 0;                     // wireless thread: Wi-Fi handshakes in a row the phone never connected after
+static const int kNoJoinHintTries = 3;          // ... before iDrive says "forget the phone, pair again" (a slow join is not a bad pairing)
+// Seconds to wait for the phone's TCP connect after it closes Bluetooth having accepted the Wi-Fi details: joining
+// the hotspot and DHCP can take longer than the old 8 s (car log #341: the phone was still in the ARP table as
+// "incomplete" when we gave up). NBT_WIFI_JOIN_WAIT_S=5..90, default 20.
+static int wifiJoinWaitS() {
+    const char* e = getenv("NBT_WIFI_JOIN_WAIT_S");
+    int v = (e && *e) ? atoi(e) : 20;
+    return v < 5 ? 5 : v > 90 ? 90 : v;
+}
+static volatile uint32_t g_noJoinAt = 0;        // wireless thread: phone took the Wi-Fi details, never joined (monoSecs)
+static int g_wfdMissing = nbt::WFD_MISSING_NOTHING;   // DIRECT: what the last link could not offer (logNoApConfig)
+static volatile int g_apCfgState = -1;   // wireless thread's apCfgState: -1 not checked, 0 no usable Wi-Fi, 1 present
 
 // Menu-entry status for the iDrive plugin (libNbtAad.so polls it once a second): "<state> <pid> <overlay>" in
 // /dev/shmem/nbt-aad-state, state = idle | connecting | connected, overlay = 1 while Android Auto is on screen and
@@ -485,24 +573,58 @@ static volatile int g_btLink = 0;              // wireless thread: phone's Bluet
 // sees the BACK press too and leaves the blank state, and the plugin must not put it back while the hold may still
 // minimize Android Auto (car 2026-10-28, rhmiapp-11: refocus fought the minimize).
 static const char* const kUiStateFile = "/dev/shmem/nbt-aad-state";
-// The iDrive app's "Start automatically" bootloop guard (rhmiapp-20): it records each autostart here and skips the
-// autostart after 3 within 15 min. A clean exit or 10 min of uptime clears it (persistent: survives the reset).
-static const char* const kBootGuardFile = "/var/opt/aa/bootguard";
-static void writeUiState(const char* state, int overlay) {
+static void writeStatus(const char* state);    // defined after the session globals it reads
+static unsigned s_statusTick = 0;               // main-loop ticks since the status/hint files were written
+static std::string g_carplayIni;               // carplay.ini path car_config resolved, "" = none
+// Car manufacturer (rhmiapp-96): the Settings page writes /var/opt/aa/vehicle (auto|bmw|toyota|mini|rollsroyce).
+// "auto" means: say nothing and let car_config.hpp read the car's carplay.ini, which is what it already does when
+// NBT_VEHICLE is unset. An explicit NBT_VEHICLE in nbt-aad.env still wins over the file.
+// In the data dir (nbt_paths.hpp): /var/opt/aa on a hand install, the package's data dir with NBTApps.
+static const char* const kStatusFile = "/dev/shmem/nbt-aad-status";
+static void applyVehicleChoice() {
+    if (getenv("NBT_VEHICLE")) { printf("[Car] NBT_VEHICLE from the environment: %s\n", getenv("NBT_VEHICLE")); return; }
+    const nbt::FilePath choicePath = nbt::dataFile("vehicle");
+    const char* kVehicleChoiceFile = choicePath.c_str();
+    FILE* f = fopen(kVehicleChoiceFile, "r");
+    if (!f) return;
+    char v[24] = {0};
+    if (fscanf(f, "%23s", v) != 1) v[0] = 0;
+    fclose(f);
+    if (!v[0] || !strcmp(v, "auto")) { printf("[Car] vehicle: auto (carplay.ini decides)\n"); return; }
+    if (strcmp(v,"bmw") && strcmp(v,"toyota") && strcmp(v,"mini") && strcmp(v,"rollsroyce")) {
+        printf("[Car] %s says '%s', which is not a vehicle; ignoring\n", kVehicleChoiceFile, v);
+        return;
+    }
+    setenv("NBT_VEHICLE", v, 1);
+    printf("[Car] vehicle from %s: %s\n", kVehicleChoiceFile, v);
+}
+
+// A short machine token for the iDrive Settings page: the plugin turns it into a sentence. Written with the same
+// record as the UI state, so the two never disagree about whether nbt-aad is running.
+// <data dir>/bootguard (nbt_paths.hpp).
+static const char* const kBootGuardName = "bootguard";
+// Sixth record field: BrowserAudio::lastBuildMs() (0 = none / not browser mode), so the iDrive app can tell the
+// Media/Radio screen iDrive opens for our own audio source build from an iDrive popup (v1.9.124).
+static volatile uint32_t g_srcBuildMs = 0;
+// The record alone (writeUiState adds the status/hint files). Returns whether the record went in.
+static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // One fixed record, written over the previous bytes before the file is shortened. QNX /dev/shmem
     // has no rename(), and opening with O_TRUNC left a moment where the plugin read nothing and then
     // tried to bind the control port itself.
-    // "%-11.11s %10d %d\n" is 25 bytes for a one-digit overlay (0 shown, 1 on screen, 2 BACK held, 3 menu key, 4 car
+    // The fourth field marks a temporary favourite preview. Older readers ignore it. A paired plugin must
+    // understand it before enabling this feature, or it may treat a preview as an ordinary exit.
+    // The overlay is 0 hidden, 1 on screen, 2 BACK held, 3 menu key, 4 car
     // control, 5 knob turn / push only).
     // fscanf("%23s %d %d") still matches.
-    char rec[32];
-    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d\n", state ? state : "idle", (int)getpid(), overlay);
-    if (n < 0) return;
+    char rec[64];
+    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u %u\n", state ? state : "idle", (int)getpid(), overlay,
+                     favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask, (unsigned)g_srcBuildMs);
+    if (n < 0) return false;
     int fd = open(kUiStateFile, O_WRONLY | O_CREAT, 0666);
     static bool s_warned = false;
     if (fd < 0) {
         if (!s_warned) { printf("[UiState] cannot write %s: %s\n", kUiStateFile, strerror(errno)); s_warned = true; }
-        return;
+        return false;
     }
     fchmod(fd, 0666);   // readable by HmiMain3D whatever our umask is
     if (lseek(fd, 0, SEEK_SET) == (off_t)-1 && !s_warned) {
@@ -513,6 +635,11 @@ static void writeUiState(const char* state, int overlay) {
     if (w == n) ftruncate(fd, n);   // drop a longer old record only after the new line is in place
     else if (!s_warned) { printf("[UiState] short write to %s\n", kUiStateFile); s_warned = true; }
     close(fd);
+    return w == n;
+}
+static void writeUiState(const char* state, int overlay, bool favouritePeek) {
+    writeUiRecord(state, overlay, favouritePeek);
+    writeStatus(state);
 }
 static volatile bool g_sessionActive = false;   // AA session running (set by connect/end callbacks)
 static nbt::SessionOwner g_owner;               // which transport that session came in on (session_owner.hpp)
@@ -522,6 +649,76 @@ static nbt::VideoManager* g_video = NULL;       // for the session callbacks (va
 // The audio mode (NBT_AUDIO_MODE=bt|browser|a2i, audio/backend.hpp): BtAudio, BrowserAudio or A2iAudio, picked once
 // at start-up. Same lifetime rule as g_video.
 static nbt::AudioBackend* g_audioBackend = NULL;
+
+// Status facts, in the order that decides how a phone can reach nbt-aad:
+//   1. carplay.ini exists (car_config.hpp resolved it, NBT_CARPLAY_INI included) -> the phone joins that network
+//   2. else wfd0 holds an address (measured with ifconfig)                        -> Wi-Fi Direct
+//   3. else                                                                        -> USB is the only way
+// The plugin renders "state|carplay|wfd|usb|transport" as a sentence naming the missing thing.
+static struct { int wfd, usb, at; } s_statusFacts = { -1, -1, 0 };
+static void probeStatusFacts(uint32_t now) {
+    if (s_statusFacts.at && (uint32_t)(now - s_statusFacts.at) < 15000u) return;
+    s_statusFacts.at = (int)now;
+    std::string why;
+    const char* ifn = getenv("NBT_WFD_IF");
+    s_statusFacts.wfd = nbt::wfdInterfaceHasAddress(ifn && *ifn ? ifn : "wfd0", &why) ? 1 : 0;
+    static int loggedWfd = -1;
+    if (loggedWfd != s_statusFacts.wfd) {
+        loggedWfd = s_statusFacts.wfd;
+        printf("[Status] wifi-direct usable=%d (%s)\n", s_statusFacts.wfd, why.c_str());
+    }
+    s_statusFacts.usb = access("/dev/io-usb", F_OK) == 0 ? 1 : 0;
+}
+static uint32_t monoSecs();
+static const char* const kHintFile = "/dev/shmem/nbt-aad-hint";
+static void writeStatus(const char* state) {
+    const char* tok = "waiting-phone";
+    if (!strcmp(state, "connected")) tok = "connected";
+    else if (!strcmp(state, "connecting")) tok = "connecting";
+    probeStatusFacts((uint32_t)upMs());
+    const char* transport = g_owner.get() == nbt::kTransportTcp ? "wifi" : (g_sessionActive ? "usb" : "-");
+    char rec[72];
+    snprintf(rec, sizeof(rec), "%s|%d|%d|%d|%s", tok, g_carplayIni.empty() ? 0 : 1, s_statusFacts.wfd,
+             s_statusFacts.usb, transport);
+    int fd = open(kStatusFile, O_WRONLY | O_CREAT, 0666);
+    if (fd < 0) return;
+    fchmod(fd, 0666);
+    if (write(fd, rec, strlen(rec)) == (ssize_t)strlen(rec)) ftruncate(fd, (off_t)strlen(rec));
+    close(fd);
+
+    // "net|hint" (status_hint.hpp): the network offered to the phone, and why a waiting phone is stuck.
+    const char* net = !nbt::altWifiPrefersCarplay() ? "wfd" : (g_carplayIni.empty() ? "-" : "cp");
+    const char* hint = "-";
+    if (!strcmp(tok, "waiting-phone")) {
+        // DIRECT with wfd0 up but no group name: the passphrase is fine, only NBT_WFD_SSID is missing. Otherwise no
+        // config at all (or DIRECT on a wfd0 without an address): nothing wireless can be offered, use USB.
+        const bool direct = nbt::altWifiMode() == nbt::ALT_WIFI_DIRECT;
+        int wifi = nbt::kHintWifiOk;
+        if (direct && s_statusFacts.wfd == 1 && g_wfdMissing == nbt::WFD_MISSING_SSID) wifi = nbt::kHintWifiNoSsid;
+        else if (g_apCfgState == 0 || (direct && s_statusFacts.wfd == 0)) wifi = nbt::kHintWifiNone;
+        hint = nbt::statusHint(nbt::btRefusedRun(), monoSecs(), g_noJoinAt, g_btIdleSince, nbt::btPhoneConnState(), wifi);
+    } else if (!strcmp(tok, "connecting"))
+        hint = nbt::connectingHint(monoSecs(), g_noJoinAt);
+    static const char* s_lastHint = "-";
+    if (strcmp(hint, s_lastHint)) {
+        printf("[Status] iDrive hint: %s (%s)\n", hint,
+               !strcmp(hint, "coding") ? "the car keeps refusing the phone's Android Auto link: coding-requirements.md"
+               : !strcmp(hint, "nojoin") ? "the phone took the Wi-Fi details but never joined: forget the phone in the car, pair again"
+               : !strcmp(hint, "bt") ? "phone on Bluetooth but no Android Auto link: forget the phone in the car, pair again"
+               : !strcmp(hint, "nowifi") ? "no usable Wi-Fi network in the car (no CarPlay hotspot, no Wi-Fi Direct): use USB"
+               : !strcmp(hint, "nossid") ? "Wi-Fi Direct is up but its group name was not found: set NBT_WFD_SSID"
+               : !strcmp(hint, "nophone") ? "no phone connected over Bluetooth: waiting for a Bluetooth device"
+               : "none");
+        s_lastHint = hint;
+    }
+    snprintf(rec, sizeof(rec), "%s|%s", net, hint);
+    fd = open(kHintFile, O_WRONLY | O_CREAT, 0666);
+    if (fd < 0) return;
+    fchmod(fd, 0666);
+    if (write(fd, rec, strlen(rec)) == (ssize_t)strlen(rec)) ftruncate(fd, (off_t)strlen(rec));
+    close(fd);
+}
+
 
 // Prints the Wi-Fi clients the head unit currently knows on the AP subnet (ARP table), so a log
 // shows whether the phone actually joined the network it was offered: the /24 of the address the daemon listens on
@@ -581,17 +778,18 @@ static void configureSppSilence() {
 
 // Who opened each link (src/spp_direction.hpp): Android Auto links are opened by the phone (a GAP ServiceRequest
 // comes first), BMW Apps links (MyBMW / BMW Connected / AAIdrive) by the car. Once this car has shown that (an Android
-// Auto reply on a phone-opened link; remembered in /var/opt/aa/spp-model), car-opened links are never read or written:
+// Auto reply on a phone-opened link; remembered in <data dir>/spp-model), car-opened links are never read or written:
 // the car's A4AHandler keeps them. NBT_SPP_DIRECTION: 0 off, 1 always, 2 learn first (BMW/MINI default; Toyota 0).
-static const char* const kSppModelFile = "/var/opt/aa/spp-model";
+static const char* const kSppModelName = "spp-model";
 static bool g_sppSeen[kSppNodes];      // node existed at the last scan
 static bool g_sppPhone[kSppNodes];     // ... and the phone opened it
 static bool g_sppCarOwned[kSppNodes];  // ... the car opened it and the rule applies: leave it alone until it is gone
 
 static void saveSppModel(int model) {
-    mkdir("/var/opt/aa", 0755);
-    FILE* f = fopen(kSppModelFile, "w");
-    if (!f) { printf("[Wireless] could not save %s: %s\n", kSppModelFile, strerror(errno)); return; }
+    nbt::makeDataDir();
+    const nbt::FilePath path = nbt::dataFile(kSppModelName);
+    FILE* f = fopen(path.c_str(), "w");
+    if (!f) { printf("[Wireless] could not save %s: %s\n", path.c_str(), strerror(errno)); return; }
     fprintf(f, "%s\n", nbt::SppDirection::modelName((nbt::SppDirection::Model)model));
     fclose(f);
 }
@@ -607,7 +805,8 @@ static void configureSppDirection() {
     const char* w = getenv("NBT_SPP_DIRECTION_WINDOW_S");
     int win = (w && *w) ? atoi(w) : 15;
     int model = nbt::SppDirection::kUnknown;
-    FILE* f = fopen(kSppModelFile, "r");
+    const nbt::FilePath path = nbt::dataFile(kSppModelName);
+    FILE* f = fopen(path.c_str(), "r");
     if (f) {
         char buf[32] = { 0 };
         if (fgets(buf, sizeof(buf), f)) model = nbt::SppDirection::parseModel(buf);
@@ -618,7 +817,7 @@ static void configureSppDirection() {
     printf("[Wireless] Bluetooth link direction check %s (NBT_SPP_DIRECTION=%d, model '%s' from %s): Android Auto links "
            "are opened by the phone; links the car opens itself are its BMW Apps link (MyBMW / BMW Connected / "
            "AAIdrive)%s\n", mode == 1 ? "on" : "learning", mode, nbt::SppDirection::modelName((nbt::SppDirection::Model)model),
-           kSppModelFile, nbt::sppDirGate() ? " and are left to the car" : "; they are left to the car once Android Auto "
+           path.c_str(), nbt::sppDirGate() ? " and are left to the car" : "; they are left to the car once Android Auto "
            "has answered on a phone-opened link");
 }
 
@@ -633,7 +832,7 @@ static void noteSppDirection(const char* path, bool spoke) {
                "(its BMW Apps link: MyBMW / BMW Connected / AAIdrive) are left to the car\n");
     else
         printf("[Wireless] Android Auto answered on a link the car opened: the direction check is switched off on this "
-               "car (delete %s to learn again)\n", kSppModelFile);
+               "car (delete %s to learn again)\n", nbt::dataFile(kSppModelName).c_str());
     saveSppModel(m);
 }
 
@@ -752,7 +951,157 @@ static int ifaceHasIpv4(const char* ifn) {
 // Wi-Fi access point off and on again under a daemon that keeps running. Car reports 2026-10-29 (F31, Supra): after
 // that the phone takes the Wi-Fi details over Bluetooth but never connects, until Force Stop + Start, i.e. until
 // a new process runs 'pfctl -d' and opens a new listening socket. Redo both here.
+// DIRECT mode, nbt-aad's own passphrase (wfd_own.hpp): set once per daemon start through the car's connection
+// manager, and again after the car switched its Wi-Fi off and on under us (it may then run its own group again).
+static volatile bool g_wfdOwnApplied = false;   // also read by wfdWatchThread
+static volatile uint32_t g_wfdOwnAt = 0;        // when it was applied (monoSecs)
+static volatile bool g_wfdOwnLost = false;      // wfdWatchThread: the car took the group back -> set ours again
+static const int kWfdOwnMaxFailsWithFile = 3;   // NBT_WFD_OWN_PASS=1 on a car whose WFDPass.conf works: then stop
+static uint32_t g_wfdOwnTried = 0;     // last attempt (monoSecs), 0 = never
+static int g_wfdOwnFails = 0;
+static nbt::ApInfo g_wfdOwnAp;
+static std::string g_wfdOwnPath;
+static const int kWfdOwnRetrySec = 30;
+
+static bool wfdOwnMode() {
+    return nbt::altWifiMode() == nbt::ALT_WIFI_DIRECT && nbt::wfdOwnPassMode() != nbt::WFD_OWN_NEVER;
+}
+
+// True when the group runs with our passphrase (g_wfdOwnAp). Once set it is used for the rest of the run (the car's
+// group then runs on it). Before that, NBT_WFD_OWN_PASS=auto leaves a car with a usable WFDPass.conf alone. Tries at
+// most every kWfdOwnRetrySec.
+static bool ensureWfdOwn() {
+    if (!wfdOwnMode()) return false;
+    if (g_wfdOwnLost) {
+        // Never while a session runs: the wireless thread only calls this between sessions.
+        g_wfdOwnLost = false;
+        g_wfdOwnApplied = false;
+        g_wfdOwnTried = 0;
+        printf("[WfdOwn] the car took the Wi-Fi Direct group back (see the watch line above): setting nbt-aad's "
+               "passphrase again\n");
+    }
+    if (g_wfdOwnApplied) return true;
+    bool carUsable = false;
+    {
+        nbt::ApInfo carAp;
+        std::string carPath;
+        carUsable = nbt::loadWfdAp(nbt::wfdPassPaths(), nbt::wfdPassPathCount(), carAp, carPath, true);
+        const nbt::WfdOwnPassMode om = nbt::wfdOwnPassMode();
+        static int s_logged = -1;   // once per decision, not on every 10 s check
+        const int decision = nbt::wfdOwnPassDecide(om, carUsable) ? 1 : 0;
+        if (s_logged != decision) {
+            s_logged = decision;
+            printf("[WfdOwn] NBT_WFD_OWN_PASS=%s, car's WFDPass.conf %s: %s\n", nbt::wfdOwnPassModeName(om),
+                   carUsable ? ("usable (" + carPath + ")").c_str() : "missing or unusable",
+                   decision ? "setting nbt-aad's own passphrase on the group"
+                            : "using the car's passphrase, the group is left alone");
+        }
+        if (!decision) return false;
+    }
+    if (carUsable && g_wfdOwnFails >= kWfdOwnMaxFailsWithFile) {
+        // Each try switches the car's working group off and on: with a usable file, stop after a few.
+        static bool s_capped = false;
+        if (!s_capped) {
+            s_capped = true;
+            printf("[WfdOwn] %d tries failed and the car's WFDPass.conf works: not trying again this run, the car's "
+                   "passphrase is used\n", g_wfdOwnFails);
+        }
+        return false;
+    }
+    uint32_t now = monoSecs();
+    if (g_wfdOwnTried && now - g_wfdOwnTried < (uint32_t)kWfdOwnRetrySec) return false;
+    g_wfdOwnTried = now ? now : 1;
+    nbt::ApInfo ap;
+    std::string path;
+    if (nbt::applyWfdOwnPass(ap, path)) {
+        g_wfdOwnAp = ap;
+        g_wfdOwnPath = "nbt-aad's own passphrase (" + path + ")";
+        g_wfdOwnApplied = true;
+        g_wfdOwnAt = monoSecs();
+        g_wfdOwnFails = 0;
+        printf("[WfdOwn] Wi-Fi Direct group '%s' runs with nbt-aad's passphrase: the phone is offered that\n",
+               ap.ssid.c_str());
+    } else {
+        ++g_wfdOwnFails;
+        printf("[WfdOwn] could not set nbt-aad's passphrase (try %d): %s, trying again in %d s "
+               "(NBT_WFD_OWN_PASS=0 = never)\n", g_wfdOwnFails,
+               nbt::loadWfdAp(nbt::wfdPassPaths(), nbt::wfdPassPathCount(), ap, path, true)
+                   ? "using the car's WFDPass.conf meanwhile" : "no usable WFDPass.conf either",
+               kWfdOwnRetrySec);
+    }
+    fflush(stdout);
+    return g_wfdOwnApplied;
+}
+
+// Does the car take nbt-aad's Wi-Fi Direct group back (CarPlay start, Wi-Fi off/on in the iDrive menu, its own timers)?
+// Runs beside everything else, also during a session: logs a baseline once the group is ours, then every change
+// (wfd_own.hpp wfdWatchVerdict), and a "still ours" line every 5 minutes. A change marks the group lost; the wireless
+// thread sets our passphrase again before the next phone link (never in the middle of a session).
+static void* wfdWatchThread(void*) {
+    const int every = nbt::wfdWatchSec();
+    printf("[WfdOwn] watching the Wi-Fi Direct group every %d s once nbt-aad's passphrase is set (NBT_WFD_WATCH_S, 0 = "
+           "off)\n", every);
+    nbt::WfdWatchState base;
+    bool haveBase = false;
+    uint32_t baseFor = 0, baseAt = 0, lastStill = 0;
+    bool failLogged = false;
+    unsigned tick = 0;
+    const unsigned kGcfEvery = 6;   // the connection manager every 6th check (~2 min at 20 s), pidin + stat every check
+    while (g_running) {
+        for (int i = 0; i < every && g_running; ++i) sleep(1);
+        if (!g_running) break;
+        if (!g_wfdOwnApplied) { haveBase = false; continue; }
+        const uint32_t appliedAt = g_wfdOwnAt;
+        if (monoSecs() - appliedAt < 15) continue;   // our own enable: dhcpd still settling
+        nbt::WfdWatchState st;
+        bool gcf = !haveBase || baseFor != appliedAt || (++tick % kGcfEvery) == 0;
+        if (!gcf && nbt::wfdOwnStatus(st, false) && !nbt::wfdWatchVerdict(base, st).empty())
+            gcf = true;   // something changed: ask the connection manager too, for the log line
+        if (gcf && !nbt::wfdOwnStatus(st, true)) {
+            if (!failLogged) printf("[WfdOwn] watch: the status check could not run (skipped until it does)\n");
+            failLogged = true;
+            continue;
+        }
+        failLogged = false;
+        const uint32_t now = monoSecs();
+        if (!haveBase || baseFor != appliedAt) {
+            base = st;
+            haveBase = true;
+            baseFor = appliedAt;
+            baseAt = lastStill = now;
+            printf("[WfdOwn] [%9.3f] watch: baseline: Wi-Fi Direct %s, group '%s', dhcpd on wfd0 pid %ld, %s\n", upSec(),
+                   st.on == 1 ? "on" : st.on == 0 ? "OFF" : "unknown", st.ssid.c_str(), st.dhcpdPid,
+                   st.carFile.empty() ? "no WFDPass.conf" : ("WFDPass.conf " + st.carFile).c_str());
+            fflush(stdout);
+            continue;
+        }
+        std::string why = nbt::wfdWatchVerdict(base, st);
+        if (!why.empty()) {
+            printf("[WfdOwn] [%9.3f] watch: %s, %u s after nbt-aad set its passphrase (session %s): the car may be "
+                   "running its own passphrase again%s\n", upSec(), why.c_str(), (unsigned)(now - appliedAt),
+                   g_sessionActive ? "running" : "not running",
+                   g_sessionActive ? "; ours is set again after this session" : "; ours is set again before the next link");
+            g_wfdOwnLost = true;
+            haveBase = false;
+        } else if (now - lastStill >= 300) {
+            lastStill = now;
+            printf("[WfdOwn] [%9.3f] watch: still nbt-aad's group for %u s (Wi-Fi Direct on, dhcpd pid %ld unchanged, "
+                   "session %s)\n", upSec(), (unsigned)(now - baseAt), st.dhcpdPid,
+                   g_sessionActive ? "running" : "not running");
+        }
+        fflush(stdout);
+    }
+    return NULL;
+}
+
 static void recoverWifiPath(const char* why) {
+    // The car may have started its own Wi-Fi Direct group again: set ours again at the next link. Not within 60 s of
+    // our own WFD_disable/enable, which can make wfd0 look switched off and on.
+    if (g_wfdOwnApplied && monoSecs() - g_wfdOwnAt > 60) {
+        g_wfdOwnApplied = false;
+        g_wfdOwnTried = 0;
+        printf("[WfdOwn] %s: nbt-aad's passphrase is set again before the next phone link\n", why);
+    }
     if (nbt::envFlag("NBT_KEEP_PF") != 1) {
         int rc = system("pfctl -d");
         printf("[Wireless] %s: 'pfctl -d' returned %d (%s)\n", why, rc,
@@ -771,6 +1120,8 @@ static bool apConfigPresent(const char* cfg) {
     // hotspot config at all (cars without the CarPlay licence). Quiet: this runs every kApCfgRecheckSec.
     nbt::AltWifiMode m = nbt::altWifiMode();
     if (m != nbt::ALT_WIFI_CARPLAY) {
+        // nbt-aad's own passphrase needs no WFDPass.conf at all (cars that never wrote one).
+        if (ensureWfdOwn()) return true;
         nbt::ApInfo wfd;
         std::string used;
         if (nbt::loadWfdAp(nbt::wfdPassPaths(), nbt::wfdPassPathCount(), wfd, used, true)) return true;
@@ -784,11 +1135,12 @@ static bool apConfigPresent(const char* cfg) {
 }
 
 static void logNoApConfig(const char* cfg) {
-    if (nbt::altWifiMode() == nbt::ALT_WIFI_DIRECT)
-        printf("[Wireless] no usable Wi-Fi Direct passphrase (/var/opt/conn/WFDPass.conf, then "
-               "/fs/sda1/opt/conn/WFDPass.conf): NBT_ALT_WIFI=DIRECT has no CarPlay fallback, so wireless Android "
-               "Auto is unavailable, Bluetooth links are left alone; checking again every %d s\n", kApCfgRecheckSec);
-    else
+    if (nbt::altWifiMode() == nbt::ALT_WIFI_DIRECT) {
+        nbt::WfdMissing m = g_wfdMissing ? (nbt::WfdMissing)g_wfdMissing : nbt::WFD_MISSING_PASS;
+        printf("[Wireless] %s: NBT_ALT_WIFI=DIRECT has no CarPlay fallback, so wireless Android Auto is unavailable, "
+               "Bluetooth links are left alone; checking again every %d s\n",
+               nbt::wfdMissingText(m, g_wfdOwnFails > 0).c_str(), kApCfgRecheckSec);
+    } else
         printf("[Wireless] no Wi-Fi hotspot config (%s): wireless Android Auto is unavailable, Bluetooth links are "
                "left alone; checking again every %d s. A car without the CarPlay hotspot (no CarPlay licence) can use "
                "its Wi-Fi Direct group: tick \"Use WiFi Direct Network\" in Settings\n",
@@ -853,21 +1205,27 @@ static void* wirelessThread(void*) {
     // cold start, and after the head unit slept): register the Bluetooth service again, as Restart does.
     nbt::SppReregTimer rereg;
     rereg.configure(nbt::sppReregBaseSec());
-    if (rereg.enabled())
+    if (rereg.enabled()) {
         printf("[Wireless] while no phone opens the Android Auto Bluetooth link, the Bluetooth service is registered "
                "again (like Restart does) every %d s for %d s, then every %d s (NBT_SPP_REREG_S=0 turns this off)\n",
                nbt::sppReregBaseSec(), nbt::kSppReregFastPhaseSec,
                nbt::sppReregIntervalSec(1 << 20, nbt::sppReregBaseSec()));
-    else
+        if (nbt::sppReregHoldSec() > 0)
+            printf("[Wireless] held for %d s after each SPP request from the phone (it retries by itself), with one "
+                   "re-registration per %d s of continuous hold (NBT_SPP_REREG_HOLD_S=0 = no hold)\n",
+                   nbt::sppReregHoldSec(), nbt::kSppHoldCapSec);
+        else
+            printf("[Wireless] no hold while the phone asks (NBT_SPP_REREG_HOLD_S=0)\n");
+    } else
         printf("[Wireless] automatic Bluetooth service re-registration off (NBT_SPP_REREG_S=0)\n");
-    bool idleWait = false;      // waiting for a link; the re-registration timer runs from when this started
+    bool idleWait = false; g_btIdleSince = 0;      // waiting for a link; the re-registration timer runs from when this started
     uint32_t idleStart = 0;
     int apCfgState = -1;        // Wi-Fi hotspot config: -1 not checked yet, 0 none, 1 present
     uint32_t apCfgChecked = 0;
     bool usbHeld = false;       // a phone is on the USB cable (NBT_USB=1): wireless steps aside
     while (g_running) {
         // Nothing to do while a projection session is running; re-arm after it ends.
-        if (g_sessionActive) { idleWait = false; sleep(1); continue; }
+        if (g_sessionActive) { idleWait = false; g_btIdleSince = 0; sleep(1); continue; }
 
         // Watch the access point while idle (every ~2 s): when it comes back after being off, the car was switched
         // off and on again under us -> refresh the firewall and the listener before the phone tries again.
@@ -877,7 +1235,7 @@ static void* wirelessThread(void*) {
                 if (st == 0) printf("[Wireless] %s has no IP address: the car's Wi-Fi access point is off\n", pollIfn);
                 else if (apState == 0) {
                     recoverWifiPath("the car's Wi-Fi access point came back");
-                    idleWait = false;   // the car woke up: start the re-registration schedule from its first step
+                    idleWait = false; g_btIdleSince = 0;   // the car woke up: start the re-registration schedule from its first step
                 }
                 apState = st;
             }
@@ -894,7 +1252,7 @@ static void* wirelessThread(void*) {
                                                  "wireless Android Auto available");
             usbHeld = usbPhone;
         }
-        if (usbPhone) { idleWait = false; usleep(500000); continue; }
+        if (usbPhone) { idleWait = false; g_btIdleSince = 0; usleep(500000); continue; }
 
         // No Wi-Fi hotspot config: do not open the phone's Bluetooth links (we would only close them again) and do
         // not re-register the Bluetooth service; look for the config again every kApCfgRecheckSec.
@@ -906,8 +1264,9 @@ static void* wirelessThread(void*) {
                 if (st == 0 && apCfgState < 0) logNoApConfig(cfg);
                 if (st == 1 && apCfgState == 0) printf("[Wireless] Wi-Fi hotspot config found: wireless Android Auto available\n");
                 apCfgState = st;
+                g_apCfgState = st;
             }
-            if (apCfgState != 1) { idleWait = false; usleep(500000); continue; }
+            if (apCfgState != 1) { idleWait = false; g_btIdleSince = 0; usleep(500000); continue; }
         }
 
         // The SPP node only exists while the phone's Bluetooth link is up: poll for it first and
@@ -918,8 +1277,34 @@ static void* wirelessThread(void*) {
             if ((quiet++ % 30) == 0)
                 printf("[Wireless] [%9.3f] waiting for %s (%s)\n", upSec(), dev, strerror(errno));
             uint32_t now = monoSecs();
-            if (!idleWait) { idleWait = true; idleStart = now; rereg.reset(now); }
-            else if (g_btMgr && rereg.due(now)) {
+            if (!idleWait) { idleWait = true; idleStart = now; rereg.reset(now); g_btIdleSince = now ? now : 1; }
+            else if (g_btMgr && rereg.enabled()) {
+                // Held while the phone asks for the link: checked BEFORE due(), so held time does not use up the
+                // 5 s steps of the schedule (the next round after the hold is still a short one).
+                unsigned ago = 0;
+                static uint32_t heldSince = 0;   // start of the current continuous hold (0 = not holding)
+                bool capRound = false;
+                if (nbt::sppPhoneAsking(&ago)) {
+                    if (!heldSince) heldSince = now ? now : 1;
+                    if (!nbt::sppHoldCapDue(heldSince, now)) {
+                        static unsigned held = 0;
+                        static uint32_t lastNote = 0;
+                        if (held++ == 0 || now - lastNote >= 30) {
+                            lastNote = now;
+                            printf("[Wireless] [%9.3f] the phone asked for the Android Auto Bluetooth link %u s ago: not "
+                                   "re-registering the service under it (it retries by itself)\n", upSec(), ago);
+                        }
+                        usleep(500000);
+                        continue;
+                    }
+                    heldSince = now ? now : 1;   // the next capped round after another kSppHoldCapSec
+                    capRound = true;
+                    printf("[Wireless] [%9.3f] held for %d s while the phone keeps asking: one re-registration anyway\n",
+                           upSec(), nbt::kSppHoldCapSec);
+                } else {
+                    heldSince = 0;
+                }
+                if (!capRound && !rereg.due(now)) { usleep(500000); continue; }
                 char why[96];
                 snprintf(why, sizeof(why), "no Android Auto Bluetooth link for %u s (try %d)",
                          (unsigned)(now - idleStart), rereg.attempts());
@@ -931,7 +1316,7 @@ static void* wirelessThread(void*) {
             usleep(500000);
             continue;
         }
-        idleWait = false;
+        idleWait = false; g_btIdleSince = 0;
         // Which Wi-Fi this link is offered (NBT_ALT_WIFI, alt_wifi.hpp):
         //   CARPLAY  the car's hotspot from iap2.cfg (iap2_Wifi.cfg as a second passphrase), no DIRECT fallback
         //   DIRECT   the car's Wi-Fi Direct group only, no hotspot fallback
@@ -940,10 +1325,37 @@ static void* wirelessThread(void*) {
         if (altMode != nbt::ALT_WIFI_CARPLAY) {
             nbt::ApInfo wfd;
             std::string used;
+            // DIRECT: nbt-aad's own passphrase first (wfd_own.hpp); the car's WFDPass.conf only when that failed.
+            bool ownUsed = altMode == nbt::ALT_WIFI_DIRECT && ensureWfdOwn();
+            if (ownUsed) {
+                ApChoice c;
+                c.ap = g_wfdOwnAp;
+                c.path = g_wfdOwnPath;
+                c.ifn = wfdIfn;
+                c.direct = true;
+                directChoices.push_back(c);
+            }
             // Quiet here: logWfdAp() prints the passphrase once per value, not on every link attempt.
-            bool havePass = nbt::loadWfdAp(nbt::wfdPassPaths(), nbt::wfdPassPathCount(), wfd, used, true);
-            std::string wfdSsid;
-            if (havePass && nbt::resolveWfdSsid(wfdIfn, wfdSsid)) {
+            bool havePass = !ownUsed && nbt::loadWfdAp(nbt::wfdPassPaths(), nbt::wfdPassPathCount(), wfd, used, true);
+            std::string wfdSsid, ladderSsid, cmSsid, ssidFrom;
+            bool haveSsid = false;
+            if (!ownUsed && havePass) {
+                const bool ladderOk = nbt::resolveWfdSsid(wfdIfn, ladderSsid);
+                if (!ladderOk) nbt::wfdSsidFromConnMngr(cmSsid);
+                const char* derived = getenv("NBT_WFD_DERIVED_SSID");
+                haveSsid = nbt::wfdPickSsid(ladderOk, ladderSsid, cmSsid, wfdSsid, ssidFrom, derived ? derived : "");
+                if (haveSsid && !ladderOk && cmSsid.empty()) {
+                    static std::string shown;
+                    if (shown != wfdSsid) {
+                        shown = wfdSsid;
+                        printf("[Wireless] Wi-Fi Direct SSID: '%s' (%s)\n", wfdSsid.c_str(), ssidFrom.c_str());
+                    }
+                }
+            }
+            g_wfdMissing = ownUsed ? nbt::WFD_MISSING_NOTHING : nbt::wfdMissing(havePass, havePass && haveSsid);
+            if (ownUsed) {
+                // the group is in directChoices already
+            } else if (havePass && haveSsid) {
                 wfd.ssid = wfdSsid;
                 ApChoice c;
                 c.ap = wfd;
@@ -952,8 +1364,8 @@ static void* wirelessThread(void*) {
                 c.direct = true;
                 directChoices.push_back(c);
             } else if (havePass) {
-                printf("[Wireless] Wi-Fi Direct: no SSID for %s, skipping the DIRECT group on this link (NBT_WFD_SSID "
-                       "pins one)\n", wfdIfn);
+                printf("[Wireless] Wi-Fi Direct: no SSID for %s (head unit and the car's connection manager), skipping "
+                       "the DIRECT group on this link (NBT_WFD_SSID pins one)\n", wfdIfn);
             } else {
                 printf("[Wireless] Wi-Fi Direct: no usable passphrase file (%s), skipping the DIRECT group on this "
                        "link\n", nbt::wfdPassPaths()[0]);
@@ -974,6 +1386,7 @@ static void* wirelessThread(void*) {
                         close(fd);
                         logNoApConfig(cfg);
                         apCfgState = 0;
+                        g_apCfgState = 0;
                         apCfgChecked = monoSecs();
                         continue;
                     }
@@ -1101,6 +1514,11 @@ static void* wirelessThread(void*) {
                     break;
                 }
                 if (!g_sessionActive && (tick % 10) == 5) logStations("waiting for phone TCP connect");
+                if (!everActive && !g_sessionActive && tick == nbt::kHintJoinWaitS && g_noJoinRun + 1 >= kNoJoinHintTries) {
+                    g_noJoinAt = monoSecs();   // iDrive: re-pair now, not after the phone gives up (~36 s + retries)
+                    printf("[Wireless] [%9.3f] phone took the Wi-Fi details %d s ago and has not connected: iDrive says "
+                           "forget the phone in the car and pair again (it keeps trying)\n", upSec(), tick);
+                }
                 if (!everActive && tick > 90) { printf("[Wireless] phone did not connect within 90 s\n"); break; }
                 if (everActive && !wirelessSessionActive()) { printf("[Wireless] session ended, releasing the Bluetooth link\n"); break; }
             }
@@ -1110,11 +1528,21 @@ static void* wirelessThread(void*) {
             // A phone that joined the Wi-Fi usually drops Bluetooth before its TCP connect arrives: give it a
             // few seconds before counting this as a "never joined" try.
             if (toUsb) continue;       // not a failed wireless try: no recovery, no passphrase rotation
-            for (int w = 0; !everActive && g_running && w < 40; ++w) {
+            const int joinWait = wifiJoinWaitS();
+            for (int w = 0; !everActive && g_running && w < joinWait * 5; ++w) {
                 if (wirelessSessionActive()) everActive = true;
                 else usleep(200000);
             }
-            if (!everActive) recoverWifiPath("phone took the Wi-Fi details but did not connect");
+            if (!everActive) {
+                ++g_noJoinRun;
+                printf("[Wireless] phone did not connect within %d s of closing Bluetooth (%d of %d in a row before iDrive "
+                       "suggests pairing again)\n", joinWait, g_noJoinRun, kNoJoinHintTries);
+                if (g_noJoinRun >= kNoJoinHintTries)
+                    g_noJoinAt = monoSecs();   // iDrive: "Phone not on Wi-Fi: forget phone in car, pair again"
+                recoverWifiPath("phone took the Wi-Fi details but did not connect");
+            } else {
+                g_noJoinRun = 0;
+            }
             if (everActive) {
                 apNoJoin = 0;
             } else if (++apNoJoin >= 2) {
@@ -1162,7 +1590,8 @@ static void onMicData(const uint8_t* pcm_data, size_t size, void* user_data) {
     nbt::micLevelMeter(pcm_data, size);
 }
 
-static void onVideoFrame(uint32_t frame_index, const uint8_t* nal_data, size_t nal_len, uint64_t pts, void* user_data) {
+static void onVideoFrame(uint32_t frame_index, std::vector<uint8_t>& frame_data, size_t data_offset,
+                         size_t nal_len, uint64_t pts, void* user_data) {
     // [VideoRate] (PR #66): phone video frames counted at the AA callback boundary, before queueing; one average every
     // five seconds, next to what the phone was asked for (NBT_VID_FPS, default 30) and the decoder rate.
     struct VideoRateProbe {
@@ -1192,7 +1621,7 @@ static void onVideoFrame(uint32_t frame_index, const uint8_t* nal_data, size_t n
     nbt::VideoManager* video = reinterpret_cast<nbt::VideoManager*>(user_data);
     if (video) {
         // Feed raw H.264 slice straight into the car's hardware video decoder (/dev/name/local/mdev)
-        video->postVideoFrame(nal_data, nal_len, pts);
+        video->postVideoFrame(frame_data, data_offset, nal_len, pts);
         video->onVideoFrameReceived(frame_index, nal_len);
     }
 }
@@ -1227,6 +1656,13 @@ static void onAudioState(uint8_t channel, bool started, uint32_t rate, uint32_t 
 static double g_sessionStartS = 0;   // upSec() of the last onClientConnected
 static int g_shortSessions = 0;      // sessions in a row that ended within kShortSessionS of connecting
 static const double kShortSessionS = 15.0;
+// Android Auto reports a call (phone status channel): the knob then sets the call volume. Session thread writes.
+static volatile bool g_phoneInCall = false;
+static void onPhoneCall(bool inCall, void*) {
+    if (inCall != g_phoneInCall) printf("[Phone] %s\n", inCall ? "call active" : "no call");
+    g_phoneInCall = inCall;
+}
+
 static void onSessionEnded(void* user_data) {
     nbt::UsbAccessory* usb = g_usb;
     const nbt::AASession::Outcome outcome = g_session.outcome();
@@ -1252,6 +1688,7 @@ static void onSessionEnded(void* user_data) {
     if (g_audioBackend) g_audioBackend->onSessionEnded();
     g_kombiNav.onSessionEnded();   // the worker clears a cluster/HUD arrow
     resetMedia("session ended");   // the iDrive app must not show the last track of a session that is over
+    g_phoneInCall = false;
 }
 
 // UsbAccessory: no new USB session (and no accessory switch) while a phone is already connected, and a USB bridge
@@ -1289,6 +1726,9 @@ static void startSession(int client_fd, nbt::TcpServer* server, nbt::Transport t
     printf("[Main] [%9.3f] Android Auto client connected over %s on fd %d. Initializing aasdk session...\n",
            g_sessionStartS, nbt::transportName(t), client_fd);
     g_sessionActive = true;
+    nbt::btResetRefusedRun();   // a working session ends any "car refused the phone" (coding) run
+    g_noJoinAt = 0;
+    g_noJoinRun = 0;
     resetMedia("new session");
     if (server) server->markSessionActive();
     if (g_video && nbt::VideoManager::cpHandoff()) g_video->prepareForSession();   // decoder ready before frames
@@ -1373,11 +1813,11 @@ static bool volGainEnabled() {
     return v != 0;
 }
 
-static void volumeApply(int pct, bool setGain) {
+static void volumeApply(int pct, bool setGain, nbt::PillLabel label) {
     const int p = nbt::volumeClampPct(pct);
     if (setGain && volGainEnabled() && g_browserAudio) g_browserAudio->setMediaGain(nbt::volumePctToGain(p));
-    g_volumeOsd.setPct(p);
-    printf("[Volume] %d%% (%d dB)%s\n", p, nbt::volumePctToDb(p),
+    g_volumeOsd.setLevel(p, label);
+    printf("[Volume] %d%% (%d dB) %s%s\n", p, nbt::volumePctToDb(p), nbt::pillLabelName(label),
            (setGain && volGainEnabled()) ? " [mixer]" : "");
 }
 
@@ -1418,9 +1858,17 @@ static void onCarInput(const char* what, void*) {
 // Car volume level (AudioMaster FBlock 0x20 fkt 0x0C08, car-verified 2026-11-03, car/volume_level.hpp): mirror it on
 // the overlay. This is the value the amplifier actually applied, so the pill always matches what the driver hears.
 // From g_carVolume on the DSI callback thread.
-static void onCarVolume(int level, int max, void*) {
+static void onCarVolume(const nbt::car::CarVolume& v, void*) {
+    const int pct = nbt::car::VolumeLevel::percent(v.level, v.max);
+    struct timespec ts;   // 64-bit ms, same base as SpeechOut (monoMs() wraps at 32 bit)
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    if (nbt::focusVolumeQuiet().quiet(now)) {   // level change caused by the nav prompt focus, not the driver
+        printf("[Volume] %d%% (nav prompt focus, pill not shown)\n", pct);
+        return;
+    }
     g_carInputMs = monoMs() | 1u;   // iDrive draws its own volume bar: that is the driver, not the car
-    volumeApply(nbt::car::VolumeLevel::percent(level, max), false);
+    volumeApply(pct, false, nbt::pillLabelFor(nbt::focusVolumeQuiet().routed(), g_phoneInCall));
 }
 
 static uint32_t g_idrWaitMs = 0;   // decoder rebuilt on the way back: waiting for the phone's keyframe since
@@ -1503,7 +1951,7 @@ static const char* const kMediaFile = "/dev/shmem/nbt-aad-media";
 static nbt::MediaState g_media;
 static pthread_mutex_t g_mediaMutex = PTHREAD_MUTEX_INITIALIZER;
 static bool g_mediaKeysToPhone = false;   // set at start-up from the audio mode
-static bool g_wheelMediaKeys = false;     // "Media Controls for LCI Steering Wheels" (nbt_env.hpp lciMediaKeysEnabled())
+static bool g_wheelMediaKeys = false;     // "Native Functionality Media Controls Restore" (nbt_env.hpp lciMediaKeysEnabled())
 static uint32_t g_mediaWriteMs = 0;       // monoMs() of the last record write
 
 // Caller holds g_mediaMutex. One fixed record written over the old bytes before the file is shortened (QNX /dev/shmem
@@ -1528,6 +1976,8 @@ static void resetMedia(const char* why) {
     g_media.clear();
     writeMediaRecordLocked();
     pthread_mutex_unlock(&g_mediaMutex);
+    g_kombiNav.setNowPlaying(std::string());
+    g_kombiMedia.update(std::string(), false);
     printf("[Media] cleared (%s)\n", why);
 }
 
@@ -1538,6 +1988,7 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
     const bool changed = nbt::mediaMerge(g_media, msg_id, body, len);
     const uint32_t now = monoMs();
     g_media.updatedMs = now;
+    g_kombiMedia.update(nbt::mediaClean(g_media.song), g_media.state == 2);   // 2 = playing
     if (changed) {
         printf("[Media] %s\n", nbt::mediaLine(g_media).c_str());
         if (g_mediaWriteMs == 0 || (uint32_t)(now - g_mediaWriteMs) >= 200) {
@@ -1545,7 +1996,9 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
             writeMediaRecordLocked();
         }
     }
+    const std::string line = changed ? nbt::mediaClusterLine(g_media) : std::string();
     pthread_mutex_unlock(&g_mediaMutex);
+    if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
 }
 
 // One press: a media key acts on the down edge, and the phone expects the release too.
@@ -1555,6 +2008,17 @@ static void sendMediaKey(uint32_t key, const char* what) {
     printf("[Media] %s -> AA key %u\n", what, key);
     g_session.postKeyEvent(key, true);
     g_session.postKeyEvent(key, false);
+}
+
+// The gesture camera's two-finger gesture (capture thread, once per gesture; native audio only). iDrive got the same
+// gesture and skips its own active source, which in native audio is the browser source with nothing behind it.
+static void onCameraGesture(int id, void*) {
+    if (id != 5) return;
+    if (!nbt::gestureSkipEnabled()) {
+        printf("[Gesture] two fingers: nothing sent (\"Switch 2 Finger Gesture to Mute\" is on: iDrive mutes)\n");
+        return;
+    }
+    sendMediaKey(nbt::AAK_MEDIA_NEXT, "two-finger gesture");
 }
 
 static bool mediaCtlPrepare(const char* cmd, std::string& reply) {
@@ -1613,10 +2077,9 @@ static uint32_t backHoldMs() {
 // (overlay 3 for 3 s) and the iDrive app puts iDrive straight back on the blank state instead of treating it as a hard
 // key. "MENU key opens iDrive" (iDrive menu checkbox, flag file below): MENU is not sent to the phone and Android Auto
 // minimizes at once, like MENU leaving native CarPlay.
-static const char* const kMenuIdriveFlag   = "/var/opt/aa/menu-idrive";
-static const char* const kMenuIdriveManual = "/opt/aa/menu-idrive";
+static const char* const kMenuIdriveFlag   = "menu-idrive";   // nbt_paths.hpp flagSet()
 static volatile uint32_t g_keyToPhoneMs = 0;   // monoMs() of the last MENU / COM / MEDIA / NAV / MAP press sent to the phone
-static bool menuOpensIdrive() { return access(kMenuIdriveFlag, F_OK) == 0 || access(kMenuIdriveManual, F_OK) == 0; }
+static bool menuOpensIdrive() { return nbt::flagSet(kMenuIdriveFlag); }
 
 // The car's GPS fix (DSI callback thread, about 1 Hz) -> AA LOCATION sensor. Kept between sessions, age-checked at sending.
 static void onCarLocation(const nbt::LocationFix& fix, void* user) {
@@ -1668,16 +2131,46 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         }
         return;                                   // st == 2: the hold already minimized AA, swallow the release
     }
+    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn: only remembered, for the press below
+        g_wheelTurns.turn((uint8_t)(ev.delta + 0x7F), monoMs());
+        return;
+    }
+    if (ev.what && !strcmp(ev.what, "MFL_WHEEL")) {   // thumb-wheel press: the row under the cluster list's cursor
+        if (!ev.down) { g_wheelTurns.touch(monoMs()); return; }
+        if (!g_wheelMediaKeys) {
+            printf("[Media] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
+            return;
+        }
+        std::string why;
+        int a = g_kombiMedia.wheelPress(&why, ev.delta);
+        if (a == nbt::riclist::kPressNone && !g_useProfileWheelPolicy && !g_kombiMedia.kombiSeen()) {
+            // No packet to an Ethernet KOMBI ever seen (BMW F-series: the cluster is on MOST): the wheel's last notch.
+            const char* w = "";
+            a = g_wheelTurns.press(monoMs(), &w);
+            printf("[KombiMedia] thumb-wheel press: no cluster list on the network (MOST cluster), row from the wheel's "
+                   "last turn: %s\n", a == nbt::riclist::kPressNext ? "Next title" : a == nbt::riclist::kPressPrev
+                                                                      ? "Previous title" : w);
+            if (a == nbt::riclist::kPressNone) why = w;
+        }
+        if (a == nbt::riclist::kPressNext) sendMediaKey(nbt::AAK_MEDIA_NEXT, "thumb-wheel press on Next title");
+        else if (a == nbt::riclist::kPressPrev) sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "thumb-wheel press on Previous title");
+        else printf("[KombiMedia] thumb-wheel press: nothing sent (%s)\n", why.c_str());
+        return;   // never reaches the phone as a key of its own
+    }
     if (ev.what && (!strcmp(ev.what, "MFL_NEXT") || !strcmp(ev.what, "MFL_PREV") ||
                     !strcmp(ev.what, "MFL_PLAYPAUSE"))) {   // steering-wheel media keys (car/mfl.hpp)
         if (!g_wheelMediaKeys) {
-            if (ev.down) printf("[Media] %s ignored: Media Controls for LCI Steering Wheels is off\n", ev.what);
+            if (ev.down) printf("[Media] %s ignored: Native Functionality Media Controls Restore is off\n", ev.what);
             return;
         }
-        if (ev.down) sendMediaKey(ev.keycode, ev.what);
+        if (ev.down) {
+            if (ev.keycode == nbt::AAK_MEDIA_NEXT || ev.keycode == nbt::AAK_MEDIA_PREVIOUS)
+                g_kombiMedia.directTrackKeySeen();
+            sendMediaKey(ev.keycode, ev.what);
+        }
         return;   // iDrive's copy of the key is its own business: nothing here acts on it in a non-Bluetooth mode
     }
-    if (ev.what && !strcmp(ev.what, "PTT")) {     // steering-wheel voice button (NBT_PTT_ASSISTANT=1), any screen
+    if (ev.what && !strcmp(ev.what, "PTT")) {     // steering-wheel voice button long press (NBT_PTT_ASSISTANT), any screen
         printf("[PTT] Assistant key %s -> phone\n", ev.down ? "down" : "up");
         s->postKeyEvent(ev.keycode, ev.down != 0);
         return;
@@ -1729,7 +2222,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     }
 }
 
-#define NBT_AAD_BUILD "v1.9.76-navsettings"
+#define NBT_AAD_BUILD "v1.9.124"
 
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
@@ -1737,7 +2230,7 @@ extern "C" __attribute__((used)) const char kNbtAadVersionTag[] = "NBT-AAD-VERSI
 // ---- log destination ------------------------------------------------------------------------------------------
 // Default: no USB file; stdout (which the iDrive app sends to /dev/null) goes to the RAM log /dev/shmem/nbt-aad.log
 // (5 MB cap, see stdoutToRamOrNull); from a shell it stays on the terminal / the user's redirect. NBT_LOG_FILE=<path> forces a file. The iDrive app's "Save logs to USB" checkbox (flag
-// /var/opt/aa/usblog, usb_log.hpp) makes us append to <stick>/nbt-aad.log on the first writable /mnt/umass* stick;
+// usblog in the data dir, usb_log.hpp) makes us append to <stick>/nbt-aad.log on the first writable /mnt/umass* stick;
 // checked at start and every 5 s, so a stick plugged in later is picked up and a removed one is let go.
 static bool g_logForced = false;
 static char g_usbLogPath[192] = "";
@@ -1831,13 +2324,71 @@ static void serviceUsbLog(bool atStart) {
     }
 }
 
+// ---- PF rules by default --------------------------------------------------------------------------------------------
+// The car's packet filter blocks Android Auto's TCP 5277. Before, nbt-aad switched the whole filter off at every start
+// ('pfctl -d') unless the driver had pressed Install PF Rules (pf_aa: four pass rules in /etc/pf.conf, NBT_KEEP_PF=1),
+// and with the filter off the car's own connected services can break (#329). Now the rules are installed once,
+// automatically, at the first start without NBT_KEEP_PF=1; the iDrive rows (Install / Check / Uninstall PF Rules)
+// still work as before. Not done when: NBT_PF_AUTO=0, the driver pressed Uninstall PF Rules (pf-auto.off), or an
+// automatic install failed before (pf-auto.failed: until Install PF Rules is pressed). A failed install falls back to
+// the old 'pfctl -d'.
+static const char* const kPfAutoOffName = "pf-auto.off";
+static const char* const kPfAutoFailedName = "pf-auto.failed";
+
+static void touchMarker(const char* path) {
+    FILE* f = fopen(path, "w");
+    if (f) fclose(f);
+}
+
+static bool fileExists(const char* path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+// true: the rules are in place (installed now or already) and nbt-aad must leave the filter on.
+static bool pfAutoInstall() {
+    if (nbt::envFlag("NBT_PF_AUTO") == 0) {
+        printf("[Main] PF rules: automatic install off (NBT_PF_AUTO=0)\n");
+        return false;
+    }
+    const std::string off = nbt::confFile(kPfAutoOffName).c_str(), failed = nbt::confFile(kPfAutoFailedName).c_str();
+    if (fileExists(off.c_str())) {
+        printf("[Main] PF rules: not installed automatically (Uninstall PF Rules was pressed; %s)\n", off.c_str());
+        return false;
+    }
+    if (fileExists(failed.c_str())) {
+        printf("[Main] PF rules: an automatic install failed before (%s): press Install PF Rules in Settings to try "
+               "again\n", failed.c_str());
+        return false;
+    }
+    printf("[Main] PF rules: installing the Android Auto rules into the car's packet filter (once; NBT_PF_AUTO=0 turns "
+           "this off)\n");
+    fflush(stdout);
+    static char envPath[160], bakPath[160];
+    snprintf(envPath, sizeof(envPath), "%s", nbt::confFile(nbt::kDaemonEnvName).c_str());
+    snprintf(bakPath, sizeof(bakPath), "%s", nbt::confFile(nbt::kPfBackupName).c_str());
+    if (nbt::packaged()) nbt::makeDataDir();
+    static char a0[] = "nbt-aad", mode[] = "--install", load[] = "--load", optEnv[] = "--env", optBak[] = "--backup";
+    char* pfArgv[] = { a0, mode, optEnv, envPath, optBak, bakPath, load, NULL };
+    const int rc = nbt::pfaa::run(7, pfArgv);
+    if (rc == 0) {
+        setenv("NBT_KEEP_PF", "1", 1);   // this run, too (pf_aa wrote it into nbt-aad.env for the next ones)
+        printf("[Main] PF rules: installed and active; the packet filter stays on\n");
+        return true;
+    }
+    touchMarker(failed.c_str());
+    printf("[Main] PF rules: automatic install failed (pf_aa exit %d): switching the packet filter off as before; "
+           "Install PF Rules in Settings tries again\n", rc);
+    return false;
+}
+
 int main(int argc, char* argv[]) {
+    // Hand install or NBTApps package (nbt_paths.hpp): from where we were started, before anything reads a setting.
+    nbt::initPaths(argc > 0 ? argv[0] : NULL);
     // "Disable logging (performance test)": set before the log redirection below, so the printf traces too cost
     // only a write to /dev/null. Not on the one-shot --pf-* / --license paths: the app reads their output.
     if (argc <= 1) {
-        g_noLog = nbt::noLogWanted(getenv("NBT_NO_LOG"),
-                                   access(nbt::kNoLogFlagFile, F_OK) == 0 ||
-                                   access(nbt::kNoLogManualFile, F_OK) == 0);
+        g_noLog = nbt::noLogWanted(getenv("NBT_NO_LOG"), nbt::flagSet(nbt::kNoLogFlagName));
         if (g_noLog) stdoutToNull();
     }
     // pf_aa built in (src/pf_aa_embed.cpp): nbt-aad --pf-install | --pf-check | --pf-uninstall [--pf/--env/--backup f].
@@ -1845,13 +2396,41 @@ int main(int argc, char* argv[]) {
     if (argc > 1 && !strncmp(argv[1], "--pf-", 5)) {
         static char mode[32];
         snprintf(mode, sizeof(mode), "--%s", argv[1] + 5);
-        argv[1] = mode;
-        int rc = nbt::pfaa::run(argc, argv);
+        // nbt-aad.env and pf.bak live in the conf dir (nbt_paths.hpp): handed to pf_aa ahead of the caller's own
+        // options, so a --env / --backup given here still wins (pf_aa takes the last one). On a hand install they are
+        // pf_aa's own defaults, /opt/aa/nbt-aad.env and /opt/aa/pf.bak.
+        static char envPath[160], bakPath[160];
+        snprintf(envPath, sizeof(envPath), "%s", nbt::confFile(nbt::kDaemonEnvName).c_str());
+        snprintf(bakPath, sizeof(bakPath), "%s", nbt::confFile(nbt::kPfBackupName).c_str());
+        if (nbt::packaged()) nbt::makeDataDir();      // the conf dir is the data dir there
+        static char optEnv[] = "--env", optBak[] = "--backup";
+        char* pfArgv[64];
+        int pfArgc = 0;
+        pfArgv[pfArgc++] = argv[0];
+        pfArgv[pfArgc++] = mode;
+        pfArgv[pfArgc++] = optEnv;
+        pfArgv[pfArgc++] = envPath;
+        pfArgv[pfArgc++] = optBak;
+        pfArgv[pfArgc++] = bakPath;
+        for (int i = 2; i < argc && pfArgc < 63; ++i) pfArgv[pfArgc++] = argv[i];
+        pfArgv[pfArgc] = NULL;
+        int rc = nbt::pfaa::run(pfArgc, pfArgv);
+        // Automatic install at start (pfAutoInstall below) follows what the driver did by hand: Uninstall PF Rules
+        // turns it off for good, Install PF Rules turns it back on and clears an earlier failure.
+        if (!strcmp(mode, "--uninstall") && rc == 0) touchMarker(nbt::confFile(kPfAutoOffName).c_str());
+        if (!strcmp(mode, "--install")) {
+            unlink(nbt::confFile(kPfAutoOffName).c_str());
+            if (rc == 0) unlink(nbt::confFile(kPfAutoFailedName).c_str());
+        }
         // Last line for the iDrive app: it cannot wait for us (the HMI ignores SIGCHLD), so it reads the result here.
         printf("pf_aa-exit: %d\n", rc);
         fflush(stdout);
         return rc;
     }
+    // One-shot child of DIRECT mode (wfd_own.cpp): sets nbt-aad's passphrase on the car's Wi-Fi Direct group through
+    // the car's connection manager. Started by the daemon with LD_LIBRARY_PATH=/opt/conn/lib; prints its own result.
+    if (argc > 1 && !strcmp(argv[1], "--wfd-own")) return nbt::runWfdOwnCommand(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "--wfd-own-status")) return nbt::runWfdStatusCommand();
     if (argc > 1 && (!strcmp(argv[1], "--license") || !strcmp(argv[1], "--licence"))) {
         nbt::printNbtAadLicense();
         return 0;
@@ -1870,8 +2449,11 @@ int main(int argc, char* argv[]) {
     printf("  OS: QNX Neutrino RTOS (ARMv7LE)                   \n");
     printf("  Build: " NBT_AAD_BUILD " (%s %s)\n", __DATE__, __TIME__);
     printHuVersion();
+    printf("  Files: %s (app %s, settings %s, nbt-aad.env %s)\n", nbt::installName(), nbt::appDir(), nbt::dataDir(),
+           nbt::confDir());
     if (g_ramLog) printf("  Log: RAM %s (fresh per run, 5 MB cap; NBT_RAM_LOG=0 = off)\n", nbt::ramlog::kDaemonPath);
     nbt::printNbtAadBannerNotice();
+    printf("[Favourites] native key previews, colour settings and release refresh enabled\n");
     printf("====================================================\n");
     printf("----------------------------------------------------\n");
 
@@ -1892,8 +2474,9 @@ int main(int argc, char* argv[]) {
         if (pre && strip) unsetenv("LD_PRELOAD");
     }
 
-    // Drop the packet filter so the phone can reach the stock AA port (5277) on uap0.
-    // Set NBT_KEEP_PF=1 to leave the firewall alone.
+    // Drop the packet filter so the phone can reach the stock AA port (5277) on uap0, unless the PF rules are in
+    // place (NBT_KEEP_PF=1, or installed automatically just now: pfAutoInstall).
+    if (nbt::envFlag("NBT_KEEP_PF") != 1 && nbt::wirelessEnabled()) pfAutoInstall();
     if (nbt::envFlag("NBT_KEEP_PF") == 1) {
         printf("[Main] NBT_KEEP_PF=1: leaving packet filter untouched.\n");
     } else {
@@ -1904,15 +2487,30 @@ int main(int argc, char* argv[]) {
     signal(SIGINT,  signalHandler);
     signal(SIGTERM, signalHandler);
 
+    applyVehicleChoice();
     // Vehicle + panel profile (NBT_VEHICLE / NBT_SCREEN, else the car's carplay.ini, else the display's own size for
     // the screen, else Toyota 1280x480).
     // Parsed here, before any thread starts.
     const nbt::CarConfig& car = nbt::carConfig();
+    g_carplayIni = car.iniPath;                 // "" = no carplay.ini: the status line says so
     printf("[Car] vehicle %s (%s; Manufacturer=%s, logo %s), screen %dx%d (%s), carplay.ini %s%s%s%s\n",
            nbt::carMakeName(car.make), car.vehicleFrom,
            car.manufacturer.empty() ? "-" : car.manufacturer.c_str(), car.oemIcon.empty() ? "-" : car.oemIcon.c_str(), car.screenW, car.screenH, car.screenFrom,
            car.iniPath.empty() ? "not found" : car.iniPath.c_str(),
            car.coded.empty() ? "" : " (coded: ", car.coded.c_str(), car.coded.empty() ? "" : ")");
+    {   // Wi-Fi Direct's last resort: the group name derived from the Car manufacturer and the VIN (alt_wifi.hpp)
+        std::string tail, from;
+        if (nbt::wfdVinTail(tail, from)) {
+            const std::string d = nbt::wfdSsidFromBrandVin(nbt::carMakeName(car.make), tail);
+            setenv("NBT_WFD_DERIVED_SSID", d.c_str(), 1);   // the --wfd-own child inherits it
+            printf("[Wireless] Wi-Fi Direct name if the car names none: '%s' (brand %s from %s, last 5 of the VIN from %s)%s\n",
+                   d.c_str(), nbt::carMakeName(car.make), car.vehicleFrom, from.c_str(),
+                   strcmp(car.vehicleFrom, "default") == 0 ? ": Car manufacturer is Auto and there is no carplay.ini, "
+                                                             "so Toyota is assumed - pick the manufacturer if that is wrong" : "");
+        } else {
+            printf("[Wireless] Wi-Fi Direct name: no VIN found to derive it from (NBT_VIN sets it)\n");
+        }
+    }
     printf("[Car] display (LayerManager screen 0): %dx%d, CarPlay picture coded %dx%d\n",
            car.dispW, car.dispH, car.iniW, car.iniH);
     if (nbt::vidNative())
@@ -1948,8 +2546,8 @@ int main(int argc, char* argv[]) {
     g_mediaKeysToPhone = audio_mode != nbt::AUDIO_MODE_BT;
     g_wheelMediaKeys = nbt::lciMediaKeysEnabled();
     printf("[Media] steering-wheel media keys: %s\n",
-           g_wheelMediaKeys ? "on (Media Controls for LCI Steering Wheels)"
-                            : "off (tick Media Controls for LCI Steering Wheels, or NBT_LCI_MEDIA=1)");
+           g_wheelMediaKeys ? "on (Native Functionality Media Controls Restore)"
+                            : "off (tick Native Functionality Media Controls Restore, or NBT_LCI_MEDIA=1)");
     printf("[CarPlay] CarPlay compatibility: %s - yield when CarPlay takes the screen: %s, factory CarPlay decoder "
            "context: %s, CarPlay window after a hand-over: %s\n",
            nbt::cpCompatEnabled() ? "on" : "off (tick CarPlay compatibility, or NBT_CP_COMPAT=1)",
@@ -2026,6 +2624,7 @@ int main(int argc, char* argv[]) {
     g_session.setMicRequestCallback(&onMicRequest, NULL);
     g_session.setNavStatusCallback(&nbt::kombinav::KombiNav::navStatusCallback, &g_kombiNav);
     g_session.setMediaStatusCallback(&onMediaStatus, NULL);
+    g_session.setPhoneCallCallback(&onPhoneCall, NULL);
 
     if (!tcp_server.start()) {
         printf("[Main] Fatal: Failed to start TCP server on port %u\n", (unsigned)g_aaPort);
@@ -2034,6 +2633,18 @@ int main(int argc, char* argv[]) {
     g_tcp = &tcp_server;
     g_kombiNav.start(&g_most);     // idle until "Turn arrows in cluster/HUD" (or NBT_KOMBI_NAV=1) is on; before
                                    // g_most starts: NBT_CLUSTER=6wa attaches to it
+    char clusterFlag[24];
+    const char* profile = nbt::clusterProfile(clusterFlag, sizeof(clusterFlag));
+    const bool f15Wheel = car.make == nbt::MAKE_BMW && !strcmp(profile, "6wa-f15");
+    // An explicit fallback setting or a measured BMW profile selects the two-second roll-and-press policy.
+    g_useProfileWheelPolicy = f15Wheel || nbt::envFlag("NBT_MFL_WHEEL_FALLBACK") == 1;   // =0 must not count as on
+    g_kombiMedia.start(audio_mode != nbt::AUDIO_MODE_BT, NULL, f15Wheel);
+    if (audio_mode == nbt::AUDIO_MODE_BT)
+        printf("[Gesture] two-finger gesture capture off: audio mode is Bluetooth (iDrive skips the phone itself)\n");
+    else if (nbt::envFlag("NBT_GESTURE_SNIFF") == 0)
+        printf("[Gesture] two-finger gesture capture off (NBT_GESTURE_SNIFF=0)\n");
+    else
+        g_gestureSniff.start(&onCameraGesture, NULL);
     {
         pthread_t t;
         if (pthread_create(&t, NULL, &mediaMailThread, NULL) == 0) pthread_detach(t);
@@ -2070,16 +2681,52 @@ int main(int argc, char* argv[]) {
     }
 
     if (nbt::knobEnabled()) {
-        if (!g_ccs.attach(g_most, nbt::car::readCcsConfig(), &onKnobEvent, &g_session))
+        if (!g_most.requireConsumer("knob", g_ccs.attach(g_most, nbt::car::readCcsConfig(), &onKnobEvent, &g_session)))
             printf("[Main] iDrive knob input failed to start.\n");
     } else {
         printf("[Main] iDrive knob input off (NBT_KNOB=0).\n");
     }
+    // Registered unless NBT_FAVOURITE_PREVIEW=0. The Settings toggle is checked per frame instead
+    // (favouriteBarOff), so switching it does not need a daemon restart.
+    const bool favouritePreviewEnabled = nbt::envFlag("NBT_FAVOURITE_PREVIEW") != 0;
+    if (nbt::envFlag("NBT_FAVOURITE_PROBE") > 0) {
+        if (g_most.setTap(&onFavouriteProbe, NULL))
+            printf("[FavProbe] on: every fb=0x15 MOST frame is logged. Touch the favourite keys now.\n");
+        else
+            printf("[FavProbe] the message tap is already taken\n");
+    }
+    if (favouritePreviewEnabled) {
+        if (!g_most.requireConsumer("favourite touch", g_most.addRoute(0x15, 0x0c, 0xc02, nbt::most::kOpStatus, &onFavouriteTouch, NULL)))
+            printf("[Favourites] touch route registration failed.\n");
+        else
+            printf("[Favourites] capture route 15/0C/0C02 registered (preview %s)\n",
+                   favouriteBarOff() ? "off: Settings toggle" : "on");
+    }
+
+    // One binary: the overlay is a thread of this daemon (no helper process any more; NBT_FAVOURITE_INPROC is gone).
+    if (nbt::envFlag("NBT_FAVOURITE_INPROC") == 0)
+        printf("[Favourites] NBT_FAVOURITE_INPROC=0 is no longer used: the overlay is built into nbt-aad\n");
+    g_favInProc = favouritePreviewEnabled;
+    if (g_favInProc) {
+        // #373: put this daemon's pid in the state record before the overlay thread first reads it (the main loop's
+        // first write comes later). The record only: writeStatus() would cache a Wi-Fi Direct probe taken before the
+        // network setup for 15 s and write Settings hints from settings not loaded yet. The thread also waits for its
+        // pid (favourite_owner.hpp), so a failed seed only delays the bar.
+        if (!writeUiRecord("idle", 0, false))
+            printf("[Favourites] could not seed %s: the overlay waits for the main loop's first record\n", kUiStateFile);
+        if (pthread_create(&g_favOverlayThread, NULL, favouriteOverlayThreadFn, NULL) == 0) {
+            g_favOverlayRunning = true;
+            printf("[Favourites] overlay in-process (built into nbt-aad)\n");
+        } else {
+            g_favInProc = false;
+            printf("[Favourites] overlay thread failed to start (errno %d): no favourite bar this run\n", errno);
+        }
+    }
     // Driver input for the screen hand-over (overlay 4): attached whether or not the knob drives the phone.
-    if (!g_carInput.attach(g_most, nbt::car::readCcsConfig(), &onCarInput, NULL))
-        printf("[Main] driver input tracking failed to start: the iDrive app treats every iDrive screen as the car's.\n");
+    if (!g_most.requireConsumer("driver input", g_carInput.attach(g_most, nbt::car::readCcsConfig(), &onCarInput, NULL)))
+        printf("[Main] driver input tracking failed to register.\n");
     // The car's volume is followed whether or not the knob is: it drives the overlay, not the phone.
-    if (!g_carVolume.attach(g_most, &onCarVolume, NULL))
+    if (!g_most.requireConsumer("volume", g_carVolume.attach(g_most, &onCarVolume, NULL)))
         printf("[Main] car volume input failed to start.\n");
     if (nbt::phoneGpsEnabled()) {
         const char* pg = getenv("NBT_PHONE_GPS");
@@ -2087,8 +2734,8 @@ int main(int argc, char* argv[]) {
                "compass and motion sensors.\n", pg && *pg ? "NBT_PHONE_GPS" : "Settings checkbox");
     } else if (!nbt::carGpsEnabled())
         printf("[Main] car GPS -> Android Auto off (NBT_CAR_GPS=0).\n");
-    else if (!g_gps.attach(g_most, nbt::car::readGpsAccuracyOverrideE3(), &onCarLocation, &onCarSatellites, &onCarCompass,
-                           &g_session))
+    else if (!g_most.requireConsumer("GPS", g_gps.attach(g_most, nbt::car::readGpsAccuracyOverrideE3(), &onCarLocation, &onCarSatellites, &onCarCompass,
+                           &g_session)))
         printf("[Main] car GPS failed to start.\n");
     nbt::car::CarVehicleCallbacks vehicle;
     vehicle.user = &g_session;
@@ -2098,7 +2745,7 @@ int main(int argc, char* argv[]) {
     else printf("[Main] car gear -> Android Auto off (NBT_CAR_GEAR=0).\n");
     if (nbt::carParkingBrakeEnabled()) vehicle.parkingBrake = &onCarParkingBrake;
     else printf("[Main] car parking brake -> Android Auto off (NBT_CAR_PARKING_BRAKE=0).\n");
-    if (!g_vehicle.attach(g_most, vehicle))
+    if (!g_most.requireConsumer("vehicle sensors", g_vehicle.attach(g_most, vehicle)))
         printf("[Main] car speed, gear and parking brake failed to start.\n");
     // NBT_CCS_DEBUG / NBT_CCS_ALL were the control-message loggers of the old ccs_input.cpp; the MOST client has one
     // logger for everything it sees now, so they turn that on.
@@ -2109,13 +2756,17 @@ int main(int argc, char* argv[]) {
         printf("[Main] NBT_MOST_LOG: could not attach to the MOST client.\n");
     g_most.setRawLog(getenv("NBT_KNOB_RAW") != NULL);
     if (!g_most.start("NBTAAD_MOST"))
-        printf("[Main] MOST client failed to start: knob/keys, car GPS, car speed and parking brake disabled.\n");
+        printf("[Main] MOST unavailable: continuing Android Auto without MOST features.\n");
 
     if (nbt::wirelessEnabledForTransport()) {
         pthread_t wt;
         if (pthread_create(&wt, NULL, &wirelessThread, NULL) == 0) {
             pthread_detach(wt);
             printf("[Main] Wireless bring-up thread started (port %u)\n", (unsigned)g_aaPort);
+        }
+        if (wfdOwnMode() && nbt::wfdWatchSec() > 0) {
+            pthread_t ww;
+            if (pthread_create(&ww, NULL, &wfdWatchThread, NULL) == 0) pthread_detach(ww);
         }
     } else {
         printf("[Main] Wireless off (%s): outbound phone scanner mode.\n",
@@ -2169,12 +2820,15 @@ int main(int argc, char* argv[]) {
     nbt::MicUplink mic(&onMicData, NULL);   // the standalone uplink (every mode but A2I, which has its own)
     bool mic_live = false;
     unsigned log_sync_ticks = 0;
-    printf("[Mic] car microphone for the Assistant: %s\n", mic_on ? "on" : "off (NBT_MIC=0 or /opt/aa/mic.disable)");
+    printf("[Mic] car microphone for the Assistant: %s%s%s\n", mic_on ? "on" : "off (NBT_MIC=0 or ",
+           mic_on ? "" : nbt::appFile(nbt::kMicDisableName).c_str(), mic_on ? "" : ")");
     g_audioBackend->setMicCallback(&onMicData, NULL);
     nbt::VoiceScenario voice;   // default on (NBT_VOICE_SCENARIO=0 disables): AudioMatrix mic scenario while the phone has the mic open
     if (mic_on) voice.init();
     const char* ui_state = "";
     int ui_overlay = -1;
+    int ui_favouritePeek = -1;
+    int ui_favouriteMask = -1;
     int night_posted = -1;
     // CarPlay hand-off: 2.5 s without an Android Auto session -> decoder context gets CarPlay's settings (an iPhone
     // taking over right away gets an unzoomed picture). Any later Android Auto connection rebuilds the Android Auto
@@ -2216,11 +2870,21 @@ int main(int argc, char* argv[]) {
             if (ki && !knobRecent) g_knobInputMs = 0;
             int ov = g_inputToPhone
                          ? (g_backState == 1 ? 2 : (menuRecent ? 3 : (inputRecent ? 4 : (knobRecent ? 5 : 1)))) : 0;
-            if (strcmp(st, ui_state) != 0 || ov != ui_overlay) {
-                writeUiState(st, ov);
+            // The hint (refused links, Bluetooth state, no-join) changes without a menu state change: refresh the
+            // status and hint files once a second so the iDrive row follows (v1.9.115).
+            if (++s_statusTick >= 4) { s_statusTick = 0; writeStatus(st); }
+            const uint32_t sb = g_browserAudio ? g_browserAudio->lastBuildMs() : 0u;
+            const bool sbChanged = sb != g_srcBuildMs;
+            g_srcBuildMs = sb;
+            if (strcmp(st, ui_state) != 0 || ov != ui_overlay || ui_favouritePeek != (int)g_favouritePeek ||
+                ui_favouriteMask != (int)g_favouriteTouchMask || sbChanged) {
+                writeUiState(st, ov, g_favouritePeek != 0);
+                s_statusTick = 0;
                 if (strcmp(st, ui_state) != 0) printf("[UiState] iDrive menu entry: %s\n", st);
                 ui_state = st;
                 ui_overlay = ov;
+                ui_favouritePeek = (int)g_favouritePeek;
+                ui_favouriteMask = (int)g_favouriteTouchMask;
             }
         }
         // The A2I uplink is opened on the phone's first mic request and then kept running until the session ends;
@@ -2250,7 +2914,8 @@ int main(int argc, char* argv[]) {
             mic_live = false;
         }
         ++log_sync_ticks;
-        if (log_sync_ticks == 2400 && unlink(kBootGuardFile) == 0)   // 10 min up: not part of a bootloop
+        // 10 min up: not part of a bootloop
+        if (log_sync_ticks == 2400 && unlink(nbt::dataFile(kBootGuardName).c_str()) == 0)
             printf("[Main] running for 10 min: autostart bootloop guard cleared\n");
         if ((log_sync_ticks % 20) == 0) serviceUsbLog(false);   // every 5 s: stick plugged in / removed, checkbox
         checkRamLogCap();                                         // every tick: RAM log 5 MB cap
@@ -2281,6 +2946,7 @@ int main(int argc, char* argv[]) {
             printf("[Focus] iDrive left the Android Auto screen (hard key): minimizing Android Auto\n");
         }
         if (g_showReq) {                                 // iDrive Android Auto entry selected
+            g_favouritePreview.cancel();
             g_showReq = 0;
             g_userExit = 0;
             g_carExit = 0;
@@ -2343,7 +3009,7 @@ int main(int argc, char* argv[]) {
         // session: only a change from hidden to visible while Android Auto is minimized counts there.
         // NBT_CP_LIVE_RETUNE=0 disables. Not car-verified.
         bool cp_shows = false;
-        if (overlay_on || !act) cp_1280_last = -1;
+        if (overlay_on || !act || g_favouritePeek) cp_1280_last = -1;
         else if (cpLiveRetune() && video.hasWindow() && (++cp_live_ticks % 8) == 0 && !video.decoderInCarPlayMode()) {
             int v = nbt::VideoManager::surface1280Visible();
             cp_shows = v == 1 && (nbt::VideoManager::sharesCarPlaySurface() || cp_1280_last == 0);
@@ -2398,6 +3064,11 @@ int main(int argc, char* argv[]) {
             }
         }
         bool want = (hide_idle ? act : true) && !g_userExit && !reverse && !park && !camera && !dm_peek;
+        bool favouritePeek = favouritePreviewEnabled &&
+            g_favouritePreview.step(monoMs(), want && act, overlay_on, g_most.state() == nbt::most::kUp);
+        if (favouritePeek != (g_favouritePeek != 0))
+            printf("[Favourites] native preview %s\n", favouritePeek ? "shown (touch)" : "finished");
+        g_favouritePeek = favouritePeek ? 1 : 0;
         if (want && act && !overlay_on && (video.decoderInCarPlayMode() || video.decoderParked())) {
             printf("[Main] back to Android Auto after %s: rebuilding the decoder context\n",
                    video.decoderParked() ? "iDrive (overlay had surface 1280)" : "CarPlay");
@@ -2423,6 +3094,12 @@ int main(int argc, char* argv[]) {
         }
         g_inputToPhone = (want && act) ? 1 : 0;
         nbt::setTouchOwned(g_inputToPhone != 0);      // UDP 30567 goes back to the HMI whenever iDrive has the screen
+        const bool previewGeometryChanged = video.setFavouritePreview(want && favouritePeek);
+        if (previewGeometryChanged && !favouritePeek) {
+            // Invalidate captures before removing their composition, so a completing capture
+            // cannot see the old touch state and post the strip again during release.
+            writeUiState(act ? "connected" : ui_state, g_inputToPhone ? 1 : 0, false);
+        }
         if (want != overlay_on || (force_show && want)) {
             // The pill's surface 1281 leaves with the picture (the hide order holds neither), so the decoder stays
             // open: no close/rebuild, no keyframe wait, no grey picture (v1.9.15-v1.9.17 needed those only because the
@@ -2431,6 +3108,15 @@ int main(int argc, char* argv[]) {
             g_volumeOsd.setShown(want);
             overlay_on = want;
             reassert_ticks = want ? 0 : -1;
+        } else if (want && previewGeometryChanged) {
+            video.refreshFavouritePreview();
+        }
+        if (previewGeometryChanged) {
+            // Publish the completed composition now, not on the following 250 ms tick.
+            writeUiState(act ? "connected" : ui_state, g_inputToPhone ? 1 : 0, g_favouritePeek != 0);
+            ui_overlay = g_inputToPhone ? 1 : 0;
+            ui_favouritePeek = (int)g_favouritePeek;
+            ui_favouriteMask = (int)g_favouriteTouchMask;
         }
         force_show = false;
         // Coming back mid-session (iDrive entry, end of park assist / reverse), the iDrive app puts iDrive on its blank
@@ -2480,6 +3166,10 @@ int main(int argc, char* argv[]) {
     // the tester logs (2026-10-29) needed SIGTERM on every Force Stop, so the slow step has to show in the log.
     const double t0 = upSec();
     printf("[Main] [%9.3f] Shutdown requested, stopping subsystems...\n", t0);
+    if (g_favInProc) {
+        nbt::favouriteOverlayStop();
+        if (g_favOverlayRunning) pthread_join(g_favOverlayThread, NULL);
+    }
     g_btMgr = NULL;            // no Bluetooth service re-registration from the wireless thread while shutting down
     g_audioBackend->cancelPending();   // no queued audioconn starts while we tear down
     video.setVisible(false);   // give iDrive back first: any of the stop() calls below may block
@@ -2487,6 +3177,8 @@ int main(int argc, char* argv[]) {
     printf("[Main] [+%.2f s] overlay hidden\n", upSec() - t0);
     if (mic_live) g_audioBackend->stopMic(mic);
     voice.deactivate("shutdown");   // never leave the car mic scenario active behind us
+    g_gestureSniff.stop();
+    g_kombiMedia.stop();
     g_kombiNav.stop();              // clears a cluster/HUD arrow (one quick attempt)
     printf("[Main] [+%.2f s] cluster/HUD arrows stopped\n", upSec() - t0);
     tcp_server.stop();         // no more onClientConnected -> no session can start behind our back
@@ -2513,7 +3205,7 @@ int main(int argc, char* argv[]) {
 
     if (g_ctlFd >= 0) close(g_ctlFd);
     unlink(kUiStateFile);   // plugin falls back to the plain "Android Auto" entry
-    unlink(kBootGuardFile); // clean exit: the iDrive app's autostart bootloop guard starts from zero
+    unlink(nbt::dataFile(kBootGuardName).c_str());   // clean exit: the app's autostart bootloop guard starts from zero
     printf("[Main] [%9.3f] nbt-aad shutdown complete (%.2f s)%s.\n", upSec(), upSec() - t0,
            g_cpYielded ? ": yielded to CarPlay (decoder context, windows and window group released)" : "");
     fflush(stdout);

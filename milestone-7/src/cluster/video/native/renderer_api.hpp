@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Dynamic bindings to the installed NBT services. SDK libc/IPC APIs are used
 // normally; these Screen property values are from the verified NBT 6.5 ABI.
 #pragma once

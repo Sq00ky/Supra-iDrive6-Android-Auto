@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/profiles/guidance.hpp"
-#include "cluster/guidance/graph.hpp"
+#include "cluster/j29_graph.hpp"
 #ifdef NBT_CLUSTER_PROFILE_G30
 #include "cluster/profiles/video.hpp"
 #include "cluster/video/native/presentation.hpp"

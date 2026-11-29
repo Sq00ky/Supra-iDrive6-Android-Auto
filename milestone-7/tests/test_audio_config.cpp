@@ -13,7 +13,7 @@ static int fails = 0;
 
 static const char* const kVars[] = {
     "NBT_AUDIO_MODE", "NBT_AUDIO_BT",
-    "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
+    "NBT_BROWSER_ENT", "NBT_BROWSER_ENT_EP", "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
     "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_DRIFT",
     "NBT_BROWSER_DRIFT_LOOP", "NBT_BROWSER_PRIO", "NBT_BROWSER_RESAMPLER", "NBT_BROWSER_SPEEX_Q",
     "NBT_BROWSER_RESAMPLER_FILE", "NBT_BROWSER_REFOCUS", "NBT_BROWSER_ASOUND", "NBT_BROWSER_PCM", "NBT_BROWSER_FRAG",
@@ -32,11 +32,24 @@ static bool same(const char* a, const char* b) { return a && b && strcmp(a, b) =
 int main() {
     clearAll();
 
+    // 0. NBT_BROWSER_ENT=0: the browser source through the shim, as before v1.9.124; NBT_BROWSER_ENT_EP moves the input.
+    {
+        setenv("NBT_BROWSER_ENT", "0", 1);
+        const BrowserConfig c = readBrowserConfig();
+        CHECK(!c.ent && c.a2i_ep == NULL && c.conn == 0xb8);
+        setenv("NBT_BROWSER_ENT", "1", 1);
+        setenv("NBT_BROWSER_ENT_EP", "/input_stereo_1", 1);
+        const BrowserConfig e = readBrowserConfig();
+        CHECK(e.ent && same(e.a2i_ep, "/input_stereo_1") && e.conn == 0x1d0);
+        clearAll();
+    }
+
     // 1. Browser defaults: read from an empty environment, and the struct's own defaults, agree.
     {
         const BrowserConfig c = readBrowserConfig();
         const BrowserConfig d;
-        CHECK(c.conn == 0xb8 && d.conn == 0xb8);
+        CHECK(c.conn == 0x1d0 && d.conn == 0x1d0);                // Entertainment source by default (v1.9.124)
+        CHECK(c.ent && d.ent && same(c.a2i_ep, "/input_stereo_0") && same(d.a2i_ep, "/input_stereo_0"));
         CHECK(c.want_rate == 48000 && d.want_rate == 48000);
         CHECK(c.force_rate == 0 && d.force_rate == 0);
         CHECK(c.idle_s == 10 && d.idle_s == 10);
@@ -60,6 +73,9 @@ int main() {
         CHECK(c.media_gain_db == 0 && c.guidance_gain_db == 0 && c.system_gain_db == 0);
         CHECK(c.defer_acks && d.defer_acks);
         CHECK(c.underflow_reports && d.underflow_reports);
+        CHECK(c.speech.enabled && same(c.speech.endpoint, "/input_mono_0") && c.speech.src == 0x1a);
+        CHECK(d.speech.enabled && same(d.speech.endpoint, "/input_mono_0") && d.speech.src == 0x1a);
+        CHECK(c.speech.sink == 0x1 && d.speech.sink == 0x1);
     }
 
     // 2. Browser values, ranges and parsing.
@@ -206,6 +222,18 @@ int main() {
         CHECK(audioMode() == AUDIO_MODE_BT);                       // default again since v1.8.66
         // Use Native Audio instead of Bluetooth (rhmiapp-45): the flag file picks browser only when neither env is set
         CHECK(audioModeSetting(NULL, -1, true) == AUDIO_MODE_BROWSER);
+        // "Nav prompts on their own channel": on unless the mix marker exists; the env wins either way
+        CHECK(navPromptOwnChannelSetting(NULL, false));
+        CHECK(!navPromptOwnChannelSetting(NULL, true));
+        CHECK(navPromptOwnChannelSetting("", false));
+        CHECK(navPromptOwnChannelSetting("1", true));
+        CHECK(!navPromptOwnChannelSetting("0", false));
+        CHECK(browserEntSetting(NULL, false));                   // Entertainment source: on by default
+        CHECK(!browserEntSetting(NULL, true));                   // "Disable Entertainment audio source" ticked
+        CHECK(browserEntSetting("1", true));                     // NBT_BROWSER_ENT wins either way
+        CHECK(!browserEntSetting("0", false));
+        CHECK(!browserEntSetting("", true));                     // empty = unset: the checkbox decides
+        CHECK(kBrowserEntConn == 0x1d0 && strcmp(kBrowserEntEndpoint, "/input_stereo_0") == 0);
         CHECK(audioModeSetting("", -1, true) == AUDIO_MODE_BROWSER);
         CHECK(audioModeSetting(NULL, -1, false) == AUDIO_MODE_BT);
         CHECK(audioModeSetting("bt", -1, true) == AUDIO_MODE_BT);
@@ -232,6 +260,51 @@ int main() {
         CHECK(strcmp(audioModeName(AUDIO_MODE_BT), "bt") == 0);
         CHECK(strcmp(audioModeName(AUDIO_MODE_BROWSER), "browser") == 0);
         CHECK(strcmp(audioModeName(AUDIO_MODE_A2I), "a2i") == 0);
+    }
+
+    // 5. Speech settings: browser mode is on by default on the nav prompter, BT off and without a focus; set values win
+    // in both modes; NBT_SPEECH_HOLD_MS clamped to 0..5000.
+    {
+        const BrowserConfig b = readBrowserConfig();
+        CHECK(b.speech.enabled && b.speech.sink == 0x1 && b.speech.hold_ms == 500);
+        CHECK(!readBtConfig().speech.enabled);
+        setenv("NBT_SPEECH", "0", 1);
+        CHECK(!readBrowserConfig().speech.enabled && !readBtConfig().speech.enabled);
+        setenv("NBT_SPEECH", "off", 1);
+        CHECK(!readBrowserConfig().speech.enabled);
+        setenv("NBT_SPEECH", "maybe", 1);
+        CHECK(readBrowserConfig().speech.enabled && !readBtConfig().speech.enabled);
+        setenv("NBT_SPEECH", "1", 1);
+        const BrowserConfig b1 = readBrowserConfig();
+        const BtConfig t1 = readBtConfig();
+        CHECK(b1.speech.enabled && same(b1.speech.endpoint, "/input_mono_0") && b1.speech.src == 0x1a &&
+              b1.speech.sink == 0x1);
+        CHECK(t1.speech.enabled && t1.speech.endpoint == NULL && t1.speech.src == 0 && t1.speech.sink == 0x1);
+
+        setenv("NBT_SPEECH_EP", "/input_stereo_3", 1);
+        setenv("NBT_SPEECH_SRC", "0xba", 1);
+        setenv("NBT_SPEECH_SINK", "3", 1);
+        const BrowserConfig b2 = readBrowserConfig();
+        const BtConfig t2 = readBtConfig();
+        CHECK(same(b2.speech.endpoint, "/input_stereo_3") && b2.speech.src == 0xba && b2.speech.sink == 3);
+        CHECK(same(t2.speech.endpoint, "/input_stereo_3") && t2.speech.src == 0xba && t2.speech.sink == 3);
+
+        // NBT_SPEECH_SRC=0: no focus, prompts stay in the browser mix; empty or garbage keeps the default.
+        setenv("NBT_SPEECH_SRC", "0", 1);
+        CHECK(readBrowserConfig().speech.src == 0);
+        setenv("NBT_SPEECH_SRC", "nav", 1);
+        setenv("NBT_SPEECH_EP", "", 1);
+        const BrowserConfig b3 = readBrowserConfig();
+        const BtConfig t3 = readBtConfig();
+        CHECK(b3.speech.src == 0x1a && same(b3.speech.endpoint, "/input_mono_0"));
+        CHECK(t3.speech.src == 0 && t3.speech.endpoint == NULL);
+        setenv("NBT_SPEECH_HOLD_MS", "9000", 1);
+        CHECK(readBrowserConfig().speech.hold_ms == 5000 && readBtConfig().speech.hold_ms == 5000);
+        setenv("NBT_SPEECH_HOLD_MS", "-5", 1);
+        CHECK(readBrowserConfig().speech.hold_ms == 0);
+        setenv("NBT_SPEECH_HOLD_MS", "abc", 1);
+        CHECK(readBrowserConfig().speech.hold_ms == 500);
+        clearAll();
     }
 
     if (fails) { printf("test_audio_config: %d failure(s)\n", fails); return 1; }

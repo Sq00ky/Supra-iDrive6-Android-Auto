@@ -19,13 +19,33 @@ int main() {
     const uint8_t one[1] = { 0x01 };
     const uint8_t two[1] = { 0x02 };
 
-    // ---- defaults: the J29 roller, 511 value 02 = next, 01 = previous
+    // ---- defaults: the wheel's skip buttons (511) and the head unit's buttons (C07): 02 = next, 01 = previous
     {
         unsetenv("NBT_MFL_NEXT"); unsetenv("NBT_MFL_PREV"); unsetenv("NBT_MFL_PLAYPAUSE");
         MflConfig c = readMflConfig();
-        CHECK(c.n == 2);
+        CHECK(c.n == 4);
         CHECK(c.b[0].fkt == 0x511 && c.b[0].value == 0x02 && c.b[0].key == AAK_MEDIA_NEXT);
-        CHECK(c.b[1].fkt == 0x511 && c.b[1].value == 0x01 && c.b[1].key == AAK_MEDIA_PREVIOUS);
+        CHECK(c.b[1].fkt == 0xC07 && c.b[1].value == 0x02 && c.b[1].key == AAK_MEDIA_NEXT);
+        CHECK(c.b[2].fkt == 0x511 && c.b[2].value == 0x01 && c.b[2].key == AAK_MEDIA_PREVIOUS);
+        CHECK(c.b[3].fkt == 0xC07 && c.b[3].value == 0x01 && c.b[3].key == AAK_MEDIA_PREVIOUS);
+    }
+
+    // ---- the head unit's buttons, as the car logged them: 01 00 02 00 = previous, then next
+    {
+        MflConfig c = readMflConfig();
+        c.log = false;
+        MflDecoder d;
+        d.setConfig(c);
+        MflEvent ev[kMflBindings * 2];
+        CHECK(d.feed(0xC07, 0xC, zero, 1, ev, kMflBindings * 2) == 0);
+        int n = d.feed(0xC07, 0xC, one, 1, ev, kMflBindings * 2);
+        CHECK(n == 1 && ev[0].down == 1 && ev[0].keycode == AAK_MEDIA_PREVIOUS && !strcmp(ev[0].what, "MFL_PREV"));
+        n = d.feed(0xC07, 0xC, zero, 1, ev, kMflBindings * 2);
+        CHECK(n == 1 && ev[0].down == 0 && ev[0].keycode == AAK_MEDIA_PREVIOUS);
+        n = d.feed(0xC07, 0xC, two, 1, ev, kMflBindings * 2);
+        CHECK(n == 1 && ev[0].down == 1 && ev[0].keycode == AAK_MEDIA_NEXT && !strcmp(ev[0].what, "MFL_NEXT"));
+        n = d.feed(0xC07, 0xC, zero, 1, ev, kMflBindings * 2);
+        CHECK(n == 1 && ev[0].down == 0 && ev[0].keycode == AAK_MEDIA_NEXT);
     }
 
     // ---- the roller: 00 -> 02 -> 00 -> 02 ... is one press per detent, and 01 is the other direction
@@ -111,7 +131,7 @@ int main() {
 
     // ---- junk in the environment maps nothing rather than fkt 0
     {
-        setenv("NBT_MFL_NEXT", "zz", 1);        // replaces next, prev's default stays
+        setenv("NBT_MFL_NEXT", "zz", 1);        // replaces next; prev (511:1 from above) and play/pause stay
         MflConfig j = readMflConfig();
         CHECK(j.n == 2 && j.b[0].key == AAK_MEDIA_PREVIOUS && j.b[1].key == AAK_MEDIA_PLAY_PAUSE);
         setenv("NBT_MFL_NEXT", "0", 1);
@@ -119,6 +139,58 @@ int main() {
         setenv("NBT_MFL_NEXT", "", 1);
         CHECK(readMflConfig().n == 2);
         unsetenv("NBT_MFL_NEXT"); unsetenv("NBT_MFL_PREV"); unsetenv("NBT_MFL_PLAYPAUSE");
+    }
+
+    // ---- the thumb-wheel press exists only with the cluster track title on, and the rotation is never a key
+    {
+        unsetenv("NBT_KOMBI_TRACKS_PRESS");
+        setenv("NBT_KOMBI_TRACKS", "1", 1);
+        MflConfig c = readMflConfig();
+        CHECK(c.n == 5);
+        CHECK(c.b[4].fkt == 0xC31 && c.b[4].value < 0 && c.b[4].key == kMflWheelKey && !strcmp(c.b[4].what, "MFL_WHEEL"));
+        MflDecoder d;
+        d.setConfig(c);
+        MflEvent ev[2];
+        const uint8_t notch[1] = { 0x7e };
+        const uint8_t rest[1] = { 0x7f };
+        CHECK(d.feed(0xC31, 0xC, zero, 1, ev, 2) == 0);
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2) == 1 && ev[0].down == 1 && ev[0].keycode == kMflWheelKey &&
+              !strcmp(ev[0].what, "MFL_WHEEL"));
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2) == 0);          // held: one press
+        CHECK(d.feed(0xC31, 0xC, zero, 1, ev, 2) == 1 && ev[0].down == 0);
+        CHECK(d.feed(0xC30, 0xC, rest, 1, ev, 2) == 0);
+        CHECK(d.feed(0xC30, 0xC, notch, 1, ev, 2) == 0);        // turning the wheel sends nothing
+        CHECK(d.feed(0xC30, 0xC, rest, 1, ev, 2) == 0);
+        CHECK(d.feed(0x511, 0xC, two, 1, ev, 2) == 1 && ev[0].keycode == AAK_MEDIA_NEXT);   // the skip buttons as before
+
+        d.reset();
+        const uint8_t opposite[1] = { 0x80 };
+        CHECK(d.feed(0xC30, 0xC, notch, 1, ev, 2, 100) == 0);
+        CHECK(d.feed(0xC30, 0xC, rest, 1, ev, 2, 110) == 0);
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2, 120) == 1 && ev[0].turn == -1);
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2, 121) == 0);
+        CHECK(d.feed(0xC31, 0xC, zero, 1, ev, 2, 130) == 1 && ev[0].turn == 0);
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2, 140) == 1 && ev[0].turn == 0);  // consumed
+        d.feed(0xC31, 0xC, zero, 1, ev, 2, 150);
+        CHECK(d.feed(0xC30, 0xC, opposite, 1, ev, 2, 200) == 0);
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2, 300) == 1 && ev[0].turn == 1);
+        d.feed(0xC31, 0xC, zero, 1, ev, 2, 310);
+        d.feed(0xC30, 0xC, notch, 1, ev, 2, 400);
+        d.feed(0xC30, 0xC, notch, 1, ev, 2, 2400);  // a repeat does not refresh the turn
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2, 2401) == 1 && ev[0].turn == 0);
+        d.feed(0xC30, 0xC, opposite, 1, ev, 2, 2500);
+        d.reset();
+        CHECK(d.feed(0xC31, 0xC, one, 1, ev, 2, 2510) == 1 && ev[0].turn == 0);  // link reset
+        setenv("NBT_KOMBI_TRACKS_PRESS", "0", 1);
+        CHECK(readMflConfig().n == 4);
+        setenv("NBT_KOMBI_TRACKS_PRESS", "C40:1", 1);
+        c = readMflConfig();
+        CHECK(c.n == 5 && c.b[4].fkt == 0xC40 && c.b[4].value == 1 && c.b[4].key == kMflWheelKey);
+        unsetenv("NBT_KOMBI_TRACKS_PRESS");
+        setenv("NBT_KOMBI_TRACKS", "0", 1);
+        CHECK(readMflConfig().n == 4);
+        unsetenv("NBT_KOMBI_TRACKS");
+        CHECK(readMflConfig().n == 4);
     }
 
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
