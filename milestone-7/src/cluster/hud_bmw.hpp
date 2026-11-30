@@ -247,6 +247,82 @@ inline void bmwRoundaboutRoute(bool hasAngle, int exitAngle, bool clockwise, uin
 
 namespace bmw {
 
+inline int divRound(int n, int d) {
+    const bool neg = (n < 0) != (d < 0);
+    const int an = n < 0 ? -n : n, ad = d < 0 ? -d : d;
+    const int q = (an + ad / 2) / ad;
+    return neg ? -q : q;
+}
+
+// Where the line through a0 along A meets the line through b0 along B, rounded half away from q (mirror-safe); false
+// when they run parallel.
+inline bool meet(const Point& q, const Point& a0, int ax, int ay, const Point& b0, int bx, int by, Point& out) {
+    const int cross = ax * by - ay * bx;
+    if (cross == 0) return false;
+    const int sn = (b0.x - a0.x) * by - (b0.y - a0.y) * bx;
+    out = shapes::pt(q.x + (a0.x - q.x) + divRound(ax * sn, cross), q.y + (a0.y - q.y) + divRound(ay * sn, cross));
+    return true;
+}
+
+// Leg j's edge `off` beside the path: the leg moved by its own rounded offset.
+inline Point legEdge(const Path& p, size_t j, int off) {
+    const Point o = shapes::along(0, 0, p.heads[j], 0, off);
+    return shapes::pt(p.pts[j].x + o.x, p.pts[j].y + o.y);
+}
+
+// The edge `off` beside the path at point i: a corner is where the neighbouring legs' edges meet, so every edge runs
+// parallel to its leg.
+inline Point bandEdge(const Path& p, size_t i, int off) {
+    const size_t n = p.pts.size();
+    const Point& q = p.pts[i];
+    if (i == 0) return legEdge(p, 0, off);
+    const Point o = shapes::along(0, 0, p.heads[i - 1], 0, off);
+    if (i + 1 == n) return shapes::pt(q.x + o.x, q.y + o.y);
+    Point x;
+    if (!meet(q, legEdge(p, i - 1, off), q.x - p.pts[i - 1].x, q.y - p.pts[i - 1].y, legEdge(p, i, off),
+              p.pts[i + 1].x - q.x, p.pts[i + 1].y - q.y, x))
+        return legEdge(p, i, off);
+    const int lim = 3 * (off < 0 ? -off : off) + 2, rx = x.x - q.x, ry = x.y - q.y;
+    if (rx > lim || rx < -lim || ry > lim || ry < -lim) return junction::offsetAt(p, i, off);
+    return x;
+}
+
+// One side of the band. A leg shorter than the band is wide (the bevel inside a sharp turn) would turn its edge
+// round; there the legs either side of it meet directly.
+inline std::vector<Point> bandSide(const Path& p, int off) {
+    const size_t n = p.pts.size();
+    std::vector<Point> e(n);
+    for (size_t i = 0; i < n; ++i) e[i] = bandEdge(p, i, off);
+    for (size_t i = 1; i + 2 < n; ++i) {
+        const int cx = p.pts[i + 1].x - p.pts[i].x, cy = p.pts[i + 1].y - p.pts[i].y;
+        if ((e[i + 1].x - e[i].x) * cx + (e[i + 1].y - e[i].y) * cy >= 0) continue;
+        Point x;
+        if (meet(p.pts[i], legEdge(p, i - 1, off), p.pts[i].x - p.pts[i - 1].x, p.pts[i].y - p.pts[i - 1].y,
+                 legEdge(p, i + 1, off), p.pts[i + 2].x - p.pts[i + 1].x, p.pts[i + 2].y - p.pts[i + 1].y, x))
+            e[i] = e[i + 1] = x;
+    }
+    return e;
+}
+
+// The path as one polygon w wide (left edge forward, the head, right edge back), edges parallel to their legs.
+inline Poly band(const Path& p, int w, int headL = 0, int headW = 0) {
+    Poly q;
+    q.type = kPolygon;
+    if (p.pts.size() < 2) return q;
+    const int h = w / 2;
+    const std::vector<Point> l = bandSide(p, -h), r = bandSide(p, h);
+    q.pts = l;
+    if (headL > 0) {
+        const Point& e = p.pts.back();
+        const int hd = p.heads.back();
+        q.pts.push_back(shapes::along(e.x, e.y, hd, 0, -headW));
+        q.pts.push_back(shapes::along(e.x, e.y, hd, headL, 0));
+        q.pts.push_back(shapes::along(e.x, e.y, hd, 0, headW));
+    }
+    for (size_t i = r.size(); i-- > 0;) q.pts.push_back(r[i]);
+    return q;
+}
+
 // BMW near-view road/route paths on the 126x77 HUD field (visible y 0..67, centre 60,35, entry y=71).
 inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std::vector<Path>& roads, Path& route) {
     roads.clear();
@@ -332,7 +408,7 @@ inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std:
 
 } // namespace bmw
 
-// BMW-style near-view roads (10/6 px) on the 126x77 HUD field for non-roundabout turns, forks, exits and U-turns.
+// BMW-style near-view roads (10 edge / 6 core) on the 126x77 HUD field for turns, forks, exits and U-turns.
 inline bool bmwNearRoads(int aa_type, bool has_exit_angle, int64_t exit_angle, const JunctionColours& c, Picture& out) {
     std::vector<Path> roads;
     Path route;
@@ -343,24 +419,22 @@ inline bool bmwNearRoads(int aa_type, bool has_exit_angle, int64_t exit_angle, c
         for (size_t i = 0; i < roads.size(); ++i) {
             Item it;
             it.colour = col;
-            it.poly = thickPath(roads[i], w);
+            it.poly = bmw::band(roads[i], w);
             out.push_back(it);
         }
     }
     return true;
 }
 
-// BMW-style near-view route overlay (6/4 px + compact arrowhead) matching bmwNearRoads.
+// BMW-style near-view route matching bmwNearRoads: 4 wide on the road's core like BMW's, no edge of its own; head 14
+// wide and 12 long.
 inline void bmwNearRoute(int aa_type, bool has_exit_angle, int64_t exit_angle, const JunctionColours& c, Picture& out) {
     std::vector<Path> roads;
     Path route;
     if (!bmw::nearPaths(aa_type, has_exit_angle, exit_angle, roads, route)) return;
     Item it;
-    it.colour = c.edge;
-    it.poly = thickPath(route, 6, 11, 7);
-    out.push_back(it);
     it.colour = c.route;
-    it.poly = thickPath(route, 4, 10, 6);
+    it.poly = bmw::band(route, 4, 12, 7);
     out.push_back(it);
 }
 

@@ -3,6 +3,7 @@
 // Host test: BMW-style HUD pictures (cluster/hud_bmw.hpp) on the 126x77 HUD field.
 #include "cluster/hud_bmw.hpp"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
 using namespace nbt;
@@ -284,7 +285,7 @@ static void testNearTurns() {
         checkInHud(rr); checkInHud(tr);
         assert(rl.size() == rr.size() && tl.size() == tr.size());
         assert(rl.size() == 2 || rl.size() == 4);
-        assert(tl.size() == 2 && tl[0].colour == col.edge && tl[1].colour == col.route);
+        assert(tl.size() == 1 && tl[0].colour == col.route);
         for (size_t p = 0; p < rl.size(); ++p) {
             assert(rl[p].colour == rr[p].colour && rl[p].poly.pts.size() == rr[p].poly.pts.size());
             // Mirror check around x = 60 (reversed winding is allowed for symmetric paths).
@@ -307,7 +308,7 @@ static void testNearTurns() {
         }
     }
 
-    // Exact BMW road (10/6 px) and route (6/4 px) stem widths on right turn, centred at x=60, y<=71.
+    // Exact BMW road (10/6 px) and route (4 px, no edge of its own) stem widths on a right turn, centred at x=60.
     {
         Picture roads, route;
         assert(bmwNearRoads(8, false, 0, col, roads));
@@ -315,8 +316,7 @@ static void testNearTurns() {
         assert(roads.size() == 2 && roads[0].colour == col.edge && roads[1].colour == col.road);
         assert(roads[0].poly.pts[0].x == 55 && roads[0].poly.pts.back().x == 65);
         assert(roads[1].poly.pts[0].x == 57 && roads[1].poly.pts.back().x == 63);
-        assert(route[0].poly.pts[0].x == 57 && route[0].poly.pts.back().x == 63);
-        assert(route[1].poly.pts[0].x == 58 && route[1].poly.pts.back().x == 62);
+        assert(route.size() == 1 && route[0].poly.pts[0].x == 58 && route[0].poly.pts.back().x == 62);
         // Entire U-turn stays cleanly in the visible HUD window (no y=107 overflow).
         Picture ur, ut;
         assert(bmwNearRoads(11, false, 0, col, ur));
@@ -338,6 +338,76 @@ static void testNearTurns() {
     }
 }
 
+// The route's head (decision 2026-11-30): base 14, 12 long, at the end of today's route.
+static void testNearHead() {
+    const JunctionColours col = { 7, 3, 4 };
+    Picture route;
+    bmwNearRoute(8, false, 0, col, route);
+    const std::vector<Point>& q = route[0].poly.pts;
+    const size_t m = (q.size() - 3) / 2;
+    const Point& l = q[m];
+    const Point& tip = q[m + 1];
+    const Point& r = q[m + 2];
+    assert(l.x == r.x && r.y - l.y == 14 && tip.x - l.x == 12 && tip.y == (l.y + r.y) / 2);
+}
+
+// Each edge of a band runs parallel to its leg wherever the legs are on the 45-degree grid: the strips between the
+// route and its road keep one width (decision 2026-11-30).
+static void testParallelBands() {
+    const int types[] = { 2, 5, 6, 7, 8, 25, 26 };
+    for (size_t k = 0; k < sizeof(types) / sizeof(types[0]); ++k) {
+        std::vector<Path> paths;
+        Path route;
+        assert(bmw::nearPaths(types[k], false, 0, paths, route));
+        paths.push_back(route);
+        for (size_t pi = 0; pi < paths.size(); ++pi) {
+            const Path& p = paths[pi];
+            const int ws[] = { 4, 6, 10 };
+            for (int w = 0; w < 3; ++w) {
+                Poly b = bmw::band(p, ws[w]);
+                const size_t n = p.pts.size();
+                assert(b.pts.size() == 2 * n);
+                for (size_t i = 0; i + 1 < n; ++i) {
+                    if (p.heads[i] % 45) continue;
+                    const int cx = p.pts[i + 1].x - p.pts[i].x, cy = p.pts[i + 1].y - p.pts[i].y;
+                    const int lx = b.pts[i + 1].x - b.pts[i].x, ly = b.pts[i + 1].y - b.pts[i].y;
+                    const int rx = b.pts[2 * n - 2 - i].x - b.pts[2 * n - 1 - i].x;
+                    const int ry = b.pts[2 * n - 2 - i].y - b.pts[2 * n - 1 - i].y;
+                    assert(lx * cy - ly * cx == 0 && rx * cy - ry * cx == 0);
+                }
+            }
+        }
+    }
+}
+
+// No edge folds back on itself: on the inside of a sharp turn a band wider than its short middle leg would otherwise
+// leave a notch in the corner.
+static void testNoFolds() {
+    for (int t = 0; t <= 60; ++t) {
+        ShapeSpec sp = shapeFor(t, false, 0);
+        if (sp.kind == kShapeRoundabout || sp.kind == kShapeFlag) continue;
+        std::vector<Path> paths;
+        Path route;
+        assert(bmw::nearPaths(t, false, 0, paths, route));
+        paths.push_back(route);
+        for (size_t pi = 0; pi < paths.size(); ++pi) {
+            const Path& p = paths[pi];
+            const int ws[] = { 4, 6, 10 };
+            for (int w = 0; w < 3; ++w) {
+                Poly b = bmw::band(p, ws[w]);
+                const size_t n = p.pts.size();
+                for (size_t i = 0; i + 1 < n; ++i) {
+                    const int cx = p.pts[i + 1].x - p.pts[i].x, cy = p.pts[i + 1].y - p.pts[i].y;
+                    const int lx = b.pts[i + 1].x - b.pts[i].x, ly = b.pts[i + 1].y - b.pts[i].y;
+                    const int rx = b.pts[2 * n - 2 - i].x - b.pts[2 * n - 1 - i].x;
+                    const int ry = b.pts[2 * n - 2 - i].y - b.pts[2 * n - 1 - i].y;
+                    assert(lx * cx + ly * cy >= 0 && rx * cx + ry * cy >= 0);
+                }
+            }
+        }
+    }
+}
+
 int main() {
     testFarArrow();
     testSmallLeftRight();
@@ -348,6 +418,9 @@ int main() {
     testRoundaboutAnglesAndMirror();
     testRoundaboutNoAngle();
     testNearTurns();
+    testNearHead();
+    testParallelBands();
+    testNoFolds();
     printf("test_hud_bmw: all passed\n");
     return 0;
 }
