@@ -28,15 +28,23 @@ static void testStrFieldMissing() {
 }
 
 static void testCarLayouts() {
-    const char* src = "{\"currentSource\":{\"sourceName\":\"DAB\",\"stationName\":\"Testfunk Radio\"}}";
-    assert(nbt::cdsStrField(src, "sourceName") == "DAB");
-    assert(nbt::cdsStrField(src, "stationName") == "Testfunk Radio");
-    const char* tr = "{\"mediaInfo\":{\"title\":\"Song One\",\"artist\":\"Artist A & Artist B\","
-                     "\"playBackState\":\"PLAY\",\"objID\":\"53249\"}}";
-    assert(nbt::cdsStrField(tr, "title") == "Song One");
-    assert(nbt::cdsStrField(tr, "artist") == "Artist A & Artist B");
-    assert(nbt::cdsStrField(tr, "playBackState") == "PLAY");
-    assert(nbt::cdsStrField(tr, "objID") == "53249");
+    const char* meta =
+        "{\"statusMetaInfo\":{\"sourceName\":\"DAB\",\"title\":\"Song One\",\"album\":\"\","
+        "\"artist\":\"Artist A & Artist B\",\"albumObjID\":\"\",\"artistObjID\":\"\",\"genre\":\"\","
+        "\"stationName\":\"Testfunk Radio\"}}";
+    assert(nbt::cdsStrField(meta, "sourceName") == "DAB");
+    assert(nbt::cdsStrField(meta, "stationName") == "Testfunk Radio");
+    assert(nbt::cdsStrField(meta, "title") == "Song One");
+    assert(nbt::cdsStrField(meta, "artist") == "Artist A & Artist B");
+    assert(nbt::cdsStrField(meta, "album") == "");
+    const char* cur =
+        "{\"statusCurrentSource\":{\"sourceName\":\"DAB\",\"mediaInfo\":\"\",\"playBackState\":\"PLAY\","
+        "\"trackID\":15,\"objID\":\"53249\",\"currentChapter\":-1}}";
+    assert(nbt::cdsStrField(cur, "playBackState") == "PLAY");
+    assert(nbt::cdsStrField(cur, "objID") == "53249");
+    assert(nbt::cdsStrField(cur, "sourceName") == "DAB");
+    assert(nbt::cdsStrField(cur, "mediaInfo") == "");
+    assert(nbt::cdsStrField(cur, "trackID") == "");
 }
 
 int main() {
