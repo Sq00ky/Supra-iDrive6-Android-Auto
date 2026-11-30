@@ -304,7 +304,8 @@ bool VideoManager::createWindow() {
     return true;
 }
 
-bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
+bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps, bool (*stopRequested)()) {
+    if (stopRequested && stopRequested()) return false;
     printf("[VideoManager] Initializing QNX Screen context for window '%s' (%ux%u @ %ufps)...\n",
            aaWindowId(), width, height, fps);
 
@@ -323,6 +324,8 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
         snprintf(g, sizeof(g), "cpvideogrp%d", getpid());   // window group, matches factory CarPlay "cpvideogrp<pid>"
         grp_name_ = g;
     }
+    // stop() owns partial startup too, including a context/window created before an initialization failure.
+    is_initialized_ = true;
     if (sharesCarPlaySurface()) {
         // Surface 1280's factory CarPlay geometry (read-only) and the repair of what a SIGKILLed daemon left behind.
         captureFactoryGeometry();
@@ -341,13 +344,11 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
     // whose picture then stayed black, and after a Force Stop the surface was left without a window until the next
     // reboot (MINI tester, 2026-10-29). NBT_CP_HANDOFF=0 keeps the old order (window at start).
     if (!cpHandoff()) {
-        if (!createWindow()) return false;
+        if (!createWindow()) { stop(); return false; }
     } else {
         printf("[VideoManager] screen window '%s' is created when an Android Auto phone connects (surface 1280 stays "
                "with the factory CarPlay until then)\n", aaWindowId());
     }
-
-    is_initialized_ = true;
 
     // 14. Preload libstrm.so (RTLD_GLOBAL) so strm_dict_* symbols are available to libmmrndclient.so
     const char* strm_paths[] = {
@@ -421,7 +422,7 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
                 fflush(stdout);
                 bool tried = false;    // started one (or tried to) in this run
                 int waited_for = 0;    // the other mm-renderer pid already logged
-                for (int t = 0; !mmr_cnx_ && t < wait_s * 2; ++t) {
+                for (int t = 0; !mmr_cnx_ && t < wait_s * 2 && !(stopRequested && stopRequested()); ++t) {
                     mmr_launch_.alive();   // reaps ours if it died (logged, marker removed)
                     if (spawn != 0 && !tried && t % 4 == 0) {   // every 2 s: a walk over /proc
                         const int other = mmr::Launcher::findRunning();
@@ -448,9 +449,15 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
                         }
                     }
                     usleep(500000);
+                    if (stopRequested && stopRequested()) break;
                     mmr_cnx_ = fn_connect(NULL);
                     if (mmr_cnx_)
                         printf("[VideoManager] mm-renderer reachable after %d.%d s.\n", (t + 1) / 2, ((t + 1) % 2) * 5);
+                }
+                if (stopRequested && stopRequested()) {
+                    printf("[VideoManager] Initialization cancelled while waiting for mm-renderer.\n");
+                    stop();
+                    return false;
                 }
                 if (!mmr_cnx_) printf("[VideoManager] Error: mm-renderer still unreachable: no hardware decoder, video will stay black.\n");
             }
@@ -469,6 +476,7 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
         printf("[VideoManager] Notice: libmmrndclient.so not found via dlopen\n");
     }
 
+    if (stopRequested && stopRequested()) { stop(); return false; }
     // 16. Start Asynchronous Video Ingestion Worker Thread
     pthread_mutex_lock(&queue_mutex_);
     worker_running_ = true;

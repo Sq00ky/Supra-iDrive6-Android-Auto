@@ -1,0 +1,269 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "result": "PASS within the stated emulator scope",
+  "scope": "Real guest HMI menus, preference files, synthetic diagnostic reads, patch-word readback and no-phone process lifecycle. No vehicle or phone connection.",
+  "provenance": {
+    "IDEmu": {
+      "base_commit": "471e91cd14a07c2e4070ad96c3cf090c2c1ad8f3",
+      "frozen_source_manifest_sha256": "afe5ff01ebba978ddbe083a8edf784fee48b93091aca184248b46ac8067e0696",
+      "common_shim_sha256": {
+        "ioipc-idemu.so": "c89cdcb78989578e128cd27e89884a6119ba484920aa396338b8840622750169",
+        "libscreen.so.1": "8e6ef3e30b9d40d8ae59b4654d61dfad2272886a2719b86c50ad59f51c286d30",
+        "libGLESv2.so.1": "f11022a8d257629eb357969f8c94db511104585a0fa6cd08463fc569ffd18f1c",
+        "libBMWOTFapi.so.3": "dc05b5f852c8ff1894f5ba5c41956425eda3d28f9cc745b4fc0504f139c417f9",
+        "libilmClient.gpp.so.1": "32bf9e862e500b8ebdd26b856e4a994e2158074306434174ce63507b2e9a340d",
+        "libEGL.so.1": "65143d1135846fcc3cc27a68f1d582c662aa042d3ee7048f82f03a84d20183a4"
+      }
+    },
+    "NBT_AAD": {
+      "base_commit": "ab2812986f5341cacc588ac09dc628d620ba169e",
+      "tested_build_identity": "ab28129+working-tree-7df8f67ee2d245c3",
+      "frozen_source_manifest_sha256": "7df8f67ee2d245c38d4e528b4fc4113e109f489f268120dd0717b29df23e7d9c",
+      "version": "v1.9.124",
+      "RHMI": "rhmiapp-102",
+      "daemon_sha256": "38ef46834aa16862aa8a091d49523179c0101a5023e6a5d2913cb83a0d7ed8eb",
+      "RHMI_plugin_sha256": "4fdb1eb8ff0e466b0f99e8bbd9b4af52dfb2530ddfd282d22fa87d14f02e9de8",
+      "publication_qualification": "Historical v1.9.124/RHMI102 integration, not the newer upstream-main v1.9.125 PR binary. Main-based port validation is separate and is not inferred from these results."
+    },
+    "N57": {
+      "source_commit": "888c1c2511860c77a29950723e6f27d81464e970",
+      "identical_production_inputs_commit": "e4f0d1681591823b7fa1a35bae4354c319d554fd",
+      "production_input_files": 105
+    },
+    "CarPlay": {
+      "baseline_commit": "2b1877f02f23324650d448cdbf2ff490ee0fe05a",
+      "local_030_port": {
+        "base_commit": "5a2a44fce0e55f9fee2b7e318f08ca661302a275",
+        "source_manifest_sha256": "a6a22d8672a1e9386ed3e3724d859065748c42e4530c43d50d2d58298b8d8093",
+        "plugin_sha256": "9dd11c2b1c54e76c94a814cacb304fe72c489ab9ee3be8129d83d14e0cd8883a",
+        "qualification": "Existing local source snapshot; separate from the baseline and not an upstream release/support claim."
+      }
+    },
+    "documentation_added_after_tested_code_freeze": true,
+    "raw_evidence": "Retained privately; this public summary contains no firmware, payload, screenshots or logs."
+  },
+  "firmwares": [
+    {
+      "firmware": "006_016_002",
+      "hmi_sha256": "084d0d3236d69bcfbacb2cb73827e2e88c7559e1eca5c1c03ab952805f2b0748",
+      "cold_ready_seconds": 38.0,
+      "same_hmi_through_uptime_seconds": 659.5,
+      "N57": {
+        "actual_app_pages_passed": 6,
+        "synthetic_Diesel_reads_passed": true
+      },
+      "CarPlay": {
+        "mode": "full_patch_emulator_readback",
+        "fixed_words": 26,
+        "hook_words": 4,
+        "connectivity_working_ini_present": false
+      },
+      "AAD": {
+        "checkboxes_passed": 21,
+        "radio_choices_passed": 9,
+        "ready_lifecycle_cycles": [
+          {
+            "start_ready_same_pid_seconds": 77.5,
+            "restart_new_pid_ready": true,
+            "stop_process_absent": true
+          }
+        ],
+        "native_media_adapter": "recognized Build66"
+      },
+      "rendered_screenshots": 65,
+      "serialized_test_responses": 329,
+      "owned_VM_stopped": true
+    },
+    {
+      "firmware": "007_001_016",
+      "hmi_sha256": "6f2e2cb2e1f07f74c4be9b85d4608d56f063682dad235bf5e43ba882ff3d9eb7",
+      "cold_ready_seconds": 36.7,
+      "same_hmi_through_uptime_seconds": 630.2,
+      "N57": {
+        "actual_app_pages_passed": 6,
+        "synthetic_Diesel_reads_passed": true
+      },
+      "CarPlay": {
+        "mode": "HUD_menu_only",
+        "full_patch_scanner_supported": false,
+        "native_word_guard_applicable": false
+      },
+      "AAD": {
+        "checkboxes_passed": 21,
+        "radio_choices_passed": 9,
+        "ready_lifecycle_cycles": [
+          {
+            "start_ready_same_pid_seconds": 78.6,
+            "restart_new_pid_ready": true,
+            "stop_process_absent": true
+          }
+        ],
+        "native_media_adapter": "unknown fingerprint; adapter off"
+      },
+      "rendered_screenshots": 71,
+      "serialized_test_responses": 315,
+      "owned_VM_stopped": true
+    },
+    {
+      "firmware": "007_030_001",
+      "hmi_sha256": "418906bf10aeebcee6a02b8687b63a6c6e530a9263dc7171892c568e4d86845e",
+      "cold_ready_seconds": 38.0,
+      "same_hmi_through_uptime_seconds": 954.6,
+      "N57": {
+        "actual_app_pages_passed": 6,
+        "synthetic_Diesel_reads_passed": true,
+        "synthetic_PowerDeck_Saved_samples": 66
+      },
+      "CarPlay": {
+        "mode": "existing_local_full_port",
+        "fixed_words": 13,
+        "hook_words": 4,
+        "touch_trampoline_words": 5,
+        "upstream_support_claim": false
+      },
+      "AAD": {
+        "checkboxes_passed": 21,
+        "radio_choices_passed": 9,
+        "ready_lifecycle_cycles": [
+          {
+            "start_ready_same_pid_seconds": 78.46,
+            "restart_ready_same_pid_seconds": 78.42,
+            "restart_new_pid_ready": true,
+            "stop_process_absent": true
+          }
+        ],
+        "native_media_adapter": "unknown fingerprint; adapter off"
+      },
+      "rendered_screenshots": 72,
+      "serialized_test_responses": 362,
+      "owned_VM_stopped": true
+    },
+    {
+      "firmware": "007_039_008",
+      "hmi_sha256": "73b094fc4c450a8618099442e4be4cf7124c3bfabb406ec7072ed2ee8d17a618",
+      "cold_ready_seconds": 35.5,
+      "same_hmi_through_uptime_seconds": 648.7,
+      "N57": {
+        "actual_app_pages_passed": 6,
+        "synthetic_Diesel_reads_passed": true
+      },
+      "CarPlay": {
+        "mode": "HUD_menu_only",
+        "native_stock_words_unchanged": 7,
+        "checked_before_and_after_AAD": true
+      },
+      "AAD": {
+        "checkboxes_passed": 21,
+        "radio_choices_passed": 9,
+        "ready_lifecycle_cycles": [
+          {
+            "start_ready_same_pid_seconds": 78.7,
+            "restart_new_pid_ready": true,
+            "stop_process_absent": true
+          }
+        ],
+        "native_media_adapter": "unknown fingerprint; adapter off"
+      },
+      "rendered_screenshots": 73,
+      "serialized_test_responses": 318,
+      "owned_VM_stopped": true
+    },
+    {
+      "firmware": "007_051_002",
+      "hmi_sha256": "fe770d1957fdfcd250d1f8cf7fba0e9a7c25e8c053e59f04f3274055fedda935",
+      "cold_ready_seconds": 39.0,
+      "same_hmi_through_uptime_seconds": 1345.8,
+      "N57": {
+        "actual_app_pages_passed": 6,
+        "synthetic_Diesel_reads_passed": true,
+        "synthetic_PowerDeck_Saved_samples": 66,
+        "Saved_CSV_unchanged_across_AAD_cycles": true
+      },
+      "CarPlay": {
+        "mode": "HUD_menu_only",
+        "native_stock_words_unchanged": 7,
+        "checked_before_and_after_AAD": true
+      },
+      "AAD": {
+        "checkboxes_passed": 21,
+        "radio_choices_passed": 9,
+        "ready_lifecycle_cycles": [
+          {
+            "start_ready_same_pid_seconds": 77.4,
+            "restart_new_pid_ready": true,
+            "stop_process_absent": true
+          },
+          {
+            "start_ready_same_pid_seconds": 77.5,
+            "restart_new_pid_ready": true,
+            "stop_process_absent": true
+          }
+        ],
+        "native_media_adapter": "unknown fingerprint; adapter off"
+      },
+      "rendered_screenshots": 130,
+      "serialized_test_responses": 424,
+      "owned_VM_stopped": true
+    }
+  ],
+  "totals": {
+    "rendered_screenshots": 411,
+    "serialized_test_responses": 1748,
+    "IDEmu_host_tests": {
+      "run": 416,
+      "passed": 404,
+      "skipped": 12,
+      "skip_reasons": {
+        "CIC_package_absent": 4,
+        "iDrive8_coding_fixtures_absent": 8
+      },
+      "failures": 0
+    },
+    "AAD_production_path_regression_programs_passed": 3,
+    "AAD_menu_resource_regressions_passed": true,
+    "clean_QNX_build_passed": true,
+    "five_firmware_strong_import_checks_passed": true
+  },
+  "AAD_native_regression": {
+    "normal_quit_stop_seconds": 0.66,
+    "early_quit_stop_seconds": 1.04,
+    "early_fixture_default_MMR_wait_seconds": 90,
+    "wait_override_used": false,
+    "normal_and_early_TERM_KILL_used": false,
+    "unavailable_identity_fault_injection": {
+      "no_signals_while_identity_unavailable": true,
+      "exactly_one_restart_after_old_process_exit": true,
+      "qualification": "Fixture deliberately paused the daemon and made its executable identity unavailable. After identity was restored, the elapsed normal deadline legitimately allowed SIGTERM; no SIGKILL. This is separate from the quit-only Stop timings."
+    }
+  },
+  "integrity": {
+    "all_original_and_stock_copy_images_SHA256_unchanged": true,
+    "all_frozen_source_libraries_and_staged_payloads_matched": true,
+    "all_owned_QEMU_and_renderer_processes_stopped": true,
+    "SMP": 2,
+    "cold_boot": true,
+    "snapshots": false,
+    "NIC": "none",
+    "SSH_CAN_GPS_bridges": false,
+    "map_service": false,
+    "native_PPS_and_factory_MMR_staged_before_HMI": true,
+    "host_sleep_during_final_run": false
+  },
+  "qualifications": [
+    "Cold times were measured with parallel stands; they are not a firmware performance comparison.",
+    "Every normal screenshot passed a nonempty-frame check; key pages were also visually reviewed. This is not pixel-accurate head-unit rendering.",
+    "Each AAD checkbox changed only its own preference file; radio choices changed only their own setting. Original preferences were restored; Favorites focus refresh and Auto/HUD-character independence passed.",
+    "The ready observation intervals started after idle and native MM-Renderer connectivity, not during starting.",
+    "The 006 CarPlay INI template and Connectivity wrapper passed, but the working Connectivity INI was absent because Connectivity was not launched.",
+    "Earlier input/black-screen/early-Stop failures are retained as regression evidence. External host Quit events and sleep affected superseded attempts and are excluded from final counts; their exclusion does not reclassify guest failures as passes.",
+    "The 030 test controller was paused after completed AAD pages to recapture a mature PowerDeck graph. Its wall-clock timeout was qualified; a separate finalizer verified fresh HMI health and completed cleanup."
+  ],
+  "limits": [
+    "No physical Android Auto or CarPlay projection, iAP2 session, video decoding, audio, HUD or touchscreen validation.",
+    "All diagnostic values were synthetic; no real ECU communication, DTC clear, drive-mode actuation or vehicle calibration.",
+    "Full CarPlay patch support is not claimed for all 007 firmware. The 030 result is a local port; 001,039,051 used HUD menus only.",
+    "Typed native Screen-window requests return ENOSYS89 in this emulator; the existing white selected-row artifact remains."
+  ],
+  "report_status": "historical_tested_integration"
+}
