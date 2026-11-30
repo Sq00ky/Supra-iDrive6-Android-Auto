@@ -195,6 +195,25 @@ static void testCdsAtStartFillsFirstTile() {
     endSession(s, tap, sv);
 }
 
+// CDS records on an open tile: the first fills it, a new title updates it, a repeat sends nothing.
+static void testCdsRecordOnOpenTile() {
+    RadioTap tap;
+    int sv[2];
+    AASession* s = newSession(tap, sv);
+    openTile(sv[1]);
+    Bytes m;
+    assert(!nextTileMessage(sv[1], 300, m));
+    tap.applyCds(cds("DAB", 0xD001, "Testfunk Radio", "Song One", "Artist"), "app");
+    expectMsg(sv[1], 2000, status(2, "DAB"));
+    expectMsg(sv[1], 1000, metadata("Song One", "Artist", "Testfunk Radio"));
+    tap.applyCds(cds("DAB", 0xD001, "Testfunk Radio", "Song Two", "Artist"), "app");
+    expectMsg(sv[1], 2000, status(2, "DAB"));
+    expectMsg(sv[1], 2000, metadata("Song Two", "Artist", "Testfunk Radio"));
+    tap.applyCds(cds("DAB", 0xD001, "Testfunk Radio", "Song Two", "Artist"), "app");
+    assert(!nextTileMessage(sv[1], 500, m));
+    endSession(s, tap, sv);
+}
+
 // Two changes 50 ms apart make one tile, kSettleMs after the last one.
 static void testChangesAreCoalesced() {
     RadioTap tap;
@@ -441,6 +460,7 @@ int main() {
     setenv("NBT_RX_TIMEOUT_S", "0", 1);
     testOpenSendsCurrentTile();
     testCdsAtStartFillsFirstTile();
+    testCdsRecordOnOpenTile();
     testChangesAreCoalesced();
     testHoldThenStation();
     testWaitsForDlPlus();

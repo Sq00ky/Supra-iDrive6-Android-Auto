@@ -20,7 +20,7 @@ class Client;
 
 class RadioTap {
 public:
-    typedef void (*ChangeCb)(void* user);   // DSI thread, must not block
+    typedef void (*ChangeCb)(void* user);   // DSI, control or main thread; must not block
 
     RadioTap() : cb_(NULL), user_(NULL) { pthread_mutex_init(&mu_, NULL); }
     ~RadioTap() { pthread_mutex_destroy(&mu_); }

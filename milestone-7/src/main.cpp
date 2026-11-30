@@ -2130,7 +2130,7 @@ static void onCarSatellites(const nbt::SatelliteStatus& status, void* user) {
     static_cast<nbt::AASession*>(user)->postCarSatellites(status);
 }
 
-// Radio change (DSI callback thread): only queues the update for the session thread.
+// Radio change (DSI callback thread, the control thread from the iDrive app, or main at start): only queues the update for the session thread.
 static void onRadioChange(void* user) { static_cast<nbt::AASession*>(user)->postRadioUpdate(); }
 
 // The car's heading (DSI callback thread, about 1 Hz) -> AA COMPASS sensor. Kept between sessions.
