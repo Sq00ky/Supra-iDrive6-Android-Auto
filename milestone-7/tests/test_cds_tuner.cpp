@@ -11,9 +11,17 @@ static std::string repeat(const char* s, int n) {
     return r;
 }
 
-static void noSplitUtf8(const std::string& rec) {
-    for (size_t i = 1; i < rec.size(); i++)
-        if (rec[i] == '\n') assert(((unsigned char)rec[i - 1] & 0xC0) != 0xC0);
+// A cut record: filled up to the limit, ends with '\n', only whole UTF-8 sequences.
+static void checkCutRecord(const std::string& rec) {
+    assert(rec.size() <= (size_t)nbt::kCdsTunerRecordMax && rec.size() > (size_t)nbt::kCdsTunerRecordMax - 4);
+    assert(rec[rec.size() - 1] == '\n');
+    for (size_t i = 0; i < rec.size();) {
+        const unsigned char c = rec[i];
+        const size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 0;
+        assert(len && i + len <= rec.size());
+        for (size_t k = 1; k < len; k++) assert(((unsigned char)rec[i + k] & 0xC0) == 0x80);
+        i += len;
+    }
 }
 
 static void testRecordRoundTrip() {
@@ -48,18 +56,21 @@ static void testRecordCutsArtistThenTitle() {
     t.title = "Song One";
     t.artist = repeat("\xC3\xA4", 400);
     std::string r = nbt::cdsTunerRecord(t);
-    assert(r.size() <= (size_t)nbt::kCdsTunerRecordMax);
     assert(r.find("title=Song One\n") != std::string::npos);
-    assert(r[r.size() - 1] == '\n');
-    noSplitUtf8(r);
+    checkCutRecord(r);
 
     t.title = repeat("\xC3\xA4", 400);
     r = nbt::cdsTunerRecord(t);
-    assert(r.size() <= (size_t)nbt::kCdsTunerRecordMax);
     assert(r.find("station=Testfunk Radio\n") != std::string::npos);
     assert(r.find("title=\xC3\xA4") != std::string::npos);
-    assert(r[r.size() - 1] == '\n');
-    noSplitUtf8(r);
+    assert(r.find("artist=\n") != std::string::npos);
+    checkCutRecord(r);
+
+    t.title = "Song One";
+    for (int odd = 0; odd < 3; odd++) {   // 3-byte characters, each cut position within a sequence
+        t.artist = std::string(odd, 'x') + repeat("\xE2\x82\xAC", 200);
+        checkCutRecord(nbt::cdsTunerRecord(t));
+    }
 }
 
 static void testParse() {
@@ -94,6 +105,15 @@ static void testMergeStartSourceFirst() {
     nbt::CdsTunerMerge m;
     m.source("DAB", "PLAY", "53249");
     m.meta("DAB", "Testfunk Radio", "Song One", "Artist");
+    checkFull(m);
+}
+
+// statusCurrentSource also changes with play state or track: the same station keeps its meta.
+static void testMergeSameSourceKeepsMeta() {
+    nbt::CdsTunerMerge m;
+    m.source("DAB", "", "53249");
+    m.meta("DAB", "Testfunk Radio", "Song One", "Artist");
+    m.source("DAB", "PLAY", "53249");
     checkFull(m);
 }
 
@@ -141,6 +161,7 @@ int main() {
     testSidFromObjId();
     testMergeStartMetaFirst();
     testMergeStartSourceFirst();
+    testMergeSameSourceKeepsMeta();
     testMergeStationChange();
     testMergeToBluetooth();
     testMergeMetaOtherSource();

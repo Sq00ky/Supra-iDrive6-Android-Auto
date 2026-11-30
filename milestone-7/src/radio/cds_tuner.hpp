@@ -33,11 +33,13 @@ inline std::string cdsTunerClean(const std::string& s) {
     return r;
 }
 
-// Shortens s by up to excess bytes without ending inside a UTF-8 sequence.
-inline void cdsTunerCut(std::string& s, size_t excess) {
-    size_t n = excess >= s.size() ? 0 : s.size() - excess;
-    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+// Shortens s by at least excess bytes (or to empty) without ending inside a UTF-8 sequence; returns the bytes removed.
+inline size_t cdsTunerCut(std::string& s, size_t excess) {
+    const size_t was = s.size();
+    size_t n = excess >= was ? 0 : was - excess;
+    while (n > 0 && n < was && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
     s.erase(n);
+    return was - n;
 }
 
 inline std::string cdsTunerRecord(const CdsTuner& t) {
@@ -45,19 +47,12 @@ inline std::string cdsTunerRecord(const CdsTuner& t) {
     std::string station = cdsTunerClean(t.station), title = cdsTunerClean(t.title), artist = cdsTunerClean(t.artist);
     char sid[16];
     snprintf(sid, sizeof(sid), "%lu", (unsigned long)t.sid);
-    const size_t fixed = strlen("tuner\nsrc=\nplay=\nsid=\nstation=\ntitle=\nartist=\n") + src.size() + play.size() +
-                         strlen(sid);
-    size_t total = fixed + station.size() + title.size() + artist.size();
+    const size_t total = strlen("tuner\nsrc=\nplay=\nsid=\nstation=\ntitle=\nartist=\n") + src.size() + play.size() +
+                         strlen(sid) + station.size() + title.size() + artist.size();
     if (total > (size_t)kCdsTunerRecordMax) {
-        size_t excess = total - kCdsTunerRecordMax;
-        cdsTunerCut(artist, excess);
-        total = fixed + station.size() + title.size() + artist.size();
-        if (total > (size_t)kCdsTunerRecordMax) {
-            excess = total - kCdsTunerRecordMax;
-            cdsTunerCut(title, excess);
-            total = fixed + station.size() + title.size() + artist.size();
-            if (total > (size_t)kCdsTunerRecordMax) cdsTunerCut(station, total - kCdsTunerRecordMax);
-        }
+        const size_t over = total - kCdsTunerRecordMax;
+        const size_t cut = cdsTunerCut(artist, over);
+        if (cut < over) cdsTunerCut(title, over - cut);
     }
     std::string r = "tuner\n";
     r += "src=" + src + "\n";
@@ -66,7 +61,6 @@ inline std::string cdsTunerRecord(const CdsTuner& t) {
     r += "station=" + station + "\n";
     r += "title=" + title + "\n";
     r += "artist=" + artist + "\n";
-    if (r.size() > (size_t)kCdsTunerRecordMax) r.erase(kCdsTunerRecordMax);
     return r;
 }
 
@@ -96,10 +90,15 @@ inline bool parseCdsTunerRecord(const char* text, CdsTuner& out) {
 // A meta belongs to the source known when it arrived; a changed source drops it until the next meta().
 class CdsTunerMerge {
 public:
-    CdsTunerMerge() : haveSource_(false), metaValid_(false) {}
+    CdsTunerMerge() : haveSource_(false) {}
 
     void source(const std::string& src, const std::string& play, const std::string& objId) {
-        if (haveSource_ && (src != src_ || objId != objId_)) metaValid_ = false;
+        if (haveSource_ && (src != src_ || objId != objId_)) {
+            metaSrc_.clear();
+            station_.clear();
+            title_.clear();
+            artist_.clear();
+        }
         haveSource_ = true;
         src_ = src;
         play_ = play;
@@ -108,7 +107,6 @@ public:
 
     void meta(const std::string& src, const std::string& station, const std::string& title,
               const std::string& artist) {
-        metaValid_ = true;
         metaSrc_ = src;
         station_ = station;
         title_ = title;
@@ -120,7 +118,7 @@ public:
         t.src = src_;
         t.play = play_;
         t.sid = cdsSidFromObjId(objId_);
-        if (metaValid_ && metaSrc_ == src_) {
+        if (metaSrc_ == src_) {
             t.station = station_;
             t.title = title_;
             t.artist = artist_;
@@ -129,7 +127,7 @@ public:
     }
 
 private:
-    bool haveSource_, metaValid_;
+    bool haveSource_;
     std::string src_, play_, objId_, metaSrc_, station_, title_, artist_;
 };
 
