@@ -15,7 +15,7 @@ struct PlanePolicy {
     enum Value { Hidden, DistanceBased, FlatOnly };
 };
 struct Color {
-    enum Value { None, Graphite, Gold, White, Gray, Black, Red, ExitWhite };
+    enum Value { None, Graphite, Gold, White, Gray, Black, Orange, ExitWhite };
 };
 struct Point {
     double x, y;

@@ -1,5 +1,3 @@
-// Fits Grafite Oro artwork to the target rectangle and builds maneuver and lane scenes.
-// Вписывает графику Grafite Oro в заданную область и формирует сцены манёвров и полос.
 #include "artwork6wb.hpp"
 #include <algorithm>
 #include <limits>
@@ -76,8 +74,8 @@ const char* rgb(Color::Value c) {
         return "#858d98";
     case Color::Black:
         return "#303030";
-    case Color::Red:
-        return "#ff0000";
+    case Color::Orange:
+        return "#ff7e00";
     default:
         return "none";
     }
@@ -109,32 +107,64 @@ void arc(std::vector<Point>& ps, double first, double last, double radius) {
     for (unsigned i = 0; i <= n; ++i)
         ps.push_back(polar(first + (last - first) * i / n, radius));
 }
-void quadratic(std::vector<Point>& ps, Point control, Point end) {
+void quadratic(std::vector<Point>& ps, Point control, Point end, unsigned steps = 8) {
     Point begin = ps.back();
-    for (unsigned i = 1; i <= 8; ++i) {
-        double t = i / 8.0, u = 1 - t;
+    for (unsigned i = 1; i <= steps; ++i) {
+        double t = static_cast<double>(i) / steps, u = 1 - t;
         ps.push_back(xy(u * u * begin.x + 2 * u * t * control.x + t * t * end.x,
                         u * u * begin.y + 2 * u * t * control.y + t * t * end.y));
     }
 }
 void exitNumber(Scene& scene, unsigned number) {
     if (!number || number > 99) return;
-    static const unsigned mask[] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
-    static const int segments[7][4] = {{0, 0, 74, 0},   {74, 0, 74, 75}, {74, 75, 74, 150}, {74, 150, 0, 150},
-                                       {0, 150, 0, 75}, {0, 75, 0, 0},   {0, 75, 74, 75}};
-    unsigned digits = number > 9 ? 2 : 1;
+    // Centreline glyphs in design units. Curved strokes are sampled as short segments.
+    struct Digit {
+        double width;
+        bool closed;
+        unsigned count;
+        Point path[26];
+    };
+    static const Digit glyphs[] = {
+        {76, true, 18, {{38, 0}, {51, 2}, {63, 8}, {71, 19}, {76, 35}, {76, 115}, {71, 131}, {63, 142},
+                        {51, 148}, {38, 150}, {25, 148}, {13, 142}, {5, 131}, {0, 115}, {0, 35}, {5, 19},
+                        {13, 8}, {25, 2}}},
+        {34, false, 3, {{0, 27}, {34, 0}, {34, 150}}},
+        {76, false, 13, {{0, 29}, {6, 16}, {16, 6}, {30, 1}, {45, 0}, {59, 4}, {69, 12}, {75, 23},
+                         {76, 37}, {71, 51}, {59, 67}, {0, 150}, {76, 150}}},
+        {76, false, 20, {{1, 17}, {12, 7}, {27, 1}, {44, 0}, {59, 5}, {70, 15}, {74, 29}, {71, 44},
+                         {62, 56}, {50, 63}, {32, 66}, {50, 66}, {66, 75}, {76, 93}, {76, 118},
+                         {65, 139}, {47, 149}, {29, 150}, {12, 144}, {0, 134}}},
+        {76, false, 4, {{62, 150}, {62, 0}, {0, 104}, {76, 104}}},
+        {76, false, 15, {{72, 0}, {8, 0}, {3, 68}, {19, 59}, {37, 56}, {52, 58}, {65, 65}, {73, 77},
+                         {76, 94}, {75, 112}, {69, 128}, {58, 141}, {43, 149}, {23, 150}, {1, 141}}},
+        {76, false, 21, {{65, 3}, {48, 0}, {31, 4}, {17, 15}, {7, 32}, {1, 54}, {0, 105}, {4, 124},
+                         {14, 139}, {29, 148}, {45, 150}, {61, 144}, {72, 131}, {76, 114}, {74, 96},
+                         {64, 80}, {48, 72}, {30, 73}, {14, 81}, {3, 93}, {0, 105}}},
+        {76, false, 3, {{0, 0}, {76, 0}, {19, 150}}},
+        {76, true, 26, {{38, 68}, {22, 64}, {10, 54}, {4, 40}, {5, 24}, {12, 11}, {24, 3}, {38, 0},
+                        {52, 3}, {64, 11}, {71, 24}, {72, 40}, {66, 54}, {54, 64}, {38, 68},
+                        {18, 75}, {4, 90}, {0, 111}, {8, 134}, {25, 148}, {51, 148}, {70, 132},
+                        {76, 115}, {74, 99}, {63, 83}, {52, 74}}},
+        {76, false, 21, {{11, 147}, {28, 150}, {45, 146}, {59, 135}, {69, 118}, {75, 96}, {76, 45},
+                         {72, 26}, {62, 11}, {47, 2}, {31, 0}, {15, 6}, {4, 19}, {0, 36}, {2, 54},
+                         {12, 70}, {28, 78}, {46, 77}, {62, 69}, {73, 57}, {76, 45}}}
+    };
+    const bool twoDigits = number >= 10;
+    const Digit& first = glyphs[twoDigits ? number / 10 : number];
+    const Digit& last = glyphs[number % 10];
+    const double spacing = 28;
+    const double width = first.width + (twoDigits ? spacing + last.width : 0);
+    const double scale = .9;
     for (unsigned layer = 0; layer < 2; ++layer) {
-        for (unsigned d = 0; d < digits; ++d) {
-            unsigned n = digits == 1 ? number : d ? number % 10 : number / 10;
-            double x = (digits == 1 ? 463 : 411 + d * 104) - (n == 1 ? 37 : 0);
-            for (unsigned j = 0; j < 7; ++j)
-                if (mask[n] & (1 << j)) {
-                    std::vector<Point> ps;
-                    ps.push_back(xy(x + segments[j][0], 400 + segments[j][1]));
-                    ps.push_back(xy(x + segments[j][2], 400 + segments[j][3]));
-                    scene.push_back(
-                        contour(ps, false, Color::None, layer ? Color::ExitWhite : Color::Gold, layer ? 24 : 34));
-                }
+        double x = 500 - width * scale / 2;
+        for (unsigned i = 0; i < (twoDigits ? 2u : 1u); ++i) {
+            const Digit& digit = i == 0 ? first : last;
+            std::vector<Point> path;
+            for (unsigned j = 0; j < digit.count; ++j)
+                path.push_back(xy(x + digit.path[j].x * scale, 475 + (digit.path[j].y - 75) * scale));
+            scene.push_back(contour(path, digit.closed, Color::None, layer ? Color::ExitWhite : Color::Gold,
+                                    (layer ? 20 : 29) * scale));
+            x += (digit.width + spacing) * scale;
         }
     }
 }
@@ -195,8 +225,27 @@ void roads(Scene& scene, const std::vector<std::vector<Point>>& paths, double ha
             roadLayer(scene, paths[i], half + (layer ? 0 : 13), layer ? Color::Graphite : Color::Gold);
 }
 Shape guidance(const std::vector<Point>& path, double half, bool head = true) {
-    return contour(silhouette(path, half, head), true, Color::White, Color::Red, 13);
+    return contour(silhouette(path, half, head), true, Color::White, Color::Orange, 13);
 }
+const double slimArrowScale = .75;
+const double mainArrowEndGap = 4.0;
+struct Fitting {
+    double scale, x, y;
+};
+Fitting fit(Scene& scene, Rect area, double margin, bool topLeft);
+
+Shape flatArrow(const std::vector<Point>& route, double half, double gap) {
+    std::vector<Point> shaft = route;
+    Point& end = shaft.back();
+    const Point& previous = shaft[shaft.size() - 2];
+    const double dx = end.x - previous.x, dy = end.y - previous.y;
+    const double length = sqrt(dx * dx + dy * dy);
+    const double setback = std::min(half * 2.5 + gap, length * .95);
+    end.x -= dx / length * setback;
+    end.y -= dy / length * setback;
+    return guidance(shaft, half);
+}
+
 std::vector<Point> roadPath(int direction, bool uturn) {
     std::vector<Point> p;
     if (uturn) {
@@ -234,7 +283,7 @@ std::vector<Point> roadPath(int direction, bool uturn) {
     }
     return p;
 }
-Scene flatRoad(Maneuver::Value m) {
+Scene flatRoad(Maneuver::Value m, Rect area, double margin, bool miniature) {
     int direction = 0;
     bool uturn = false, branch = false, merge = false;
     switch (m) {
@@ -335,16 +384,17 @@ Scene flatRoad(Maneuver::Value m) {
         }
     }
     roads(scene, paths, half);
-    // Shorten the body centreline by the head length so its tip meets the road
-    // endpoint. Fit the whole composition without cropping or axis stretching.
-    std::vector<Point> arrow = route;
-    Point& end = arrow.back();
-    Point previous = arrow[arrow.size() - 2];
-    double dx = end.x - previous.x, dy = end.y - previous.y, n = sqrt(dx * dx + dy * dy);
-    const double arrowHalf = uturn ? 45 : 60;
-    end.x -= dx / n * arrowHalf * 2.5;
-    end.y -= dy / n * arrowHalf * 2.5;
-    scene.push_back(guidance(arrow, uturn ? 45 : 60));
+    const double arrowHalf = (uturn ? 45 : 60) * slimArrowScale;
+    scene.push_back(flatArrow(route, arrowHalf, 0));
+    const Fitting fitting = fit(scene, area, margin, miniature);
+    Shape& arrow = scene.back();
+    if (!miniature && fitting.scale > 0) {
+        // Convert the screen gap to design units and include the painted tip outline.
+        const double gap = (mainArrowEndGap + arrow.strokeWidth * slimArrowScale / 2) / fitting.scale;
+        arrow = flatArrow(route, arrowHalf, gap);
+        transform(arrow, fitting.scale, fitting.x, fitting.y);
+    }
+    arrow.strokeWidth *= slimArrowScale;
     return scene;
 }
 Shape panel(double left, double top, double right, double bottom, Color::Value color) {
@@ -389,11 +439,11 @@ void symbolStyle(Scene& scene) {
             s = guidance(s.contours[0].points, s.strokeWidth / 2, false);
         } else {
             if (s.stroke != Color::None) {
-                s.stroke = Color::Red;
+                s.stroke = Color::Orange;
                 s.strokeWidth = 6;
             }
             if (s.fill == Color::White && s.stroke == Color::None) {
-                s.stroke = Color::Red;
+                s.stroke = Color::Orange;
                 s.strokeWidth = 6;
             }
         }
@@ -456,7 +506,7 @@ Scene roundabout(const NavigationEvent& e) {
     return scene;
 }
 
-void fit(Scene& scene, Rect area, double margin, bool topLeft) {
+Fitting fit(Scene& scene, Rect area, double margin, bool topLeft) {
     double l = std::numeric_limits<double>::max(), t = l, r = -l, b = -l;
     for (size_t i = 0; i < scene.size(); ++i)
         for (size_t c = 0; c < scene[i].contours.size(); ++c)
@@ -468,31 +518,57 @@ void fit(Scene& scene, Rect area, double margin, bool topLeft) {
                 t = std::min(t, p.y - radius);
                 b = std::max(b, p.y + radius);
             }
-    if (l >= r || t >= b) return;
+    if (l >= r || t >= b) {
+        const Fitting empty = {0, 0, 0};
+        return empty;
+    }
     double scale = std::min((area.width - 2 * margin) / (r - l), (area.height - 2 * margin) / (b - t));
     const double x = topLeft ? area.x - l * scale : area.x + (area.width - (l + r) * scale) / 2;
     const double y = topLeft ? area.y - t * scale : area.y + (area.height - (t + b) * scale) / 2;
     for (size_t i = 0; i < scene.size(); ++i)
         transform(scene[i], scale, x, y);
+    const Fitting fitting = {scale, x, y};
+    return fitting;
 }
-Shape laneTip(int shape, bool highlighted, Rect area, double outline) {
-    // Left-facing templates. Right turns mirror them inside the same slot.
-    static const Point tips[][3] = {
-        {{0, 1}, {.5, 0}, {1, 1}},    // straight
-        {{0, 0}, {1, .47}, {.45, 1}}, // slight
-        {{0, .5}, {1, 0}, {1, 1}},    // normal
-        {{0, .73}, {.9, 0}, {1, 1}},  // sharp
-        {{0, 1}, {.26, 0}, {1, .33}}  // U-turn
+Shape laneArrow(int shape, bool highlighted, Rect area, double strokeWidth) {
+    // Arrow centerlines from tail to tip. Right turns mirror the left-turn paths.
+    static const Point paths[][6] = {
+        {{.5, 1}, {.5, 0}},                                                    // straight
+        {{.75, 1}, {.75, .57}, {.58, .35}, {.15, .07}},                        // slight
+        {{.75, 1}, {.75, .36}, {.60, .24}, {.10, .24}},                        // normal
+        {{.75, 1}, {.75, .28}, {.58, .15}, {.43, .23}, {.10, .54}},            // sharp
+        {{.78, 1}, {.78, .27}, {.65, .12}, {.36, .12}, {.22, .27}, {.22, .63}} // U-turn
     };
+    static const unsigned lengths[] = {2, 4, 4, 5, 6};
     const int kind = shape / 2;
     const bool mirror = shape > 1 && shape % 2 != 0;
-    std::vector<Point> points;
-    for (unsigned i = 0; i < 3; ++i) {
-        const Point& p = tips[kind][i];
-        points.push_back(xy(area.x + area.width * (mirror ? 1 - p.x : p.x), area.y + area.height * p.y));
+    std::vector<Point> shaft;
+    for (unsigned i = 0; i < lengths[kind]; ++i) {
+        const Point& p = paths[kind][i];
+        shaft.push_back(xy(area.x + area.width * (mirror ? 1 - p.x : p.x), area.y + area.height * p.y));
     }
-    return contour(points, true, highlighted ? Color::White : Color::Graphite, highlighted ? Color::Red : Color::Gold,
-                   outline);
+
+    const Point tip = shaft.back(), previous = shaft[shaft.size() - 2];
+    const double dx = tip.x - previous.x, dy = tip.y - previous.y;
+    const double length = sqrt(dx * dx + dy * dy);
+
+    // A U-turn has four bends. Keep its sampling within the lane command budget.
+    const unsigned curveSteps = kind == 4 ? 2 : 3;
+    std::vector<Point> rounded(1, shaft.front());
+    for (size_t i = 1; i + 1 < shaft.size(); ++i) {
+        const Point& corner = shaft[i];
+        const Point& before = shaft[i - 1];
+        const Point& after = shaft[i + 1];
+        const double trim = .4;
+        rounded.push_back(xy(corner.x + (before.x - corner.x) * trim, corner.y + (before.y - corner.y) * trim));
+        const Point end = xy(corner.x + (after.x - corner.x) * trim, corner.y + (after.y - corner.y) * trim);
+        quadratic(rounded, corner, end, curveSteps);
+    }
+    // Leave space for the same integrated head used by the maneuver arrows.
+    const double half = std::min(strokeWidth / 2, std::min(length, std::min(area.width, area.height)) / 5);
+    const double setback = half * 2.5;
+    rounded.push_back(xy(tip.x - dx / length * setback, tip.y - dy / length * setback));
+    return contour(silhouette(rounded, half, true), true, highlighted ? Color::White : Color::Gray, Color::None, 0);
 }
 void laneMark(Scene& scene, double x, double y0, double y1) {
     const Point mark[] = {xy(x, y0), xy(x + 1.6, y0), xy(x + 1.6, y1), xy(x, y1)};
@@ -504,6 +580,8 @@ Scene maneuverArtwork(const NavigationEvent& e, Rect area, double margin, bool m
     if (!valid(area) || !finite(margin) || margin < 0 || 2 * margin >= std::min(area.width, area.height)) return scene;
     bool round = (e.maneuver >= Maneuver::RoundaboutCompatA && e.maneuver <= Maneuver::RoundaboutCCWAngle) ||
                  (e.maneuver >= Maneuver::RoundaboutEnterCW && e.maneuver <= Maneuver::RoundaboutExitCCW);
+    if ((e.maneuver >= Maneuver::Start && e.maneuver <= Maneuver::Merge) || e.maneuver == Maneuver::Straight)
+        return flatRoad(e.maneuver, area, margin, miniature);
     if (e.maneuver >= Maneuver::RoundaboutCCWExample1 && e.maneuver <= Maneuver::RoundaboutCWExample4) {
         NavigationEvent sample = e;
         const bool cw = e.maneuver >= Maneuver::RoundaboutCWExample1;
@@ -516,14 +594,22 @@ Scene maneuverArtwork(const NavigationEvent& e, Rect area, double margin, bool m
         scene = roundabout(e);
     else if (!miniature && e.maneuver >= Maneuver::Destination && e.maneuver <= Maneuver::DestinationRight)
         scene = destinationArtwork(e.maneuver);
-    else if ((e.maneuver >= Maneuver::Start && e.maneuver <= Maneuver::Merge) || e.maneuver == Maneuver::Straight)
-        scene = flatRoad(e.maneuver);
     else {
         for (unsigned i = 0; i < a.count; ++i)
             scene.push_back(load(a.offset + i));
         symbolStyle(scene);
     }
     fit(scene, area, margin, miniature);
+    if (e.maneuver >= Maneuver::FerryLeft && e.maneuver <= Maneuver::TrainFerryRight) {
+        // In the directional ferry figures, the last shape is the horizontal
+        // arrow and its first vertex is the tip on the arrow's centreline.
+        Shape& arrow = scene.back();
+        std::vector<Point>& points = arrow.contours.front().points;
+        const double centerY = points.front().y;
+        for (size_t i = 0; i < points.size(); ++i)
+            points[i].y = centerY + (points[i].y - centerY) * slimArrowScale;
+        arrow.strokeWidth *= slimArrowScale;
+    }
     if (round && !miniature) {
         const double scale = 0.96;
         const double cx = area.x + area.width / 2, cy = area.y + area.height / 2;
@@ -574,17 +660,17 @@ Scene renderLanes(const std::vector<Lane>& lanes, Rect area) {
             }
         }
         if (!count) continue;
+        const double strokeWidth = 4;
         const double slot = (cell - 4) / count;
-        if (slot <= 3) continue;
+        if (slot <= strokeWidth + 1 || bottom - top <= strokeWidth) continue;
         unsigned index = 0;
         for (size_t j = 0; j < 9; ++j) {
             const int shape = order[j];
             if (!present[shape]) continue;
-            const double outline = 1.5;
-            const double width = std::min(30.0, slot - outline - 1);
+            const double width = std::min(24.0, slot - strokeWidth - 1);
             const double center = area.x + i * cell + 2 + (index + .5) * slot;
-            const Rect tipArea(center - width / 2, top + outline / 2, width, bottom - top - outline);
-            scene.push_back(laneTip(shape, highlighted, tipArea, outline));
+            const Rect arrowArea(center - width / 2, top + strokeWidth / 2, width, bottom - top - strokeWidth);
+            scene.push_back(laneArrow(shape, highlighted, arrowArea, strokeWidth));
             ++index;
         }
     }

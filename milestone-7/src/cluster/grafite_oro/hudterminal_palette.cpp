@@ -21,8 +21,8 @@ HudPaint::Value hudColorIndex(const HudTerminalPalette& p, Color::Value c, uint8
     case Color::Black:
         index = p.black;
         break;
-    case Color::Red:
-        index = p.red;
+    case Color::Orange:
+        index = p.orange;
         break;
     case Color::ExitWhite:
         index = p.exitWhite;

@@ -5,8 +5,8 @@
 namespace nbt {
 namespace sixwbkit {
 struct HudTerminalPalette {
-    int graphite, gold, white, gray, black, red, exitWhite;
-    HudTerminalPalette() : graphite(-1), gold(-1), white(-1), gray(-1), black(-1), red(-1), exitWhite(4) {}
+    int graphite, gold, white, gray, black, orange, exitWhite;
+    HudTerminalPalette() : graphite(-1), gold(-1), white(-1), gray(-1), black(-1), orange(-1), exitWhite(4) {}
 };
 struct HudPaint {
     enum Value { Skip, Mapped, Unmapped };

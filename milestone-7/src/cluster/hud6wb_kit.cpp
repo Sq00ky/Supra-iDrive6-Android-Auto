@@ -192,7 +192,7 @@ namespace {
 static const uint8_t COLOR_ROAD_FILL = 3;
 static const uint8_t COLOR_ROAD_EDGE = 2;
 static const uint8_t COLOR_GUIDANCE_FILL = 6;
-static const uint8_t COLOR_GUIDANCE_EDGE = 11;
+static const uint8_t COLOR_GUIDANCE_EDGE = 5; // Orange on the HUD palette documented in docs/mapbox-glyphs.md.
 } // namespace
 
 sixwbkit::HudTerminalPalette provisionalKitPalette() {
@@ -202,12 +202,12 @@ sixwbkit::HudTerminalPalette provisionalKitPalette() {
     p.gold = COLOR_ROAD_EDGE;
     p.gray = COLOR_ROAD_EDGE;
     p.white = COLOR_GUIDANCE_FILL;
-    p.red = COLOR_GUIDANCE_EDGE;
+    p.orange = COLOR_GUIDANCE_EDGE;
     return p;
 }
 GrafiteKit::GrafiteKit() : main_(provisionalKitPalette()), lanes_(main_) {
     lanes_.white = 4;
-    printf("[6wb kit] experimental flat colours: road=3, road edge=2, guidance=6, outline=11; physical colours "
+    printf("[6wb kit] experimental flat colours: road=3, road edge=2, guidance=6, outline=5; physical colours "
            "unconfirmed\n");
 }
 KitBarState kitBarState(const kombinav::NavView& v, unsigned range) {
@@ -382,7 +382,7 @@ bool GrafiteKit::central(const kombinav::NavView& v, uint16_t h, const Rect& r, 
     e.hasExitNumber = v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99;
     e.exitNumber = (unsigned)v.exit_number;
     sixwbkit::Rect area(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-    return encode(sixwbkit::renderManeuver(e, area, 0.0), main_, h, r, out);
+    return encode(sixwbkit::renderManeuver(e, area), main_, h, r, out);
 }
 bool GrafiteKit::lanes(const kombinav::NavView& v, uint16_t h, unsigned w, unsigned height, Batch& out) const {
     sixwbkit::NavigationEvent e;
