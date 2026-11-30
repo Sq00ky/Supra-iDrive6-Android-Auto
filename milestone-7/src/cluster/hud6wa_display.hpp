@@ -15,9 +15,9 @@
 //               arrow after a route of ours was in them], [the three texts switched on, the first time], street,
 //               distance and unit texts, the panel (frame) on. A junction view is drawn the same way, as a redraw of
 //               the maneuver, with its route: drawn into the hidden route buffer too, and both switched back to back
-//               (too long for one batch: the route follows in its own, the old one emptied right after the switch).
-//   route       a later stage of the route alone, the same double-buffered drawing in the route overlay: its dark
-//               edge, then the route
+//               (too long for one batch: the route drawn into its hidden buffer in a batch just before, still both
+//               switched here; longer still: the route follows in its own, the old one emptied right after the switch).
+//   route       a later stage of the route alone, the same double-buffered drawing in the route overlay
 //   lanes       the same in the lane layer, or both lane buffers emptied when the phone's lanes went away (lanes
 //               are the phone's, not the maneuver's: they come and go on their own)
 //   distance    the distance text, and the unit text when it changed
@@ -106,7 +106,9 @@ public:
     // The batches, built without sending (tests; the driver uses them itself).
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
     hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
-                                const hudterm::Picture* route = NULL, bool resetWidth = false) const;
+                                const hudterm::Picture* route = NULL, bool resetWidth = false,
+                                bool routeAhead = false) const;   // routeAhead: drawn by routeAheadBatch, only switched
+    hudterm::Batch routeAheadBatch(const hudterm::Picture& pic) const;   // the route into its hidden buffer, no switch
     hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch farBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch routeBatch(const hudterm::Picture& pic, bool resetWidth = false) const;

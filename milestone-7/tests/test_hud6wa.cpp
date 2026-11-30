@@ -1254,8 +1254,8 @@ static void testJunctionTogether() {
     assert(!d.sameManeuver(w, 3) && d.keepUp(w, 3) == ClusterDisplay::kOk && port.batches.size() == 4);
     assert(port.batches[3].label == "route" && d.routeStage() == 2);
 
-    // Too long for one batch (a roundabout's junction view with eight hides): the route in its own after the picture,
-    // and the last junction's route emptied with the picture's switch rather than left over the new roads.
+    // Too long for one batch (a roundabout's junction view with eight hides): the route drawn into its hidden buffer
+    // in a batch just before, and both still switched back to back in the picture's batch.
     HudProfile many = k6wa;
     many.nHide = 8;
     for (int i = 0; i < 8; ++i) many.hide[i] = (uint16_t)(30 + i);
@@ -1269,16 +1269,15 @@ static void testJunctionTogether() {
     ring.has_exit_number = true;
     ring.exit_number = 3;
     assert(f.showManeuver(ring, 1, true, false) == ClusterDisplay::kOk && f.nearShown() && pf.batches.size() == 3);
-    const Batch& fp = pf.batches[1];
-    int sw = callAt(fp, kSwitchVisibility, 5);
-    assert(fp.label == "maneuver" && sw >= 0 && callAt(fp, kRemoveAllItems, 7) == sw + 1);
-    assert(callsOn(fp, 7) == 1 && callsOn(fp, 8) == 1);
-    assert(pf.batches[2].label == "route" && f.routeStage() == 4);
+    assert(pf.batches[1].label == "route ahead" && callsOn(pf.batches[1], 8) > 2 && callsOn(pf.batches[1], 7) == 0);
+    const Batch& fp = pf.batches[2];
+    assert(fp.label == "maneuver" && switchedTogether(fp, 5, 7) && callsOn(fp, 8) == 0);
+    assert(f.routeStage() == 4 && f.visibleRoute() == 8);
 
     // Every junction view, on the profile and with eight hides on its first picture: together when it fits.
     const HudProfile* profiles[2] = { &k6wa, &many };
     for (int k = 0; k < 2; ++k) {
-        int together = 0, split = 0;
+        int together = 0, ahead = 0, split = 0;
         for (int t = 0; t <= 60; ++t)
             for (int a = 0; a < 360; a += 15)
                 for (int x = 0; x <= 1; ++x) {
@@ -1292,12 +1291,14 @@ static void testJunctionTogether() {
                     assert(dm.showManeuver(u, 0, true, true) == ClusterDisplay::kOk);
                     if (!dm.nearShown()) continue;
                     if (pm.batches.size() == 1 && switchedTogether(pm.batches[0], 6, 8)) ++together;
+                    else if (pm.batches.size() == 2 && pm.batches[0].label == "route ahead" &&
+                             switchedTogether(pm.batches[1], 6, 8)) ++ahead;
                     else if (pm.batches.size() == 2 && pm.batches[1].label == "route") ++split;
                     else assert(false);
                 }
-        assert(together > 0 && (k == 1 || split == 0));
-        printf("  junction view and route, %s: %d in one batch, %d in two\n", k ? "eight hides" : "the profile",
-               together, split);
+        assert(together > 0 && split == 0);
+        printf("  junction view and route, %s: %d in one batch, %d drawn ahead\n", k ? "eight hides" : "the profile",
+               together, ahead);
     }
 }
 

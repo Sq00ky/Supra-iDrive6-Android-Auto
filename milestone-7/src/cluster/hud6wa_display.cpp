@@ -208,13 +208,13 @@ void Hud6waDisplay::appendFarLeave(Batch& b) const {
 }
 
 Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute,
-                                  const Picture* route, bool resetWidth) const {
+                                  const Picture* route, bool resetWidth, bool routeAhead) const {
     Batch b(label, true, kSlotMain);
     const uint16_t target = p_.singlePicture || visible_ == p_.bufA ? p_.bufB : p_.bufA;
     const uint16_t routeHidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
     b.add(kRemoveAllItems, removeAllItems(target));
     addItems(b, target, pic, resetWidth);
-    if (route) {
+    if (route && !routeAhead) {
         b.add(kRemoveAllItems, removeAllItems(routeHidden));
         addItems(b, routeHidden, *route, resetWidth);
     }
@@ -346,6 +346,14 @@ Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& s
     Picture pic;
     arrowPicture(spec, p_, pic);
     return pictureBatch(isNew ? "maneuver" : "redraw", pic, t, false);
+}
+
+Batch Hud6waDisplay::routeAheadBatch(const Picture& pic) const {
+    Batch b("route ahead", true, kSlotRoute);
+    uint16_t hidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
+    b.add(kRemoveAllItems, removeAllItems(hidden));
+    addItems(b, hidden, pic);
+    return b;
 }
 
 Batch Hud6waDisplay::routeBatch(const Picture& pic, bool resetWidth) const {
@@ -702,17 +710,33 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     if (isNew) barRange_ = 0;
     const int level = distanceBarLevel(v);
     appendDistanceBar(b, level, true);
-    if (withRoute && b.calls.size() > Config().maxBatch) {   // too long: the route after it, the old one off with it
-        withRoute = false;
-        emptyRoute = route_dirty_;
-        b = pictureBatch(label, pic, t, emptyRoute);
-        appendDistanceBar(b, level, true);
+    Batch ahead;
+    bool routeAhead = false;
+    if (withRoute && b.calls.size() > Config().maxBatch) {   // too long: the route drawn hidden just before, switched here
+        Batch c = pictureBatch(label, pic, t, emptyRoute, &route, false, true);
+        appendDistanceBar(c, level, true);
+        if (c.calls.size() <= Config().maxBatch) {
+            ahead = routeAheadBatch(route);
+            routeAhead = true;
+            b = c;
+        } else {                                       // still too long: the route after it, the old one off with it
+            withRoute = false;
+            emptyRoute = route_dirty_;
+            b = pictureBatch(label, pic, t, emptyRoute);
+            appendDistanceBar(b, level, true);
+        }
     }
     log("%s type %d -> %s | '%s' '%s' | road '%s' -> '%s' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
         what.c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), t.street.c_str(), (unsigned)b.calls.size(),
         shadow_ ? " (shadow: not sent)" : "");
-    if (withRoute) log("ROUTE stage %d/%d, tail %d | in the picture's batch", stage_, (int)kStages, tail);
+    if (withRoute)
+        log("ROUTE stage %d/%d, tail %d | %s", stage_, (int)kStages, tail,
+            routeAhead ? "drawn hidden just before, switched in the picture's batch" : "in the picture's batch");
     SubmitResult sr;
+    if (routeAhead && !submit(ahead, &sr)) {
+        sent_any_ = true;
+        return sr == kRefused ? kInternal : health(NULL);
+    }
     bool ok = submit(b, &sr);
     sent_any_ = true;
     if (!ok) return sr == kRefused ? kInternal : health(NULL);
