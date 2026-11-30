@@ -118,7 +118,7 @@ private:
 
     static const char* kindName(int kind) { return kind == kTunerDab ? "dab" : (kind == kTunerFm ? "fm" : "?"); }
 
-    // DAB "sid D3A5"; FM "pi D3A5" or "freq 100000" (kHz); "-" while unknown.
+    // DAB "sid D001"; FM "pi D001" or "freq 100000" (kHz); "-" while unknown.
     static std::string stationId(const TunerContent& t, bool fm) {
         if (t.id == 0) return "-";
         char b[32];

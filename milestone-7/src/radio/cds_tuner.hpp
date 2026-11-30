@@ -88,6 +88,7 @@ inline bool parseCdsTunerRecord(const char* text, CdsTuner& out) {
 }
 
 // A meta belongs to the source known when it arrived; a changed source drops it until the next meta().
+// Only DAB carries texts; FM names are never used.
 class CdsTunerMerge {
 public:
     CdsTunerMerge() : haveSource_(false) {}
@@ -113,12 +114,14 @@ public:
         artist_ = artist;
     }
 
+    bool hasSource() const { return haveSource_; }
+
     CdsTuner current() const {
         CdsTuner t;
         t.src = src_;
         t.play = play_;
         t.sid = cdsSidFromObjId(objId_);
-        if (metaSrc_ == src_) {
+        if (src_ == "DAB" && metaSrc_ == src_) {
             t.station = station_;
             t.title = title_;
             t.artist = artist_;

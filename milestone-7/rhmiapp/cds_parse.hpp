@@ -3,7 +3,7 @@
 #ifndef NBT_CDS_PARSE_HPP
 #define NBT_CDS_PARSE_HPP
 
-// Tiny readers for the CDS property texts the iDrive app subscribes to (JSON-like, ASCII after UTF-16 narrowing).
+// Tiny readers for the CDS property texts the iDrive app subscribes to (JSON-like, UTF-8).
 // Car-verified layout (2026-10-28): communication.callStatus0 = '{"callStatus":{"id":0,"state":3}}',
 // callStatus1 = '{"callStatus":{"id":1,"state":0}}'. "id" is the phone line, "state" 0 = no call.
 

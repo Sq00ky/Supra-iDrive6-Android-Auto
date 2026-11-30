@@ -824,6 +824,7 @@ nbt::CdsTunerMerge g_tunerMerge;
 std::string g_tunerSent;
 
 void publishTuner() {
+    if (!g_tunerMerge.hasSource()) return;
     nbt::CdsTuner t = g_tunerMerge.current();
     std::string record = nbt::cdsTunerRecord(t);
     if (record == g_tunerSent) return;
@@ -1039,14 +1040,6 @@ void runnableRun(void* /*self*/) {
         g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
         alog("CDS handler for %s registered", kDscProperty);
     }
-    for (int i = 0; i < 2; ++i) {
-        bmw::BasicString<char> prop(kTunerProps[i]);
-        bmw::CdsDelegate d;
-        d.object = g_runApp;
-        d.stub = i == 0 ? &onTunerSource : &onTunerMeta;
-        g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
-        alog("CDS handler for %s registered", kTunerProps[i]);
-    }
     if (holdEnabled()) {                                 // CDS handlers are keyed by property name
         for (int i = 0; i < 2; ++i) {
             bmw::BasicString<char> prop(kCallProps[i]);
@@ -1056,6 +1049,14 @@ void runnableRun(void* /*self*/) {
             g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
             alog("CDS handler for %s registered", kCallProps[i]);
         }
+    }
+    for (int i = 0; i < 2; ++i) {
+        bmw::BasicString<char> prop(kTunerProps[i]);
+        bmw::CdsDelegate d;
+        d.object = g_runApp;
+        d.stub = i == 0 ? &onTunerSource : &onTunerMeta;
+        g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
+        alog("CDS handler for %s registered", kTunerProps[i]);
     }
 }
 

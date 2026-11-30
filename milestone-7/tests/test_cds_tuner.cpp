@@ -153,6 +153,27 @@ static void testMergeMetaOtherSource() {
     assert(c.station == "" && c.title == "" && c.artist == "");
 }
 
+static void testFmCarriesNoTexts() {
+    nbt::CdsTunerMerge m;
+    m.source("FM", "PLAY", "-1");
+    m.meta("FM", "PS frag", "", "");
+    const nbt::CdsTuner a = m.current();
+    assert(a.src == "FM" && a.station == "" && a.title == "" && a.artist == "");
+    m.meta("FM", "PS other", "", "");
+    const nbt::CdsTuner b = m.current();
+    assert(b.station == "" && b.title == "" && b.artist == "");
+    assert(nbt::cdsTunerRecord(a) == nbt::cdsTunerRecord(b));
+}
+
+static void testHasSource() {
+    nbt::CdsTunerMerge m;
+    assert(!m.hasSource());
+    m.meta("DAB", "Testfunk Radio", "", "");
+    assert(!m.hasSource());
+    m.source("DAB", "PLAY", "53249");
+    assert(m.hasSource());
+}
+
 int main() {
     testRecordRoundTrip();
     testRecordSanitizes();
@@ -165,6 +186,8 @@ int main() {
     testMergeStationChange();
     testMergeToBluetooth();
     testMergeMetaOtherSource();
+    testFmCarriesNoTexts();
+    testHasSource();
     printf("test_cds_tuner OK\n");
     return 0;
 }
