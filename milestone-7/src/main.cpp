@@ -407,8 +407,7 @@ static void readTunerFile() {
     const size_t n = fread(b, 1, sizeof(b) - 1, f);
     fclose(f);
     b[n] = 0;
-    nbt::CdsTuner c;
-    if (nbt::parseCdsTunerRecord(b, c)) g_radioTap.applyCds(c, "file");
+    g_radioTap.applyCdsRecord(b, "file");
 }
 
 static void readPdcFile() {
@@ -496,8 +495,7 @@ static void* ctlThread(void*) {
             g_dayNight = v;
         }
         else if (!strncmp(buf, "tuner\n", 6)) {
-            nbt::CdsTuner c;
-            if (g_radioTileOn && nbt::parseCdsTunerRecord(buf, c)) g_radioTap.applyCds(c, "app");
+            if (g_radioTileOn) g_radioTap.applyCdsRecord(buf, "app");
         }
         else if (!strncmp(buf, "media", 5) && (buf[5] == 0 || buf[5] == ' ' || buf[5] == '\n')) {
             std::string reply;

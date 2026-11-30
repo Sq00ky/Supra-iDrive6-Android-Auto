@@ -48,11 +48,7 @@ public:
             idTag = stationId(fblock == kMostFBlockDabTuner ? state_.dab : state_.fm, fblock == kMostFBlockFmTuner);
             lastTap_.clear();
         }
-        if (ch) {
-            describe(fblock, desc, sizeof(desc));
-            printTap = lastTap_ != desc;
-            lastTap_ = desc;
-        }
+        if (ch) printTap = tapLine(fblock, desc, sizeof(desc));
         const ChangeCb cb = cb_;
         void* const user = user_;
         pthread_mutex_unlock(&mu_);
@@ -70,11 +66,7 @@ public:
         pthread_mutex_lock(&mu_);
         const unsigned most = state_.dab.stationFromMost ? (unsigned)state_.dab.id : 0u;
         const bool ch = nbt::applyCds(state_, c);
-        if (ch) {
-            describe(kMostFBlockConnectionMaster, desc, sizeof(desc), true);
-            printTap = lastTap_ != desc;
-            lastTap_ = desc;
-        }
+        if (ch) printTap = tapLine(kFBlockCds, desc, sizeof(desc));
         const ChangeCb cb = cb_;
         void* const user = user_;
         pthread_mutex_unlock(&mu_);
@@ -89,6 +81,12 @@ public:
         if (cb) cb(user);
     }
 
+    // The record text as sent by the app; nothing happens unless it parses.
+    void applyCdsRecord(const char* text, const char* from) {
+        CdsTuner c;
+        if (parseCdsTunerRecord(text, c)) applyCds(c, from);
+    }
+
     RadioState snapshot() {
         pthread_mutex_lock(&mu_);
         RadioState s = state_;
@@ -99,6 +97,16 @@ public:
 private:
     RadioTap(const RadioTap&);
     RadioTap& operator=(const RadioTap&);
+
+    enum { kFBlockCds = 0 };   // describe()'s sender for a CDS record; no tuner FBlock
+
+    // Under mu_: the [RadioTap] body of a visible change; true unless it repeats the last printed one.
+    bool tapLine(uint8_t fblock, char* desc, size_t size) {
+        describe(fblock, desc, size);
+        const bool print = lastTap_ != desc;
+        lastTap_ = desc;
+        return print;
+    }
 
     // About the first 60 bytes of s, not cutting a UTF-8 sequence.
     static int logTextLen(const std::string& s) {
@@ -122,14 +130,15 @@ private:
 
     // Under mu_: who sent (cm = connection master, cds = iDrive's CDS), the shown tuner, the sender's content (for C03
     // and cds the shown one's).
-    void describe(uint8_t fblock, char* line, size_t size, bool cds = false) const {
+    void describe(uint8_t fblock, char* line, size_t size) const {
         const int shown = shownTuner(state_);
         const int kind = fblock == kMostFBlockDabTuner ? kTunerDab : fblock == kMostFBlockFmTuner ? kTunerFm : shown;
         const TunerContent none;
         const TunerContent& t = kind == kTunerDab ? state_.dab : (kind == kTunerFm ? state_.fm : none);
         const int k = snprintf(line, size, "from %s shown %s audible %d name \"%s\" title \"%s\" "
                                "artist \"%s\" text \"%.*s\" slide %u logo %u\n",
-                               cds ? "cds" : fblock == kMostFBlockConnectionMaster ? "cm" : kindName(kind), kindName(shown),
+                               fblock == kFBlockCds ? "cds" : fblock == kMostFBlockConnectionMaster ? "cm" : kindName(kind),
+                               kindName(shown),
                                state_.audible, t.name.c_str(), t.title.c_str(), t.artist.c_str(), logTextLen(t.text),
                                t.text.c_str(), (unsigned)t.slide.size(), (unsigned)t.logo.size());
         if (k < 0 || k >= (int)size) {   // cut: keep the line end
