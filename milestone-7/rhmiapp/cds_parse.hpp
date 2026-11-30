@@ -9,6 +9,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 namespace nbt {
 
@@ -28,6 +29,44 @@ inline int cdsIntField(const char* text, const char* key, int def) {
     while (*p == ' ' || *p == ':') ++p;
     if (!(*p == '-' || (*p >= '0' && *p <= '9'))) return def;
     return atoi(p);
+}
+
+// UTF-16 (BMP) to UTF-8; control characters become ' ', surrogate code units '?'.
+inline std::string cdsUtf8(const unsigned short* text) {
+    std::string out;
+    if (!text) return out;
+    for (; *text; ++text) {
+        unsigned c = *text;
+        if (c < 0x20) out += ' ';
+        else if (c < 0x80) out += (char)c;
+        else if (c < 0x800) {
+            out += (char)(0xC0 | (c >> 6));
+            out += (char)(0x80 | (c & 0x3F));
+        } else if (c >= 0xD800 && c <= 0xDFFF) out += '?';
+        else {
+            out += (char)(0xE0 | (c >> 12));
+            out += (char)(0x80 | ((c >> 6) & 0x3F));
+            out += (char)(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+}
+
+// String value after "<key>":, with \" \\ and any other \x unescaped to x; "" when missing or not a string.
+inline std::string cdsStrField(const char* text, const char* key) {
+    std::string out;
+    if (!text || !key) return out;
+    std::string pat = std::string("\"") + key + "\"";
+    const char* p = strstr(text, pat.c_str());
+    if (!p) return out;
+    p += pat.size();
+    while (*p == ' ' || *p == ':') ++p;
+    if (*p != '"') return out;
+    for (++p; *p && *p != '"'; ++p) {
+        if (*p == '\\' && p[1]) ++p;
+        out += *p;
+    }
+    return out;
 }
 
 // A phone line is in a call when its "state" is not 0. Unknown text (no "state") counts as no call, so a
