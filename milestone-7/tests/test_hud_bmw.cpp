@@ -455,6 +455,90 @@ static void testNoFolds() {
     }
 }
 
+static std::vector<kombinav::AaLane> laneSet(int n, unsigned takeMask) {
+    std::vector<kombinav::AaLane> lanes(n);
+    for (int i = 0; i < n; ++i) lanes[i].push_back(kombinav::LaneDirection(1, (takeMask >> i) & 1));
+    return lanes;
+}
+
+static void checkItems(const Picture& pic, const int want[][9], size_t n) {
+    assert(pic.size() == n);
+    for (size_t i = 0; i < n; ++i) {
+        assert(pic[i].colour == want[i][0] && pic[i].poly.type == kPolygon && pic[i].poly.pts.size() == 4);
+        for (int k = 0; k < 4; ++k)
+            assert(pic[i].poly.pts[k].x == want[i][1 + 2 * k] && pic[i].poly.pts[k].y == want[i][2 + 2 * k]);
+    }
+}
+
+// BMW's lanes (rec-0053, Autobahn 2026-11-30): the flat road at y 74..89 of the lane buffers, its own polygons.
+static void testBmwLanesExact() {
+    const int three[11][9] = {
+        { 8, 151,89, 31,89, 47,74, 135,74 }, { 8, 111,89, 76,89, 80,74, 106,74 }, { 7, 91,79, 96,88, 86,88, 91,79 },
+        { 5, 43,74, 48,74, 33,88, 26,88 }, { 5, 76,74, 78,74, 77,76, 75,76 }, { 5, 74,79, 76,79, 75,81, 73,81 },
+        { 5, 71,86, 73,86, 72,88, 70,88 }, { 5, 105,74, 107,74, 107,76, 106,76 }, { 5, 107,79, 109,79, 109,81, 107,81 },
+        { 5, 109,86, 111,86, 112,88, 110,88 }, { 5, 135,74, 140,74, 156,88, 149,88 } };
+    Picture p3;
+    assert(bmwLanes(laneSet(3, 2), p3));
+    checkItems(p3, three, 11);
+
+    const int right3[3][9] = { { 8, 151,89, 31,89, 47,74, 135,74 }, { 8, 151,89, 116,89, 109,74, 135,74 },
+                               { 7, 124,79, 136,88, 125,88, 124,79 } };
+    Picture r3;
+    assert(bmwLanes(laneSet(3, 4), r3) && r3.size() == 11);
+    Picture head(r3.begin(), r3.begin() + 3), tail(r3.begin() + 3, r3.end());
+    checkItems(head, right3, 3);
+    checkItems(tail, three + 3, 8);
+
+    const int two[8][9] = {
+        { 8, 131,89, 51,89, 62,74, 121,74 }, { 8, 131,89, 96,89, 95,74, 121,74 }, { 7, 107,79, 116,88, 106,88, 107,79 },
+        { 5, 58,74, 63,74, 53,88, 46,88 }, { 5, 90,74, 92,74, 92,76, 90,76 }, { 5, 90,79, 92,79, 92,81, 90,81 },
+        { 5, 90,86, 92,86, 92,88, 90,88 }, { 5, 120,74, 125,74, 136,88, 129,88 } };
+    Picture p2;
+    assert(bmwLanes(laneSet(2, 2), p2));
+    checkItems(p2, two, 8);
+}
+
+// The left lane is the right one mirrored about BMW's centre line x 91.
+static void testBmwLanesMirror() {
+    for (int n = 2; n <= 3; ++n) {
+        Picture l, r;
+        assert(bmwLanes(laneSet(n, 1), l) && bmwLanes(laneSet(n, 1u << (n - 1)), r));
+        for (int i = 1; i <= 2; ++i)
+            for (int k = 0; k < 4; ++k)
+                assert(l[i].poly.pts[k].x == 182 - r[i].poly.pts[k].x && l[i].poly.pts[k].y == r[i].poly.pts[k].y);
+    }
+}
+
+// Every lane count up to six, with one, several or all lanes recommended, stays in the lane rows and in one batch.
+static void testBmwLanesFit() {
+    for (int n = 1; n <= 6; ++n) {
+        const unsigned masks[] = { 1u, 1u << (n - 1), (1u << n) - 1, 6u & ((1u << n) - 1) };
+        for (size_t m = 0; m < sizeof(masks) / sizeof(masks[0]); ++m) {
+            if (!masks[m]) continue;
+            Picture pic;
+            assert(bmwLanes(laneSet(n, masks[m]), pic));
+            size_t fills = 0;
+            int last = -1, triangles = 0;
+            for (size_t i = 0; i < pic.size(); ++i) {
+                if (pic[i].colour != last) { ++fills; last = pic[i].colour; }
+                if (pic[i].colour == kBmwLaneTake) ++triangles;
+                for (size_t k = 0; k < pic[i].poly.pts.size(); ++k) {
+                    assert(pic[i].poly.pts[k].x >= 0 && pic[i].poly.pts[k].x <= 183);
+                    assert(pic[i].poly.pts[k].y >= 73 && pic[i].poly.pts[k].y <= 89);
+                }
+            }
+            int wantTriangles = 0;
+            for (int i = 0; i < n; ++i) wantTriangles += (masks[m] >> i) & 1;
+            assert(triangles == wantTriangles);
+            assert(pic.size() + fills + 3 <= 32);
+        }
+    }
+    Picture none;
+    assert(!bmwLanes(laneSet(7, 1), none) && none.empty());
+    assert(!bmwLanes(std::vector<kombinav::AaLane>(), none) && none.empty());
+    assert(!bmwLanes(laneSet(3, 0), none) && none.empty());
+}
+
 int main() {
     testFarArrow();
     testSmallLeftRight();
@@ -470,6 +554,9 @@ int main() {
     testForks45();
     testParallelBands();
     testNoFolds();
+    testBmwLanesExact();
+    testBmwLanesMirror();
+    testBmwLanesFit();
     printf("test_hud_bmw: all passed\n");
     return 0;
 }

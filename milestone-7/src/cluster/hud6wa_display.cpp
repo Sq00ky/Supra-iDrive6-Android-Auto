@@ -546,7 +546,9 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     if (!lanesOn() || redraw_ || held_) return kOk;
     Picture pic;
-    bool draw = !far_shown_ && !v.lanes.empty() && drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic);
+    const bool bmw = farNow();                        // the HUD's own field: BMW's flat road (hud_bmw.hpp)
+    bool draw = !far_shown_ && !v.lanes.empty() &&
+                (bmw ? bmwLanes(v.lanes, pic) : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic));
     if (!draw) {
         if (!lanes_dirty_) return kOk;
         pic.clear();
@@ -555,7 +557,7 @@ ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     }
     if (!shadow_ && port_.waiting(kSlotLanes)) return kOk;
     Batch b = lanesBatch(pic);
-    log("LANES %u%s | %u calls%s", (unsigned)(draw ? v.lanes.size() : 0), draw ? "" : " (off)",
+    log("LANES %u%s | %u calls%s", (unsigned)(draw ? v.lanes.size() : 0), draw ? (bmw ? " (bmw)" : "") : " (off)",
         (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
     bool ok = submit(b, &sr);

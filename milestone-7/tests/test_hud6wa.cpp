@@ -2348,6 +2348,8 @@ static void testFarDriver() {
     assert(port.batches[1].label == "redraw" && textOn(port.batches[1], 2) == "Testroad");
     assert(callsOn(port.batches[1], 7) + callsOn(port.batches[1], 8) > 2);   // the route with its roads
     assert(port.batches[2].label == "lanes" && logged("in the picture's batch"));
+    const Rect laneRows = { 0, 73, 183, 89 };                     // BMW's flat road in the lane buffers' rows
+    assert(polysIn(port.batches[2], laneRows) && logged("LANES 2 (bmw)"));
     v = timed(8, "Testroad", "600", 1, 600, 40);                 // a jam: the near view stays
     v.lanes = lanes;
     assert(!d.sameManeuver(v, 3) && !d.farShown());

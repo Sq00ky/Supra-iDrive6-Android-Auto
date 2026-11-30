@@ -7,6 +7,8 @@
 // polylines rely on ImageSetLineColor 0x218 via op=Start, which is absent from ResultAck captures).
 #include "cluster/hudterm_junction.hpp"
 
+#include <math.h>
+
 namespace nbt {
 namespace hudterm {
 
@@ -442,6 +444,101 @@ inline void bmwNearRoute(int aa_type, bool has_exit_angle, int64_t exit_angle, c
     it.colour = c.route;
     it.poly = bmw::band(route, 4, 12, 7);
     out.push_back(it);
+}
+
+// BMW's lanes on the lane buffers (9/10), from the factory navigation's own drawing (rec-0053): a flat road in
+// perspective in rows 74..89 around x 91, a triangle in each recommended lane. Colours as BMW: bed, triangle, lines.
+const uint8_t kBmwLaneBed = 8, kBmwLaneTake = 7, kBmwLaneLine = 5;
+
+namespace bmw {
+
+// BMW's own polygons for two and three lanes: the road, its lines (left edge, dashes, right edge) and, per lane from
+// the right, the lane and its triangle; a left lane is the right one mirrored about x 91.
+static const int k3Bed[4][2] = { {151,89}, {31,89}, {47,74}, {135,74} };
+static const int k3Lines[8][4][2] = {
+    { {43,74}, {48,74}, {33,88}, {26,88} }, { {76,74}, {78,74}, {77,76}, {75,76} },
+    { {74,79}, {76,79}, {75,81}, {73,81} }, { {71,86}, {73,86}, {72,88}, {70,88} },
+    { {105,74}, {107,74}, {107,76}, {106,76} }, { {107,79}, {109,79}, {109,81}, {107,81} },
+    { {109,86}, {111,86}, {112,88}, {110,88} }, { {135,74}, {140,74}, {156,88}, {149,88} } };
+static const int k3Lane[2][2][4][2] = {                              // [middle, right][lane, triangle]
+    { { {111,89}, {76,89}, {80,74}, {106,74} }, { {91,79}, {96,88}, {86,88}, {91,79} } },
+    { { {151,89}, {116,89}, {109,74}, {135,74} }, { {124,79}, {136,88}, {125,88}, {124,79} } } };
+static const int k2Bed[4][2] = { {131,89}, {51,89}, {62,74}, {121,74} };
+static const int k2Lines[5][4][2] = {
+    { {58,74}, {63,74}, {53,88}, {46,88} }, { {90,74}, {92,74}, {92,76}, {90,76} },
+    { {90,79}, {92,79}, {92,81}, {90,81} }, { {90,86}, {92,86}, {92,88}, {90,88} },
+    { {120,74}, {125,74}, {136,88}, {129,88} } };
+static const int k2Lane[2][4][2] = { { {131,89}, {96,89}, {95,74}, {121,74} }, { {107,79}, {116,88}, {106,88}, {107,79} } };
+
+inline int rnd(double v) { return (int)floor(v + 0.5); }
+
+// The rule behind BMW's drawing for other lane counts: a lane 40 wide at the bottom (narrower from five lanes on, to
+// fit), 22/30 of that at the top; x of the line left of lane i at row y.
+struct LaneRoad {
+    double bw, tw, bl, tl;
+    explicit LaneRoad(int n) {
+        bw = n * 40 > 168 ? 168.0 / n : 40.0;
+        tw = bw * 22.0 / 30.0;
+        bl = 91 - bw * n / 2;
+        tl = 91 - tw * n / 2;
+    }
+    double x(int i, int y) const {
+        const double t = tl + tw * i, b = bl + bw * i;
+        return t + (b - t) * (y - 74) / 15.0;
+    }
+};
+
+inline void addLaneQuad(Picture& out, uint8_t colour, int x0, int y0, int x1, int y1, int x2, int y2, int x3, int y3) {
+    const int p[4][2] = { {x0,y0}, {x1,y1}, {x2,y2}, {x3,y3} };
+    addPoly(out, colour, kNoWidth, kPolygon, p, 4);
+}
+
+} // namespace bmw
+
+// BMW's lanes for AA's lanes: false (nothing drawn) without a recommended lane or with more than six lanes.
+inline bool bmwLanes(const std::vector<kombinav::AaLane>& lanes, Picture& out) {
+    out.clear();
+    const int n = (int)lanes.size();
+    if (n < 1 || n > 6) return false;
+    std::vector<bool> take(n, false);
+    bool any = false;
+    for (int i = 0; i < n; ++i)
+        for (size_t k = 0; k < lanes[i].size(); ++k)
+            if (lanes[i][k].highlighted) take[i] = any = true;
+    if (!any) return false;
+    if (n == 2 || n == 3) {
+        bmw::addPoly(out, kBmwLaneBed, kNoWidth, kPolygon, n == 3 ? bmw::k3Bed : bmw::k2Bed, 4);
+        for (int pass = 0; pass < 2; ++pass)
+            for (int i = 0; i < n; ++i) {
+                if (!take[i]) continue;
+                const int fromRight = n - 1 - i, mir = i < n - 1 - i ? 91 : -1;
+                const int (*q)[2] = n == 2 ? bmw::k2Lane[pass]
+                                           : bmw::k3Lane[fromRight == 1 ? 0 : 1][pass];
+                bmw::addPoly(out, pass ? kBmwLaneTake : kBmwLaneBed, kNoWidth, kPolygon, q, 4, mir);
+            }
+        const int nl = n == 3 ? 8 : 5;
+        for (int k = 0; k < nl; ++k)
+            bmw::addPoly(out, kBmwLaneLine, kNoWidth, kPolygon, n == 3 ? bmw::k3Lines[k] : bmw::k2Lines[k], 4);
+        return true;
+    }
+    const bmw::LaneRoad r(n);
+    const int tl = bmw::rnd(r.tl), tr = 182 - tl, bl = bmw::rnd(r.bl), br = 182 - bl;
+    bmw::addLaneQuad(out, kBmwLaneBed, br, 89, bl, 89, tl, 74, tr, 74);
+    for (int i = 0; i < n; ++i) {
+        if (!take[i]) continue;
+        const int ax = bmw::rnd((r.x(i, 79) + r.x(i + 1, 79)) / 2), bx = bmw::rnd((r.x(i, 88) + r.x(i + 1, 88)) / 2);
+        bmw::addLaneQuad(out, kBmwLaneTake, ax, 79, bx + 5, 88, bx - 5, 88, ax, 79);
+    }
+    const int l88 = bmw::rnd(r.x(0, 88)), r88 = bmw::rnd(r.x(n, 88));
+    bmw::addLaneQuad(out, kBmwLaneLine, tl - 4, 74, tl + 1, 74, l88 + 1, 88, l88 - 6, 88);
+    static const int rows[3][2] = { {74,76}, {79,81}, {86,88} };
+    for (int i = 1; i < n; ++i)
+        for (int k = 0; k < 3; ++k) {
+            const int a = (int)floor(r.x(i, rows[k][0])), b = (int)floor(r.x(i, rows[k][1]));
+            bmw::addLaneQuad(out, kBmwLaneLine, a, rows[k][0], a + 2, rows[k][0], b + 2, rows[k][1], b, rows[k][1]);
+        }
+    bmw::addLaneQuad(out, kBmwLaneLine, tr, 74, tr + 5, 74, r88 + 6, 88, r88 - 1, 88);
+    return true;
 }
 
 } // namespace hudterm
