@@ -499,7 +499,7 @@ static void testChanged() {
 
 static void testTileFromCdsAtStart() {
     RadioState s;
-    applyCds(s, cds("DAB", 0xD001, "Testfunk Radio", "Song One", "Artist"), 0);
+    applyCds(s, cds("DAB", 0xD001, "Testfunk Radio", "Song One", "Artist"));
     const RadioTileView v = radioTileView(s, false, 0);
     assert(v.show && v.state == 2 && v.source == "DAB");
     assert(v.song == "Song One" && v.artist == "Artist" && v.album == "Testfunk Radio");

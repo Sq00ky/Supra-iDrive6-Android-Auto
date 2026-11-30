@@ -143,29 +143,35 @@ inline void learnDabName(RadioState& s, uint32_t sid, const std::string& name) {
     s.dabNames.push_back(std::make_pair(sid, name));
 }
 
+// The DAB station by SId and name, from MOST or CDS: another SId drops the old station's content.
+inline bool setDabStation(RadioState& s, uint32_t sid, const std::string& name) {
+    TunerContent& d = s.dab;
+    bool ch = false;
+    if (d.id != 0 && d.id != sid) {
+        ch |= dropContent(d);
+        s.slideAnnounceSeen = true;
+    }
+    d.id = sid;
+    ch |= setStr(d.name, name);
+    if (sid != 0 && !name.empty()) learnDabName(s, sid, name);
+    return ch;
+}
+
 inline bool applyDabStation(RadioState& s, const DabStation& st, uint32_t nowMs) {
     TunerContent& d = s.dab;
+    d.stationFromMost = true;
     bool ch = false;
     if (st.tuning) {
         ch |= dropContent(d);
         ch |= setStr(d.name, std::string());
         ch |= setFlag(d.tuning, true);
         d.id = 0;
-        d.stationFromMost = true;
         d.tuneStartMs = nowMs;
         s.slideAnnounceSeen = true;
         return ch;
     }
-    if (d.id != 0 && d.id != st.sid) {
-        ch |= dropContent(d);
-        s.slideAnnounceSeen = true;
-    }
-    const std::string& name = st.longName.empty() ? st.shortName : st.longName;
-    d.id = st.sid;
-    d.stationFromMost = true;
-    ch |= setStr(d.name, name);
+    ch |= setDabStation(s, st.sid, st.longName.empty() ? st.shortName : st.longName);
     ch |= setFlag(d.tuning, false);
-    if (st.sid != 0) learnDabName(s, st.sid, name);
     return ch;
 }
 
@@ -337,22 +343,18 @@ inline bool applyMost(RadioState& s, uint8_t fblock, uint16_t fkt, const uint8_t
 }
 
 // iDrive's CDS data only fills what MOST has not reported yet; MOST always wins. True on a visible change.
-inline bool applyCds(RadioState& s, const CdsTuner& c, uint32_t /*nowMs*/) {
+inline bool applyCds(RadioState& s, const CdsTuner& c) {
+    const bool dab = c.src == "DAB";
     bool ch = false;
     if (!s.cmSeen) {
-        if (c.src == "DAB") ch |= radio_detail::setAudible(s, 1, kTunerDab);
+        if (dab) ch |= radio_detail::setAudible(s, 1, kTunerDab);
         else if (c.src == "FM") ch |= radio_detail::setAudible(s, 1, kTunerFm);
         else if (c.src.empty()) ch |= radio_detail::setAudible(s, 0, kTunerNone);
     }
     TunerContent& d = s.dab;
-    if (c.src == "DAB" && !d.stationFromMost && !d.tuning && !(c.sid == 0 && d.id != 0)) {
-        if (d.id != 0 && c.sid != d.id) {
-            ch |= radio_detail::dropContent(d);
-            s.slideAnnounceSeen = true;
-        }
-        d.id = c.sid;
-        ch |= radio_detail::setStr(d.name, c.station);
-        if (c.sid != 0 && !c.station.empty()) radio_detail::learnDabName(s, c.sid, c.station);
+    // MOST tuning also sets stationFromMost; a CDS record without SId changes no known station.
+    if (dab && !d.stationFromMost && !(c.sid == 0 && d.id != 0)) {
+        ch |= radio_detail::setDabStation(s, c.sid, c.station);
         if (!d.plusFromMost) {
             ch |= radio_detail::setStr(d.title, c.title);
             ch |= radio_detail::setStr(d.artist, c.artist);
