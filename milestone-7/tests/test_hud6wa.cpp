@@ -2343,17 +2343,18 @@ static void testFarDriver() {
     v.lanes = lanes;
     assert(d.sameManeuver(v, 2) && logged("NEAR type 8: 19 s, 350 m: junction view"));
     assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
-    assert(d.nearShown() && !d.farShown() && port.batches.size() == 4);
+    assert(d.nearShown() && !d.farShown() && port.batches.size() == 3);
     assert(port.batches[1].label == "redraw" && textOn(port.batches[1], 2) == "Testroad");
-    assert(port.batches[2].label == "route" && port.batches[3].label == "lanes");
+    assert(callsOn(port.batches[1], 7) + callsOn(port.batches[1], 8) > 2);   // the route with its roads
+    assert(port.batches[2].label == "lanes" && logged("in the picture's batch"));
     v = timed(8, "Testroad", "600", 1, 600, 40);                 // a jam: the near view stays
     v.lanes = lanes;
     assert(!d.sameManeuver(v, 3) && !d.farShown());
     NavView n = timed(7, "Sample Way", "2.5", 5, 2500, 150);    // the next maneuver, far off: its lanes go
     n.lanes = lanes;
     assert(d.showManeuver(n, 4, true, false) == ClusterDisplay::kOk && d.farShown());
-    assert(port.batches.size() == 6 && port.batches[5].label == "lanes off");
-    assert(callsOn(port.batches[4], 7) == 1 && callsOn(port.batches[4], 8) == 1);   // the junction's route emptied
+    assert(port.batches.size() == 5 && port.batches[4].label == "lanes off");
+    assert(callsOn(port.batches[3], 7) == 1 && callsOn(port.batches[3], 8) == 1);   // the junction's route emptied
 
     // Without junction views: the arrow with its street from the main prompt.
     g_log.clear();
@@ -2561,7 +2562,7 @@ static void testFarPanel11() {
     // 4. Far -> near: draws near picture on Panel 1, switches 11->1, empties 14/15 and 12/13.
     NavView vNear = timed(7, "Sample Way", "250", 1, 250, 15);
     assert(d.sameManeuver(vNear, 3) && d.showManeuver(vNear, 3, false, false) == ClusterDisplay::kOk);
-    assert(d.nearShown() && !d.farShown() && port.batches.size() == 5);
+    assert(d.nearShown() && !d.farShown() && port.batches.size() == 4);
     const Batch& bn = port.batches[3];
     assert(bn.calls.size() <= Config().maxBatch);
     bool sw11_1 = false, clr14 = false;
@@ -2575,7 +2576,7 @@ static void testFarPanel11() {
     assert(sw11_1 && clr14 && clr15);
     assert(textOn(bn, 2) == "Sample Way" && textOn(bn, 3) == "250" && textOn(bn, 4) == "m");
     assert(textOn(bn, 12) == "" && textOn(bn, 13) == "");
-    assert(port.batches[4].label == "route");
+    assert(callsOn(bn, 7) + callsOn(bn, 8) > 2);   // the route with its roads, and the far view left in one go
 
     // 5. Worst-case near -> far: roundabout (10 items = 17 addItems calls) from a dirty junction must fit <= 32 calls.
     NavView rb = timed(35, "Ring Road", "1.2", 3, 1200, 70);
@@ -2672,20 +2673,18 @@ static void testBmwRoundabout() {
         rb.exit_angle = 90;
         rb.has_exit_number = true;
         rb.exit_number = 1;
-        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
         const Batch& pic = port.batches[0];
-        const Batch& rt = port.batches[1];
-        assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
-        assert(!hasAnyWidth(pic) && hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut));
-        assert(rt.label == "route" && !hasAnyWidth(rt) && hasFill(rt, 7, k6wa.fill) && hasFill(rt, 7, kCut));
+        assert(pic.calls.size() <= Config().maxBatch && !hasAnyWidth(pic) && switchedTogether(pic, 6, 8));
+        assert(hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut) && hasFill(pic, 7, k6wa.fill) && hasFill(pic, 7, kCut));
 
         // 2. Roundabout without angle: BMW roads + filled digit, no route batch, old route overlay emptied.
         NavView rbNo = timed(34, "Ring Road 2", "150", 1, 150, 10);
         rbNo.has_exit_angle = false;
         rbNo.has_exit_number = true;
         rbNo.exit_number = 3;
-        assert(d.showManeuver(rbNo, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 3);
-        const Batch& pNo = port.batches[2];
+        assert(d.showManeuver(rbNo, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 2);
+        const Batch& pNo = port.batches[1];
         assert(pNo.calls.size() <= Config().maxBatch && !hasAnyWidth(pNo));
         assert(hasFill(pNo, 6, k6wa.road) && hasFill(pNo, 6, kCut) && hasFill(pNo, 6, k6wa.fill));
         assert(callsOn(pNo, 7) > 0 && callsOn(pNo, 8) > 0);
@@ -2717,8 +2716,8 @@ static void testBmwRoundabout() {
         NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
         rb.has_exit_angle = true;
         rb.exit_angle = 90;
-        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
-        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[1], 7, kCut));
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[0], 7, kCut));
     }
     // 5. HUD field (126x77) in time approach: unchanged (no kCut colour 10).
     {
@@ -2732,8 +2731,8 @@ static void testBmwRoundabout() {
         NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
         rb.has_exit_angle = true;
         rb.exit_angle = 90;
-        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
-        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[1], 7, kCut));
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[0], 7, kCut));
     }
 }
 
@@ -2752,12 +2751,10 @@ static void testBmwNearTurns() {
         assert(d.showManeuver(far, 0, true, true) == ClusterDisplay::kOk && d.farShown());
         NavView near = timed(types[i], "Sample Road", "120", 1, 120, 10);
         assert(d.sameManeuver(near, 1) && d.showManeuver(near, 1, false, false) == ClusterDisplay::kOk);
-        assert(d.nearShown() && !d.farShown() && port.batches.size() == 3);
+        assert(d.nearShown() && !d.farShown() && port.batches.size() == 2);
         const Batch& pic = port.batches[1];
-        const Batch& rt = port.batches[2];
-        assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
-        assert(!hasAnyWidth(pic) && !hasAnyWidth(rt));
-        assert(polysIn(pic, hudRect) && polysIn(rt, hudRect));
+        assert(pic.calls.size() <= Config().maxBatch && !hasAnyWidth(pic) && polysIn(pic, hudRect));
+        assert(callsOn(pic, 7) > 2 && switchedTogether(pic, 6, 8) && logged("in the picture's batch"));
         assert(logged("(bmw)"));
     }
     // 2. Cluster 176x126 in idrive and HUD 126x77 in time approach keep the classic junction view.
