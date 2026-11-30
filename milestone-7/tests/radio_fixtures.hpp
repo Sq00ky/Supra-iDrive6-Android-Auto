@@ -135,3 +135,14 @@ inline bool fmMsg(RadioState& s, uint16_t fkt, const Bytes& m, uint32_t nowMs = 
 inline bool tableMsg(RadioState& s, const Bytes& m) {
     return applyMost(s, kMostFBlockConnectionMaster, kMostFktConnectionTable, &m[0], m.size(), 0);
 }
+
+inline CdsTuner cds(const char* src, uint32_t sid, const char* station, const char* title = "", const char* artist = "") {
+    CdsTuner c;
+    c.src = src;
+    c.play = "PLAY";
+    c.sid = sid;
+    c.station = station;
+    c.title = title;
+    c.artist = artist;
+    return c;
+}

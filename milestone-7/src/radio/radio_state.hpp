@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 // Radio state per tuner (DAB, FM) from tuner and connection master messages. Pure, no I/O.
+#include "radio/cds_tuner.hpp"
 #include "radio/most_tuner.hpp"
 
 #include <string.h>
@@ -31,19 +32,23 @@ struct TunerContent {
     uint32_t id;                  // DAB: SId; FM: PI, or the frequency without PI; 0 unknown
     bool idIsFreq;                // FM: id is the frequency
     uint32_t freqKHz;             // FM
+    bool idFromCds;               // DAB: id and name come from iDrive's CDS, MOST has not reported the station yet
+    bool plusFromMost;            // title and artist came from DL+/RT+
     TunerContent()
         : slideId(-1), pendingSlide(-1), tuning(false), tuneStartMs(0), plusWaiting(false), plusWaitStartMs(0),
-          freshStation(false), spoke(false), id(0), idIsFreq(false), freqKHz(0) {}
+          freshStation(false), spoke(false), id(0), idIsFreq(false), freqKHz(0), idFromCds(false),
+          plusFromMost(false) {}
 };
 
 struct RadioState {
     int audible;                  // -1 no C03 yet, 0, 1
     int tuner;                    // RadioTunerKind of the audible tuner, kTunerNone before the first one
+    bool cmSeen;                  // a valid C03 arrived: MOST owns audible and tuner
     bool slideAnnounceSeen;       // any C44 or DAB station change since start
     TunerContent dab, fm;
     std::vector<std::pair<uint32_t, std::string> > dabNames;   // SId -> station name, newest last
     uint32_t generation;          // bumped on every visible change, or a DL+ that ends a wait
-    RadioState() : audible(-1), tuner(kTunerNone), slideAnnounceSeen(false), generation(0) {}
+    RadioState() : audible(-1), tuner(kTunerNone), cmSeen(false), slideAnnounceSeen(false), generation(0) {}
 };
 
 // NULL when unknown; valid until the next applyMost.
@@ -92,6 +97,7 @@ inline bool dropContent(TunerContent& t) {
     t.artist.clear();
     t.text.clear();
     t.plusWaiting = false;
+    t.plusFromMost = false;
     t.freshStation = true;
     ch |= clearImg(t.slide);
     ch |= clearImg(t.logo);
@@ -122,6 +128,7 @@ inline bool setPlus(TunerContent& t, const std::string& title, const std::string
     bool ch = setStr(t.title, title);
     ch |= setStr(t.artist, artist);
     ch |= setFlag(t.plusWaiting, false);
+    t.plusFromMost = true;
     return ch;
 }
 
@@ -144,6 +151,7 @@ inline bool applyDabStation(RadioState& s, const DabStation& st, uint32_t nowMs)
         ch |= setStr(d.name, std::string());
         ch |= setFlag(d.tuning, true);
         d.id = 0;
+        d.idFromCds = false;
         d.tuneStartMs = nowMs;
         s.slideAnnounceSeen = true;
         return ch;
@@ -154,6 +162,7 @@ inline bool applyDabStation(RadioState& s, const DabStation& st, uint32_t nowMs)
     }
     const std::string& name = st.longName.empty() ? st.shortName : st.longName;
     d.id = st.sid;
+    d.idFromCds = false;
     ch |= setStr(d.name, name);
     ch |= setFlag(d.tuning, false);
     if (st.sid != 0) learnDabName(s, st.sid, name);
@@ -284,22 +293,26 @@ inline bool applyFm(RadioState& s, uint16_t fkt, const uint8_t* p, size_t n, uin
     }
 }
 
-inline bool applyConnectionTable(RadioState& s, const uint8_t* p, size_t n, bool& ch) {
-    if (!connectionTableValid(p, n)) return false;
-    const uint8_t src = audibleTuner(p, n);
-    const int audible = src != 0 ? 1 : 0;
+// kind == kTunerNone leaves the tuner as it is.
+inline bool setAudible(RadioState& s, int audible, int kind) {
+    bool ch = false;
     if (s.audible != audible) {
         s.audible = audible;
         ch = true;
     }
-    if (src != 0) {
-        const int kind = mostIsDabSource(src) ? kTunerDab : kTunerFm;
-        if (s.tuner != kind) {
-            s.tuner = kind;
-            s.dab.plusWaiting = s.fm.plusWaiting = false;
-            ch = true;
-        }
+    if (kind != kTunerNone && s.tuner != kind) {
+        s.tuner = kind;
+        s.dab.plusWaiting = s.fm.plusWaiting = false;
+        ch = true;
     }
+    return ch;
+}
+
+inline bool applyConnectionTable(RadioState& s, const uint8_t* p, size_t n, bool& ch) {
+    if (!connectionTableValid(p, n)) return false;
+    const uint8_t src = audibleTuner(p, n);
+    s.cmSeen = true;
+    ch |= setAudible(s, src != 0 ? 1 : 0, src == 0 ? kTunerNone : (mostIsDabSource(src) ? kTunerDab : kTunerFm));
     return true;
 }
 
@@ -318,6 +331,33 @@ inline bool applyMost(RadioState& s, uint8_t fblock, uint16_t fkt, const uint8_t
         if (!radio_detail::applyConnectionTable(s, p, n, ch)) return false;
     } else {
         return false;
+    }
+    if (ch) ++s.generation;
+    return ch;
+}
+
+// iDrive's CDS data only fills what MOST has not reported yet; MOST always wins. True on a visible change.
+inline bool applyCds(RadioState& s, const CdsTuner& c, uint32_t /*nowMs*/) {
+    bool ch = false;
+    if (!s.cmSeen) {
+        if (c.src == "DAB") ch |= radio_detail::setAudible(s, 1, kTunerDab);
+        else if (c.src == "FM") ch |= radio_detail::setAudible(s, 1, kTunerFm);
+        else if (c.src.empty()) ch |= radio_detail::setAudible(s, 0, kTunerNone);
+    }
+    TunerContent& d = s.dab;
+    if (c.src == "DAB" && !d.tuning && !(d.id != 0 && !d.idFromCds)) {
+        if (d.id != 0 && c.sid != d.id) {
+            ch |= radio_detail::dropContent(d);
+            s.slideAnnounceSeen = true;
+        }
+        d.id = c.sid;
+        ch |= radio_detail::setStr(d.name, c.station);
+        d.idFromCds = true;
+        if (c.sid != 0 && !c.station.empty()) radio_detail::learnDabName(s, c.sid, c.station);
+        if (!d.plusFromMost) {
+            ch |= radio_detail::setStr(d.title, c.title);
+            ch |= radio_detail::setStr(d.artist, c.artist);
+        }
     }
     if (ch) ++s.generation;
     return ch;
