@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
 // Follows the DAB and FM tuners and the audible source on the observe-only MOST client; sends nothing.
+#include "radio/cds_tuner.hpp"
 #include "radio/radio_state.hpp"
 #include "radio/radio_text_log.hpp"
 #include "radio/wall_time.hpp"
@@ -61,6 +62,33 @@ public:
         if (cb) cb(user);
     }
 
+    // iDrive's CDS record (from: "app" or "file"). One [RadioCds] line per record; a visible change then prints the
+    // [RadioTap] line (same repeat guard) and calls the callback.
+    void applyCds(const CdsTuner& c, const char* from) {
+        char desc[512];
+        bool printTap = false;
+        pthread_mutex_lock(&mu_);
+        const unsigned most = state_.dab.stationFromMost ? (unsigned)state_.dab.id : 0u;
+        const bool ch = nbt::applyCds(state_, c);
+        if (ch) {
+            describe(kMostFBlockConnectionMaster, desc, sizeof(desc), true);
+            printTap = lastTap_ != desc;
+            lastTap_ = desc;
+        }
+        const ChangeCb cb = cb_;
+        void* const user = user_;
+        pthread_mutex_unlock(&mu_);
+        char sid[16], mo[16];
+        snprintf(sid, sizeof(sid), c.sid ? "%X" : "-", (unsigned)c.sid);
+        snprintf(mo, sizeof(mo), most ? "%X" : "-", most);
+        printf("[RadioCds] %s from %s src %s sid %s most %s name \"%s\" title \"%s\" artist \"%s\"\n", WallTime().hms,
+               from, c.src.empty() ? "-" : c.src.c_str(), sid, mo, c.station.c_str(), c.title.c_str(),
+               c.artist.c_str());
+        if (!ch) return;
+        if (printTap) printf("[RadioTap] %s %s", WallTime().hms, desc);
+        if (cb) cb(user);
+    }
+
     RadioState snapshot() {
         pthread_mutex_lock(&mu_);
         RadioState s = state_;
@@ -92,15 +120,16 @@ private:
         return b;
     }
 
-    // Under mu_: who sent (cm = connection master), the shown tuner, the sender's content (for C03 the shown one's).
-    void describe(uint8_t fblock, char* line, size_t size) const {
+    // Under mu_: who sent (cm = connection master, cds = iDrive's CDS), the shown tuner, the sender's content (for C03
+    // and cds the shown one's).
+    void describe(uint8_t fblock, char* line, size_t size, bool cds = false) const {
         const int shown = shownTuner(state_);
         const int kind = fblock == kMostFBlockDabTuner ? kTunerDab : fblock == kMostFBlockFmTuner ? kTunerFm : shown;
         const TunerContent none;
         const TunerContent& t = kind == kTunerDab ? state_.dab : (kind == kTunerFm ? state_.fm : none);
         const int k = snprintf(line, size, "from %s shown %s audible %d name \"%s\" title \"%s\" "
                                "artist \"%s\" text \"%.*s\" slide %u logo %u\n",
-                               fblock == kMostFBlockConnectionMaster ? "cm" : kindName(kind), kindName(shown),
+                               cds ? "cds" : fblock == kMostFBlockConnectionMaster ? "cm" : kindName(kind), kindName(shown),
                                state_.audible, t.name.c_str(), t.title.c_str(), t.artist.c_str(), logTextLen(t.text),
                                t.text.c_str(), (unsigned)t.slide.size(), (unsigned)t.logo.size());
         if (k < 0 || k >= (int)size) {   // cut: keep the line end

@@ -183,6 +183,18 @@ static void testOpenSendsCurrentTile() {
     endSession(s, tap, sv);
 }
 
+// A CDS record from the start file fills the first tile without any MOST message.
+static void testCdsAtStartFillsFirstTile() {
+    RadioTap tap;
+    int sv[2];
+    AASession* s = newSession(tap, sv);
+    tap.applyCds(cds("DAB", 0xD001, "Testfunk Radio", "Song One", "Artist"), "file");
+    openTile(sv[1]);
+    expectMsg(sv[1], 2000, status(2, "DAB"));
+    expectMsg(sv[1], 1000, metadata("Song One", "Artist", "Testfunk Radio"));
+    endSession(s, tap, sv);
+}
+
 // Two changes 50 ms apart make one tile, kSettleMs after the last one.
 static void testChangesAreCoalesced() {
     RadioTap tap;
@@ -428,6 +440,7 @@ int main() {
     signal(SIGPIPE, SIG_IGN);
     setenv("NBT_RX_TIMEOUT_S", "0", 1);
     testOpenSendsCurrentTile();
+    testCdsAtStartFillsFirstTile();
     testChangesAreCoalesced();
     testHoldThenStation();
     testWaitsForDlPlus();
