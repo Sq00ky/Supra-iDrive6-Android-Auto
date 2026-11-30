@@ -11,6 +11,8 @@
 #include <string.h>
 #include <string>
 
+#include "../src/radio/cds_tuner.hpp"
+
 namespace nbt {
 
 // Start of the value after "<key>": (a "<key>" not followed by ':' is a value, skipped); NULL when missing.
@@ -71,6 +73,16 @@ inline std::string cdsStrField(const char* text, const char* key) {
         out += *p;
     }
     return out;
+}
+
+// entertainment.tuner.statusCurrentSource / statusMetaInfo (UTF-8) into the merge.
+inline void cdsTunerSource(CdsTunerMerge& m, const char* json) {
+    m.source(cdsStrField(json, "sourceName"), cdsStrField(json, "playBackState"), cdsStrField(json, "objID"));
+}
+
+inline void cdsTunerMeta(CdsTunerMerge& m, const char* json) {
+    m.meta(cdsStrField(json, "sourceName"), cdsStrField(json, "stationName"), cdsStrField(json, "title"),
+           cdsStrField(json, "artist"));
 }
 
 // A phone line is in a call when its "state" is not 0. Unknown text (no "state") counts as no call, so a

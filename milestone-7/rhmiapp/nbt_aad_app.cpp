@@ -67,7 +67,6 @@
 #include <pthread.h>
 #include "../src/usb_log.hpp"
 #include "cds_parse.hpp"
-#include "../src/radio/cds_tuner.hpp"
 #include "boot_guard.hpp"
 #include "overlay_watch.hpp"
 #include "entry_key.hpp"
@@ -225,8 +224,7 @@ const char* const kDaemonLog  = "/dev/null";               // the daemon opens i
 const unsigned    kEntryAction = 2;          // <entryButton action="2"> / <raAction id="2"/> in NbtAad.xml
 const char* const kGearProperty = "driving.gear";   // CDS property (libhmiremoting.so property table)
 const char* const kGearFile    = "/dev/shmem/nbt-aad-gear";
-const char* const kTunerSourceProp = "entertainment.tuner.statusCurrentSource";
-const char* const kTunerMetaProp   = "entertainment.tuner.statusMetaInfo";
+const char* const kTunerProps[2] = { "entertainment.tuner.statusCurrentSource", "entertainment.tuner.statusMetaInfo" };
 const char* const kTunerFile       = "/dev/shmem/nbt-aad-tuner";
 // Park Distance Control / park assist state (libhmiremoting: CAN ParkingFunctions PDCStatus, published as
 // {"PDCStatus":%d}). It changes when the driver presses the park-assist button as well as in reverse.
@@ -839,17 +837,13 @@ void publishTuner() {
 }
 
 bool onTunerSource(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
-    std::string json = nbt::cdsUtf8(value.raw());
-    g_tunerMerge.source(nbt::cdsStrField(json.c_str(), "sourceName"), nbt::cdsStrField(json.c_str(), "playBackState"),
-                        nbt::cdsStrField(json.c_str(), "objID"));
+    nbt::cdsTunerSource(g_tunerMerge, nbt::cdsUtf8(value.raw()).c_str());
     publishTuner();
     return true;
 }
 
 bool onTunerMeta(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
-    std::string json = nbt::cdsUtf8(value.raw());
-    g_tunerMerge.meta(nbt::cdsStrField(json.c_str(), "sourceName"), nbt::cdsStrField(json.c_str(), "stationName"),
-                      nbt::cdsStrField(json.c_str(), "title"), nbt::cdsStrField(json.c_str(), "artist"));
+    nbt::cdsTunerMeta(g_tunerMerge, nbt::cdsUtf8(value.raw()).c_str());
     publishTuner();
     return true;
 }
@@ -1045,21 +1039,13 @@ void runnableRun(void* /*self*/) {
         g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
         alog("CDS handler for %s registered", kDscProperty);
     }
-    {
-        bmw::BasicString<char> prop(kTunerSourceProp);
+    for (int i = 0; i < 2; ++i) {
+        bmw::BasicString<char> prop(kTunerProps[i]);
         bmw::CdsDelegate d;
         d.object = g_runApp;
-        d.stub = &onTunerSource;
+        d.stub = i == 0 ? &onTunerSource : &onTunerMeta;
         g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
-        alog("CDS handler for %s registered", kTunerSourceProp);
-    }
-    {
-        bmw::BasicString<char> prop(kTunerMetaProp);
-        bmw::CdsDelegate d;
-        d.object = g_runApp;
-        d.stub = &onTunerMeta;
-        g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
-        alog("CDS handler for %s registered", kTunerMetaProp);
+        alog("CDS handler for %s registered", kTunerProps[i]);
     }
     if (holdEnabled()) {                                 // CDS handlers are keyed by property name
         for (int i = 0; i < 2; ++i) {

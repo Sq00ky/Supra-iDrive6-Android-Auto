@@ -48,6 +48,14 @@ static void testCarLayouts() {
     assert(nbt::cdsStrField(cur, "sourceName") == "DAB");
     assert(nbt::cdsStrField(cur, "mediaInfo") == "");
     assert(nbt::cdsStrField(cur, "trackID") == "");
+
+    // the order the car delivered them on subscribing: meta first
+    nbt::CdsTunerMerge m;
+    nbt::cdsTunerMeta(m, meta);
+    nbt::cdsTunerSource(m, cur);
+    const nbt::CdsTuner t = m.current();
+    assert(t.src == "DAB" && t.play == "PLAY" && t.sid == 53249u);
+    assert(t.station == "Testfunk Radio" && t.title == "Song One" && t.artist == "Artist A & Artist B");
 }
 
 int main() {
