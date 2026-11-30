@@ -181,14 +181,19 @@ inline bool bmwSmallSymbol(const ShapeSpec& spec, uint8_t fill, Picture& out) {
     return false;
 }
 
-// BMW near-view roundabout roads on the 126x77 HUD field (centre 60,35, outer r=22, inner hole r=11).
+// BMW near-view roundabout roads on the 126x77 HUD field (centre 60,35, outer r=22, inner hole r=11), with BMW's rim:
+// edge 44 / core 40 / edge 26 / hole 22, arms 10 edge / 6 core.
 inline void bmwRoundaboutRoads(bool hasAngle, int exitAngle, bool clockwise, int exitNumber,
-                               uint8_t road, uint8_t fill, Picture& out) {
+                               uint8_t edge, uint8_t road, uint8_t fill, Picture& out) {
     const int mir = clockwise ? 60 : -1;
-    bmw::addDisc(out, road, 60, 35, 44, 24, mir);
-    bmw::addBar(out, road, 60, 35, 0, 16, 36, 5, mir);
-    if (hasAngle && exitAngle >= 1 && exitAngle <= 360)
-        bmw::addBar(out, road, 60, 35, exitAngle, 16, 22, 5, mir);
+    const bool exitArm = hasAngle && exitAngle >= 1 && exitAngle <= 360;
+    bmw::addDisc(out, edge, 60, 35, 44, 24, mir);
+    bmw::addBar(out, edge, 60, 35, 0, 16, 36, 5, mir);
+    if (exitArm) bmw::addBar(out, edge, 60, 35, exitAngle, 16, 22, 5, mir);
+    bmw::addBar(out, road, 60, 35, 0, 16, 36, 3, mir);
+    if (exitArm) bmw::addBar(out, road, 60, 35, exitAngle, 16, 22, 3, mir);
+    bmw::addDisc(out, road, 60, 35, 40, 24, mir);
+    bmw::addDisc(out, edge, 60, 35, 26, 24, mir);
     bmw::addDisc(out, kCut, 60, 35, 22, 24, mir);
     if (!hasAngle && exitNumber >= 1 && exitNumber <= 99) {
         if (exitNumber < 10) {

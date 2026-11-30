@@ -2662,8 +2662,9 @@ static bool hasAnyWidth(const Batch& b) {
 }
 
 static void testBmwRoundabout() {
-    // 1. HUD 126x77 + idrive + roundabout with angle: BMW filled-polygon roads (3 + kCut) on 5/6 and route (4 + kCut)
-    // on 7/8, each <= 32 calls, no SetLineWidth needed.
+    // 1. HUD 126x77 + idrive + roundabout with angle: BMW filled-polygon roads with rim (edge, road, kCut) on 5/6 and
+    // route (4 + kCut) on 7/8, no SetLineWidth. With the rim the route no longer fits the picture's batch: it is
+    // drawn hidden just before, and both are still switched together.
     {
         FakePort port;
         port.mw = 126;
@@ -2674,18 +2675,21 @@ static void testBmwRoundabout() {
         rb.exit_angle = 90;
         rb.has_exit_number = true;
         rb.exit_number = 1;
-        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
-        const Batch& pic = port.batches[0];
-        assert(pic.calls.size() <= Config().maxBatch && !hasAnyWidth(pic) && switchedTogether(pic, 6, 8));
-        assert(hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut) && hasFill(pic, 7, k6wa.fill) && hasFill(pic, 7, kCut));
+        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+        const Batch& rt = port.batches[0];
+        const Batch& pic = port.batches[1];
+        assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
+        assert(!hasAnyWidth(pic) && hasFill(pic, 5, k6wa.edge) && hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut));
+        assert(rt.label == "route ahead" && !hasAnyWidth(rt) && hasFill(rt, 7, k6wa.fill) && hasFill(rt, 7, kCut));
+        assert(pic.label == "maneuver" && switchedTogether(pic, 6, 8));
 
         // 2. Roundabout without angle: BMW roads + filled digit, no route batch, old route overlay emptied.
         NavView rbNo = timed(34, "Ring Road 2", "150", 1, 150, 10);
         rbNo.has_exit_angle = false;
         rbNo.has_exit_number = true;
         rbNo.exit_number = 3;
-        assert(d.showManeuver(rbNo, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 2);
-        const Batch& pNo = port.batches[1];
+        assert(d.showManeuver(rbNo, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 3);
+        const Batch& pNo = port.batches[2];
         assert(pNo.calls.size() <= Config().maxBatch && !hasAnyWidth(pNo));
         assert(hasFill(pNo, 6, k6wa.road) && hasFill(pNo, 6, kCut) && hasFill(pNo, 6, k6wa.fill));
         assert(callsOn(pNo, 7) > 0 && callsOn(pNo, 8) > 0);
