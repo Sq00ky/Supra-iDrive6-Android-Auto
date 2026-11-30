@@ -1112,6 +1112,7 @@ Leave these unset unless you are testing.
 | `NBT_KOMBI_MEDIA_DIR` | J29 song title: the arrow, as the KOMBI direction enum (default `0` = none; `1` straight on) |
 | `NBT_KOMBI_MEDIA_DIST`, `NBT_KOMBI_MEDIA_UNIT` | J29 song title: the distance text (default empty) and its unit byte (default: the template's). With direction `0` the cluster shows neither |
 | `NBT_KOMBI_MEDIA_CHARS` | J29 song title: longest title shown (default `40`, `1`..`60`; longer ones end in `...`) |
+| `NBT_KOMBI_BIDI` | J29 cluster and HUD: Hebrew, Arabic and other right-to-left street names, song and podcast titles are put in drawing order (Unicode bidirectional algorithm) before they are sent, as the cluster draws text left to right as it gets it. `0` sends them in typing order. Arabic letters are not joined |
 | `NBT_KOMBI_MEDIA_CYCLE` | J29 song title, search mode: `dir` or `unit` steps that value (`NBT_KOMBI_MEDIA_CYCLE_FROM` / `_TO`, every `NBT_KOMBI_MEDIA_CYCLE_S` s, default 8) with `[d N]` / `[u N]` in front of the title; a value the KOMBI refuses is skipped |
 | `NBT_KOMBI_TRACKS` | Android Auto track title in the instrument cluster's track list and the thumb-wheel press on Previous / Next title (J29, native audio only). Default: follows **Native Functionality Media Controls Restore**; `1` / `0` wins either way |
 | `NBT_KOMBI_TRACKS_MODE` | `slot` (default): the title is written into iDrive's own title text model. `list`: iDrive's list is answered with a list naming a text model of our own (not shown by the cluster so far) |

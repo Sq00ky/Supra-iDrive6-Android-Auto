@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "cluster/bidi.hpp"
 #include "cluster/j29_graph_template.hpp"
 #include "cluster/nav_msg.hpp"
 
@@ -90,13 +91,13 @@ inline Bytes utf16be(const std::string& s) {
 
 // Replace the UTF-16BE string at the first FEFF BOM (searched from body[18]). The length byte sits just before the
 // BOM: 2 (BOM) + 2 * chars + 2 (NUL). *end = offset right after the new string's NUL. False if there is no string or
-// the text doesn't fit the one-byte length.
+// the text doesn't fit the one-byte length. `text` is in logical order: right-to-left text is reordered here.
 inline bool patchText(Bytes& b, const std::string& text, size_t* end) {
     for (size_t i = 18; i + 1 < b.size(); ++i) {
         if (b[i] != 0xFE || b[i + 1] != 0xFF) continue;
         size_t slen_off = i - 1, tail_off = i + b[slen_off];
         if (tail_off > b.size()) return false;
-        Bytes enc = utf16be(text);
+        Bytes enc = utf16be(bidi::visualOrder(text));
         if (2 + enc.size() + 2 > 255) return false;
         Bytes nb(b.begin(), b.begin() + slen_off);
         nb.push_back((uint8_t)(2 + enc.size() + 2));
