@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
-// Radio state per tuner (DAB, FM) from tuner and connection master messages. Pure, no I/O.
+// Radio state per tuner (DAB, FM) from tuner and connection master messages and iDrive's CDS record. Pure, no I/O.
 #include "radio/cds_tuner.hpp"
 #include "radio/most_tuner.hpp"
 
@@ -32,16 +32,16 @@ struct TunerContent {
     uint32_t id;                  // DAB: SId; FM: PI, or the frequency without PI; 0 unknown
     bool idIsFreq;                // FM: id is the frequency
     uint32_t freqKHz;             // FM
-    bool idFromCds;               // DAB: id and name come from iDrive's CDS, MOST has not reported the station yet
+    bool stationFromMost;         // DAB: MOST has reported a station or tuning; CDS no longer fills it
     bool plusFromMost;            // title and artist came from DL+/RT+
     TunerContent()
         : slideId(-1), pendingSlide(-1), tuning(false), tuneStartMs(0), plusWaiting(false), plusWaitStartMs(0),
-          freshStation(false), spoke(false), id(0), idIsFreq(false), freqKHz(0), idFromCds(false),
+          freshStation(false), spoke(false), id(0), idIsFreq(false), freqKHz(0), stationFromMost(false),
           plusFromMost(false) {}
 };
 
 struct RadioState {
-    int audible;                  // -1 no C03 yet, 0, 1
+    int audible;                  // -1 no source report yet (C03 or CDS), 0, 1
     int tuner;                    // RadioTunerKind of the audible tuner, kTunerNone before the first one
     bool cmSeen;                  // a valid C03 arrived: MOST owns audible and tuner
     bool slideAnnounceSeen;       // any C44 or DAB station change since start
@@ -51,7 +51,7 @@ struct RadioState {
     RadioState() : audible(-1), tuner(kTunerNone), cmSeen(false), slideAnnounceSeen(false), generation(0) {}
 };
 
-// NULL when unknown; valid until the next applyMost.
+// NULL when unknown; valid until the next applyMost/applyCds.
 inline const std::string* dabNameFor(const RadioState& s, uint32_t sid) {
     for (size_t i = 0; i < s.dabNames.size(); ++i)
         if (s.dabNames[i].first == sid) return &s.dabNames[i].second;
@@ -151,7 +151,7 @@ inline bool applyDabStation(RadioState& s, const DabStation& st, uint32_t nowMs)
         ch |= setStr(d.name, std::string());
         ch |= setFlag(d.tuning, true);
         d.id = 0;
-        d.idFromCds = false;
+        d.stationFromMost = true;
         d.tuneStartMs = nowMs;
         s.slideAnnounceSeen = true;
         return ch;
@@ -162,7 +162,7 @@ inline bool applyDabStation(RadioState& s, const DabStation& st, uint32_t nowMs)
     }
     const std::string& name = st.longName.empty() ? st.shortName : st.longName;
     d.id = st.sid;
-    d.idFromCds = false;
+    d.stationFromMost = true;
     ch |= setStr(d.name, name);
     ch |= setFlag(d.tuning, false);
     if (st.sid != 0) learnDabName(s, st.sid, name);
@@ -345,14 +345,13 @@ inline bool applyCds(RadioState& s, const CdsTuner& c, uint32_t /*nowMs*/) {
         else if (c.src.empty()) ch |= radio_detail::setAudible(s, 0, kTunerNone);
     }
     TunerContent& d = s.dab;
-    if (c.src == "DAB" && !d.tuning && !(d.id != 0 && !d.idFromCds)) {
+    if (c.src == "DAB" && !d.stationFromMost && !d.tuning && !(c.sid == 0 && d.id != 0)) {
         if (d.id != 0 && c.sid != d.id) {
             ch |= radio_detail::dropContent(d);
             s.slideAnnounceSeen = true;
         }
         d.id = c.sid;
         ch |= radio_detail::setStr(d.name, c.station);
-        d.idFromCds = true;
         if (c.sid != 0 && !c.station.empty()) radio_detail::learnDabName(s, c.sid, c.station);
         if (!d.plusFromMost) {
             ch |= radio_detail::setStr(d.title, c.title);

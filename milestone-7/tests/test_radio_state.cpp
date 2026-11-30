@@ -484,7 +484,7 @@ static RadioState cdsDab() {
 static void testCdsFillsDabAfterStart() {
     RadioState s = cdsDab();
     assert(s.tuner == kTunerDab && s.audible == 1 && !s.cmSeen);
-    assert(s.dab.id == 0xD001 && s.dab.idFromCds && s.dab.name == "Testfunk Radio");
+    assert(s.dab.id == 0xD001 && !s.dab.stationFromMost && !s.dab.spoke && s.dab.name == "Testfunk Radio");
     assert(s.dab.title == "Song One" && s.dab.artist == "Artist");
     const std::string* n = dabNameFor(s, 0xD001);
     assert(n && *n == "Testfunk Radio");
@@ -493,7 +493,7 @@ static void testCdsFillsDabAfterStart() {
 static void testMostSameSidKeepsCdsContent() {
     RadioState s = cdsDab();
     dabMsg(s, kMostFktDabStation, dabStation(0xD001, "TESTFUNK", "Testfunk Radio"));
-    assert(!s.dab.idFromCds && s.dab.title == "Song One");
+    assert(s.dab.stationFromMost && s.dab.title == "Song One");
     const uint32_t g = s.generation;
     assert(!applyCds(s, cds("DAB", 0xD001, "X", "Y", "Z"), 0));
     assert(s.generation == g && s.dab.name == "Testfunk Radio" && s.dab.title == "Song One" && s.dab.artist == "Artist");
@@ -507,17 +507,21 @@ static void testMostOtherSidWins() {
 
 static void testCdsIgnoredWhileTuning() {
     RadioState s;
+    tableMsg(s, bytes(kTableDab));
     dabMsg(s, kMostFktDabStation, bytes(kDabTuning), 1000);
-    applyCds(s, cds("DAB", 0xD001, "Testfunk Radio"), 1100);
-    assert(s.dab.name.empty() && s.dab.tuning);
+    assert(!applyCds(s, cds("DAB", 0xD001, "Testfunk Radio", "Y", "Z"), 1100));
+    assert(s.dab.name.empty() && s.dab.tuning && s.dab.id == 0 && s.dab.stationFromMost && s.dab.title.empty() &&
+           s.dab.artist.empty());
 }
 
 static void testCdsIgnoredWhileMostOwns() {
     RadioState s;
+    tableMsg(s, bytes(kTableDab));
     dabMsg(s, kMostFktDabStation, dabStation(0xD001, "TESTFUNK", "Testfunk Radio"));
-    applyCds(s, cds("DAB", 0, "X", "Y", "Z"), 0);
-    applyCds(s, cds("DAB", 0xD002, "X"), 0);
-    assert(s.dab.name == "Testfunk Radio" && s.dab.id == 0xD001 && s.dab.title.empty());
+    assert(!applyCds(s, cds("DAB", 0, "X", "Y", "Z"), 0));
+    assert(!applyCds(s, cds("DAB", 0xD002, "X", "Y", "Z"), 0));
+    assert(s.dab.name == "Testfunk Radio" && s.dab.id == 0xD001 && s.dab.stationFromMost && s.dab.title.empty() &&
+           s.dab.artist.empty());
 }
 
 static void testMostDlPlusTakesTitle() {
@@ -565,6 +569,30 @@ static void testCdsEmptyNameNotLearned() {
     RadioState s;
     applyCds(s, cds("DAB", 0xD001, ""), 0);
     assert(dabNameFor(s, 0xD001) == NULL);
+}
+
+static void testCdsAfterCmLeavesTuner() {
+    RadioState s;
+    tableMsg(s, bytes(kTableDab));
+    assert(!applyCds(s, cds("FM", 0, ""), 0));
+    assert(s.tuner == kTunerDab);
+}
+
+static void testCdsSidZeroKeepsStation() {
+    RadioState s = cdsDab();
+    assert(!applyCds(s, cds("DAB", 0, ""), 0));
+    assert(s.dab.name == "Testfunk Radio" && s.dab.title == "Song One" && s.dab.id == 0xD001);
+    assert(!applyCds(s, cds("DAB", 0xD001, "Testfunk Radio", "Song One", "Artist"), 0));
+}
+
+static void testMostSidZeroLocksCds() {
+    RadioState s;
+    tableMsg(s, bytes(kTableDab));
+    dabMsg(s, kMostFktDabStation, dabStation(0, "TESTFUNK", "Testfunk Radio"));
+    assert(!applyCds(s, cds("DAB", 0xD002, "Zweitfunk", "X", "Y"), 0));
+    assert(s.dab.name == "Testfunk Radio" && s.dab.title.empty() && s.dab.id == 0);
+    assert(!dabMsg(s, kMostFktDabStation, dabStation(0, "TESTFUNK", "Testfunk Radio")));
+    assert(s.dab.title.empty());
 }
 
 int main() {
@@ -618,6 +646,9 @@ int main() {
     testCmAfterCdsWins();
     testCdsFmNameIgnored();
     testCdsEmptyNameNotLearned();
+    testCdsAfterCmLeavesTuner();
+    testCdsSidZeroKeepsStation();
+    testMostSidZeroLocksCds();
     printf("test_radio_state ok\n");
     return 0;
 }
