@@ -13,21 +13,30 @@
 
 namespace nbt {
 
-// Integer after "<key>": anywhere in text; def when the key or a number is missing.
-inline int cdsIntField(const char* text, const char* key, int def) {
-    if (!text || !key) return def;
+// Start of the value after "<key>": (a "<key>" not followed by ':' is a value, skipped); NULL when missing.
+inline const char* cdsValueAt(const char* text, const char* key) {
+    if (!text || !key) return NULL;
     char pat[48];
-    size_t kl = strlen(key);
-    if (kl + 3 > sizeof(pat)) return def;
+    const size_t kl = strlen(key);
+    if (kl + 3 > sizeof(pat)) return NULL;
     pat[0] = '"';
     memcpy(pat + 1, key, kl);
     pat[kl + 1] = '"';
     pat[kl + 2] = 0;
-    const char* p = strstr(text, pat);
-    if (!p) return def;
-    p += kl + 2;
-    while (*p == ' ' || *p == ':') ++p;
-    if (!(*p == '-' || (*p >= '0' && *p <= '9'))) return def;
+    for (const char* p = strstr(text, pat); p; p = strstr(p + 1, pat)) {
+        const char* v = p + kl + 2;
+        while (*v == ' ') ++v;
+        if (*v != ':') continue;
+        for (++v; *v == ' '; ++v) {}
+        return v;
+    }
+    return NULL;
+}
+
+// Integer after "<key>": anywhere in text; def when the key or a number is missing.
+inline int cdsIntField(const char* text, const char* key, int def) {
+    const char* p = cdsValueAt(text, key);
+    if (!p || !(*p == '-' || (*p >= '0' && *p <= '9'))) return def;
     return atoi(p);
 }
 
@@ -38,12 +47,12 @@ inline std::string cdsUtf8(const unsigned short* text) {
     for (; *text; ++text) {
         unsigned c = *text;
         if (c < 0x20) out += ' ';
+        else if (c >= 0xD800 && c <= 0xDFFF) out += '?';
         else if (c < 0x80) out += (char)c;
         else if (c < 0x800) {
             out += (char)(0xC0 | (c >> 6));
             out += (char)(0x80 | (c & 0x3F));
-        } else if (c >= 0xD800 && c <= 0xDFFF) out += '?';
-        else {
+        } else {
             out += (char)(0xE0 | (c >> 12));
             out += (char)(0x80 | ((c >> 6) & 0x3F));
             out += (char)(0x80 | (c & 0x3F));
@@ -55,13 +64,8 @@ inline std::string cdsUtf8(const unsigned short* text) {
 // String value after "<key>":, with \" \\ and any other \x unescaped to x; "" when missing or not a string.
 inline std::string cdsStrField(const char* text, const char* key) {
     std::string out;
-    if (!text || !key) return out;
-    std::string pat = std::string("\"") + key + "\"";
-    const char* p = strstr(text, pat.c_str());
-    if (!p) return out;
-    p += pat.size();
-    while (*p == ' ' || *p == ':') ++p;
-    if (*p != '"') return out;
+    const char* p = cdsValueAt(text, key);
+    if (!p || *p != '"') return out;
     for (++p; *p && *p != '"'; ++p) {
         if (*p == '\\' && p[1]) ++p;
         out += *p;

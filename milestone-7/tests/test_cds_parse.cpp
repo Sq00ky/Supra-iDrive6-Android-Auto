@@ -25,6 +25,9 @@ static void testStrFieldMissing() {
     assert(nbt::cdsStrField("{}", "title") == "");
     assert(nbt::cdsStrField(NULL, "title") == "");
     assert(nbt::cdsStrField("{\"albumTitle\":\"x\"}", "title") == "");
+    // a value equal to the key name is not the key
+    assert(nbt::cdsStrField("{\"title\":\"artist\",\"artist\":\"X\"}", "artist") == "X");
+    assert(nbt::cdsIntField("{\"name\":\"id\",\"id\":4}", "id", -1) == 4);
 }
 
 static void testCarLayouts() {
