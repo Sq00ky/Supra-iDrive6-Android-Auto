@@ -28,6 +28,16 @@ static void checkPts(const Poly& p, PolyType type, const int (*want)[2], size_t 
         assert(p.pts[i].x == want[i][0] && p.pts[i].y == want[i][1]);
 }
 
+// Whether the point (x, y) lies inside p (even-odd).
+static bool inside(const Poly& p, double x, double y) {
+    bool in = false;
+    for (size_t i = 0, j = p.pts.size() - 1; i < p.pts.size(); j = i++) {
+        double xi = p.pts[i].x, yi = p.pts[i].y, xj = p.pts[j].x, yj = p.pts[j].y;
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) in = !in;
+    }
+    return in;
+}
+
 static void testFarArrow() {
     Picture pic;
     bmwFarArrow(4, pic);
@@ -351,6 +361,38 @@ static void testNearHead() {
     assert(l.x == r.x && r.y - l.y == 14 && tip.x - l.x == 12 && tip.y == (l.y + r.y) / 2);
 }
 
+// Every junction view keeps some road visible past the route's tip (forks and exits got longer roads for it).
+static void testRoadPastTip() {
+    const JunctionColours col = { 7, 3, 4 };
+    for (int t = 0; t <= 60; ++t) {
+        ShapeSpec sp = shapeFor(t, false, 0);
+        if (sp.kind == kShapeRoundabout || sp.kind == kShapeFlag) continue;
+        Picture roads, route;
+        assert(bmwNearRoads(t, false, 0, col, roads));
+        bmwNearRoute(t, false, 0, col, route);
+        const std::vector<Point>& q = route[0].poly.pts;
+        const size_t m = (q.size() - 3) / 2;
+        const double bx = (q[m].x + q[m + 2].x) / 2.0, by = (q[m].y + q[m + 2].y) / 2.0;
+        const double dx = q[m + 1].x - bx, dy = q[m + 1].y - by, len = sqrt(dx * dx + dy * dy);
+        const double px = q[m + 1].x + 4 * dx / len, py = q[m + 1].y + 4 * dy / len;
+        bool onRoad = false;
+        for (size_t i = 0; i < roads.size(); ++i)
+            if (roads[i].colour == col.road && inside(roads[i].poly, px, py)) onRoad = true;
+        assert(onRoad);
+    }
+}
+
+// Forks leave at 45 degrees (decision 2026-11-30), so their edges step cleanly.
+static void testForks45() {
+    for (int t = 25; t <= 26; ++t) {
+        std::vector<Path> roads;
+        Path route;
+        assert(bmw::nearPaths(t, false, 0, roads, route));
+        const int dx = route.pts[2].x - route.pts[1].x, dy = route.pts[2].y - route.pts[1].y;
+        assert(dx == (t == 26 ? -dy : dy) && dy < 0);
+    }
+}
+
 // Each edge of a band runs parallel to its leg wherever the legs are on the 45-degree grid: the strips between the
 // route and its road keep one width (decision 2026-11-30).
 static void testParallelBands() {
@@ -419,6 +461,8 @@ int main() {
     testRoundaboutNoAngle();
     testNearTurns();
     testNearHead();
+    testRoadPastTip();
+    testForks45();
     testParallelBands();
     testNoFolds();
     printf("test_hud_bmw: all passed\n");

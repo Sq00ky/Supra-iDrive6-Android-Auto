@@ -348,9 +348,10 @@ inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std:
         p.start(jx, yBottom);
         p.line(0, yBottom - 10);
         roads.push_back(p);
-        p.start(jx, jy);
+        p.start(jx, yBottom);
+        p.line(0, yBottom - jy);
         p.line(side * 25, 14);
-        p.line(side * 45, 24);
+        p.line(side * 45, 27);
         roads.push_back(p);
         route.start(jx, yBottom);
         route.line(0, yBottom - jy);
@@ -362,13 +363,13 @@ inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std:
         for (int i = 0; i < 2; ++i) {
             p.start(60, yBottom);
             p.line(0, yBottom - jy);
-            p.line(bs[i] * 40, 17);
-            p.line(0, 22);
+            p.line(bs[i] * 45, 17);
+            p.line(0, 29);
             roads.push_back(p);
         }
         route.start(60, yBottom);
         route.line(0, yBottom - jy);
-        route.line(side * 40, 17);
+        route.line(side * 45, 17);
         route.line(0, 12);
     } else {
         const int a = s.angle < -180 ? -180 : s.angle > 180 ? 180 : s.angle;
