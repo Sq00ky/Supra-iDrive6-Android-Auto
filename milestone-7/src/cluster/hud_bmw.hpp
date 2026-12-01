@@ -258,12 +258,16 @@ namespace bmw {
 
 const int kRouteW = 5;
 
-// Lengths across and along a leg in 1e-6 px, as integers: equal on every FPU, whatever its intermediate precision.
+// Across and along a leg in 1e-6 px: the candidates' keys are integers, so they compare alike whatever the FPU's
+// intermediate precision.
 const int kMicro = 1000000;
 
-inline int toInt(double x) { return (int)floor(x + 0.5); }
+// The farthest a corner may lie from its path point; legs (nearly) in line keep the next leg's own edge.
+const int kMaxMiter = 20;
 
-inline Point roundPt(double x, double y) { return shapes::pt(toInt(x), toInt(y)); }
+inline int rnd(double v) { return (int)floor(v + 0.5); }
+
+inline Point roundPt(double x, double y) { return shapes::pt(rnd(x), rnd(y)); }
 
 // A whole-pixel offset from a leg: how far it reaches across the leg (v, to its right) and along it (t).
 struct Offset {
@@ -290,11 +294,12 @@ struct ByDistance {
 inline std::vector<Offset> candidates(double dx, double dy, double target) {
     const int r = (int)(fabs(target) / kMicro) + 2;
     std::vector<Offset> all;
+    all.reserve((size_t)((2 * r + 1) * (2 * r + 1)));
     for (int ox = -r; ox <= r; ++ox)
         for (int oy = -r; oy <= r; ++oy) {
             Offset o;
-            o.v = toInt((ox * -dy + oy * dx) * kMicro);
-            o.t = toInt(fabs(ox * dx + oy * dy) * kMicro);
+            o.v = rnd((ox * -dy + oy * dx) * kMicro);
+            o.t = rnd(fabs(ox * dx + oy * dy) * kMicro);
             o.x = ox;
             o.y = oy;
             o.first = (int)all.size();
@@ -302,6 +307,7 @@ inline std::vector<Offset> candidates(double dx, double dy, double target) {
         }
     std::sort(all.begin(), all.end(), ByAcross());
     std::vector<Offset> u;
+    u.reserve(all.size());
     for (size_t i = 0; i < all.size(); ++i) {
         if (u.empty() || u.back().v != all[i].v) u.push_back(all[i]);
         else if (all[i].first < u.back().first) u.back().first = all[i].first;
@@ -331,7 +337,7 @@ inline Edges edges(double dx, double dy, double c, int w, bool centreFirst) {
             const Offset& a = cl[i];
             const Offset& b = cr[k];
             const int we = (abs(b.v - a.v - w * kMicro) + 500) / 1000;
-            const int ce = toInt(fabs((a.v + b.v) / 2.0 - c) / 1000);
+            const int ce = rnd(fabs((a.v + b.v) / 2.0 - c) / 1000);
             const int key[7] = { centreFirst ? (ce + 50) / 100 : we, centreFirst ? we : ce, a.t + b.t,
                                  a.x, a.y, b.x, b.y };
             if (any && !std::lexicographical_compare(key, key + 7, best, best + 7)) continue;
@@ -344,8 +350,14 @@ inline Edges edges(double dx, double dy, double c, int w, bool centreFirst) {
     return e;
 }
 
+// Leg j's unit direction; up for a leg of no length.
 inline void legDir(const Path& p, size_t j, double& dx, double& dy) {
     const double ex = p.pts[j + 1].x - p.pts[j].x, ey = p.pts[j + 1].y - p.pts[j].y, len = sqrt(ex * ex + ey * ey);
+    if (len == 0) {
+        dx = 0;
+        dy = -1;
+        return;
+    }
     dx = ex / len;
     dy = ey / len;
 }
@@ -361,6 +373,15 @@ inline bool meet(double a0x, double a0y, double ax, double ay, double b0x, doubl
     return true;
 }
 
+// Where leg a's edge (moved by oa, through path point pa) meets leg b's (moved by ob, through path point pb).
+inline bool meetLegs(const Path& p, size_t a, size_t pa, const Point& oa, size_t b, size_t pb, const Point& ob,
+                     double& x, double& y) {
+    const Point& qa = p.pts[pa];
+    const Point& qb = p.pts[pb];
+    return meet(qa.x + oa.x, qa.y + oa.y, p.pts[a + 1].x - p.pts[a].x, p.pts[a + 1].y - p.pts[a].y, qb.x + ob.x,
+                qb.y + ob.y, p.pts[b + 1].x - p.pts[b].x, p.pts[b + 1].y - p.pts[b].y, x, y);
+}
+
 // One side of the band from each leg's offset: a corner is where the neighbouring legs' edges meet. A leg shorter than
 // the band is wide (the bevel inside a sharp turn) would turn its edge round; there the legs either side of it meet
 // directly.
@@ -370,16 +391,11 @@ inline std::vector<Point> bandSide(const Path& p, const std::vector<Point>& off)
     for (size_t i = 0; i < n; ++i) {
         const Point& q = p.pts[i];
         const Point& b = off[i + 1 < n ? i : i - 1];
-        double x = q.x + b.x, y = q.y + b.y;
-        if (i > 0 && i + 1 < n) {
-            // Legs (nearly) in line keep the next leg's own edge.
-            const Point& a = off[i - 1];
-            double mx, my;
-            if (meet(q.x + a.x, q.y + a.y, q.x - p.pts[i - 1].x, q.y - p.pts[i - 1].y, x, y, p.pts[i + 1].x - q.x,
-                     p.pts[i + 1].y - q.y, mx, my) && fabs(mx - q.x) <= 20 && fabs(my - q.y) <= 20) {
-                x = mx;
-                y = my;
-            }
+        double x = q.x + b.x, y = q.y + b.y, mx, my;
+        if (i > 0 && i + 1 < n && meetLegs(p, i - 1, i, off[i - 1], i, i, b, mx, my) && fabs(mx - q.x) <= kMaxMiter &&
+            fabs(my - q.y) <= kMaxMiter) {
+            x = mx;
+            y = my;
         }
         e[i] = roundPt(x, y);
     }
@@ -387,10 +403,7 @@ inline std::vector<Point> bandSide(const Path& p, const std::vector<Point>& off)
         const int cx = p.pts[i + 1].x - p.pts[i].x, cy = p.pts[i + 1].y - p.pts[i].y;
         if ((e[i + 1].x - e[i].x) * cx + (e[i + 1].y - e[i].y) * cy >= 0) continue;
         double mx, my;
-        if (meet(p.pts[i - 1].x + off[i - 1].x, p.pts[i - 1].y + off[i - 1].y, p.pts[i].x - p.pts[i - 1].x,
-                 p.pts[i].y - p.pts[i - 1].y, p.pts[i + 1].x + off[i + 1].x, p.pts[i + 1].y + off[i + 1].y,
-                 p.pts[i + 2].x - p.pts[i + 1].x, p.pts[i + 2].y - p.pts[i + 1].y, mx, my))
-            e[i] = e[i + 1] = roundPt(mx, my);
+        if (meetLegs(p, i - 1, i - 1, off[i - 1], i + 1, i + 1, off[i + 1], mx, my)) e[i] = e[i + 1] = roundPt(mx, my);
     }
     return e;
 }
@@ -402,8 +415,8 @@ inline Poly band(const Path& p, int w, int routeW, int headL = 0, int headW = 0)
     q.type = kPolygon;
     if (p.pts.size() < 2) return q;
     std::vector<Point> lo, ro;
-    double dx = 0, dy = 0;
     for (size_t j = 0; j + 1 < p.pts.size(); ++j) {
+        double dx, dy;
         legDir(p, j, dx, dy);
         const double pixels = (0.5 * -dy + 0.5 * dx) * kMicro;    // across the leg: the centre of the path's pixels
         const Edges e = edges(dx, dy, edges(dx, dy, pixels, routeW, false).centre, w, true);
@@ -414,6 +427,8 @@ inline Poly band(const Path& p, int w, int routeW, int headL = 0, int headW = 0)
     q.pts = l;
     if (headL > 0) {
         // On the band's own centre at the end.
+        double dx, dy;
+        legDir(p, p.pts.size() - 2, dx, dy);
         const double cx = (l.back().x + r.back().x) / 2.0, cy = (l.back().y + r.back().y) / 2.0;
         q.pts.push_back(roundPt(cx + headW * dy, cy - headW * dx));
         q.pts.push_back(roundPt(cx + headL * dx, cy + headL * dy));
@@ -433,77 +448,63 @@ inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std:
     const int yBottom = 80;
     Path p;
     if (s.kind == kShapeUTurn) {
-        const int side = s.angle < 0 ? -1 : 1, r = 12, cy = 21, stemX = 60 - side * r;
-        p.start(stemX, yBottom);
-        p.line(0, yBottom - cy);
-        p.arc(60, cy, r, -side * 90, side * 90, 20);
-        p.line(180, 74 - cy);
-        roads.push_back(p);
-        route.start(stemX, yBottom);
+        const int side = s.angle < 0 ? -1 : 1, r = 12, cy = 21;
+        route.start(60 - side * r, yBottom);
         route.line(0, yBottom - cy);
         route.arc(60, cy, r, -side * 90, side * 90, 20);
+        p = route;
+        p.line(180, 74 - cy);
         route.line(180, 25);
+        roads.push_back(p);
     } else if (dir == 28 || dir == 29) {
         const int side = dir == 29 ? 1 : -1, jx = 60 - side * 8, jy = 49;
         p.start(jx, yBottom);
         p.line(0, yBottom - 4);
         roads.push_back(p);
-        p.start(jx, yBottom);
-        p.line(0, yBottom - jy);
-        p.line(side * 25, 18);
-        p.line(side * 45, 34);
-        roads.push_back(p);
         route.start(jx, yBottom);
         route.line(0, yBottom - jy);
         route.line(side * 25, 18);
+        p = route;
+        p.line(side * 45, 34);
         route.line(side * 45, 14);
+        roads.push_back(p);
     } else if (dir == 37 || dir == 38) {
         const int side = dir == 38 ? 1 : -1, jy = 51;
+        Path stem;
+        stem.start(60, yBottom);
+        stem.line(0, yBottom - jy);
         const int bs[2] = { -side, side };
         for (int i = 0; i < 2; ++i) {
-            p.start(60, yBottom);
-            p.line(0, yBottom - jy);
+            p = stem;
             p.line(bs[i] * 45, 21);
             p.line(0, 36);
             roads.push_back(p);
         }
-        route.start(60, yBottom);
-        route.line(0, yBottom - jy);
+        route = stem;
         route.line(side * 45, 21);
         route.line(0, 15);
     } else {
         const int a = s.angle < -180 ? -180 : s.angle > 180 ? 180 : s.angle;
         const int m = a < 0 ? -a : a;
+        route.start(60, yBottom);
+        p = route;
         if (m < 23) {
-            p.start(60, yBottom);
             p.line(0, yBottom - 4);
-            roads.push_back(p);
-            route.start(60, yBottom);
             route.line(0, yBottom - 24);
         } else if (m > 112) {
-            const int jy = 26;
-            p.start(60, yBottom);
-            p.line(0, yBottom - jy);
-            p.line(a / 2, 5);
-            p.line(a, 40);
-            roads.push_back(p);
-            route.start(60, yBottom);
-            route.line(0, yBottom - jy);
+            route.line(0, yBottom - 26);
             route.line(a / 2, 5);
+            p = route;
+            p.line(a, 40);
             route.line(a, 19);
         } else {
             // A merge's 30 degrees would leave the field at the top: its road and route stop shorter.
-            const int jy = m >= 68 ? 35 : 39;
-            const int roadLen = m >= 68 ? 42 : m >= 45 ? 45 : 39;
-            const int routeLen = m >= 68 ? 20 : m >= 45 ? 22 : 18;
-            p.start(60, yBottom);
-            p.line(0, yBottom - jy);
-            p.line(a, roadLen);
-            roads.push_back(p);
-            route.start(60, yBottom);
-            route.line(0, yBottom - jy);
-            route.line(a, routeLen);
+            route.line(0, yBottom - (m >= 68 ? 35 : 39));
+            p = route;
+            p.line(a, m >= 68 ? 42 : m >= 45 ? 45 : 39);
+            route.line(a, m >= 68 ? 20 : m >= 45 ? 22 : 18);
         }
+        roads.push_back(p);
     }
     return true;
 }
@@ -563,8 +564,6 @@ static const int k2Lines[5][4][2] = {
     { {90,79}, {92,79}, {92,81}, {90,81} }, { {90,86}, {92,86}, {92,88}, {90,88} },
     { {120,74}, {125,74}, {136,88}, {129,88} } };
 static const int k2Lane[2][4][2] = { { {131,89}, {96,89}, {95,74}, {121,74} }, { {107,79}, {116,88}, {106,88}, {107,79} } };
-
-inline int rnd(double v) { return (int)floor(v + 0.5); }
 
 // The rule behind BMW's drawing for other lane counts: a lane 40 wide at the bottom (narrower from five lanes on, to
 // fit), 22/30 of that at the top; x of the line left of lane i at row y.

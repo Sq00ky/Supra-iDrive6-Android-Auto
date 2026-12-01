@@ -10,7 +10,7 @@
 using namespace nbt;
 using namespace nbt::hudterm;
 
-static void checkInHud(const Picture& pic, int maxY = 76) {
+static void checkInHud(const Picture& pic, int bottom = 76) {
     for (size_t i = 0; i < pic.size(); ++i) {
         const Poly& q = pic[i].poly;
         assert(q.type == kPolygon && pic[i].width == kNoWidth);
@@ -18,7 +18,7 @@ static void checkInHud(const Picture& pic, int maxY = 76) {
         assert(payloadShapeOk(kAddPolygon, addPolygon(14, (uint16_t)i, q.type, q.pts)));
         for (size_t k = 0; k < q.pts.size(); ++k) {
             assert(q.pts[k].x >= 0 && q.pts[k].x <= 125);
-            assert(q.pts[k].y >= 0 && q.pts[k].y <= maxY);
+            assert(q.pts[k].y >= 0 && q.pts[k].y <= bottom);
         }
     }
 }
@@ -29,10 +29,17 @@ static void checkPts(const Poly& p, PolyType type, const int (*want)[2], size_t 
         assert(p.pts[i].x == want[i][0] && p.pts[i].y == want[i][1]);
 }
 
-static int minX(const Poly& p) { int v = 1 << 20; for (size_t i = 0; i < p.pts.size(); ++i) if (p.pts[i].x < v) v = p.pts[i].x; return v; }
-static int maxX(const Poly& p) { int v = -(1 << 20); for (size_t i = 0; i < p.pts.size(); ++i) if (p.pts[i].x > v) v = p.pts[i].x; return v; }
-static int minY(const Poly& p) { int v = 1 << 20; for (size_t i = 0; i < p.pts.size(); ++i) if (p.pts[i].y < v) v = p.pts[i].y; return v; }
-static int maxY(const Poly& p) { int v = -(1 << 20); for (size_t i = 0; i < p.pts.size(); ++i) if (p.pts[i].y > v) v = p.pts[i].y; return v; }
+// The polygon's bounding box.
+static Rect extent(const Poly& p) {
+    Rect r = { p.pts[0].x, p.pts[0].y, p.pts[0].x, p.pts[0].y };
+    for (size_t i = 1; i < p.pts.size(); ++i) {
+        if (p.pts[i].x < r.x0) r.x0 = p.pts[i].x;
+        if (p.pts[i].x > r.x1) r.x1 = p.pts[i].x;
+        if (p.pts[i].y < r.y0) r.y0 = p.pts[i].y;
+        if (p.pts[i].y > r.y1) r.y1 = p.pts[i].y;
+    }
+    return r;
+}
 static bool near2(int a, int b) { return a - b <= 2 && b - a <= 2; }
 
 // Whether the point (x, y) lies inside p (even-odd).
@@ -177,8 +184,9 @@ static void testRoundabout90() {
     const size_t pts[8] = { 24, 4, 4, 4, 4, 24, 24, 24 };
     assert(roads.size() == 8);
     for (size_t i = 0; i < 8; ++i) assert(roads[i].colour == want[i] && roads[i].poly.pts.size() == pts[i]);
-    assert(maxX(roads[5].poly) - minX(roads[5].poly) == 40 && maxX(roads[6].poly) - minX(roads[6].poly) == 26);
-    assert(maxX(roads[1].poly) - minX(roads[1].poly) == 10 && maxX(roads[3].poly) - minX(roads[3].poly) == 6);
+    const Rect e1 = extent(roads[1].poly), e3 = extent(roads[3].poly), e5 = extent(roads[5].poly);
+    const Rect e6 = extent(roads[6].poly);
+    assert(e5.x1 - e5.x0 == 40 && e6.x1 - e6.x0 == 26 && e1.x1 - e1.x0 == 10 && e3.x1 - e3.x0 == 6);
     for (size_t k = 0; k < roads[0].poly.pts.size(); ++k) {
         assert(roads[0].poly.pts[k].x >= 38 && roads[0].poly.pts[k].x <= 82);
         assert(roads[0].poly.pts[k].y >= 13 && roads[0].poly.pts[k].y <= 57);
@@ -317,11 +325,9 @@ static void testNearTurns() {
         rl.push_back(tl[0]);
         rr.push_back(tr[0]);
         for (size_t p = 0; p < rl.size(); ++p) {
-            const Poly& l = rl[p].poly;
-            const Poly& r = rr[p].poly;
-            assert(rl[p].colour == rr[p].colour && l.pts.size() == r.pts.size());
-            assert(near2(minX(r), 120 - maxX(l)) && near2(maxX(r), 120 - minX(l)));
-            assert(near2(minY(r), minY(l)) && near2(maxY(r), maxY(l)));
+            assert(rl[p].colour == rr[p].colour && rl[p].poly.pts.size() == rr[p].poly.pts.size());
+            const Rect l = extent(rl[p].poly), r = extent(rr[p].poly);
+            assert(near2(r.x0, 120 - l.x1) && near2(r.x1, 120 - l.x0) && near2(r.y0, l.y0) && near2(r.y1, l.y1));
         }
     }
 
@@ -331,7 +337,7 @@ static void testNearTurns() {
         assert(bmwNearRoads(11, false, 0, col, ur));
         bmwNearRoute(11, false, 0, col, ut);
         ur.push_back(ut[0]);
-        for (size_t p = 0; p < ur.size(); ++p) assert(minY(ur[p].poly) >= 1);
+        for (size_t p = 0; p < ur.size(); ++p) assert(extent(ur[p].poly).y0 >= 1);
     }
 
     // Sweep every AA maneuver type (non-roundabout): every junction view fits in 126 wide, its entry down to y 80
@@ -362,6 +368,29 @@ static void testNearStemB() {
     assert(r.pts[0].x == 58 && r.pts.back().x == 63 && r.pts[0].y == 80 && r.pts.back().y == 80);
     checkInHud(roads, 80);
     checkInHud(route, 80);
+}
+
+// The right turn and the right exit as the approved prototype draws them: the edge of the road the route takes, and the
+// route with its head.
+static void testNearPinned() {
+    const JunctionColours col = { 7, 3, 4 };
+    const int rightEdge[6][2] = { {54,80}, {54,29}, {102,29}, {102,42}, {67,42}, {67,80} };
+    const int rightRoute[9][2] = { {58,80}, {58,33}, {80,33}, {80,27}, {95,36}, {80,45}, {80,38}, {63,38}, {63,80} };
+    const int exitEdge[8][2] = { {46,80}, {46,48}, {56,28}, {79,5}, {89,14}, {66,37}, {59,51}, {59,80} };
+    const int exitRoute[11][2] = { {50,80}, {50,49}, {59,31}, {68,22}, {64,17}, {81,13}, {76,30}, {72,25}, {63,34},
+                                   {55,50}, {55,80} };
+    Picture roads, route;
+    assert(bmwNearRoads(8, false, 0, col, roads));
+    bmwNearRoute(8, false, 0, col, route);
+    checkPts(roads[0].poly, kPolygon, rightEdge, 6);
+    checkPts(route[0].poly, kPolygon, rightRoute, 9);
+    roads.clear();
+    route.clear();
+    assert(bmwNearRoads(22, false, 0, col, roads));
+    bmwNearRoute(22, false, 0, col, route);
+    assert(roads.size() == 4 && roads[1].colour == col.edge);    // edges through road, slip road; then their cores
+    checkPts(roads[1].poly, kPolygon, exitEdge, 8);
+    checkPts(route[0].poly, kPolygon, exitRoute, 11);
 }
 
 // The route's head: 18 wide across its last leg and 15 long, on every junction view.
@@ -406,8 +435,9 @@ static int runOf(const int g[77][126], bool row, int line, int& s, int colour, i
 }
 
 // Per pixel row (column on a flat leg) the route keeps one width, 5 across its leg, and the core beside it is 2 across
-// on the left and on the right (all +-1), on every leg of the route at least as long as the road is wide. Rows near a
-// leg's ends and rows whose core runs into another leg's are no stripes of their own.
+// on the left and on the right (all +-1), on every leg of the route at least as long as the road is wide: at least
+// three rows each, 6 px clear of a corner and 4 px of the head. The cores are compared only where both end at the
+// road's edge, not where one runs into another leg's.
 static void testStripesEven() {
     const JunctionColours col = { 7, 3, 4 };
     const int types[] = { 5, 6, 9, 10, 21, 22, 25, 26 };
@@ -430,7 +460,8 @@ static void testStripesEven() {
         pic.push_back(roads[paths.size() + own]);
         bmwNearRoute(types[k], false, 0, col, pic);
         raster(pic, g);
-        for (size_t j = 0; j + 1 < route.pts.size(); ++j) {
+        const size_t legs = route.pts.size() - 1;
+        for (size_t j = 0; j < legs; ++j) {
             const Point& a = route.pts[j];
             const Point& b = route.pts[j + 1];
             const int ex = b.x - a.x, ey = b.y - a.y;
@@ -442,20 +473,22 @@ static void testStripesEven() {
             int wMin = 1000, wMax = -1, checked = 0;
             for (int line = s0 < s1 ? s0 : s1; line < (s0 < s1 ? s1 : s0); ++line) {
                 const double f = (line + 0.5 - s0) / (s1 - s0);
-                if (f * len < 6 || (1 - f) * len < 6 || (row && line >= 77)) continue;
+                if (f * len < 6 || (1 - f) * len < (j + 1 == legs ? 4 : 6) || (row && line >= 77)) continue;
                 const int mid = (int)floor((row ? a.x : a.y) + 0.5 + f * (row ? ex : ey));
                 assert(cell(g, row, line, mid) == col.route);
                 int lo = mid, hi = mid;
                 const int w = runOf(g, row, line, lo, col.route, -1) + runOf(g, row, line, hi, col.route, 1) - 1;
-                const int before = runOf(g, row, line, lo, col.road, -1), after = runOf(g, row, line, hi, col.road, 1);
-                if (cell(g, row, line, lo) != col.edge || cell(g, row, line, hi) != col.edge) continue;
-                assert(before - after <= 1 && after - before <= 1);
-                assert(fabs(w - 5 * across) <= 1 && fabs(before - 2 * across) <= 1 && fabs(after - 2 * across) <= 1);
+                assert(cell(g, row, line, lo) == col.road && cell(g, row, line, hi) == col.road);
+                assert(fabs(w - 5 * across) <= 1);
                 if (w < wMin) wMin = w;
                 if (w > wMax) wMax = w;
                 ++checked;
+                const int before = runOf(g, row, line, lo, col.road, -1), after = runOf(g, row, line, hi, col.road, 1);
+                if (cell(g, row, line, lo) != col.edge || cell(g, row, line, hi) != col.edge) continue;
+                assert(before - after <= 1 && after - before <= 1);
+                assert(fabs(before - 2 * across) <= 1 && fabs(after - 2 * across) <= 1);
             }
-            assert(checked > 0 && wMax - wMin <= 1);
+            assert(checked >= 3 && wMax - wMin <= 1);
         }
     }
 }
@@ -644,6 +677,7 @@ int main() {
     testRoundaboutNoAngle();
     testNearTurns();
     testNearStemB();
+    testNearPinned();
     testNearHead();
     testStripesEven();
     testRoadPastTip();
