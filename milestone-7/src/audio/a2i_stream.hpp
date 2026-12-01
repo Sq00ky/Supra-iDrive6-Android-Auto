@@ -55,6 +55,8 @@ public:
 
     // Queue PCM already converted to the endpoint format. Never blocks.
     void write(const uint8_t* pcm, size_t len);
+    size_t queued() const { return ring_.size(); }          // bytes waiting for the worker
+    size_t ringCapacity() const { return ring_.capacity(); }
     size_t queuedBytes() const { return ring_.size(); }
 
     bool isOpen() const { return handle_ != NULL; }

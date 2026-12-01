@@ -11,6 +11,17 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.122 / rhmiapp-99: iDrive freeze with other iDrive apps, every script on the 6WA HUD, Settings restart.**
+> - Supersedes the v1.9.121-pr370 test build (#370 only), which was published without an NBTApps package.
+> - **#370** (@alabalag1, #364): the iDrive app's daemon probe no longer waits up to 200 ms on iDrive's shared plugin
+>   threads (one non-blocking socket; driver actions still wait); `slow status tick` / `slow ... handler` log lines.
+> - **#372** (@JongChane, #358): 6WA street names and idle text keep every script with no ASCII form; refused text
+>   falls back to ASCII. Settings "Extended character set in HUD" (default on, flag `hud-ascii` when off) replaces
+>   "Cyrillic street names in HUD" (`hud-cyrillic` no longer read); `NBT_HUD_UNICODE`, `NBT_HUD_STREET_MAX`.
+> - Settings: every control restarts nbt-aad on leaving Settings when it changed (song title, gesture mute, nav prompt
+>   mix, HUD profile, favourites bar added).
+> - `nbt-aad.env`: 63 settings passed (was 15).
+>
 > **v1.9.120 / rhmiapp-97: NBTApps install fix, wireless connect fix, BMW F15 HUD profile, Turkish, log privacy.**
 > - **#332**: dropped 8 orphaned textIdModels (230-237 -> texts 301-308, the old favourites submenu) that every language
 >   lacked; the NBTApps installer refused the release. `tests/test_text_ids.py` now fails `make check` on any missing text.
@@ -919,6 +930,29 @@ cluster, so the arrow, distance and street show in the cluster and the windscree
 
 Not covered: the "then" preview, the cluster's small map, road shields / route-number icons.
 
+### Now playing list on the cluster (J29, `NBT_KOMBI_LIST`)
+
+Off by default; `NBT_KOMBI_LIST=1` in `nbt-aad.env` turns it on. The daemon creates **its own** instance of the
+KOMBI's list service (SOME/IP `0xB00E` at `160.48.199.96:30502`) instead of writing into iDrive's list, and draws the
+phone's now playing in the cluster's media pop-up: the header is the app name (or `App - Artist` when it fits), the
+rows are **Previous** / the track title / **Next**.
+
+- **The title row is display-only.** The cursor only ever sits on Previous or Next (a turn skips the title), so the
+  cluster never highlights the song name, and nothing on this list sends play/pause. A press on Previous is Android
+  Auto previous, a press on Next is next.
+- **The thumb wheel** (MOST 15/02 fkt `C30` roll, `C31` press) is read on the head unit side: the cluster has no
+  wheel input of its own, and iDrive receives the same frames and still acts on them. One step per excursion away
+  from the rest position `7f`.
+- **It fades.** `NBT_KOMBI_LIST_SHOW_MS` (default 5000) after the last paint or wheel step the pop-up closes and the
+  instance stays, so the next track change or wheel turn repaints it with no create. Only a wheel turn opens it:
+  `NBT_KOMBI_LIST_SHOW_ON_TRACK=1` also opens it on a track change (the default is silent because the car's HUD
+  mirrors this pop-up, which put the song list on the HUD).
+- **Fail closed.** On the car iDrive already owns handle 0x64: every frame carries only the handle and model ids our
+  own create reply returned, and a reply that hands us iDrive's models is never written to. After three refusals the
+  feature disposes and stays off for the run. Watch the `[KombiList]` lines in the log.
+- **Tested** on the emulated Supra cluster (create accepted, pop-up drawn and closed byte-identically) and on a J29
+  (create accepted, rows drawn; kl3 works well). Address overrides: `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT`.
+
 ### Tips
 
 - **Assistant replies are quiet next to music.** During a reply, Android switches to a call-like Assistant mode and
@@ -931,7 +965,7 @@ Not covered: the "then" preview, the cluster's small map, road shields / route-n
 `/opt/aa/nbt-aad.env` holds one `NAME=value` per line. Lines starting with `#` and blank lines are skipped.
 
 Limits and behaviour:
-- **Only the first 15 settings are used, and each line is limited to 159 characters.**
+- **Only the first 63 settings are used, and each line is limited to 159 characters.**
 - The file is read when the iDrive menu starts the daemon. A daemon started from a shell doesn't read it; put the
   settings in front of the command instead, e.g. `NBT_LOG_FILE=/mnt/umass01200t7/a.log /opt/aa/nbt-aad`.
 - Changes take effect at the next **Start** (or Restart). No reboot is needed.
@@ -969,7 +1003,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_KNOB` | `0` | iDrive controller to the phone |
 | `NBT_CAR_GPS` | `0` | The car's GPS position to the phone (LOCATION sensor). See also `NBT_PHONE_GPS` / **Use Phone GPS** |
 | `NBT_AA_CAMERA_CTX` | `692,1023` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
-| `NBT_LCI_MEDIA` | `0` | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says. On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Off by default |
+| `NBT_LCI_MEDIA` | native audio | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says (and even in native audio, where it is otherwise always on). On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Default: **on whenever native audio is active** (browser mode - the Settings row is hidden then, because in browser mode iDrive's own keys command the Bluetooth source and are lost), otherwise on only with the Settings checkbox or the flag file |
 | `NBT_PHONE_GPS` | `0` | Only matters when set: `1` = Use Phone GPS on, `0` = off, whatever the Settings checkbox says. On = no car GPS read, and no location / compass / GPS satellite / accelerometer sensors offered |
 | `NBT_CAR_SPEED` | `0` | The car's wheel speed to the phone (CAR_SPEED sensor) |
 | `NBT_CAR_GEAR` | `0` | The car's gear to the phone (GEAR sensor). Reverse-gear handling is `NBT_GEAR_ACTION` |
@@ -979,6 +1013,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_GEAR_ACTION` | `0` | Reverse-gear handling |
 | `NBT_CTL` | `0` | Single-instance control port (UDP 127.0.0.1:52790) |
 | `NBT_KEEP_PF` | set to `1` | Don't run `pfctl -d` at start. Only with the Android Auto rules in `pf.conf`: `pf_aa --install` adds both (see [Troubleshooting](#troubleshooting)) |
+| `NBT_PF_AUTO=0` | Do not install the Android Auto packet-filter rules automatically. By default nbt-aad adds them once (pf_aa: four pass rules for TCP 5277 in /etc/pf.conf, backup in pf.bak, `NBT_KEEP_PF=1`) at the first start without `NBT_KEEP_PF=1`, instead of switching the whole filter off with `pfctl -d` at every start (#329). Settings -> Install / Check / Uninstall PF Rules still work; Uninstall also stops the automatic install (`pf-auto.off`), and a failed automatic install falls back to `pfctl -d` and is not retried until Install PF Rules is pressed (`pf-auto.failed`) |
 
 ### Advanced / experimental
 
@@ -994,6 +1029,7 @@ Leave these unset unless you are testing.
 | `NBT_WPP_MODE=0\|1\|2` | Pin the Bluetooth handshake mode (default rotates 2, 0, 1 on failures) |
 | `NBT_AP_CFG`, `NBT_AP_IF`, `NBT_AP_IP`, `NBT_AP_BSSID` | Hotspot config path / interface / address / BSSID (default: `iap2.cfg`, `iap2_Wifi.cfg` as fallback; `uap0`, 172.16.224.1) |
 | `NBT_ALT_WIFI=DIRECT\|CARPLAY`, `NBT_WFD_IF`, `NBT_WFD_SSID` | **Default `CARPLAY`**; also the Settings checkbox **Use WiFi Direct Network** (= `DIRECT`; a set `NBT_ALT_WIFI` wins). `BOTH` was removed in v1.9.37 and now means `CARPLAY`. Which Wi-Fi the phone is offered, one per run with no fallback. `CARPLAY` (unset) = the CarPlay hotspot. `DIRECT` = the car's Wi-Fi Direct group only, no fallback (for cars without the CarPlay licence, where `iap2.cfg` is missing but `wfd0` runs because Miracast is coded): passphrase decoded from `/var/opt/conn/WFDPass.conf` (hex, XOR `NBTEvo0715`), SSID from `NBT_WFD_SSID`, `ifconfig <if>`, `mwud` 127.0.0.1:9096, or derived as `DIRECT-03-` + the WLAN device name from the WLAN persistency (the J29: `DIRECT-03-Toyota51807`). `NBT_WFD_IF` (default `wfd0`) and `NBT_WFD_SSID` pin the interface and the group name. The passphrase is logged once per value so it can be typed into a phone by hand. Not car-verified yet |
+| `NBT_VIN` | The car's VIN (or its last 5 characters). Only used to derive the Wi-Fi Direct group name `DIRECT-03-<brand><last5>` when no file, mwud or the car's connection manager names it; normally read from the head unit's software-update records. The brand is the **Car manufacturer** setting (BMWi counts as BMW), so a wrong setting gives a name the car does not run |
 | `NBT_SPP_UUID_CON` | Connect UUID registered with the car's SPP service (default = AA UUID) |
 | `NBT_SPP_REREG_S` | While no Android Auto Bluetooth link is open, register the service again every this many seconds for 2 minutes, then every 30 s (default 5; `0` = off) |
 | `NBT_WIFI_JOIN_WAIT_S` | Seconds to wait for the phone's TCP connect after it took the Wi-Fi details and closed Bluetooth (default 20, 5..90; was 8). iDrive suggests pairing again only after 3 such tries in a row |
@@ -1057,6 +1093,7 @@ Leave these unset unless you are testing.
 | `NBT_CP_YIELD`, `NBT_CP_PURGE`, `NBT_CP_WINGRP` | `1` / `0` override CarPlay compatibility for one fix: yield to CarPlay completely, destroy (1) or detach (0) the factory CarPlay decoder context, CarPlay's window in our window group (1) or top-level (0) |
 | `NBT_CP_LIVE_RETUNE=0` | Do not give the decoder CarPlay's settings when CarPlay takes the screen during a live Android Auto session (v1.8.37) |
 | `NBT_SPEECH_OWN_CHANNEL=1/0` | Native audio: navigation prompts on the car's nav prompt channel (navigation volume) also while Android Auto music plays; the car mutes the music for the prompt. The default; the iDrive checkbox "Nav prompts mixed into Music" (off by default) turns it off; `0` keeps prompts in the music mix with the music ducked, as in v1.9.78-v1.9.116 |
+| `NBT_BROWSER_ENT=1/0` | Native audio: music on the car's Entertainment source (BON_BROWSER_ENT, connection `0x1d0`) through A2I `/input_stereo_0`: the default since v1.9.124. `0` (or the iDrive checkbox "Disable Entertainment audio source") goes back to the browser source `0xb8`; if `/input_stereo_0` does not open, nbt-aad falls back to the browser source by itself. `NBT_BROWSER_ENT_EP` picks another A2I input, `NBT_BROWSER_CONN` another connection |
 | `NBT_PTT_ASSISTANT=0` | Turns off the long press of the steering-wheel voice button starting the Google Assistant (on by default since v1.9.117; a short press stays iDrive's own voice) |
 | `NBT_MFL_NEXT`, `NBT_MFL_PREV`, `NBT_MFL_PLAYPAUSE` | Steering-wheel buttons (MOST 15/02) that become Android's next / previous / play-pause media keys: `fkt` or `fkt:value`, hex as the recon log prints them (`511:2`), several separated by commas (`511:2,C31`). A `:value` maps one direction of a roller that carries both on one function; without it any change away from 0 is a press. Defaults: `511:2,C07:2` next, `511:1,C07:1` previous (511 = the steering-wheel skip buttons, J29; C07 = the head unit's own previous / next buttons, `01` previous / `02` next, car log) - setting one replaces that key's defaults, and `NBT_MFL_*= ` (empty) unmaps a key. Only forwarded with **Native Functionality Media Controls Restore** (`NBT_LCI_MEDIA`) on and `NBT_AUDIO_MODE` not `bt`. `NBT_MFL_LOG=0` stops the per-change log line. See `car/mfl.hpp` |
 | `NBT_AA_BROWSE=1` | Experiment, off: advertises the Android Auto media browser service (channel 17, descriptor field 11) with an empty config and logs every message the phone sends there. Nothing else uses it. See the v1.9.37 entry |
@@ -1080,6 +1117,10 @@ Leave these unset unless you are testing.
 | `NBT_KOMBI_TRACKS_MODE` | `slot` (default): the title is written into iDrive's own title text model. `list`: iDrive's list is answered with a list naming a text model of our own (not shown by the cluster so far) |
 | `NBT_KOMBI_TRACKS_PRESS` | With `NBT_KOMBI_TRACKS=1`: the steering-wheel function whose press picks the row under the cluster list's cursor (default `C31`, the thumb-wheel press; `0` = off; `fkt[:value]` hex as the `[MFL]` log prints it) |
 | `NBT_KOMBI_TRACKS_IF`, `NBT_KOMBI_TRACKS_INDEX` | Override the capture interface. By default the daemon uses the interface for an on-link route to the KOMBI, or `vlan73` if it cannot find one. The default text model index is `0x7E01`. |
+| `NBT_KOMBI_LIST` | Our **own** list instance on the KOMBI (0xB00E): rows **Previous / the track title / Next**, header = the app name (or `App - Artist` when it fits the text model), drawn in the cluster's media pop-up. The **title row is display-only** (kl3): the cursor only ever sits on Previous or Next, the thumb wheel moves it (MOST 15/02 fkt `C30`, one step per excursion from `7f`) and a press (`C31`) is Previous -> AA previous or Next -> AA next - there is **no play/pause**. Only a wheel turn opens the pop-up (`NBT_KOMBI_LIST_SHOW_ON_TRACK` opts back in to opening on a track change; the car's HUD mirrors this pop-up, which is why the default is silent), and it **fades** (`NBT_KOMBI_LIST_SHOW_MS`) on the same instance. Off by default (experimental); `1` turns it on. Needs iDrive to let a second client create an instance - if the cluster refuses, the feature disposes what it made and gives up after 3 refusals (`[KombiList]` lines in the log) |
+| `NBT_KOMBI_LIST_SHOW_MS` | With `NBT_KOMBI_LIST=1`: how long the pop-up stays up after the last wheel step / track change while it is open, default `5000`; `0` = never fade. The instance and the TCP socket stay alive either way - only an AA disconnect or the daemon's stop disposes |
+| `NBT_KOMBI_LIST_SHOW_ON_TRACK` | With `NBT_KOMBI_LIST=1`: `1` opens the pop-up on every track change and on pause/resume (the kl2 behaviour). Default `0`: a track change only refreshes the texts and the list on our instance - no `0x2E` open - so nothing pops up unless the thumb wheel rolls. On the car the HUD mirrors the cluster's list pop-up, so the default avoids the song list appearing on the HUD |
+| `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT` | With `NBT_KOMBI_LIST=1`: the KOMBI address (default `160.48.199.96:30502`). For the emulated cluster / a port forward |
 | `NBT_MFL_WHEEL_FALLBACK=1` | Enable the Native Audio thumb-wheel fallback on other cars that report MOST `C30` rotation around `7F` and a `C31` press. With media controls restored, turn then press within two seconds. Once an Ethernet track list or mapped Next/Previous key is seen, the fallback stops for that daemon run. The `6wa-f15` BMW profile enables this policy by default. Other profiles use the upstream wheel policy unless explicitly configured. Set to `0` to disable it. |
 | `NBT_MFL_WHEEL_INVERT=1` | Reverse the thumb-wheel fallback direction. |
 | `NBT_KOMBI_NAV_SHOW_BAR` | With `6wa-f15`, the factory HUD distance bar is enabled by default and counts down from the first reported distance to each turn. Set `0` to hide it. On J29, `1` keeps the factory distance bar visible. |
@@ -1090,7 +1131,7 @@ Leave these unset unless you are testing.
 | `NBT_HUD_JUNCTION=0` | 6WA cluster (`NBT_CLUSTER=6wa`): keep the arrow all the way to the turn. By default the arrow gives way to a junction view at the main prompt (see `NBT_KOMBI_NAV_MAIN_S`) or within `NBT_HUD_NEAR_M`, like the factory navigation's near view: the maneuver's roads (in and out, both branches of a fork or an exit, a roundabout's ring and exit number) with the route drawn over them, its tail shorter in four steps on the way in. Android Auto sends no map, so other side roads are not drawn |
 | `NBT_HUD_NEAR_M` | 6WA: the junction view comes in this close to the maneuver whatever the time (default `300`, `50`..`2000`) |
 | `NBT_HUD_LANES=1` | 6WA: the phone's lanes in the cluster's lane layer, left of the picture. Off by default: where the cluster shows that layer is not known yet |
-| `NBT_HUD_UNICODE=0` | 6WA: street names and the idle text in ASCII only, as before (Cyrillic too with `NBT_HUD_CYRILLIC` or its Settings checkbox). By default the letters of every script with no ASCII form are kept (Hangul, CJK, Cyrillic, Greek, Thai, ...); Latin letters with accents still become their plain letters, and right-to-left scripts are left out. A text the cluster refuses (its font lacks a letter: `[HudTerm] ... text refused`) switches the HUD to ASCII for the rest of the run and draws the maneuver again |
+| `NBT_HUD_UNICODE=0` | 6WA: street names and the idle text in ASCII only (Cyrillic too with `NBT_HUD_CYRILLIC=1`), the same as unticking Settings -> **Extended character set in HUD**; `=1` keeps the extended set even with the box unticked. By default (box ticked) the letters of every script with no ASCII form are kept (Hangul, CJK, Cyrillic, Greek, Thai, ...); Latin letters with accents still become their plain letters, and right-to-left scripts are left out. A text the cluster refuses (its font lacks a letter: `[HudTerm] ... text refused`) switches the HUD to ASCII for the rest of the run and draws the maneuver again. The old "Cyrillic street names in HUD" setting (file `hud-cyrillic`) is no longer read |
 | `NBT_HUD_STREET_MAX` | 6WA: the longest street text in characters (`1`..`32`, default the profile's `32`). Hangul and CJK letters are about twice as wide as Latin ones |
 | `NBT_KOMBI_NAV_INPLACE` | How the next maneuver (or a lane change) is sent on a route already shown: `1` (default) = an in-place update of the shown maneuver, the cluster's own update block, so it doesn't rebuild the route; `2` = the same without the guiding model; `0` = the whole route graph again. A guidance gap (rerouting) always sends the whole graph |
 | `NBT_KOMBI_NAV_HANDLE`, `NBT_KOMBI_NAV_HOST`, `NBT_KOMBI_NAV_PORT` | KOMBI guidance instance handle (default `0xC8`, the same on every boot seen), address (`160.48.199.96`) and port (`30502`) |

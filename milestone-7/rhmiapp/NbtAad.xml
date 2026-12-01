@@ -37,6 +37,7 @@
       <raAction id="124"/>
       <raAction id="474"/>
       <raAction id="478"/>
+      <raAction id="486"/>
       <raAction id="132"/>
       <raAction id="136"/>
       <raAction id="137"/>
@@ -181,6 +182,10 @@
       <textIdModel id="480" textId="52">
         <synonyms/>
       </textIdModel>
+      <raBoolModel id="487"/>
+      <textIdModel id="488" textId="53">
+        <synonyms/>
+      </textIdModel>
       <textIdModel id="134" textId="29">
         <synonyms/>
       </textIdModel>
@@ -310,7 +315,7 @@
           <checkbox action="27" id="68" model="42" text="MENU key opens iDrive" textModel="43"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="29" id="72" model="46" text="Show navigation in HUD/gauge cluster" textModel="47"/>
-          <checkbox action="426" id="260" model="251" text="Cyrillic street names in HUD" textModel="407"/>
+          <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
           <checkbox action="167" id="169" model="170" text="Show directions at any distance" textModel="168"/>
           <checkbox action="470" id="473" model="471" text="Song title in gauge cluster" textModel="472"/>
           <checkbox action="173" id="174" model="175" text="Disable logging (performance test)" textModel="176"/>
@@ -323,6 +328,7 @@
           <checkbox action="124" id="127" model="125" text="Native Functionality Media Controls Restore" textModel="126"/>
           <checkbox action="474" id="477" model="475" text="Switch 2 Finger Gesture to Mute" textModel="476"/>
           <checkbox action="478" id="481" model="479" text="Nav prompts mixed into Music" textModel="480"/>
+          <checkbox action="486" id="489" model="487" text="Disable Entertainment audio source" textModel="488"/>
           <checkbox action="159" id="162" model="160" text="CarPlay compatibility" textModel="161"/>
           <checkbox action="248" id="249" model="250" text="Disable Favorites Bar"/>
           <button action="414" id="407" model="400" text="HUD profiles"/>

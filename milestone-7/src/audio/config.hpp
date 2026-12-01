@@ -88,6 +88,20 @@ inline bool browserAudioEnabled() {
 const char* const kNavPromptEndpoint = "/input_mono_0";
 const uint32_t kNavPromptSrc = 0x1a;
 
+// Entertainment source, the default in browser mode: the music mix plays on the car's Entertainment source
+// BON_BROWSER_ENT (ConnectionMaster connection 0x1d0, plugin AuxInOEStream1), written straight to the A2I input that
+// feeds it (/input_stereo_0, car-verified with audioprobe 2026-11-28; sounds better than the browser source on the
+// Supra) instead of the browser source 0xb8 through the libasound shim. The iDrive Settings checkbox
+// "Disable Entertainment audio source" (the marker below, unticked by default) goes back to the browser source; NBT_BROWSER_ENT=1 /
+// 0 wins either way; NBT_BROWSER_CONN and NBT_BROWSER_ENT_EP still override the two. If the A2I input does not open,
+// the device falls back to the shim and the connection to 0xb8 (asound_device.cpp / browser_audio.cpp). Read once per
+// daemon run (leaving Settings restarts nbt-aad).
+static const char* const kBrowserEntOffFlagName = "no-browser-ent";
+const uint32_t kBrowserEntConn = 0x1d0;
+const uint32_t kBrowserConnDefault = 0xb8;
+const char* const kBrowserEntEndpoint = "/input_stereo_0";
+inline bool browserEntSetting(const char* env, bool offFlag) { return usbSettingOn(env, !offFlag); }
+
 // NBT_SPEECH (both audio modes, speech_out.hpp).
 struct SpeechConfig {
     bool enabled;               // NBT_SPEECH (browser: on unless 0/off/no/false; BT: only "1" turns it on)
@@ -100,7 +114,9 @@ struct SpeechConfig {
 
 // Browser audio mode (browser_audio.hpp has what each setting does).
 struct BrowserConfig {
-    uint32_t conn;              // NBT_BROWSER_CONN: connection id (0xb8; 0 = do not route, just play)
+    bool ent;                   // Entertainment source (browserEntSetting: NBT_BROWSER_ENT / the browser-ent flag)
+    const char* a2i_ep;         // NBT_BROWSER_ENT_EP: its A2I input (kBrowserEntEndpoint; NULL = the libasound shim)
+    uint32_t conn;              // NBT_BROWSER_CONN: connection id (0xb8, Entertainment 0x1d0; 0 = do not route)
     uint32_t want_rate;         // NBT_BROWSER_RATE: device rate to ask for (48000)
     uint32_t force_rate;        // NBT_BROWSER_FORCE_RATE: experiment, ask for this rate whatever (0 = off)
     int idle_s;                 // NBT_BROWSER_IDLE_S: release after this long without sound once media played (10)
@@ -127,6 +143,7 @@ struct BrowserConfig {
     int system_gain_db;         // NBT_SYSTEM_GAIN_DB (0)
     bool defer_acks;            // NBT_AA_DEFER_ACKS: ack AA audio once played (on)
     bool underflow_reports;     // NBT_AA_UNDERFLOW_REPORT: AudioUnderflowNotification to the phone (on)
+    bool backlog_trim;          // NBT_BROWSER_BACKLOG_TRIM: drop a media backlog a slow route build left (on)
     SpeechConfig speech;
     BrowserConfig();            // the defaults
 };

@@ -116,7 +116,9 @@ inline MflConfig readMflConfig() {
     }
     // Thumb-wheel press (fkt C31, 01 down / 00 up), only with cluster track controls on.
     // NBT_KOMBI_TRACKS_PRESS=<fkt[:value]> names another function, =0 turns it off.
-    if (kombiTracksEnabled()) {
+    // Also when NBT_KOMBI_LIST is on: that feature owns the pop-up, so its press must arrive whether or not the
+    // "Native Functionality Media Controls Restore" checkbox is ticked.
+    if (kombiTracksEnabled() || envFlag("NBT_KOMBI_LIST") == 1) {
         const char* p = getenv("NBT_KOMBI_TRACKS_PRESS");
         mflParseBindings(p ? p : "C31", c.b, kMflBindings, &c.n, kMflWheelKey, "MFL_WHEEL");
     }
