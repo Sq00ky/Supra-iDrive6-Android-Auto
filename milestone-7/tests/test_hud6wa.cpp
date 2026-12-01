@@ -2456,7 +2456,7 @@ static void testFarDriver() {
     assert(a.sameManeuver(w, 1) && logged("NEAR type 8: 10 s, 150 m: near view"));
     assert(a.showManeuver(w, 1, false, false) == ClusterDisplay::kOk && !a.farShown() && !a.nearShown());
     assert(textOn(pa.batches[1], 2) == "Testroad" && polysIn(pa.batches[1], box));
-    w = timed(8, "Testroad", "100", 1, 100, 6);                  // within near_m: at once
+    w = timed(8, "Testroad", "100", 1, 100, 6);                  // within 100 m: at once
     assert(a.showManeuver(w, 2, true, false) == ClusterDisplay::kOk && !a.farShown());
     assert(logged("near view at once"));
 
@@ -2505,11 +2505,14 @@ static void testFarDriver() {
 }
 
 // Under the far view a turn gets the junction view at 10 s or 100 m; roundabouts keep the main prompt or near_m.
-static bool nearAt(int type, int64_t m, int64_t s, int mw = 126, int mh = 77) {
+static bool nearAt(int type, int64_t m, int64_t s, int mw = 126, int mh = 77, bool time = false) {
     FakePort port;
     port.mw = mw;
     port.mh = mh;
     Hud6waDisplay d(port, k6wa, false);
+    Settings st;
+    if (time) st.approach = kombinav::kApproachTime;
+    d.setSettings(st);
     NavView v = timed(type, "Testroad", "x", 5, m, s);
     return d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown();
 }
@@ -2520,6 +2523,8 @@ static void testJunctionTiming() {
     assert(nearAt(35, 290, -1) && nearAt(35, 350, 20) && !nearAt(35, 350, 25));
     assert(!nearAt(8, -1, -1));
     assert(nearAt(8, 350, 20, 176, 126));
+    assert(nearAt(29, 100, -1) && nearAt(29, 300, 10) && !nearAt(29, 290, 15) && !nearAt(29, 350, 20));
+    assert(nearAt(8, 400, 15, 126, 77, true) && !nearAt(8, 400, 25, 126, 77, true));
 }
 
 // Through the state machine on the HUD's field (#255): every maneuver at once in the far view, a new one only on a

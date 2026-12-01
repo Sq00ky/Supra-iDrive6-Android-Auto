@@ -604,8 +604,7 @@ void approachFromEnv(Settings& s, bool anyDistanceFlag) {
         s.main_s = 0;
     }
     envNumber("NBT_KOMBI_NAV_MWAY_WARN_M", 200, 5000, s.mway_warn_m);
-    if (envNumber("NBT_KOMBI_NAV_MWAY_MAIN_M", 200, 5000, s.mway_main_m))
-        s.mway_near_m = s.mway_main_m;   // the far view has no warning for it to come after
+    envNumber("NBT_KOMBI_NAV_MWAY_MAIN_M", 200, 5000, s.mway_main_m);
     if (s.mway_main_m >= s.mway_warn_m) {
         printf("[KombiNav] the motorway main prompt (%g m) must come after the warning (%g m): using %g m\n",
                s.mway_main_m, s.mway_warn_m, s.mway_warn_m / 2);
@@ -620,8 +619,8 @@ std::string KombiNav::approachText() const {
         snprintf(t, sizeof(t), "warning %g s, main %g s, off-ramps/forks %g/%g m; no seconds: %g mi", s.warn_s,
                  s.main_s, s.mway_warn_m, s.mway_main_m, s.approach_mi);
         if (s.approach == kApproachIdrive)
-            snprintf(b, sizeof(b), "idrive (HUD far view, the near view at %g s or %g m, off-ramps/forks %g m; "
-                     "elsewhere time: %s)", s.main_s, s.near_m, s.mway_near_m, t);
+            snprintf(b, sizeof(b), "idrive (HUD far view, the near view at 10 s or 100 m, roundabouts at %g s or %g m; "
+                     "elsewhere time: %s)", s.main_s, s.near_m, t);
         else
             snprintf(b, sizeof(b), "time (%s)", t);
     } else if (s.approach == kApproachDistance && s.approach_mi > 0) {

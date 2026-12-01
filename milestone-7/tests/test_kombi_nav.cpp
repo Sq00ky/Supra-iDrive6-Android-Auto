@@ -677,7 +677,6 @@ static Settings approachEnv(const char* approach, const char* mi, bool anyDistan
 // "Show directions at any distance" checkbox is on.
 static void testApproachFromEnv() {
     assert(Settings().approach == kApproachIdrive && !strcmp(approachName(kApproachIdrive), "idrive"));
-    assert(Settings().mway_near_m == 3000);
     assert(timedApproach(kApproachTime) && timedApproach(kApproachIdrive) && !timedApproach(kApproachDistance));
     assert(approachEnv(NULL, NULL).approach == kApproachIdrive);
     assert(approachEnv("", "").approach == kApproachIdrive);                     // empty = unset
@@ -698,20 +697,20 @@ static void testApproachFromEnv() {
     assert(s.approach == kApproachOff && s.approach_mi == 0);
     assert(approachEnv("idrive", NULL, true).approach == kApproachIdrive);
     assert(approachEnv(NULL, "2", true).approach == kApproachTime);
-    // _MWAY_MAIN_M also places the far view's near view, where no warning comes before it
+    // _MWAY_MAIN_M at or past the warning: half of it
     clearApproachEnv();
     setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "2500", 1);
     s = Settings();
     approachFromEnv(s, false);
-    assert(s.mway_main_m == 1000 && s.mway_near_m == 2500);
+    assert(s.mway_main_m == 1000);
     setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "1000", 1);
     s = Settings();
     approachFromEnv(s, false);
-    assert(s.mway_main_m == 1000 && s.mway_near_m == 1000);
+    assert(s.mway_main_m == 1000);
     setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "9000", 1);
     s = Settings();
     approachFromEnv(s, false);
-    assert(s.mway_main_m == 1000 && s.mway_near_m == 3000);
+    assert(s.mway_main_m == 1000);
     clearApproachEnv();
 }
 
