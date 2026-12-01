@@ -48,6 +48,7 @@
 
 #include "cluster/display.hpp"
 #include "cluster/hud6wa_profile.hpp"
+#include "cluster/hud_projection.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/hudterm_junction.hpp"
 #include "cluster/hudterm_shapes.hpp"
@@ -62,7 +63,6 @@ struct HudTexts {
 HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p);               // scripts from hudTextScripts()
 HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p, int scripts);  // hudterm::TextScripts
 int hudTextScripts();   // kTextAll; kTextLatin (or kTextCyrillic) when the extended set is off (hud-ascii / NBT_HUD_UNICODE=0)
-const char* hudUnitText(int aa_unit);   // "m", "km", "mi", "ft", "yd"; "" when unknown
 
 bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b);
 
@@ -130,7 +130,7 @@ private:
 
     hudterm::Port& port_;
     hudterm::HudProfile p_;
-    hudterm::HudProfile base_;   // as given: each measurement is fitted from it, not from the last fit
+    hudterm::ProjectionLayout projection_;
     bool shadow_;
     Settings s_;
     LogFn log_fn_;
@@ -142,7 +142,6 @@ private:
     bool claim_;             // our guidance session has drawn nothing yet: it may take a quiet navigation's HUD
     uint16_t visible_;       // the buffer on show
     uint32_t epoch_;         // the terminal's epoch when our last picture was queued
-    int measured_w_, measured_h_;   // the picture-buffer size last fitted into p_ (0 = still on the profile defaults)
     HudTexts shown_;         // the texts last queued
     double barRange_;        // largest distance reported for the current maneuver
     int barLevel_;           // last queued bar level, -1 when the bar is hidden

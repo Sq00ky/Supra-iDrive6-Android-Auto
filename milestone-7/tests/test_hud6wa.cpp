@@ -10,6 +10,7 @@
 //   - KombiNav with NBT_CLUSTER=6wa on a MOST client over the fake DsiClient: shadow mode sends nothing, live mode
 //     sends to 82/00
 // Every road name and distance here is invented.
+#include "cluster/hud6wa_display.hpp"
 #include "cluster/nav_core.hpp"
 #include "cluster/mapbox_hud.hpp"
 #include "fake_dsi_client.hpp"
@@ -1703,7 +1704,7 @@ static void testKombiNavUnknownCluster() {
     unsetenv("NBT_CLUSTER");
 }
 
-// The picture-buffer size -> canvas and glyph (cluster/hud6wa_profile.hpp fitMeasured): the canvas is the measured
+// The picture-buffer size -> canvas and glyph (cluster/hud_projection.hpp fitMeasured): the canvas is the measured
 // buffer; the glyph box moves only where the F20 profile's would be cut off (to the factory arrow's place on the F30's
 // 126x77 HUD), stays on a buffer it fits, and the profile is left alone on 0x0 (no answer) or an env pin.
 static void testFitMeasured() {
@@ -1741,7 +1742,7 @@ static void testFitMeasured() {
     {   // an env pin wins for its own field; the other is still fitted
         setenv("NBT_HUD_GLYPH", "1 2 3 4", 1);
         HudProfile p = k6wa;
-        applyHudEnv(p);                        // as nav_core does before the display sees it
+        applyHudEnv(p);                        // as the 6WA setup does before the display sees it
         fitMeasured(126, 77, p);               // would move the box, but it is pinned
         assert(p.glyph.x0 == 1 && p.glyph.y0 == 2 && p.glyph.x1 == 3 && p.glyph.y1 == 4);
         assert(p.canvas.x1 == 125 && p.canvas.y1 == 76);

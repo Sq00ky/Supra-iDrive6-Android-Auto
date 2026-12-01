@@ -31,7 +31,6 @@
 #include <sys/types.h>
 
 #include "cluster/display.hpp"
-#include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/j29_display.hpp"
 #include "cluster/nav_msg.hpp"
@@ -215,6 +214,7 @@ private:
     bool enabledNow() const;
     bool mediaEnabledNow() const;
     void markShown(bool on, bool force = false);
+    bool pictureMayBeShown() const { return core_->sentAny() || (!sixwb_ && core_->shown()); }
 
     pthread_mutex_t mu_;
     NavMessages msgs_;           // guarded by mu_
@@ -258,14 +258,19 @@ private:
     int watch_method_logged_;
 
     bool createDisplay(const char* id, most::Client* most);   // the place to add a cluster
+    bool create6waDisplay(most::Client& most, bool f15);
+    bool create6wbDisplay(most::Client& most);
+    bool attachHudTerminal(most::Client& most, const hudterm::Config& config);
     void readApproach();                                      // NBT_KOMBI_NAV_APPROACH* into settings_
     std::string approachText() const;                         // for the start-up line
     std::string junctionText() const;                         // and the 6WA's junction view, for it too
 
     Graph* graph_;                   // j29
     KombiClient* client_;            // j29
-    hudterm::HudTerminal* terminal_; // 6wa
-    bool shadow_;                    // 6wa: NBT_HUDTERM=log
+    hudterm::HudTerminal* terminal_; // 6WA / 6WB
+    bool shadow_;                    // NBT_HUDTERM=log
+    bool sixwb_;
+    std::string shown_file_;
     std::string target_;             // for the log: what the driver talks to
     const char* stopHint_;           // for the log: why a driver may stop for the session
     bool stale_shown_;               // a picture a killed daemon left: cleared once the transport is ready
