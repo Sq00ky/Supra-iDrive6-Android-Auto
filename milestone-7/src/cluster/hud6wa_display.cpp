@@ -126,6 +126,7 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
         fresh_ = true;
         if (far_panel_) far_left_ = true;
         far_panel_ = false;
+        far_lanes_ = false;
     }
     uint32_t e = port_.epoch();
     if (epoch) *epoch = e;
@@ -153,6 +154,7 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
         redraw_ = true;
         fresh_ = true;
         far_panel_ = false;
+        far_lanes_ = false;
         stage_shown_ = 0;                    // the route and the lanes too, once the picture is back
         if (lanes_dirty_ || !lanes_shown_.empty()) {
             lanes_shown_.clear();
@@ -300,18 +302,6 @@ Batch Hud6waDisplay::farBatch(const char* label, const Picture& pic, const HudTe
 }
 
 namespace {
-void shapePicture(const ShapeSpec& spec, const Rect& box, uint8_t fill, Picture& pic) {
-    Shape design, fitted;
-    drawShape(spec, design);
-    fitShape(design, box, fitted);
-    for (size_t i = 0; i < fitted.size(); ++i) {
-        Item it;
-        it.colour = fill;
-        it.poly = fitted[i];
-        pic.push_back(it);
-    }
-}
-
 void arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic) {
     if (mbxManeuver(spec, p, pic)) return;   // Mapbox glyph/roundabout (NBT_HUD_GLYPHS); else the parametric shape below
     shapePicture(spec, p.glyph, p.fill, pic);
@@ -324,11 +314,8 @@ void farPicture(const ShapeSpec& next, const HudProfile& p, const Rect& icon, Pi
         bmwSymbol(next, p.fill, pic);
         return;
     }
-    Picture all;
-    shapePicture(shapeFor(36, false, 0), p.glyph, p.fill, all);   // AA STRAIGHT, parametric with any glyph set
-    shapePicture(next, icon, p.fill, all);                         // likewise: few pieces, one batch
-    for (size_t i = 0; i < all.size(); ++i)   // a piece its box flattens to a line: left out
-        if (bmw::hasArea(all[i].poly.pts)) pic.push_back(all[i]);
+    shapePicture(shapeFor(36, false, 0), p.glyph, p.fill, pic, true);   // AA STRAIGHT, parametric with any glyph set
+    shapePicture(next, icon, p.fill, pic, true);                         // likewise: few pieces, one batch
 }
 
 bool hudLanes(const std::vector<AaLane>& lanes, const HudFarField& f, Picture& pic) {
@@ -581,8 +568,8 @@ void Hud6waDisplay::logLanes(LanesMode due, const NavView& v, const char* fmt, .
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     if (!lanesTouched() || redraw_ || held_) return kOk;
     Picture pic;
-    const LanesMode due = lanesDue(v, far_shown_ && !far_lanes_, pic);
-    if (due == kLanesNone || (!shadow_ && port_.waiting(kSlotLanes))) return kOk;
+    const LanesMode due = lanesDue(v, farPlainShown(), pic);
+    if (due == kLanesNone || !lanesFree()) return kOk;
     Batch b = lanesBatch(pic);
     logLanes(due, v, "%u calls%s", (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
@@ -595,12 +582,13 @@ ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
 
 // ---- the driver -----------------------------------------------------------------------------------------------------
 
-bool Hud6waDisplay::farLanesDue(const NavView& v) const {
-    Picture lanes, pic;
-    if (!farNow() || close_ || !lanesOn() || !hudLanes(v.lanes, *far_field_, lanes)) return false;
+// Measured with every call the batch can carry: the lanes switched, the bar at level 0; the texts' calls do not depend
+// on what they say.
+bool Hud6waDisplay::farLanesDue(const NavView& v, Picture& pic) const {
+    Picture lanes;
+    if (v.lanes.empty() || !lanesOn() || !farNow() || close_ || !hudLanes(v.lanes, *far_field_, lanes)) return false;
     bmwApproachPicture(shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle), p_.fill, pic);
-    const int level = 0;                              // the bar's most calls
-    return pictureWithBar("", pic, HudTexts(), route_dirty_, NULL, false, kLanesNone, level).calls.size() <=
+    return pictureWithBar("", pic, HudTexts(), route_dirty_, NULL, false, kLanesSwitch, 0).calls.size() <=
            Config().maxBatch;
 }
 
@@ -619,7 +607,9 @@ bool Hud6waDisplay::sameManeuver(const NavView& v, double) {
     bool junction = near_ && !near_shown_;
     bool stageInPicture = near_ && near_shown_ && !routeInOverlay() && stage_ != stage_shown_;
     bool far = farNow() && !close_;
-    return redraw_ || held_ || junction || stageInPicture || far != far_shown_ || farLanesDue(v) != far_lanes_;
+    Picture farLanesPic;
+    return redraw_ || held_ || junction || stageInPicture || far != far_shown_ ||
+           farLanesDue(v, farLanesPic) != far_lanes_;
 }
 
 ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, bool isNew, bool) {
@@ -650,18 +640,20 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     HudTexts t = hudTexts(v, p_, scripts_);
     ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
     bool far = farNow() && !close_;
-    const bool farWithLanes = farLanesDue(v);
+    Picture farLanesPic;
+    const bool farWithLanes = farLanesDue(v, farLanesPic);
+    const bool farPlain = far && !farWithLanes;
     bool junction = near_ && has_layout_;
     Picture pic;
     std::string what;
-    if (far && !farWithLanes && hasFarPanel()) {
+    if (farPlain && hasFarPanel()) {
         farPicture(spec, p_, far_field_->icon, pic);
         t.street.clear();
         what = "far view, next " + describeSpec(spec) + " (panel 11)";
         Batch b = far_panel_ ? farBatch(isNew ? "maneuver" : "redraw", pic, t)
                              : farEnterBatch(isNew ? "maneuver" : "redraw", pic, t);
         Picture none;                                 // the lanes of the picture left go with it
-        const LanesMode lanes = shadow_ || !port_.waiting(kSlotLanes) ? lanesDue(v, true, none) : kLanesNone;
+        const LanesMode lanes = lanesFree() ? lanesDue(v, true, none) : kLanesNone;
         const bool lanesOff = lanes == kLanesOff && b.calls.size() + 2 <= Config().maxBatch;   // its two calls
         if (lanesOff) appendLanesOff(b);
         if (isNew) barRange_ = 0;
@@ -699,9 +691,9 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     int bmwRbExit = (v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99) ? (int)v.exit_number : 0;
     bool bmwTurn = false;
     if (farWithLanes) {
-        bmwApproachPicture(spec, p_.fill, pic);
+        pic.swap(farLanesPic);
         what = "far view with lanes, next " + describeSpec(spec) + " (panel 1)";
-    } else if (far) {
+    } else if (farPlain) {
         farPicture(spec, p_, far_field_->icon, pic);
         t.street.clear();
         what = "far view, next " + describeSpec(spec);
@@ -749,8 +741,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     if (withRoute) routePicture(tail, route);
     // On the HUD's field the lanes show with the picture: drawn hidden just before, switched (or emptied) in its batch.
     Picture lanePic;
-    const LanesMode lanes =
-        hudField() && (shadow_ || !port_.waiting(kSlotLanes)) ? lanesDue(v, far && !farWithLanes, lanePic) : kLanesNone;
+    const LanesMode lanes = hudField() && lanesFree() ? lanesDue(v, farPlain, lanePic) : kLanesNone;
     LanesMode withLanes = lanes;
     const char* label = isNew ? "maneuver" : "redraw";
     if (isNew) barRange_ = 0;

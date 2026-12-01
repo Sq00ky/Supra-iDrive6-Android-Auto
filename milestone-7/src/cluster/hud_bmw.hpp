@@ -134,13 +134,6 @@ inline void addDigitHoles(Picture& out, int digit, int x0, int y0, int x1, int y
     }
 }
 
-inline bool hasArea(const std::vector<Point>& q) {
-    long a = 0;
-    for (size_t k = 0; k < q.size(); ++k)
-        a += (long)q[k].x * q[(k + 1) % q.size()].y - (long)q[(k + 1) % q.size()].x * q[k].y;
-    return a != 0;
-}
-
 } // namespace bmw
 
 inline void bmwFarArrow(uint8_t fill, Picture& out) {
@@ -195,17 +188,7 @@ inline bool bmwSmallSymbol(const ShapeSpec& spec, uint8_t fill, Picture& out) {
 // The next maneuver's small symbol where the far view has it: BMW's, or the parametric shape in kBmwSmallFallbackBox
 // without the pieces that box flattens to a line.
 inline void bmwSymbol(const ShapeSpec& next, uint8_t fill, Picture& out) {
-    if (bmwSmallSymbol(next, fill, out)) return;
-    Shape design, fitted;
-    drawShape(next, design);
-    fitShape(design, kBmwSmallFallbackBox, fitted);
-    for (size_t i = 0; i < fitted.size(); ++i) {
-        if (!bmw::hasArea(fitted[i].pts)) continue;
-        Item it;
-        it.colour = fill;
-        it.poly = fitted[i];
-        out.push_back(it);
-    }
+    if (!bmwSmallSymbol(next, fill, out)) shapePicture(next, kBmwSmallFallbackBox, fill, out, true);
 }
 
 // BMW's approach (rec-0053): the far view's hollow arrow with the small symbol 24 px left, on the arrow's tip.

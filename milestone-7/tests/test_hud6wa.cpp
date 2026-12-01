@@ -3144,8 +3144,6 @@ static void testLanesOnlyChange() {
     assert(LaneLayer(port.batches).holds(hudLanePicture(w.lanes)));
 }
 
-// No batch over the limit: forced lanes on BMW's roundabout (AA sends none there), whose route already goes ahead,
-// with hides on top. Too long with the lanes' two calls, the picture goes out without them and they follow.
 // The lanes ahead went out, the picture was refused: the lanes stay as they were, and the next step draws them
 // again into the same hidden buffer and switches them with the picture.
 static void testLanesPictureRefused() {
@@ -3169,6 +3167,8 @@ static void testLanesPictureRefused() {
     assert(port.batches.size() == 3 && LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
 }
 
+// No batch over the limit: forced lanes on BMW's roundabout (AA sends none there), whose route already goes ahead,
+// with hides on top. Too long with the lanes' two calls, the picture goes out without them and they follow.
 static void testLanesBatchLimit() {
     HudProfile many = k6wa;
     many.nHide = 8;
@@ -3371,9 +3371,15 @@ static void checkFar(Hud6waDisplay& d, const FakePort& port, const NavView& v, d
     assert(LaneLayer(port.batches).holds(d.farLanes() ? hudLanePicture(v.lanes) : Picture()));
 }
 
+// New lanes under a far view with lanes: switched in its picture's batch, nothing after it.
+static void checkLanesWithPicture(const FakePort& port) {
+    const Batch& b = port.batches.back();
+    assert(b.label != "lanes" && (callAt(b, kSwitchVisibility, 9) >= 0 || callAt(b, kSwitchVisibility, 10) >= 0));
+}
+
 // No batch over the limit on the way into and out of the far view with lanes, for every maneuver (lanes forced where
-// AA sends none), with the profile's handles and with eight hides on top. Too long even without its lanes, the far
-// view stays on panel 11, without lanes.
+// AA sends none), with the profile's handles and with eight hides on top. Too long with its lanes, the far view stays
+// on panel 11, without lanes.
 static void testFarLanesBatchLimit() {
     HudProfile many = k6wa;
     many.nHide = 8;
@@ -3396,13 +3402,16 @@ static void testFarLanesBatchLimit() {
             v.lanes[0][0].highlighted = true;
             assert(d.showManeuver(v, 1, true, false) == ClusterDisplay::kOk);
             checkFar(d, port, v, 2);
+            if (d.farLanes()) checkLanesWithPicture(port);
             ++(d.farLanes() ? with : without);
             v.lanes.clear();
             if (d.farLanes()) assert(d.sameManeuver(v, 3) && d.showManeuver(v, 3, false, false) == ClusterDisplay::kOk);
             checkFar(d, port, v, 4);
             v.lanes = threeLanes();
-            if (d.sameManeuver(v, 5)) assert(d.showManeuver(v, 5, false, false) == ClusterDisplay::kOk);
+            const bool redrawn = d.sameManeuver(v, 5);
+            if (redrawn) assert(d.showManeuver(v, 5, false, false) == ClusterDisplay::kOk);
             checkFar(d, port, v, 6);
+            if (redrawn) checkLanesWithPicture(port);
             ++(d.farLanes() ? with : without);
         }
         assert(k == 0 ? without == 0 : without > 0);

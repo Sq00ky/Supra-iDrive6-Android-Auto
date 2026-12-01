@@ -141,8 +141,9 @@ private:
     void takeMeasure();
     bool hudField() const { return far_field_ != NULL; }   // BMW's look, whatever the approach rule
     bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && hudField(); }
-    // The far view is due for v with BMW's lanes to draw, and the far view with lanes fits a batch without them.
-    bool farLanesDue(const NavView& v) const;
+    // The far view is due for v with BMW's lanes to draw, and the far view with lanes (into pic) fits one batch.
+    bool farLanesDue(const NavView& v, hudterm::Picture& pic) const;
+    bool farPlainShown() const { return far_shown_ && !far_lanes_; }   // a far view without lanes is queued
     bool hasFarPanel() const { return p_.farFrame && p_.farA && p_.farB && p_.farDistance && p_.farUnit; }
     void appendFarLeave(hudterm::Batch& b) const;
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
@@ -159,6 +160,7 @@ private:
         return laneLayer() && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
     }
     bool lanesTouched() const { return lanesOn() || lanes_dirty_; }   // or ours still up from the last field
+    bool lanesFree() const { return shadow_ || !port_.waiting(hudterm::kSlotLanes); }   // no lanes batch waits
     uint16_t hiddenRoute() const { return route_visible_ == p_.routeA ? p_.routeB : p_.routeA; }
     uint16_t hiddenLane() const { return lane_visible_ == p_.laneA ? p_.laneB : p_.laneA; }
     void appendLanesOff(hudterm::Batch& b) const;   // both lane buffers emptied
