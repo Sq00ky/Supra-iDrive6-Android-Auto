@@ -220,13 +220,12 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
 struct HudFarField {
     int w, h;
     Rect icon;
-    int visibleBottom;   // the last picture row the HUD shows
     int laneDy;          // BMW's lane rows (74..89) moved down this far in the lane buffers
 };
 
 inline const HudFarField* hudFarField(int w, int h) {
     static const HudFarField fields[] = {
-        { 126, 77, { 0, 8, 17, 25 }, 67, 0 },   // the F30's HUD; its cluster measures 176x126
+        { 126, 77, { 0, 8, 17, 25 }, 0 },   // the F30's HUD; its cluster measures 176x126
     };
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
         if (fields[i].w == w && fields[i].h == h) return &fields[i];

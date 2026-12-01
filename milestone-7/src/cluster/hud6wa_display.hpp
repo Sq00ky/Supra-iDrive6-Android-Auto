@@ -143,8 +143,9 @@ private:
     void updateStage(const NavView& v);
     bool routeInOverlay() const { return p_.routeA && p_.routeB; }
     bool lanesOn() const {
-        return p_.laneA && p_.laneB && (s_.hud_lanes == 1 || (s_.hud_lanes < 0 && hudField()));
+        return p_.laneA && p_.laneB && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
     }
+    bool lanesTouched() const { return lanesOn() || lanes_dirty_; }   // or ours still up from the last field
     hudterm::JunctionColours colours() const;
     void fitJunction(hudterm::Picture& pic) const {   // F20 layout -> this profile's picture area
         hudterm::fitPicture(pic, hudterm::k6wa.glyph, hudterm::k6wa.canvas.y1 + 1, p_.glyph, p_.canvas.y1 + 1);

@@ -344,9 +344,10 @@ void farPicture(const ShapeSpec& next, const HudProfile& p, const Rect& icon, Pi
 
 bool hudLanes(const std::vector<AaLane>& lanes, const HudFarField& f, Picture& pic) {
     if (!bmwLanes(lanes, pic)) return false;
-    for (size_t i = 0; i < pic.size(); ++i)
-        for (size_t k = 0; k < pic[i].poly.pts.size(); ++k)
-            pic[i].poly.pts[k].y = (int16_t)(pic[i].poly.pts[k].y + f.laneDy);
+    if (f.laneDy)
+        for (size_t i = 0; i < pic.size(); ++i)
+            for (size_t k = 0; k < pic[i].poly.pts.size(); ++k)
+                pic[i].poly.pts[k].y = (int16_t)(pic[i].poly.pts[k].y + f.laneDy);
     return true;
 }
 
@@ -403,7 +404,7 @@ Batch Hud6waDisplay::clearBatch() const {
         b.add(kRemoveAllItems, removeAllItems(p_.routeB));
         b.add(kSwitchVisibility, switchVisibility(p_.routeA, p_.routeB));
     }
-    if (lanesOn() || lanes_dirty_) {   // dirty: lanes the HUD's field had, before the guidance moved
+    if (lanesTouched()) {
         b.add(kRemoveAllItems, removeAllItems(p_.laneA));
         b.add(kRemoveAllItems, removeAllItems(p_.laneB));
         b.add(kSwitchVisibility, switchVisibility(p_.laneA, p_.laneB));
@@ -479,8 +480,7 @@ void Hud6waDisplay::startManeuver(const NavView& v) {
     updateStage(v);
 }
 
-// On each buffer the layout is drawn scaled (fitJunction); where its way would still be cut off, the plain arrow. The
-// HUD's own field has BMW's views, drawn for it.
+// Scaled onto each buffer (fitJunction), or the plain arrow where its way is cut off; BMW's views fit the HUD field.
 void Hud6waDisplay::fitLayout() {
     has_layout_ = laid_out_ && (hudField() || junctionShows());
     if (laid_out_ && !has_layout_)
@@ -553,18 +553,16 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
 }
 
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
-    const bool on = lanesOn();
-    if ((!on && !lanes_dirty_) || redraw_ || held_) return kOk;
+    if (!lanesTouched() || redraw_ || held_) return kOk;
+    const bool show = lanesOn() && !far_shown_ && !v.lanes.empty();
+    if (show && lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) return kOk;   // drawn already
     Picture pic;
     const bool bmw = hudField();                      // the HUD's own field: BMW's flat road (hud_bmw.hpp)
-    bool draw = on && !far_shown_ && !v.lanes.empty() &&
-                (bmw ? hudLanes(v.lanes, *far_field_, pic)
-                     : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic));
+    const bool draw = show && (bmw ? hudLanes(v.lanes, *far_field_, pic)
+                                   : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic));
     if (!draw) {
         if (!lanes_dirty_) return kOk;
         pic.clear();
-    } else if (lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) {
-        return kOk;
     }
     if (!shadow_ && port_.waiting(kSlotLanes)) return kOk;
     Batch b = lanesBatch(pic);
@@ -961,7 +959,7 @@ bool Hud6waDisplay::clear(std::string* detail) {
     bmw_rb_ = false;
     bmw_turn_ = false;
     far_shown_ = false;
-    if (lanesOn() || lanes_dirty_) {                 // as the clear batch
+    if (lanesTouched()) {                            // as the clear batch
         lane_visible_ = p_.laneB;
         lanes_dirty_ = false;
         lanes_shown_.clear();

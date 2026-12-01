@@ -973,10 +973,7 @@ static std::vector<kombinav::AaLane> threeLanes() {
 }
 
 static void testLanes() {
-    std::vector<kombinav::AaLane> lanes;
-    lanes.push_back(oneLane(1, false));
-    lanes.push_back(oneLane(1, false));
-    lanes.push_back(oneLane(5, true));
+    std::vector<kombinav::AaLane> lanes = threeLanes();
     Picture p;
     assert(drawLanes(lanes, k6wa.lanes, 3, 4, p));
     assert(p.size() == 3 && p[0].colour == 3 && p[1].colour == 3 && p[2].colour == 4);
@@ -2033,6 +2030,7 @@ static void testRemeasureAtJunction() {
     assert(port.batches[n - 1].label == "redraw" && samePolys(port.batches[n - 1], hud[0]));
     assert(!d.sameManeuver(v, 2) && d.keepUp(v, 2) == ClusterDisplay::kOk && port.batches.size() == n);
 
+    // The plain arrow needs a field without BMW's look: 120 x 72 (on the HUD's 126 x 77 BMW's view always fits).
     HudProfile corner = k6wa;
     const Rect box = { 89, 41, 119, 71 };                           // kept on 120 x 72, refitted on 176 x 126
     corner.glyph = box;
@@ -2152,7 +2150,7 @@ static void testBackToHudAtJunction() {
 static void testFarField() {
     const HudFarField* f = hudFarField(126, 77);
     assert(f && f->icon.x0 == 0 && f->icon.y0 == 8 && f->icon.x1 == 17 && f->icon.y1 == 25);
-    assert(f->visibleBottom == 67 && f->laneDy == 0);
+    assert(f->laneDy == 0);
     assert(!hudFarField(176, 126) && !hudFarField(120, 72) && !hudFarField(0, 0));
     HudFarField moved = *f;                                       // a field's lanes: BMW's, laneDy rows lower
     moved.laneDy = -3;
@@ -2287,20 +2285,29 @@ static std::string textOn(const Batch& b, uint16_t h) {
     return t;
 }
 
+static std::vector<Point> polyPoints(const Call& c) {
+    std::vector<Point> pts;
+    for (size_t k = 6; k + 3 < c.payload.size(); k += 4) {
+        Point p = { (int16_t)rdBe16(&c.payload[k]), (int16_t)rdBe16(&c.payload[k + 2]) };
+        pts.push_back(p);
+    }
+    return pts;
+}
+
 // Every polygon the batch adds lies in r.
 static bool polysIn(const Batch& b, const Rect& r) {
     bool any = false;
     for (size_t i = 0; i < b.calls.size(); ++i) {
-        const Call& c = b.calls[i];
-        if (c.fkt != kAddPolygon) continue;
+        if (b.calls[i].fkt != kAddPolygon) continue;
         any = true;
-        for (size_t k = 6; k + 3 < c.payload.size(); k += 4) {
-            int x = (int16_t)rdBe16(&c.payload[k]), y = (int16_t)rdBe16(&c.payload[k + 2]);
-            if (x < r.x0 || x > r.x1 || y < r.y0 || y > r.y1) return false;
-        }
+        std::vector<Point> pts = polyPoints(b.calls[i]);
+        for (size_t k = 0; k < pts.size(); ++k)
+            if (pts[k].x < r.x0 || pts[k].x > r.x1 || pts[k].y < r.y0 || pts[k].y > r.y1) return false;
     }
     return any;
 }
+
+static const Rect kLaneRows = { 0, 74, 183, 89 };                 // BMW's flat road in the lane buffers' rows
 
 static void tick(Hud6waDisplay& d, const NavView& v, double now) {
     if (d.sameManeuver(v, now)) assert(d.showManeuver(v, now, false, false) == ClusterDisplay::kOk);
@@ -2381,8 +2388,7 @@ static void testFarDriver() {
     assert(port.batches[1].label == "redraw" && textOn(port.batches[1], 2) == "Testroad");
     assert(callsOn(port.batches[1], 7) + callsOn(port.batches[1], 8) > 2);   // the route with its roads
     assert(port.batches[2].label == "lanes" && logged("in the picture's batch"));
-    const Rect laneRows = { 0, 73, 183, 89 };                     // BMW's flat road in the lane buffers' rows
-    assert(polysIn(port.batches[2], laneRows) && logged("LANES 2 (bmw)"));
+    assert(polysIn(port.batches[2], kLaneRows) && logged("LANES 2 (bmw)"));
     v = timed(8, "Testroad", "600", 1, 600, 40);                 // a jam: the near view stays
     v.lanes = lanes;
     assert(!d.sameManeuver(v, 3) && !d.farShown());
@@ -2804,15 +2810,6 @@ static size_t polys(const Batch& b) {
     return n;
 }
 
-static std::vector<Point> polyPoints(const Call& c) {
-    std::vector<Point> pts;
-    for (size_t k = 6; k + 3 < c.payload.size(); k += 4) {
-        Point p = { (int16_t)rdBe16(&c.payload[k]), (int16_t)rdBe16(&c.payload[k + 2]) };
-        pts.push_back(p);
-    }
-    return pts;
-}
-
 // The first polygon b adds, as "{x,y} {x,y} ...", whichever buffer it went into.
 static std::string firstPoly(const Batch& b) {
     std::string s;
@@ -2915,8 +2912,7 @@ static void testLanesDefault() {
     Picture bmw, arrows;
     assert(bmwLanes(v.lanes, bmw));
     assert(drawLanes(v.lanes, k6wa.lanes, k6wa.laneOther, k6wa.laneTake, arrows));
-    const Rect laneRows = { 0, 74, 183, 89 };
-    const int setting[] = { -1, 0, 1 };
+    const int setting[] = { kombinav::kHudLanesAuto, kombinav::kHudLanesOff, kombinav::kHudLanesOn };
     for (int i = 0; i < 3; ++i)
         for (int f = 0; f < 2; ++f) {
             const bool hud = f == 0;
@@ -2929,7 +2925,7 @@ static void testLanesDefault() {
             s.hud_lanes = setting[i];
             d.setSettings(s);
             assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
-            const bool on = setting[i] == 1 || (setting[i] < 0 && hud);
+            const bool on = setting[i] == kombinav::kHudLanesOn || (setting[i] == kombinav::kHudLanesAuto && hud);
             size_t lanes = 0;
             for (size_t k = 0; k < port.batches.size(); ++k)
                 lanes += callsOn(port.batches[k], 9) + callsOn(port.batches[k], 10);
@@ -2939,7 +2935,7 @@ static void testLanesDefault() {
             }
             const Batch& l = port.batches.back();
             assert(l.label == "lanes" && drawsPicture(l, 9, hud ? bmw : arrows));
-            assert(!hud || polysIn(l, laneRows));
+            assert(!hud || polysIn(l, kLaneRows));
             assert(callAt(d.clearBatch(), kRemoveAllItems, 9) >= 0);
         }
 }
@@ -2947,7 +2943,6 @@ static void testLanesDefault() {
 // The guidance moves between the HUD's field and the cluster's (the iDrive setting): the look and the lanes' default
 // follow the field measured now, and lanes left on the HUD are emptied when the cluster has none.
 static void testFieldSwitch() {
-    const Rect laneRows = { 0, 74, 183, 89 };
     FakePort port;
     port.mw = 126;
     port.mh = 77;
@@ -2959,7 +2954,7 @@ static void testFieldSwitch() {
     v.lanes = threeLanes();
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
     assert(bottomEdges(port.batches[0], 54, 67) && port.batches[1].label == "lanes");
-    assert(polysIn(port.batches[1], laneRows));
+    assert(polysIn(port.batches[1], kLaneRows));
     port.mw = 176;
     port.mh = 126;
     tick(d, v, 1);
@@ -2971,7 +2966,7 @@ static void testFieldSwitch() {
     port.mh = 77;
     tick(d, v, 3);
     assert(port.batches.size() == 6 && bottomEdges(port.batches[4], 54, 67) && port.batches[5].label == "lanes");
-    assert(polysIn(port.batches[5], laneRows));
+    assert(polysIn(port.batches[5], kLaneRows));
 
     // idrive: the move to the cluster ends the guidance there with a clear (cluster/nav_core.cpp), which empties the
     // lanes the HUD had.
