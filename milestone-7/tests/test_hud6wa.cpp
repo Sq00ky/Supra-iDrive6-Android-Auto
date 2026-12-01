@@ -2744,8 +2744,9 @@ static void testBmwRoundabout() {
 }
 
 static void testBmwNearTurns() {
-    const Rect hudRect = { 0, 0, 125, 76 };
-    // 1. HUD 126x77 + idrive: right turn, fork, exit, U-turn use BMW near style inside 0..125 x 0..76.
+    const Rect hudRect = { 0, 0, 125, 80 };
+    // 1. HUD 126x77 + idrive: right turn, fork, exit, U-turn use BMW near style inside 0..125 x 0..80 (the entry runs
+    // on below the field).
     const int types[] = { 8, 25, 22, 11 };
     for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
         g_log.clear();

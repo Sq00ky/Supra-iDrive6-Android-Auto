@@ -7,7 +7,9 @@
 // polylines rely on ImageSetLineColor 0x218 via op=Start, which is absent from ResultAck captures).
 #include "cluster/hudterm_junction.hpp"
 
+#include <algorithm>
 #include <math.h>
+#include <stdlib.h>
 
 namespace nbt {
 namespace hudterm {
@@ -254,154 +256,246 @@ inline void bmwRoundaboutRoute(bool hasAngle, int exitAngle, bool clockwise, uin
 
 namespace bmw {
 
-inline int divRound(int n, int d) {
-    const bool neg = (n < 0) != (d < 0);
-    const int an = n < 0 ? -n : n, ad = d < 0 ? -d : d;
-    const int q = (an + ad / 2) / ad;
-    return neg ? -q : q;
+const int kRouteW = 5;
+
+// Lengths across and along a leg in 1e-6 px, as integers: equal on every FPU, whatever its intermediate precision.
+const int kMicro = 1000000;
+
+inline int toInt(double x) { return (int)floor(x + 0.5); }
+
+inline Point roundPt(double x, double y) { return shapes::pt(toInt(x), toInt(y)); }
+
+// A whole-pixel offset from a leg: how far it reaches across the leg (v, to its right) and along it (t).
+struct Offset {
+    int v, t, x, y, first;    // first: when the search first met this v
+};
+
+struct ByAcross {
+    bool operator()(const Offset& a, const Offset& b) const {
+        if (a.v != b.v) return a.v < b.v;
+        if (a.t != b.t) return a.t < b.t;
+        return a.first < b.first;
+    }
+};
+
+struct ByDistance {
+    double target;
+    bool operator()(const Offset& a, const Offset& b) const {
+        const double da = fabs(a.v - target), db = fabs(b.v - target);
+        return da != db ? da < db : a.first < b.first;
+    }
+};
+
+// The four offsets reaching closest to `target` across the leg (unit direction dx, dy), each the one least along it.
+inline std::vector<Offset> candidates(double dx, double dy, double target) {
+    const int r = (int)(fabs(target) / kMicro) + 2;
+    std::vector<Offset> all;
+    for (int ox = -r; ox <= r; ++ox)
+        for (int oy = -r; oy <= r; ++oy) {
+            Offset o;
+            o.v = toInt((ox * -dy + oy * dx) * kMicro);
+            o.t = toInt(fabs(ox * dx + oy * dy) * kMicro);
+            o.x = ox;
+            o.y = oy;
+            o.first = (int)all.size();
+            all.push_back(o);
+        }
+    std::sort(all.begin(), all.end(), ByAcross());
+    std::vector<Offset> u;
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (u.empty() || u.back().v != all[i].v) u.push_back(all[i]);
+        else if (all[i].first < u.back().first) u.back().first = all[i].first;
+    }
+    ByDistance by;
+    by.target = target;
+    std::sort(u.begin(), u.end(), by);
+    if (u.size() > 4) u.resize(4);
+    return u;
 }
 
-// Where the line through a0 along A meets the line through b0 along B, rounded half away from q (mirror-safe); false
-// when they run parallel.
-inline bool meet(const Point& q, const Point& a0, int ax, int ay, const Point& b0, int bx, int by, Point& out) {
-    const int cross = ax * by - ay * bx;
-    if (cross == 0) return false;
-    const int sn = (b0.x - a0.x) * by - (b0.y - a0.y) * bx;
-    out = shapes::pt(q.x + (a0.x - q.x) + divRound(ax * sn, cross), q.y + (a0.y - q.y) + divRound(ay * sn, cross));
+struct Edges {
+    Point l, r;
+    double centre;    // across the leg, in 1e-6 px
+};
+
+// The offsets of a band w wide around c across the leg: closest width first (the route), or closest centre to 0.1 px
+// first (the bands around it), both to 0.001 px; then least along the leg, then the left offset, then the right one.
+inline Edges edges(double dx, double dy, double c, int w, bool centreFirst) {
+    const int half = w * kMicro / 2;
+    const std::vector<Offset> cl = candidates(dx, dy, c - half), cr = candidates(dx, dy, c + half);
+    Edges e;
+    int best[7];
+    bool any = false;
+    for (size_t i = 0; i < cl.size(); ++i)
+        for (size_t k = 0; k < cr.size(); ++k) {
+            const Offset& a = cl[i];
+            const Offset& b = cr[k];
+            const int we = (abs(b.v - a.v - w * kMicro) + 500) / 1000;
+            const int ce = toInt(fabs((a.v + b.v) / 2.0 - c) / 1000);
+            const int key[7] = { centreFirst ? (ce + 50) / 100 : we, centreFirst ? we : ce, a.t + b.t,
+                                 a.x, a.y, b.x, b.y };
+            if (any && !std::lexicographical_compare(key, key + 7, best, best + 7)) continue;
+            std::copy(key, key + 7, best);
+            any = true;
+            e.l = shapes::pt(a.x, a.y);
+            e.r = shapes::pt(b.x, b.y);
+            e.centre = (a.v + b.v) / 2.0;
+        }
+    return e;
+}
+
+inline void legDir(const Path& p, size_t j, double& dx, double& dy) {
+    const double ex = p.pts[j + 1].x - p.pts[j].x, ey = p.pts[j + 1].y - p.pts[j].y, len = sqrt(ex * ex + ey * ey);
+    dx = ex / len;
+    dy = ey / len;
+}
+
+// Where the line through a0 along a meets the one through b0 along b; false when they run parallel.
+inline bool meet(double a0x, double a0y, double ax, double ay, double b0x, double b0y, double bx, double by,
+                 double& x, double& y) {
+    const double cross = ax * by - ay * bx;
+    if (fabs(cross) < 1e-9) return false;
+    const double t = ((b0x - a0x) * by - (b0y - a0y) * bx) / cross;
+    x = a0x + ax * t;
+    y = a0y + ay * t;
     return true;
 }
 
-// Leg j's edge `off` beside the path: the leg moved by its own rounded offset.
-inline Point legEdge(const Path& p, size_t j, int off) {
-    const Point o = shapes::along(0, 0, p.heads[j], 0, off);
-    return shapes::pt(p.pts[j].x + o.x, p.pts[j].y + o.y);
-}
-
-// The edge `off` beside the path at point i: a corner is where the neighbouring legs' edges meet, so every edge runs
-// parallel to its leg.
-inline Point bandEdge(const Path& p, size_t i, int off) {
-    const size_t n = p.pts.size();
-    const Point& q = p.pts[i];
-    if (i == 0) return legEdge(p, 0, off);
-    const Point o = shapes::along(0, 0, p.heads[i - 1], 0, off);
-    if (i + 1 == n) return shapes::pt(q.x + o.x, q.y + o.y);
-    Point x;
-    if (!meet(q, legEdge(p, i - 1, off), q.x - p.pts[i - 1].x, q.y - p.pts[i - 1].y, legEdge(p, i, off),
-              p.pts[i + 1].x - q.x, p.pts[i + 1].y - q.y, x))
-        return legEdge(p, i, off);
-    const int lim = 3 * (off < 0 ? -off : off) + 2, rx = x.x - q.x, ry = x.y - q.y;
-    if (rx > lim || rx < -lim || ry > lim || ry < -lim) return junction::offsetAt(p, i, off);
-    return x;
-}
-
-// One side of the band. A leg shorter than the band is wide (the bevel inside a sharp turn) would turn its edge
-// round; there the legs either side of it meet directly.
-inline std::vector<Point> bandSide(const Path& p, int off) {
+// One side of the band from each leg's offset: a corner is where the neighbouring legs' edges meet. A leg shorter than
+// the band is wide (the bevel inside a sharp turn) would turn its edge round; there the legs either side of it meet
+// directly.
+inline std::vector<Point> bandSide(const Path& p, const std::vector<Point>& off) {
     const size_t n = p.pts.size();
     std::vector<Point> e(n);
-    for (size_t i = 0; i < n; ++i) e[i] = bandEdge(p, i, off);
+    for (size_t i = 0; i < n; ++i) {
+        const Point& q = p.pts[i];
+        const Point& b = off[i + 1 < n ? i : i - 1];
+        double x = q.x + b.x, y = q.y + b.y;
+        if (i > 0 && i + 1 < n) {
+            // Legs (nearly) in line keep the next leg's own edge.
+            const Point& a = off[i - 1];
+            double mx, my;
+            if (meet(q.x + a.x, q.y + a.y, q.x - p.pts[i - 1].x, q.y - p.pts[i - 1].y, x, y, p.pts[i + 1].x - q.x,
+                     p.pts[i + 1].y - q.y, mx, my) && fabs(mx - q.x) <= 20 && fabs(my - q.y) <= 20) {
+                x = mx;
+                y = my;
+            }
+        }
+        e[i] = roundPt(x, y);
+    }
     for (size_t i = 1; i + 2 < n; ++i) {
         const int cx = p.pts[i + 1].x - p.pts[i].x, cy = p.pts[i + 1].y - p.pts[i].y;
         if ((e[i + 1].x - e[i].x) * cx + (e[i + 1].y - e[i].y) * cy >= 0) continue;
-        Point x;
-        if (meet(p.pts[i], legEdge(p, i - 1, off), p.pts[i].x - p.pts[i - 1].x, p.pts[i].y - p.pts[i - 1].y,
-                 legEdge(p, i + 1, off), p.pts[i + 2].x - p.pts[i + 1].x, p.pts[i + 2].y - p.pts[i + 1].y, x))
-            e[i] = e[i + 1] = x;
+        double mx, my;
+        if (meet(p.pts[i - 1].x + off[i - 1].x, p.pts[i - 1].y + off[i - 1].y, p.pts[i].x - p.pts[i - 1].x,
+                 p.pts[i].y - p.pts[i - 1].y, p.pts[i + 1].x + off[i + 1].x, p.pts[i + 1].y + off[i + 1].y,
+                 p.pts[i + 2].x - p.pts[i + 1].x, p.pts[i + 2].y - p.pts[i + 1].y, mx, my))
+            e[i] = e[i + 1] = roundPt(mx, my);
     }
     return e;
 }
 
-// The path as one polygon w wide (left edge forward, the head, right edge back), edges parallel to their legs.
-inline Poly band(const Path& p, int w, int headL = 0, int headW = 0) {
+// The path as one polygon w wide (left edge forward, the head, right edge back). On each leg the edges sit on whole
+// pixels around the centre line of a route routeW wide, so the stripes beside the route match on both sides.
+inline Poly band(const Path& p, int w, int routeW, int headL = 0, int headW = 0) {
     Poly q;
     q.type = kPolygon;
     if (p.pts.size() < 2) return q;
-    const int h = w / 2;
-    const std::vector<Point> l = bandSide(p, -h), r = bandSide(p, h);
+    std::vector<Point> lo, ro;
+    double dx = 0, dy = 0;
+    for (size_t j = 0; j + 1 < p.pts.size(); ++j) {
+        legDir(p, j, dx, dy);
+        const double pixels = (0.5 * -dy + 0.5 * dx) * kMicro;    // across the leg: the centre of the path's pixels
+        const Edges e = edges(dx, dy, edges(dx, dy, pixels, routeW, false).centre, w, true);
+        lo.push_back(e.l);
+        ro.push_back(e.r);
+    }
+    const std::vector<Point> l = bandSide(p, lo), r = bandSide(p, ro);
     q.pts = l;
     if (headL > 0) {
-        const Point& e = p.pts.back();
-        const int hd = p.heads.back();
-        q.pts.push_back(shapes::along(e.x, e.y, hd, 0, -headW));
-        q.pts.push_back(shapes::along(e.x, e.y, hd, headL, 0));
-        q.pts.push_back(shapes::along(e.x, e.y, hd, 0, headW));
+        // On the band's own centre at the end.
+        const double cx = (l.back().x + r.back().x) / 2.0, cy = (l.back().y + r.back().y) / 2.0;
+        q.pts.push_back(roundPt(cx + headW * dy, cy - headW * dx));
+        q.pts.push_back(roundPt(cx + headL * dx, cy + headL * dy));
+        q.pts.push_back(roundPt(cx - headW * dy, cy + headW * dx));
     }
     for (size_t i = r.size(); i-- > 0;) q.pts.push_back(r[i]);
     return q;
 }
 
-// BMW near-view road/route paths on the 126x77 HUD field (visible y 0..67, centre 60,35, entry y=71).
+// BMW's near view at 1.25x about (60,35) on the 126x77 HUD field: entry at y 80, visible y 0..67.
 inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std::vector<Path>& roads, Path& route) {
     roads.clear();
     route = Path();
     ShapeSpec s = shapeFor(aa_type, has_exit_angle, exit_angle);
     if (s.kind == kShapeFlag || s.kind == kShapeRoundabout) return false;
     const int dir = kombinav::kombiDirection(aa_type);
-    const int yBottom = 71;
+    const int yBottom = 80;
     Path p;
     if (s.kind == kShapeUTurn) {
-        const int side = s.angle < 0 ? -1 : 1, r = 10, cy = 24, stemX = 60 - side * r;
+        const int side = s.angle < 0 ? -1 : 1, r = 12, cy = 21, stemX = 60 - side * r;
         p.start(stemX, yBottom);
         p.line(0, yBottom - cy);
         p.arc(60, cy, r, -side * 90, side * 90, 20);
-        p.line(180, 66 - cy);
+        p.line(180, 74 - cy);
         roads.push_back(p);
         route.start(stemX, yBottom);
         route.line(0, yBottom - cy);
         route.arc(60, cy, r, -side * 90, side * 90, 20);
-        route.line(180, 20);
+        route.line(180, 25);
     } else if (dir == 28 || dir == 29) {
-        const int side = dir == 29 ? 1 : -1, jx = 60 - side * 6, jy = 46;
+        const int side = dir == 29 ? 1 : -1, jx = 60 - side * 8, jy = 49;
         p.start(jx, yBottom);
-        p.line(0, yBottom - 10);
+        p.line(0, yBottom - 4);
         roads.push_back(p);
         p.start(jx, yBottom);
         p.line(0, yBottom - jy);
-        p.line(side * 25, 14);
-        p.line(side * 45, 27);
+        p.line(side * 25, 18);
+        p.line(side * 45, 34);
         roads.push_back(p);
         route.start(jx, yBottom);
         route.line(0, yBottom - jy);
-        route.line(side * 25, 14);
-        route.line(side * 45, 11);
+        route.line(side * 25, 18);
+        route.line(side * 45, 14);
     } else if (dir == 37 || dir == 38) {
-        const int side = dir == 38 ? 1 : -1, jy = 48;
+        const int side = dir == 38 ? 1 : -1, jy = 51;
         const int bs[2] = { -side, side };
         for (int i = 0; i < 2; ++i) {
             p.start(60, yBottom);
             p.line(0, yBottom - jy);
-            p.line(bs[i] * 45, 17);
-            p.line(0, 29);
+            p.line(bs[i] * 45, 21);
+            p.line(0, 36);
             roads.push_back(p);
         }
         route.start(60, yBottom);
         route.line(0, yBottom - jy);
-        route.line(side * 45, 17);
-        route.line(0, 12);
+        route.line(side * 45, 21);
+        route.line(0, 15);
     } else {
         const int a = s.angle < -180 ? -180 : s.angle > 180 ? 180 : s.angle;
         const int m = a < 0 ? -a : a;
         if (m < 23) {
             p.start(60, yBottom);
-            p.line(0, yBottom - 10);
+            p.line(0, yBottom - 4);
             roads.push_back(p);
             route.start(60, yBottom);
-            route.line(0, yBottom - 26);
+            route.line(0, yBottom - 24);
         } else if (m > 112) {
-            const int jy = 28;
+            const int jy = 26;
             p.start(60, yBottom);
             p.line(0, yBottom - jy);
-            p.line(a / 2, 4);
-            p.line(a, 32);
+            p.line(a / 2, 5);
+            p.line(a, 40);
             roads.push_back(p);
             route.start(60, yBottom);
             route.line(0, yBottom - jy);
-            route.line(a / 2, 4);
-            route.line(a, 15);
+            route.line(a / 2, 5);
+            route.line(a, 19);
         } else {
-            const int jy = m >= 68 ? 35 : 38;
-            const int roadLen = m >= 68 ? 34 : 36;
-            const int routeLen = m >= 68 ? 16 : 18;
+            // A merge's 30 degrees would leave the field at the top: its road and route stop shorter.
+            const int jy = m >= 68 ? 35 : 39;
+            const int roadLen = m >= 68 ? 42 : m >= 45 ? 45 : 39;
+            const int routeLen = m >= 68 ? 20 : m >= 45 ? 22 : 18;
             p.start(60, yBottom);
             p.line(0, yBottom - jy);
             p.line(a, roadLen);
@@ -416,33 +510,33 @@ inline bool nearPaths(int aa_type, bool has_exit_angle, int64_t exit_angle, std:
 
 } // namespace bmw
 
-// BMW-style near-view roads (10 edge / 6 core) on the 126x77 HUD field for turns, forks, exits and U-turns.
+// BMW-style near-view roads (13 edge / 9 core) on the 126x77 HUD field for turns, forks, exits and U-turns.
 inline bool bmwNearRoads(int aa_type, bool has_exit_angle, int64_t exit_angle, const JunctionColours& c, Picture& out) {
     std::vector<Path> roads;
     Path route;
     if (!bmw::nearPaths(aa_type, has_exit_angle, exit_angle, roads, route)) return false;
     for (int pass = 0; pass < 2; ++pass) {
-        const int w = pass ? 6 : 10;
+        const int w = pass ? 9 : 13;
         const uint8_t col = pass ? c.road : c.edge;
         for (size_t i = 0; i < roads.size(); ++i) {
             Item it;
             it.colour = col;
-            it.poly = bmw::band(roads[i], w);
+            it.poly = bmw::band(roads[i], w, bmw::kRouteW);
             out.push_back(it);
         }
     }
     return true;
 }
 
-// BMW-style near-view route matching bmwNearRoads: 4 wide on the road's core like BMW's, no edge of its own; head 14
-// wide and 12 long.
+// BMW-style near-view route matching bmwNearRoads: 5 wide on the road's core, no edge of its own; head 18 wide and 15
+// long.
 inline void bmwNearRoute(int aa_type, bool has_exit_angle, int64_t exit_angle, const JunctionColours& c, Picture& out) {
     std::vector<Path> roads;
     Path route;
     if (!bmw::nearPaths(aa_type, has_exit_angle, exit_angle, roads, route)) return;
     Item it;
     it.colour = c.route;
-    it.poly = bmw::band(route, 4, 12, 7);
+    it.poly = bmw::band(route, bmw::kRouteW, bmw::kRouteW, 15, 9);
     out.push_back(it);
 }
 
