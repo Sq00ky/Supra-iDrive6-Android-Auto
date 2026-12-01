@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/nav_core.hpp"
-#include "cluster/hud6wb_config.hpp"
-#include "cluster/hud6wb_display.hpp"
 #include "nbt_env.hpp"
 #include "nbt_paths.hpp"
 
@@ -487,7 +485,8 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         return true;
     }
     sixwb_ = !strcmp(id, "6wb");
-    if (sixwb_ || !strcmp(id, "6wa") || !strcmp(id, "6wa-f15")) {
+    const bool f15 = !strcmp(id, "6wa-f15");
+    if (sixwb_ || f15 || !strcmp(id, "6wa")) {
         if (!most) {
             printf("[KombiNav] NBT_CLUSTER=%s: no MOST client to send through: cluster arrows disabled\n", id);
             return false;
@@ -496,62 +495,16 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         shadow_ = h && *h && strcmp(h, "on") != 0;
         if (shadow_ && strcmp(h, "log") != 0)
             printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
-        if (sixwb_) {
-            hudterm::Bmw6wbProfile p;
-            hudterm::configure6wb(p);
-            p.roadShields = envFlag("NBT_6WB_ROAD_SHIELDS") == 1;
-            if (!hudterm::validProfile(p)) {
-                printf("[KombiNav] 6wb: invalid HUDTerminal surfaces\n");
-                return false;
-            }
-            hudterm::Config c;
-            c.sixwb = true;
-            c.graphicsTxType = p.vectorTx;
-            c.handles = hudterm::handlesOf(p);
-            c.navFrame = p.base.frame;
-            c.maxBatch = Hud6wbDisplay::kMaxBatch;
-            c.logBatches = !shadow_;
-            terminal_ = new hudterm::HudTerminal(c);
-            if (!most->requireConsumer("HUDTerminal", terminal_->attach(*most, !shadow_) && terminal_->start())) {
-                printf("[KombiNav] cannot attach the HUDTerminal to the MOST client: cluster arrows disabled\n");
-                return false;
-            }
-            display_ = new Hud6wbDisplay(*terminal_, p, shadow_);
-            settings_.approach = kApproachOff;
-            settings_.hud_bar = envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
-            settings_.show_departure = true;
-            settings_.clear_route_end = true;
-            target_ = "6WB HUDTerminal 82/00 on MOST";
-            stopHint_ = "see the [HudTerm] lines for the 6WB terminal";
-            return true;
-        }
-        hudterm::HudProfile p = !strcmp(id, "6wa-f15") ? hudterm::k6waF15 : hudterm::k6wa;   // a copy: env can retune the box on the car without a rebuild
-        hudterm::applyHudEnv(p);
-        printf("[KombiNav] HUD %s: start canvas %d,%d-%d,%d glyph %d,%d-%d,%d fill %u (fitted to the cluster's own "
-               "picture buffer at start; NBT_HUD_CANVAS/GLYPH/FILL pin it)\n",
-               p.name, p.canvas.x0, p.canvas.y0, p.canvas.x1, p.canvas.y1,
-               p.glyph.x0, p.glyph.y0, p.glyph.x1, p.glyph.y1, (unsigned)p.fill);
-        hudterm::Config c;
-        c.handles = hudterm::handlesOf(p);
-        c.navFrame = p.frame;
-        c.logBatches = !shadow_;
-        c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
-        if (p.panelBeforeText) {
-            settings_.show_departure = true;
-            settings_.clear_route_end = true;
-        }
-        settings_.hud_bar = p.distanceBar && envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
-        terminal_ = new hudterm::HudTerminal(c);   // never deleted before exit once attached: the client calls it
-        if (!most->requireConsumer("HUDTerminal", terminal_->attach(*most, !shadow_) && terminal_->start())) {
-            printf("[KombiNav] cannot attach the HUDTerminal to the MOST client: cluster arrows disabled\n");
-            return false;
-        }
-        display_ = new Hud6waDisplay(*terminal_, p, shadow_);
-        target_ = "HUDTerminal 82/00 on MOST";
-        stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
-        return true;
+        return sixwb_ ? create6wbDisplay(*most) : create6waDisplay(*most, f15);
     }
     printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, 6wa, 6wa-f15, 6wb): cluster arrows disabled\n", id);
+    return false;
+}
+
+bool KombiNav::attachHudTerminal(most::Client& most, const hudterm::Config& config) {
+    terminal_ = new hudterm::HudTerminal(config);   // MOST keeps the callbacks for the terminal's lifetime.
+    if (most.requireConsumer("HUDTerminal", terminal_->attach(most, !shadow_) && terminal_->start())) return true;
+    printf("[KombiNav] cannot attach the HUDTerminal to the MOST client: cluster arrows disabled\n");
     return false;
 }
 

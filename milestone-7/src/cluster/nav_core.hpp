@@ -31,7 +31,6 @@
 #include <sys/types.h>
 
 #include "cluster/display.hpp"
-#include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/j29_display.hpp"
 #include "cluster/nav_msg.hpp"
@@ -259,6 +258,9 @@ private:
     int watch_method_logged_;
 
     bool createDisplay(const char* id, most::Client* most);   // the place to add a cluster
+    bool create6waDisplay(most::Client& most, bool f15);
+    bool create6wbDisplay(most::Client& most);
+    bool attachHudTerminal(most::Client& most, const hudterm::Config& config);
     void readApproach();                                      // NBT_KOMBI_NAV_APPROACH* into settings_
     std::string approachText() const;                         // for the start-up line
     std::string junctionText() const;                         // and the 6WA's junction view, for it too

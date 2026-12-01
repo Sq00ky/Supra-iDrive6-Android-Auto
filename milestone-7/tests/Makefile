@@ -20,10 +20,14 @@ LDLIBS   := -lpthread -lssl -lcrypto -lm
 # The vendored speexdsp resampler, built as C the way the daemon builds it.
 SPEEX := $(ROOT)/src/audio/speex.c
 
+# The MOST HUDTerminal and its display-switch handling.
+SRC_HUD_TERMINAL := src/cluster/hud_terminal.cpp src/cluster/hud_projection.cpp
+
 # The guidance runtime and the cluster drivers KombiNav can select.
 SRC_KOMBI_NAV := src/cluster/j29_client.cpp src/cluster/j29_display.cpp src/cluster/nav_core.cpp \
-                 src/cluster/hud6wa_display.cpp src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp \
-                 src/cluster/hud6wb_display.cpp src/cluster/hud6wb_codec.cpp src/cluster/hud6wb_kit.cpp \
+                 src/cluster/hud6wa_display.cpp src/cluster/hud6wa_setup.cpp $(SRC_HUD_TERMINAL) \
+                 src/most/client.cpp tests/fake_dsi_client.cpp src/cluster/hud6wb_display.cpp src/cluster/hud6wb_setup.cpp \
+                 src/cluster/hud6wb_codec.cpp src/cluster/hud6wb_kit.cpp \
                  src/cluster/grafite_oro/artwork6wb.cpp src/cluster/grafite_oro/hudterminal_palette.cpp
 
 # Each test and the daemon sources it links (beyond its own .cpp).
@@ -66,7 +70,7 @@ SRC_test_cds_parse         :=
 SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
 SRC_test_hud6wb            := $(SRC_KOMBI_NAV)
-SRC_test_hud_terminal      := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
+SRC_test_hud_terminal      := $(SRC_HUD_TERMINAL) src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_hudterm           :=
 SRC_test_hudprobe          :=
 SRC_test_j29_golden        := $(SRC_KOMBI_NAV)
@@ -83,7 +87,7 @@ SRC_test_mfl               :=
 SRC_test_mmr_launch        :=
 SRC_test_mmr_pps           :=
 SRC_test_most_client       := src/most/client.cpp tests/fake_dsi_client.cpp
-SRC_test_most_consumers    := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp \
+SRC_test_most_consumers    := $(SRC_HUD_TERMINAL) src/most/client.cpp tests/fake_dsi_client.cpp \
                              src/car/ccs_input.cpp src/car/input_activity.cpp src/car/volume_input.cpp \
                              src/car/gps.cpp src/car/geoid.cpp src/car/vehicle.cpp
 SRC_test_most_msg          :=

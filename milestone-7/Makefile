@@ -64,8 +64,11 @@ SRCS = src/main.cpp \
        src/cluster/j29_display.cpp \
        src/cluster/nav_core.cpp \
        src/cluster/hud_terminal.cpp \
+       src/cluster/hud_projection.cpp \
        src/cluster/hud6wa_display.cpp \
+       src/cluster/hud6wa_setup.cpp \
        src/cluster/hud6wb_display.cpp \
+       src/cluster/hud6wb_setup.cpp \
        src/cluster/hud6wb_codec.cpp \
        src/cluster/hud6wb_kit.cpp \
        src/cluster/grafite_oro/artwork6wb.cpp \

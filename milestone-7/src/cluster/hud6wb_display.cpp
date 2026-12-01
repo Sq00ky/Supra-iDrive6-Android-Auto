@@ -5,7 +5,6 @@
 #include "cluster/hud6wb_display.hpp"
 #include "cluster/hud6wb_codec.hpp"
 #include "cluster/grafite_oro/miniature_raster.hpp"
-#include "cluster/hud6wa_display.hpp"
 #include "nbt_env.hpp"
 #include <stdio.h>
 #include <stdlib.h>

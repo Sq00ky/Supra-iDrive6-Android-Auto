@@ -69,6 +69,18 @@ struct Settings {
 
 typedef void (*LogFn)(const char* line, void* user);
 
+// Unit label for the HUDTerminal distance text.
+inline const char* hudUnitText(int aa_unit) {
+    switch (aa_unit) {
+        case 1: return "m";
+        case 2: case 3: return "km";
+        case 4: case 5: return "mi";
+        case 6: return "ft";
+        case 7: return "yd";
+        default: return "";
+    }
+}
+
 class ClusterDisplay {
 public:
     // kRejected: the cluster refused what we sent. kLink: it could not be reached. kInternal: our own data for it is

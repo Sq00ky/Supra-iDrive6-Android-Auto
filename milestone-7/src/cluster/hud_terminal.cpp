@@ -482,22 +482,6 @@ void Core::onNav(const most::View& m, uint32_t now) {
     refresh(why, now);
 }
 
-// The guidance moved between the HUD and the cluster, whose picture buffers differ: ask ImageGetSize again, ahead of
-// the next drawing. The last size stands until the answer (a driver refits only on a change).
-// Only the cluster's own message counts (an answer from the navigation would be on the same function), and only a
-// place other than the last one: with the factory navigation coded in but not licensed, the function arrived many times
-// a second from the start on (F30, #264), and asking on each one sent ImageGetSize at bus speed. The first one after a
-// start asks once.
-void Core::guidanceMoved(const most::View& m) {
-    if (!cfg_.measureHandle || !host_ || m.src != host_) return;
-    if (haveMovedTo_ && m.len == movedTo_.size() && (m.len == 0 || memcmp(m.data, &movedTo_[0], m.len) == 0)) return;
-    movedTo_.assign(m.data, m.data + m.len);
-    haveMovedTo_ = true;
-    measureInFlight_ = measureLate_ = false;
-    measureDue_ = true;
-    ++stats_.remeasures;
-}
-
 // A navigation we yield to holds the HUD until its frame goes off and it is quiet (tick): a parked route is quiet too,
 // and is not to be drawn over. But a navigation that went without its frame-off would hold it for good: CarPlay
 // Advanced on the same picture buffers, when the CarPlay session ended mid-route (F30, #264), left its last picture on

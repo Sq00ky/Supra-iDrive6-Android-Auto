@@ -38,17 +38,6 @@ static bool hasNonAscii(const std::string& s) {
     return false;
 }
 
-const char* hudUnitText(int aa_unit) {
-    switch (aa_unit) {
-        case 1: return "m";
-        case 2: case 3: return "km";
-        case 4: case 5: return "mi";
-        case 6: return "ft";
-        case 7: return "yd";
-        default: return "";
-    }
-}
-
 // The state machine has already shortened the distance and put "-" where there is none yet: the 6WA shows nothing
 // then, rather than a character its font may not have.
 HudTexts hudTexts(const NavView& v, const HudProfile& p) { return hudTexts(v, p, hudTextScripts()); }
@@ -91,8 +80,8 @@ void addHides(Batch& b, const HudProfile& p) {
 }
 
 Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
-    : port_(port), p_(p), base_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
-      redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0), barRange_(0), barLevel_(-1),
+    : port_(port), p_(p), projection_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
+      redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), barRange_(0), barLevel_(-1),
       laid_out_(false), layout_type_(0), has_layout_(false),
       near_(false), near_shown_(false), near_m_(0), stage_(0), stage_shown_(0), route_visible_(p.routeB),
       route_dirty_(false), lane_visible_(p.laneB), lanes_dirty_(false), idle_(false), idle_t_(0),
@@ -126,12 +115,7 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
     // where the profile's would be cut off (fitMeasured; env pins still win). On the F30's 126x77 HUD that moves the
     // F20-sized defaults to the factory arrow's place; on a buffer they fit, nothing moves.
     int mw, mh;
-    if (port_.measuredSize(mw, mh) && (mw != measured_w_ || mh != measured_h_)) {
-        p_.canvas = base_.canvas;   // from the profile as given: the HUD's box must not stay in the cluster's field
-        p_.glyph = base_.glyph;
-        fitMeasured(mw, mh, p_);
-        measured_w_ = mw;
-        measured_h_ = mh;
+    if (port_.measuredSize(mw, mh) && projection_.resize(mw, mh, p_)) {
         log("HUD picture buffer measured %dx%d: canvas %d,%d-%d,%d glyph %d,%d-%d,%d", mw, mh, p_.canvas.x0, p_.canvas.y0,
             p_.canvas.x1, p_.canvas.y1, p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
         fitLayout();

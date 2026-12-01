@@ -6,7 +6,7 @@
 // Задаёт размеры буферов, идентификаторы элементов и исходную разметку 6WB.
 #ifndef CLUSTER_HUD6WB_PROFILE_HPP
 #define CLUSTER_HUD6WB_PROFILE_HPP
-#include "cluster/hud6wa_profile.hpp"
+#include "cluster/hud_profile.hpp"
 #include "cluster/hud6wb_road_sign.hpp"
 namespace nbt {
 namespace hudterm {
