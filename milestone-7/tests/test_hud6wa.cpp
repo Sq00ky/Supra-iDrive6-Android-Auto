@@ -43,6 +43,7 @@ struct FakePort : public Port {
     bool idle;
     bool wait;               // a batch waits behind the one in progress
     int waitSlot;            // ... of this slot only (-1: any)
+    int refuseIn;            // > 0: that many submits on, the batch is refused (nothing of it sent)
     int resets;
     Status afterReset;
     std::vector<Batch> batches;
@@ -54,12 +55,13 @@ struct FakePort : public Port {
     uint16_t refusedHandle;
     const HudProfile& profile;
     explicit FakePort(const HudProfile& p = k6wa) : st(kReady), ep(0), result(kQueued), idle(true), wait(false),
-                 waitSlot(-1), resets(0), afterReset(kReady), mw(0), mh(0), sizing(false), claimable(false), claims(0),
-                 refusals(0), refusedHandle(0), profile(p) {}
+                 waitSlot(-1), refuseIn(0), resets(0), afterReset(kReady), mw(0), mh(0), sizing(false), claimable(false),
+                 claims(0), refusals(0), refusedHandle(0), profile(p) {}
     SubmitResult submit(const Batch& b) {
         if (st != kReady) return kNotReady;
         for (size_t i = 0; i < b.calls.size(); ++i) assert(callOk(b.calls[i], handlesOf(profile)));
         assert(b.calls.size() <= Config().maxBatch);
+        if (refuseIn > 0 && --refuseIn == 0) return kRefused;
         batches.push_back(b);
         return result;
     }
@@ -3138,10 +3140,31 @@ static void testLanesOnlyChange() {
     assert(LaneLayer(port.batches).holds(hudLanePicture(w.lanes)));
 }
 
-static void quietLog(const char* line, void*) { g_log.push_back(line); }
-
 // No batch over the limit: forced lanes on BMW's roundabout (AA sends none there), whose route already goes ahead,
 // with hides on top. Too long with the lanes' two calls, the picture goes out without them and they follow.
+// The lanes ahead went out, the picture was refused: the lanes stay as they were, and the next step draws them
+// again into the same hidden buffer and switches them with the picture.
+static void testLanesPictureRefused() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    port.refuseIn = 2;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kInternal);
+    assert(port.batches.size() == 1 && port.batches[0].label == "lanes ahead" && logged("refused the maneuver batch"));
+    assert(LaneLayer(port.batches).shown == 10);
+    tick(d, v, 1);
+    assert(port.batches.size() == 3 && port.batches[1].label == "lanes ahead" && port.batches[2].label == "redraw");
+    assert(drawsPicture(port.batches[1], 9, hudLanePicture(v.lanes)));
+    assert(callAt(port.batches[2], kSwitchVisibility, 10) >= 0);
+    tick(d, v, 2);
+    assert(port.batches.size() == 3 && LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+}
+
 static void testLanesBatchLimit() {
     HudProfile many = k6wa;
     many.nHide = 8;
@@ -3156,7 +3179,7 @@ static void testLanesBatchLimit() {
                 port.mw = 126;
                 port.mh = 77;
                 Hud6waDisplay d(port, *profiles[k], false);
-                d.setLog(&quietLog, NULL);
+                d.setLog(&logFn, NULL);
                 NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
                 rb.has_exit_angle = true;
                 rb.exit_angle = a;
@@ -3252,6 +3275,7 @@ int main() {
     testLanesUnchanged();
     testLanesGoWithPicture();
     testLanesOnlyChange();
+    testLanesPictureRefused();
     testLanesBatchLimit();
     testLanesClusterOrder();
     testStates();

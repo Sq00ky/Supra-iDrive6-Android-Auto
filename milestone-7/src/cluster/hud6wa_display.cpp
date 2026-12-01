@@ -208,11 +208,10 @@ void Hud6waDisplay::appendFarLeave(Batch& b) const {
 }
 
 Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute,
-                                  const Picture* route, bool resetWidth, bool routeAhead, int lanes) const {
+                                  const Picture* route, bool resetWidth, bool routeAhead, LanesMode lanes) const {
     Batch b(label, true, kSlotMain);
     const uint16_t target = p_.singlePicture || visible_ == p_.bufA ? p_.bufB : p_.bufA;
-    const uint16_t routeHidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
-    const uint16_t laneHidden = lane_visible_ == p_.laneA ? p_.laneB : p_.laneA;
+    const uint16_t routeHidden = hiddenRoute();
     b.add(kRemoveAllItems, removeAllItems(target));
     addItems(b, target, pic, resetWidth);
     if (route && !routeAhead) {
@@ -228,15 +227,12 @@ Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const H
         b.add(kSwitchVisibility, switchVisibility(visible_, target));
     }
     if (route) b.add(kSwitchVisibility, switchVisibility(route_visible_, routeHidden));   // the next call: together
-    if (lanes == kLanesSwitch) b.add(kSwitchVisibility, switchVisibility(lane_visible_, laneHidden));
+    if (lanes == kLanesSwitch) b.add(kSwitchVisibility, switchVisibility(lane_visible_, hiddenLane()));
     if (emptyRoute && routeInOverlay()) {   // the old route off right after its roads
         b.add(kRemoveAllItems, removeAllItems(route_visible_));
         b.add(kRemoveAllItems, removeAllItems(routeHidden));
     }
-    if (lanes == kLanesOff) {
-        b.add(kRemoveAllItems, removeAllItems(p_.laneA));
-        b.add(kRemoveAllItems, removeAllItems(p_.laneB));
-    }
+    if (lanes == kLanesOff) appendLanesOff(b);
     if (!p_.singlePicture) b.add(kRemoveAllItems, removeAllItems(visible_));
     if (route) b.add(kRemoveAllItems, removeAllItems(route_visible_));
     if (lanes == kLanesSwitch) b.add(kRemoveAllItems, removeAllItems(lane_visible_));
@@ -364,44 +360,42 @@ Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& s
     return pictureBatch(isNew ? "maneuver" : "redraw", pic, t, false);
 }
 
-Batch Hud6waDisplay::routeAheadBatch(const Picture& pic) const {
+Batch Hud6waDisplay::routeAheadBatch(const Picture& pic, bool resetWidth) const {
     Batch b("route ahead", true, kSlotRoute);
-    uint16_t hidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
-    b.add(kRemoveAllItems, removeAllItems(hidden));
-    addItems(b, hidden, pic);
+    b.add(kRemoveAllItems, removeAllItems(hiddenRoute()));
+    addItems(b, hiddenRoute(), pic, resetWidth);
     return b;
 }
 
 Batch Hud6waDisplay::routeBatch(const Picture& pic, bool resetWidth) const {
-    Batch b("route", true, kSlotRoute);
-    uint16_t hidden = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
-    b.add(kRemoveAllItems, removeAllItems(hidden));
-    addItems(b, hidden, pic, resetWidth);
-    b.add(kSwitchVisibility, switchVisibility(route_visible_, hidden));
+    Batch b = routeAheadBatch(pic, resetWidth);
+    b.label = "route";
+    b.add(kSwitchVisibility, switchVisibility(route_visible_, hiddenRoute()));
     b.add(kRemoveAllItems, removeAllItems(route_visible_));
     return b;
 }
 
 Batch Hud6waDisplay::lanesAheadBatch(const Picture& pic) const {
     Batch b("lanes ahead", true, kSlotLanes);
-    uint16_t hidden = lane_visible_ == p_.laneA ? p_.laneB : p_.laneA;
-    b.add(kRemoveAllItems, removeAllItems(hidden));
-    addItems(b, hidden, pic);
+    b.add(kRemoveAllItems, removeAllItems(hiddenLane()));
+    addItems(b, hiddenLane(), pic);
     return b;
+}
+
+void Hud6waDisplay::appendLanesOff(Batch& b) const {
+    b.add(kRemoveAllItems, removeAllItems(p_.laneA));
+    b.add(kRemoveAllItems, removeAllItems(p_.laneB));
 }
 
 Batch Hud6waDisplay::lanesBatch(const Picture& pic) const {
     if (pic.empty()) {
         Batch b("lanes off", true, kSlotLanes);
-        b.add(kRemoveAllItems, removeAllItems(p_.laneA));
-        b.add(kRemoveAllItems, removeAllItems(p_.laneB));
+        appendLanesOff(b);
         return b;
     }
-    Batch b("lanes", true, kSlotLanes);
-    uint16_t hidden = lane_visible_ == p_.laneA ? p_.laneB : p_.laneA;
-    b.add(kRemoveAllItems, removeAllItems(hidden));
-    addItems(b, hidden, pic);
-    b.add(kSwitchVisibility, switchVisibility(lane_visible_, hidden));
+    Batch b = lanesAheadBatch(pic);
+    b.label = "lanes";
+    b.add(kSwitchVisibility, switchVisibility(lane_visible_, hiddenLane()));
     b.add(kRemoveAllItems, removeAllItems(lane_visible_));
     return b;
 }
@@ -561,25 +555,25 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     bool ok = submit(b, &sr);
     sent_any_ = true;
     if (!ok) return sr == kRefused ? kInternal : health(NULL);
-    route_visible_ = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
+    route_visible_ = hiddenRoute();
     route_dirty_ = true;
     stage_shown_ = stage_;
     return kOk;
 }
 
-int Hud6waDisplay::lanesDue(const NavView& v, bool far, Picture& pic) const {
+Hud6waDisplay::LanesMode Hud6waDisplay::lanesDue(const NavView& v, bool far, Picture& pic) const {
     const bool show = lanesOn() && !far && !v.lanes.empty();
-    if (show && lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) return 0;   // drawn already
+    if (show && lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) return kLanesNone;   // drawn already
     if (show && (hudField() ? hudLanes(v.lanes, *far_field_, pic)              // BMW's flat road (hud_bmw.hpp)
                             : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic)))
         return kLanesSwitch;
     pic.clear();
-    return lanes_dirty_ ? kLanesOff : 0;
+    return lanes_dirty_ ? kLanesOff : kLanesNone;
 }
 
-void Hud6waDisplay::lanesQueued(int due, const std::vector<AaLane>& lanes) {
+void Hud6waDisplay::lanesQueued(LanesMode due, const std::vector<AaLane>& lanes) {
     if (due == kLanesSwitch) {
-        lane_visible_ = lane_visible_ == p_.laneA ? p_.laneB : p_.laneA;
+        lane_visible_ = hiddenLane();
         lanes_dirty_ = true;
         lanes_shown_ = lanes;
     } else {
@@ -588,15 +582,23 @@ void Hud6waDisplay::lanesQueued(int due, const std::vector<AaLane>& lanes) {
     }
 }
 
+void Hud6waDisplay::logLanes(LanesMode due, const NavView& v, const char* fmt, ...) {
+    char what[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(what, sizeof(what), fmt, ap);
+    va_end(ap);
+    const bool draw = due == kLanesSwitch;
+    log("LANES %u%s | %s", draw ? (unsigned)v.lanes.size() : 0u, draw ? (hudField() ? " (bmw)" : "") : " (off)", what);
+}
+
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     if (!lanesTouched() || redraw_ || held_) return kOk;
     Picture pic;
-    const int due = lanesDue(v, far_shown_, pic);
-    if (!due || (!shadow_ && port_.waiting(kSlotLanes))) return kOk;
-    const bool draw = due == kLanesSwitch;
+    const LanesMode due = lanesDue(v, far_shown_, pic);
+    if (due == kLanesNone || (!shadow_ && port_.waiting(kSlotLanes))) return kOk;
     Batch b = lanesBatch(pic);
-    log("LANES %u%s | %u calls%s", (unsigned)(draw ? v.lanes.size() : 0),
-        draw ? (hudField() ? " (bmw)" : "") : " (off)", (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
+    logLanes(due, v, "%u calls%s", (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
@@ -740,29 +742,27 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     if (withRoute) routePicture(tail, route);
     // On the HUD's field the lanes show with the picture: drawn hidden just before, switched (or emptied) in its batch.
     Picture lanePic;
-    const int lanes = hudField() && (shadow_ || !port_.waiting(kSlotLanes)) ? lanesDue(v, far, lanePic) : 0;
-    int withLanes = lanes;
+    const LanesMode lanes =
+        hudField() && (shadow_ || !port_.waiting(kSlotLanes)) ? lanesDue(v, far, lanePic) : kLanesNone;
+    LanesMode withLanes = lanes;
     const char* label = isNew ? "maneuver" : "redraw";
     if (isNew) barRange_ = 0;
     const int level = distanceBarLevel(v);
+    const unsigned limit = Config().maxBatch;
     bool routeAhead = false;
-    Batch b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL, false, false, withLanes);
-    appendDistanceBar(b, level, true);
-    if (withRoute && b.calls.size() > Config().maxBatch) {   // too long: the route drawn hidden just before, switched here
+    Batch b = pictureWithBar(label, pic, t, emptyRoute, withRoute ? &route : NULL, false, withLanes, level);
+    if (b.calls.size() > limit && withRoute) {   // too long: the route drawn hidden just before, switched here
         routeAhead = true;
-        b = pictureBatch(label, pic, t, emptyRoute, &route, false, true, withLanes);
-        appendDistanceBar(b, level, true);
+        b = pictureWithBar(label, pic, t, emptyRoute, &route, true, withLanes, level);
     }
-    if (withLanes && b.calls.size() > Config().maxBatch) {   // still too long: the lanes after it, as on their own
-        withLanes = 0;
-        b = pictureBatch(label, pic, t, emptyRoute, withRoute ? &route : NULL, false, routeAhead);
-        appendDistanceBar(b, level, true);
+    if (b.calls.size() > limit && withLanes != kLanesNone) {   // still too long: the lanes after it, on their own
+        withLanes = kLanesNone;
+        b = pictureWithBar(label, pic, t, emptyRoute, withRoute ? &route : NULL, routeAhead, withLanes, level);
     }
-    if (withRoute && b.calls.size() > Config().maxBatch) {   // still too long: route after it, the old one off with it
+    if (b.calls.size() > limit && withRoute) {   // still too long: the route after it, the old one off with it
         withRoute = routeAhead = false;
         emptyRoute = route_dirty_;
-        b = pictureBatch(label, pic, t, emptyRoute);
-        appendDistanceBar(b, level, true);
+        b = pictureWithBar(label, pic, t, emptyRoute, NULL, false, withLanes, level);
     }
     Batch lanesAhead;
     if (withLanes == kLanesSwitch) lanesAhead = lanesAheadBatch(lanePic);
@@ -772,15 +772,13 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     if (withRoute)
         log("ROUTE stage %d/%d, tail %d | %s", stage_, (int)kStages, tail,
             routeAhead ? "drawn hidden just before, switched in the picture's batch" : "in the picture's batch");
-    const unsigned nLanes = lanes == kLanesSwitch ? (unsigned)v.lanes.size() : 0;
-    const char* kind = lanes == kLanesSwitch ? " (bmw)" : " (off)";
     if (withLanes == kLanesSwitch)
-        log("LANES %u%s | %u calls, drawn hidden just before, switched in the picture's batch", nLanes, kind,
-            (unsigned)lanesAhead.calls.size());
-    else if (withLanes)
-        log("LANES %u%s | in the picture's batch", nLanes, kind);
-    else if (lanes)
-        log("LANES %u%s | too long for the picture's batch: after it", nLanes, kind);
+        logLanes(lanes, v, "%u calls, drawn hidden just before, switched in the picture's batch",
+                 (unsigned)lanesAhead.calls.size());
+    else if (withLanes == kLanesOff)
+        logLanes(lanes, v, "in the picture's batch");
+    else if (lanes != kLanesNone)
+        logLanes(lanes, v, "too long for the picture's batch: after it");
     SubmitResult sr;
     if ((routeAhead && !submit(routeAheadBatch(route), &sr)) ||
         (withLanes == kLanesSwitch && !submit(lanesAhead, &sr))) {
@@ -805,10 +803,10 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     idle_ = false;                                    // the maneuver's street text has replaced the idle text
     if (emptyRoute) route_dirty_ = false;
     if (withRoute) {
-        route_visible_ = route_visible_ == p_.routeA ? p_.routeB : p_.routeA;
+        route_visible_ = hiddenRoute();
         route_dirty_ = true;
     }
-    if (withLanes) lanesQueued(withLanes, v.lanes);
+    if (withLanes != kLanesNone) lanesQueued(withLanes, v.lanes);
     if (!junction || emptyRoute) stage_shown_ = 0;
     else if (!routeInOverlay() || withRoute) stage_shown_ = stage_;
     r = sendRoute();
@@ -915,6 +913,13 @@ void Hud6waDisplay::appendDistanceBar(Batch& b, int level, bool redraw) const {
     if (level >= 0) b.add(kPotentiometerSetValue, setBarValue(p_.distanceBar, (uint8_t)level));
     if (redraw || (level >= 0) != (barLevel_ >= 0))
         b.add(kSetVisibility, setVisibility(p_.distanceBar, level >= 0));
+}
+
+Batch Hud6waDisplay::pictureWithBar(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute,
+                                    const Picture* route, bool routeAhead, LanesMode lanes, int level) const {
+    Batch b = pictureBatch(label, pic, t, emptyRoute, route, false, routeAhead, lanes);
+    appendDistanceBar(b, level, true);
+    return b;
 }
 
 ClusterDisplay::Result Hud6waDisplay::updateDistance(const NavView& v, double) {

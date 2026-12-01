@@ -109,15 +109,16 @@ public:
     bool farView();
 
     // pictureBatch's lanes: kLanesSwitch switches to what lanesAheadBatch drew, kLanesOff empties both lane buffers.
-    enum { kLanesSwitch = 1, kLanesOff = 2 };
+    enum LanesMode { kLanesNone = 0, kLanesSwitch = 1, kLanesOff = 2 };
 
     // The batches, built without sending (tests; the driver uses them itself).
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
     hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
                                 const hudterm::Picture* route = NULL, bool resetWidth = false,
                                 bool routeAhead = false,   // routeAhead: drawn by routeAheadBatch, only switched
-                                int lanes = 0) const;
-    hudterm::Batch routeAheadBatch(const hudterm::Picture& pic) const;   // the route into its hidden buffer, no switch
+                                LanesMode lanes = kLanesNone) const;
+    // The route into its hidden buffer, no switch.
+    hudterm::Batch routeAheadBatch(const hudterm::Picture& pic, bool resetWidth = false) const;
     hudterm::Batch lanesAheadBatch(const hudterm::Picture& pic) const;   // the lanes into the hidden buffer, no switch
     hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch farBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
@@ -152,9 +153,13 @@ private:
         return p_.laneA && p_.laneB && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
     }
     bool lanesTouched() const { return lanesOn() || lanes_dirty_; }   // or ours still up from the last field
-    // What the lane layer needs for v (far: under the far view): kLanesSwitch with pic drawn, kLanesOff, or 0.
-    int lanesDue(const NavView& v, bool far, hudterm::Picture& pic) const;
-    void lanesQueued(int due, const std::vector<AaLane>& lanes);   // the lane state once a batch with due is queued
+    uint16_t hiddenRoute() const { return route_visible_ == p_.routeA ? p_.routeB : p_.routeA; }
+    uint16_t hiddenLane() const { return lane_visible_ == p_.laneA ? p_.laneB : p_.laneA; }
+    void appendLanesOff(hudterm::Batch& b) const;   // both lane buffers emptied
+    // What the lane layer needs for v (far: under the far view): kLanesSwitch with pic drawn, kLanesOff, or none.
+    LanesMode lanesDue(const NavView& v, bool far, hudterm::Picture& pic) const;
+    void lanesQueued(LanesMode due, const std::vector<AaLane>& lanes);   // the lane state once due is queued
+    void logLanes(LanesMode due, const NavView& v, const char* fmt, ...);   // "LANES n (bmw|off) | " and fmt
     hudterm::JunctionColours colours() const;
     void fitJunction(hudterm::Picture& pic) const {   // F20 layout -> this profile's picture area
         hudterm::fitPicture(pic, hudterm::k6wa.glyph, hudterm::k6wa.canvas.y1 + 1, p_.glyph, p_.canvas.y1 + 1);
@@ -165,6 +170,8 @@ private:
     }
     int distanceBarLevel(const NavView& v);
     void appendDistanceBar(hudterm::Batch& b, int level, bool redraw) const;
+    hudterm::Batch pictureWithBar(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
+                                  const hudterm::Picture* route, bool routeAhead, LanesMode lanes, int level) const;
     void routePicture(int tail, hudterm::Picture& pic) const;   // the junction view's route, fitted to this buffer
     Result sendRoute();
     Result sendLanes(const NavView& v);
