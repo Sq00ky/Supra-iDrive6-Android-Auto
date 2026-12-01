@@ -7,8 +7,9 @@
 // Two stages per maneuver, like the factory navigation's: from the warning, the maneuver's arrow; from the main prompt
 // (or within near_m), a junction view: the maneuver's roads in the picture buffers and the route over them in the
 // route overlay, its tail shorter at each of kStages stages on the way in. Lanes, when on, go in a layer of their own.
-// On the HUD's picture field with the idrive approach (#255), the far view comes before them: until the main prompt, a
-// straight arrow with the next maneuver's symbol small in a corner, no street, no lanes.
+// On the HUD's own picture field (hud6wa_profile.hpp hudFarField) the junction views and lanes are BMW's
+// (cluster/hud_bmw.hpp) in every approach mode, and with idrive (#255) the far view comes before them: until the main
+// prompt, a straight arrow with the next maneuver's symbol small in a corner, no street, no lanes.
 // Each event is one batch of calls, sent back to back:
 //   maneuver    RemoveAllItems(hidden buffer), the picture's items into it (SetFillColor whenever the colour changes),
 //               SwitchVisibility(shown -> hidden), RemoveAllItems(old buffer), [both route buffers emptied, for an
@@ -75,6 +76,9 @@ bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b);
 void farPicture(const hudterm::ShapeSpec& next, const hudterm::HudProfile& p, const hudterm::Rect& icon,
                 hudterm::Picture& pic);
 
+// BMW's lanes on field f's lane buffers; false (nothing drawn) as for hud_bmw.hpp bmwLanes.
+bool hudLanes(const std::vector<AaLane>& lanes, const hudterm::HudFarField& f, hudterm::Picture& pic);
+
 class Hud6waDisplay : public ClusterDisplay {
 public:
     enum { kClearWaitMs = 3000 };
@@ -125,7 +129,8 @@ public:
 private:
     Result health(uint32_t* epoch);
     void takeMeasure();
-    bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && far_field_ != NULL; }
+    bool hudField() const { return far_field_ != NULL; }   // BMW's look, whatever the approach rule
+    bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && hudField(); }
     bool hasFarPanel() const { return p_.farFrame && p_.farA && p_.farB && p_.farDistance && p_.farUnit; }
     void appendFarLeave(hudterm::Batch& b) const;
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
@@ -137,7 +142,9 @@ private:
     void fitLayout();
     void updateStage(const NavView& v);
     bool routeInOverlay() const { return p_.routeA && p_.routeB; }
-    bool lanesOn() const { return s_.hud_lanes && p_.laneA && p_.laneB; }
+    bool lanesOn() const {
+        return p_.laneA && p_.laneB && (s_.hud_lanes == 1 || (s_.hud_lanes < 0 && hudField()));
+    }
     hudterm::JunctionColours colours() const;
     void fitJunction(hudterm::Picture& pic) const {   // F20 layout -> this profile's picture area
         hudterm::fitPicture(pic, hudterm::k6wa.glyph, hudterm::k6wa.canvas.y1 + 1, p_.glyph, p_.canvas.y1 + 1);
@@ -175,7 +182,7 @@ private:
     // the junction view of the maneuver shown
     bool laid_out_;          // layout_ is the maneuver's (the destination keeps its flag)
     int layout_type_;        // its AA type, for the log
-    bool has_layout_;        // laid out, and its way stays on this picture buffer
+    bool has_layout_;        // laid out, and its way stays on this picture buffer (BMW's on the HUD's field always does)
     hudterm::Layout layout_;
     bool close_;             // the near view is due: from the main prompt (or near_m) until the next maneuver
     bool far_shown_;         // the picture queued is the far view

@@ -964,6 +964,14 @@ static kombinav::AaLane oneLane(int shape, bool take) {
     return kombinav::AaLane(1, kombinav::LaneDirection(shape, take));
 }
 
+static std::vector<kombinav::AaLane> threeLanes() {
+    std::vector<kombinav::AaLane> l;
+    l.push_back(oneLane(1, false));
+    l.push_back(oneLane(1, false));
+    l.push_back(oneLane(5, true));
+    return l;
+}
+
 static void testLanes() {
     std::vector<kombinav::AaLane> lanes;
     lanes.push_back(oneLane(1, false));
@@ -1963,22 +1971,30 @@ static bool samePolys(const Batch& a, const Batch& b) {
     return !pa.empty() && pa == pb;
 }
 
-// What a driver on a w x h field draws for v from the start: the picture with its route.
-static std::vector<Batch> onField(const NavView& v, int w, int h) {
+// What a driver with settings s on a w x h field draws for v from the start.
+static std::vector<Batch> drawnOn(const NavView& v, int w, int h, const Settings& s) {
     FakePort p;
     p.mw = w;
     p.mh = h;
     Hud6waDisplay d(p, k6wa, false);
-    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && p.batches.size() == 1);
+    d.setSettings(s);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
     return p.batches;
+}
+
+// The same with the defaults: the picture with its route, in one batch.
+static std::vector<Batch> onField(const NavView& v, int w, int h) {
+    std::vector<Batch> b = drawnOn(v, w, h, Settings());
+    assert(b.size() == 1);
+    return b;
 }
 static std::vector<Batch> onHud(const NavView& v) { return onField(v, 126, 77); }
 
-// A junction view whose way stays on the cluster's 176 x 126 field but would leave a 126 x 77 one with the arrow box
-// of `corner` (on the real HUD field every view fits both or neither).
-static bool clusterOnlyJunction(const HudProfile& corner, int& type, int& angle) {
+// A junction view whose way stays on the cluster's 176 x 126 field but would leave a w x h one with the arrow box of
+// `corner`.
+static bool clusterOnlyJunction(const HudProfile& corner, int w, int h, int& type, int& angle) {
     HudProfile hud = corner, cl = k6wa;
-    fitMeasured(126, 77, hud);
+    fitMeasured(w, h, hud);
     fitMeasured(176, 126, cl);
     const int st = Hud6waDisplay::kStages;
     for (int t = 0; t <= 60; ++t)
@@ -1997,7 +2013,7 @@ static bool clusterOnlyJunction(const HudProfile& corner, int& type, int& angle)
 
 // The guidance moves between the cluster and the HUD at a junction view (car, 2026-11-23): the view is checked on the
 // new buffer and drawn there once; where its way would leave it, the plain arrow, also once. Back on a field it fits,
-// the junction view again.
+// the junction view again. The HUD's own field has BMW's view, drawn for it, whatever the arrow box.
 static void testRemeasureAtJunction() {
     g_log.clear();
     FakePort port;
@@ -2018,10 +2034,10 @@ static void testRemeasureAtJunction() {
     assert(!d.sameManeuver(v, 2) && d.keepUp(v, 2) == ClusterDisplay::kOk && port.batches.size() == n);
 
     HudProfile corner = k6wa;
-    const Rect box = { 95, 46, 125, 76 };                           // kept on 126 x 77, refitted on 176 x 126
+    const Rect box = { 89, 41, 119, 71 };                           // kept on 120 x 72, refitted on 176 x 126
     corner.glyph = box;
     int type = -1, angle = 0;
-    assert(clusterOnlyJunction(corner, type, angle));
+    assert(clusterOnlyJunction(corner, 120, 72, type, angle));
     g_log.clear();
     FakePort pc;
     pc.mw = 176;
@@ -2032,10 +2048,10 @@ static void testRemeasureAtJunction() {
     w.has_exit_angle = true;
     w.exit_angle = angle;
     assert(c.showManeuver(w, 0, true, true) == ClusterDisplay::kOk && c.nearShown());
-    pc.mw = 126;
-    pc.mh = 77;
+    pc.mw = 120;
+    pc.mh = 72;
     assert(c.sameManeuver(w, 1) && c.showManeuver(w, 1, false, false) == ClusterDisplay::kOk);
-    assert(!c.nearShown() && logged("junction view would leave the 126x77 picture buffer"));
+    assert(!c.nearShown() && logged("junction view would leave the 120x72 picture buffer"));
     n = pc.batches.size();
     assert(pc.batches[n - 1].label == "redraw" && callsOn(pc.batches[n - 1], 7) == 1);   // its route emptied
     assert(!c.sameManeuver(w, 2) && c.keepUp(w, 2) == ClusterDisplay::kOk && pc.batches.size() == n);
@@ -2043,8 +2059,13 @@ static void testRemeasureAtJunction() {
     pc.mh = 126;
     assert(c.sameManeuver(w, 3) && c.showManeuver(w, 3, false, false) == ClusterDisplay::kOk && c.nearShown());
     assert(!c.sameManeuver(w, 4));
-    printf("  re-measure at a junction view: drawn again once on the new field (type %d angle %d: the arrow there)\n",
-           type, angle);
+    g_log.clear();
+    pc.mw = 126;
+    pc.mh = 77;
+    assert(c.sameManeuver(w, 5) && c.showManeuver(w, 5, false, false) == ClusterDisplay::kOk && c.nearShown());
+    assert(logged("(bmw)") && !logged("would leave"));
+    printf("  re-measure at a junction view: drawn again once on the new field (type %d angle %d: the arrow on 120x72,"
+           " BMW's view on the HUD)\n", type, angle);
 }
 
 // While the cluster is asked for its picture buffer's size again, nothing is drawn on the old one: the maneuver waits
@@ -2131,7 +2152,19 @@ static void testBackToHudAtJunction() {
 static void testFarField() {
     const HudFarField* f = hudFarField(126, 77);
     assert(f && f->icon.x0 == 0 && f->icon.y0 == 8 && f->icon.x1 == 17 && f->icon.y1 == 25);
+    assert(f->visibleBottom == 67 && f->laneDy == 0);
     assert(!hudFarField(176, 126) && !hudFarField(120, 72) && !hudFarField(0, 0));
+    HudFarField moved = *f;                                       // a field's lanes: BMW's, laneDy rows lower
+    moved.laneDy = -3;
+    Picture at, up, none;
+    assert(kombinav::hudLanes(threeLanes(), *f, at) && kombinav::hudLanes(threeLanes(), moved, up));
+    assert(at.size() == up.size() && !at.empty());
+    for (size_t i = 0; i < at.size(); ++i) {
+        assert(at[i].colour == up[i].colour && at[i].poly.pts.size() == up[i].poly.pts.size());
+        for (size_t k = 0; k < at[i].poly.pts.size(); ++k)
+            assert(up[i].poly.pts[k].x == at[i].poly.pts[k].x && up[i].poly.pts[k].y == at[i].poly.pts[k].y - 3);
+    }
+    assert(!kombinav::hudLanes(std::vector<kombinav::AaLane>(), moved, none));
     g_log.clear();
     FakePort port;
     Hud6waDisplay d(port, k6wa, false);
@@ -2616,7 +2649,7 @@ static void testFarPanel11() {
     assert(d0.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d0.farShown());
     const Batch& b0p1 = p0.batches[0];
     assert(textOn(b0p1, 2) == "" && textOn(b0p1, 3) == "900" && callsOn(b0p1, 11) == 0 && callsOn(b0p1, 14) == 0);
-    assert(d0.clearBatch().calls.size() == 11);
+    assert(d0.clearBatch().calls.size() == 14);                // with the lanes, on by default on this field
 
     // 8. Every maneuver on Panel 11 stays <= 32 calls (both enter and update).
     for (int t = 0; t <= 60; ++t) {
@@ -2726,21 +2759,6 @@ static void testBmwRoundabout() {
         assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
         assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[0], 7, kCut));
     }
-    // 5. HUD field (126x77) in time approach: unchanged (no kCut colour 10).
-    {
-        FakePort port;
-        port.mw = 126;
-        port.mh = 77;
-        Hud6waDisplay d(port, k6wa, false);
-        Settings s;
-        s.approach = kombinav::kApproachTime;
-        d.setSettings(s);
-        NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
-        rb.has_exit_angle = true;
-        rb.exit_angle = 90;
-        assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
-        assert(!hasFill(port.batches[0], 5, kCut) && !hasFill(port.batches[0], 7, kCut));
-    }
 }
 
 static void testBmwNearTurns() {
@@ -2765,7 +2783,7 @@ static void testBmwNearTurns() {
         assert(callsOn(pic, 7) > 2 && switchedTogether(pic, 6, 8) && logged("in the picture's batch"));
         assert(logged("(bmw)"));
     }
-    // 2. Cluster 176x126 in idrive and HUD 126x77 in time approach keep the classic junction view.
+    // 2. Cluster 176x126 in idrive keeps the classic junction view.
     {
         g_log.clear();
         FakePort port;
@@ -2777,20 +2795,196 @@ static void testBmwNearTurns() {
         assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
         assert(!logged("(bmw)"));
     }
-    {
-        g_log.clear();
-        FakePort port;
-        port.mw = 126;
-        port.mh = 77;
-        Hud6waDisplay d(port, k6wa, false);
-        d.setLog(&logFn, NULL);
-        Settings s;
-        s.approach = kombinav::kApproachTime;
-        d.setSettings(s);
-        NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
-        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
-        assert(!logged("(bmw)"));
+}
+
+static size_t polys(const Batch& b) {
+    size_t n = 0;
+    for (size_t i = 0; i < b.calls.size(); ++i)
+        if (b.calls[i].fkt == kAddPolygon) ++n;
+    return n;
+}
+
+static std::vector<Point> polyPoints(const Call& c) {
+    std::vector<Point> pts;
+    for (size_t k = 6; k + 3 < c.payload.size(); k += 4) {
+        Point p = { (int16_t)rdBe16(&c.payload[k]), (int16_t)rdBe16(&c.payload[k + 2]) };
+        pts.push_back(p);
     }
+    return pts;
+}
+
+// The first polygon b adds, as "{x,y} {x,y} ...", whichever buffer it went into.
+static std::string firstPoly(const Batch& b) {
+    std::string s;
+    for (size_t i = 0; i < b.calls.size() && s.empty(); ++i) {
+        if (b.calls[i].fkt != kAddPolygon) continue;
+        std::vector<Point> pts = polyPoints(b.calls[i]);
+        for (size_t k = 0; k < pts.size(); ++k) {
+            char p[24];
+            snprintf(p, sizeof(p), "%s{%d,%d}", k ? " " : "", pts[k].x, pts[k].y);
+            s += p;
+        }
+    }
+    return s;
+}
+
+// Some polygon of b has its lowest points at x0 and x1: a band's two edges where it leaves the picture.
+static bool bottomEdges(const Batch& b, int x0, int x1) {
+    for (size_t i = 0; i < b.calls.size(); ++i) {
+        if (b.calls[i].fkt != kAddPolygon) continue;
+        std::vector<Point> pts = polyPoints(b.calls[i]);
+        int y = -10000, lo = 10000, hi = -10000;
+        for (size_t k = 0; k < pts.size(); ++k)
+            if (pts[k].y > y) y = pts[k].y;
+        for (size_t k = 0; k < pts.size(); ++k)
+            if (pts[k].y == y) {
+                lo = std::min(lo, (int)pts[k].x);
+                hi = std::max(hi, (int)pts[k].x);
+            }
+        if (lo == x0 && hi == x1) return true;
+    }
+    return false;
+}
+
+// b draws pic into h, polygon for polygon.
+static bool drawsPicture(const Batch& b, uint16_t h, const Picture& pic) {
+    size_t n = 0;
+    for (size_t i = 0; i < b.calls.size(); ++i) {
+        const Call& c = b.calls[i];
+        if (c.fkt != kAddPolygon || c.handle() != h) continue;
+        if (n >= pic.size() || c.payload != addPolygon(h, (uint16_t)n, pic[n].poly.type, pic[n].poly.pts)) return false;
+        ++n;
+    }
+    return n == pic.size() && n > 0;
+}
+
+static bool switches(const std::vector<Batch>& bs, uint16_t h) {
+    for (size_t i = 0; i < bs.size(); ++i)
+        if (callAt(bs[i], kSwitchVisibility, h) >= 0) return true;
+    return false;
+}
+
+// The cluster's 176x126 field as before the HUD field had its own look: polygon count and first polygon.
+static const char* const kClusterTurn = "{53,161} {53,64} {210,64} {210,85} {75,85} {75,161}";
+static const char* const kClusterRing = "{80,33} {87,33} {94,35} {102,38} {108,43} {113,47} {116,54} {118,61} "
+    "{119,69} {118,76} {116,83} {113,90} {108,95} {102,100} {94,103} {87,105} {80,105} {82,83} {85,83} {88,82} "
+    "{91,81} {93,79} {95,77} {97,75} {98,72} {98,69} {98,66} {97,63} {95,60} {93,58} {91,56} {88,55} {85,54} {82,54}";
+
+// The look follows the field, the timing the approach rule: on the HUD's own field BMW's junction views in every
+// approach mode, with no far view outside idrive; the cluster's field keeps the classic ones.
+static void testLookByField() {
+    const kombinav::Approach modes[] = { kombinav::kApproachTime, kombinav::kApproachOff };
+    NavView turn = timed(8, "Sample Road", "120", 1, 120, 10);    // within near_m: due in every mode
+    NavView ring = timed(35, "Ring Road", "150", 1, 150, 10);
+    ring.has_exit_angle = true;
+    ring.exit_angle = 90;
+    Picture rim;
+    bmwRoundaboutRoads(true, 90, shapeFor(35, true, 90).clockwise, 0, k6wa.edge, k6wa.road, k6wa.fill, rim);
+    for (int k = 0; k < 2; ++k) {
+        Settings s;
+        s.approach = modes[k];
+        std::vector<Batch> b = drawnOn(turn, 126, 77, s);
+        assert(b.size() == 1 && bottomEdges(b[0], 54, 67) && !switches(b, 11));
+        b = drawnOn(ring, 126, 77, s);
+        assert(b.size() == 2 && b[0].label == "route ahead" && drawsPicture(b[1], 5, rim) && !switches(b, 11));
+        b = drawnOn(turn, 176, 126, s);
+        assert(b.size() == 1 && polys(b[0]) == 4 && firstPoly(b[0]) == kClusterTurn);
+        b = drawnOn(ring, 176, 126, s);
+        assert(b.size() == 1 && polys(b[0]) == 10 && firstPoly(b[0]) == kClusterRing);
+    }
+
+    // BMW's route has no stages: nothing drawn again on the way in.
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    Settings st;
+    st.approach = kombinav::kApproachTime;
+    d.setSettings(st);
+    assert(d.showManeuver(turn, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+    NavView in = timed(8, "Sample Road", "20", 1, 20, 2);
+    tick(d, in, 1);
+    assert(port.batches.size() == 1 && d.routeStage() == Hud6waDisplay::kStages);
+}
+
+// Lanes by default on the HUD's own field, as BMW draws them, whatever the approach mode; elsewhere only with
+// NBT_HUD_LANES=1 (the small arrows); NBT_HUD_LANES=0 nowhere.
+static void testLanesDefault() {
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    Picture bmw, arrows;
+    assert(bmwLanes(v.lanes, bmw));
+    assert(drawLanes(v.lanes, k6wa.lanes, k6wa.laneOther, k6wa.laneTake, arrows));
+    const Rect laneRows = { 0, 74, 183, 89 };
+    const int setting[] = { -1, 0, 1 };
+    for (int i = 0; i < 3; ++i)
+        for (int f = 0; f < 2; ++f) {
+            const bool hud = f == 0;
+            FakePort port;
+            port.mw = hud ? 126 : 176;
+            port.mh = hud ? 77 : 126;
+            Hud6waDisplay d(port, k6wa, false);
+            Settings s;
+            s.approach = kombinav::kApproachTime;
+            s.hud_lanes = setting[i];
+            d.setSettings(s);
+            assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+            const bool on = setting[i] == 1 || (setting[i] < 0 && hud);
+            size_t lanes = 0;
+            for (size_t k = 0; k < port.batches.size(); ++k)
+                lanes += callsOn(port.batches[k], 9) + callsOn(port.batches[k], 10);
+            if (!on) {
+                assert(lanes == 0 && callsOn(d.clearBatch(), 9) == 0);
+                continue;
+            }
+            const Batch& l = port.batches.back();
+            assert(l.label == "lanes" && drawsPicture(l, 9, hud ? bmw : arrows));
+            assert(!hud || polysIn(l, laneRows));
+            assert(callAt(d.clearBatch(), kRemoveAllItems, 9) >= 0);
+        }
+}
+
+// The guidance moves between the HUD's field and the cluster's (the iDrive setting): the look and the lanes' default
+// follow the field measured now, and lanes left on the HUD are emptied when the cluster has none.
+static void testFieldSwitch() {
+    const Rect laneRows = { 0, 74, 183, 89 };
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    Settings s;
+    s.approach = kombinav::kApproachTime;
+    d.setSettings(s);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+    assert(bottomEdges(port.batches[0], 54, 67) && port.batches[1].label == "lanes");
+    assert(polysIn(port.batches[1], laneRows));
+    port.mw = 176;
+    port.mh = 126;
+    tick(d, v, 1);
+    assert(port.batches.size() == 4 && port.batches[2].label == "redraw" && firstPoly(port.batches[2]) == kClusterTurn);
+    assert(port.batches[3].label == "lanes off" && callsOn(port.batches[3], 9) == 1 && callsOn(port.batches[3], 10) == 1);
+    tick(d, v, 2);
+    assert(port.batches.size() == 4 && callAt(d.clearBatch(), kRemoveAllItems, 9) < 0);
+    port.mw = 126;
+    port.mh = 77;
+    tick(d, v, 3);
+    assert(port.batches.size() == 6 && bottomEdges(port.batches[4], 54, 67) && port.batches[5].label == "lanes");
+    assert(polysIn(port.batches[5], laneRows));
+
+    // idrive: the move to the cluster ends the guidance there with a clear (cluster/nav_core.cpp), which empties the
+    // lanes the HUD had.
+    FakePort pi;
+    pi.mw = 126;
+    pi.mh = 77;
+    Hud6waDisplay di(pi, k6wa, false);
+    assert(di.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && pi.batches.back().label == "lanes");
+    pi.mw = 176;
+    pi.mh = 126;
+    assert(!di.farView() && di.clear(NULL));
+    const Batch& c = pi.batches.back();
+    assert(c.label == "clear" && callAt(c, kRemoveAllItems, 9) >= 0 && callAt(c, kRemoveAllItems, 10) >= 0);
 }
 
 int main() {
@@ -2833,6 +3027,9 @@ int main() {
     testFarPanel11();
     testBmwRoundabout();
     testBmwNearTurns();
+    testLookByField();
+    testLanesDefault();
+    testFieldSwitch();
     testStates();
     testClaim();
     testShadow();

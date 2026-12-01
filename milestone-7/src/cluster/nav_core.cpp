@@ -654,7 +654,8 @@ void KombiNav::start(most::Client* most) {
     if (envFlag("NBT_KOMBI_NAV_LANES") == 0) settings_.lanes = false;
     if (envFlag("NBT_HUD_JUNCTION") == 0) settings_.junction = false;
     envNumber("NBT_HUD_NEAR_M", 50, 2000, settings_.near_m);
-    if (envFlag("NBT_HUD_LANES") == 1) settings_.hud_lanes = true;
+    int f = envFlag("NBT_HUD_LANES");
+    if (f >= 0) settings_.hud_lanes = f;
     media_forced_ = envFlag("NBT_KOMBI_MEDIA");
     envNumber("NBT_KOMBI_MEDIA_REFRESH_S", 0, 600, settings_.media_refresh_s);
     envNumber("NBT_KOMBI_MEDIA_SHOW_S", 0, 600, settings_.media_show_s);
@@ -674,7 +675,8 @@ void KombiNav::start(most::Client* most) {
                "iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
                enabledNow() ? "ON" : "off", forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file",
                display_->name(), target_.c_str(), shadow_ ? ", SHADOW MODE (NBT_HUDTERM=log): nothing is sent" : "",
-               approachText().c_str(), junctionText().c_str(), settings_.hud_lanes ? "on" : "off",
+               approachText().c_str(), junctionText().c_str(),
+               settings_.hud_lanes < 0 ? "HUD field" : settings_.hud_lanes ? "on" : "off",
                yield_enabled_ ? "on" : "off");
     if (!display_->idleText("a").empty())
         printf("[KombiNav] now playing in the cluster %s (%s), shown for %g s (0 = while it plays), panel refresh "

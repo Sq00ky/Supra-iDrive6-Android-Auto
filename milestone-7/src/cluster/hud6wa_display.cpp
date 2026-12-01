@@ -342,6 +342,14 @@ void farPicture(const ShapeSpec& next, const HudProfile& p, const Rect& icon, Pi
     }
 }
 
+bool hudLanes(const std::vector<AaLane>& lanes, const HudFarField& f, Picture& pic) {
+    if (!bmwLanes(lanes, pic)) return false;
+    for (size_t i = 0; i < pic.size(); ++i)
+        for (size_t k = 0; k < pic[i].poly.pts.size(); ++k)
+            pic[i].poly.pts[k].y = (int16_t)(pic[i].poly.pts[k].y + f.laneDy);
+    return true;
+}
+
 Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& spec) const {
     Picture pic;
     arrowPicture(spec, p_, pic);
@@ -395,7 +403,7 @@ Batch Hud6waDisplay::clearBatch() const {
         b.add(kRemoveAllItems, removeAllItems(p_.routeB));
         b.add(kSwitchVisibility, switchVisibility(p_.routeA, p_.routeB));
     }
-    if (lanesOn()) {
+    if (lanesOn() || lanes_dirty_) {   // dirty: lanes the HUD's field had, before the guidance moved
         b.add(kRemoveAllItems, removeAllItems(p_.laneA));
         b.add(kRemoveAllItems, removeAllItems(p_.laneB));
         b.add(kSwitchVisibility, switchVisibility(p_.laneA, p_.laneB));
@@ -471,23 +479,24 @@ void Hud6waDisplay::startManeuver(const NavView& v) {
     updateStage(v);
 }
 
-// On each buffer the layout is drawn scaled (fitJunction); where its way would still be cut off, the plain arrow.
+// On each buffer the layout is drawn scaled (fitJunction); where its way would still be cut off, the plain arrow. The
+// HUD's own field has BMW's views, drawn for it.
 void Hud6waDisplay::fitLayout() {
-    has_layout_ = laid_out_ && junctionShows();
+    has_layout_ = laid_out_ && (hudField() || junctionShows());
     if (laid_out_ && !has_layout_)
         log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
             p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
     near_ = close_ && has_layout_;
 }
 
-// The stage only ever goes down on one maneuver: traffic or a detour doesn't grow the route back. On the HUD's field
-// with a far view the idrive approach keeps the longest.
+// The stage only ever goes down on one maneuver: traffic or a detour doesn't grow the route back. BMW's route on the
+// HUD's own field has no stages: it keeps the longest.
 void Hud6waDisplay::updateStage(const NavView& v) {
     if (!near_) {
         stage_ = 0;
         return;
     }
-    if (s_.approach == kApproachIdrive && far_field_ != NULL) {
+    if (hudField()) {
         stage_ = kStages;
         return;
     }
@@ -544,11 +553,13 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
 }
 
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
-    if (!lanesOn() || redraw_ || held_) return kOk;
+    const bool on = lanesOn();
+    if ((!on && !lanes_dirty_) || redraw_ || held_) return kOk;
     Picture pic;
-    const bool bmw = farNow();                        // the HUD's own field: BMW's flat road (hud_bmw.hpp)
-    bool draw = !far_shown_ && !v.lanes.empty() &&
-                (bmw ? bmwLanes(v.lanes, pic) : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic));
+    const bool bmw = hudField();                      // the HUD's own field: BMW's flat road (hud_bmw.hpp)
+    bool draw = on && !far_shown_ && !v.lanes.empty() &&
+                (bmw ? hudLanes(v.lanes, *far_field_, pic)
+                     : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic));
     if (!draw) {
         if (!lanes_dirty_) return kOk;
         pic.clear();
@@ -657,7 +668,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         stage_shown_ = 0;
         return sendLanes(v);
     }
-    bool bmwRb = s_.junction && close_ && farNow() && spec.kind == kShapeRoundabout;
+    bool bmwRb = s_.junction && close_ && hudField() && spec.kind == kShapeRoundabout;
     bool bmwRbAngle = bmwRb && v.has_exit_angle && v.exit_angle >= 1 && v.exit_angle <= 360;
     int bmwRbExit = (v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99) ? (int)v.exit_number : 0;
     bool bmwTurn = false;
@@ -676,7 +687,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
             snprintf(n, sizeof(n), " exit %d", bmwRbExit);
             what += n;
         }
-    } else if (junction && farNow() && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic)) {
+    } else if (junction && hudField() && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic)) {
         bmwTurn = true;
         if (!routeInOverlay()) bmwNearRoute(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic);
         what = "junction view, " + describeSpec(spec) + " (bmw)";
@@ -950,7 +961,7 @@ bool Hud6waDisplay::clear(std::string* detail) {
     bmw_rb_ = false;
     bmw_turn_ = false;
     far_shown_ = false;
-    if (lanesOn()) {
+    if (lanesOn() || lanes_dirty_) {                 // as the clear batch
         lane_visible_ = p_.laneB;
         lanes_dirty_ = false;
         lanes_shown_.clear();

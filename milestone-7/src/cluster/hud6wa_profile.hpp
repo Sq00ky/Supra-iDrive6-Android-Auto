@@ -82,7 +82,7 @@ const HudProfile k6wa = {
                            // Both stay the fallback for a cluster that does not answer. Pin either at the car:
                            // NBT_HUD_CANVAS / NBT_HUD_GLYPH "x0 y0 x1 y1".
     { 0, 0, 183, 16 },     // lanes: the laneA/laneB handles (9/10) measured 184x17; override NBT_HUD_LANES_BOX.
-                           // Lanes draw only with NBT_HUD_LANES=1 (hud_lanes); this is a starting box to tune on the car.
+                           // The small arrows' box off the HUD's own field (NBT_HUD_LANES=1); to tune on the car.
     32,
     8,
     "-./",
@@ -214,16 +214,19 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
 }
 
 // A HUD's own picture field, told from the cluster's by its measured size (the iDrive setting moves the guidance
-// between them): there the guidance has a far view (#255), with the next maneuver's symbol in `icon`, right of the
-// distance text, which the HUD draws left of the buffer. NULL: no far view. A HUD of another size needs its entry.
+// between them): there junction views and lanes are BMW's (cluster/hud_bmw.hpp) in every approach mode, the lanes on
+// by default, and idrive has a far view (#255), with the next maneuver's symbol in `icon`, right of the distance text,
+// which the HUD draws left of the buffer. NULL: none of that. A HUD of another size needs its entry.
 struct HudFarField {
     int w, h;
     Rect icon;
+    int visibleBottom;   // the last picture row the HUD shows
+    int laneDy;          // BMW's lane rows (74..89) moved down this far in the lane buffers
 };
 
 inline const HudFarField* hudFarField(int w, int h) {
     static const HudFarField fields[] = {
-        { 126, 77, { 0, 8, 17, 25 } },   // the F30's HUD; its cluster measures 176x126
+        { 126, 77, { 0, 8, 17, 25 }, 67, 0 },   // the F30's HUD; its cluster measures 176x126
     };
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
         if (fields[i].w == w && fields[i].h == h) return &fields[i];
