@@ -518,6 +518,16 @@ static void testTileFromCdsAtStart() {
     assert(v.song == "Song One" && v.artist == "Artist" && v.album == "Testfunk Radio");
 }
 
+static void testPausedTileKeepsCdsStation() {
+    RadioState s;
+    applyCds(s, cds("DAB", 0xD001, "Testfunk Radio"));
+    tableMsg(s, bytes(kTableNoAudio));
+    applyCds(s, cds("DAB", 0xD001, ""));
+    applyCds(s, cds("", 0, ""));
+    const RadioTileView v = radioTileView(s, true, kLater);
+    assert(v.show && v.state == 1 && v.source == "DAB" && v.song == "Testfunk Radio" && v.stationKnown);
+}
+
 int main() {
     testNothingBeforeContent();
     testSelectedTunerShowsBeforeItSpeaks();
@@ -557,6 +567,7 @@ int main() {
     testPacerWrap();
     testChanged();
     testTileFromCdsAtStart();
+    testPausedTileKeepsCdsStation();
     printf("test_radio_tile ok\n");
     return 0;
 }

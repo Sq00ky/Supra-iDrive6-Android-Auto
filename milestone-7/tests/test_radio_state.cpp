@@ -571,6 +571,20 @@ static void testCdsEmptyNameNotLearned() {
     assert(dabNameFor(s, 0xD001) == NULL);
 }
 
+static void testCdsEmptyNameKeepsSameSid() {
+    RadioState s = cdsDab();
+    applyCds(s, cds("DAB", 0xD001, ""));
+    assert(s.dab.id == 0xD001 && s.dab.name == "Testfunk Radio");
+    assert(s.dab.title.empty() && s.dab.artist.empty());
+    assert(!applyCds(s, cds("DAB", 0xD001, "")));
+}
+
+static void testCdsEmptyNameNewSidClears() {
+    RadioState s = cdsDab();
+    assert(applyCds(s, cds("DAB", 0xD002, "")));
+    assert(s.dab.id == 0xD002 && s.dab.name.empty() && s.dab.title.empty() && s.slideAnnounceSeen);
+}
+
 static void testCdsAfterCmLeavesTuner() {
     RadioState s;
     tableMsg(s, bytes(kTableDab));
@@ -646,6 +660,8 @@ int main() {
     testCmAfterCdsWins();
     testCdsFmNameIgnored();
     testCdsEmptyNameNotLearned();
+    testCdsEmptyNameKeepsSameSid();
+    testCdsEmptyNameNewSidClears();
     testCdsAfterCmLeavesTuner();
     testCdsSidZeroKeepsStation();
     testMostSidZeroLocksCds();
