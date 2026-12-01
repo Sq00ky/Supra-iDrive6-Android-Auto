@@ -354,7 +354,8 @@ inline bool applyCds(RadioState& s, const CdsTuner& c) {
     TunerContent& d = s.dab;
     // MOST tuning also sets stationFromMost. Without SId, or with no name for the same SId, CDS keeps the station.
     if (dab && !d.stationFromMost && !(c.sid == 0 && d.id != 0)) {
-        if (!(c.station.empty() && c.sid == d.id)) ch |= radio_detail::setDabStation(s, c.sid, c.station);
+        if (!(c.station.empty() && c.sid != 0 && c.sid == d.id))
+            ch |= radio_detail::setDabStation(s, c.sid, c.station);
         if (!d.plusFromMost) {
             ch |= radio_detail::setStr(d.title, c.title);
             ch |= radio_detail::setStr(d.artist, c.artist);
