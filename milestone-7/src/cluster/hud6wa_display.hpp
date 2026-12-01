@@ -9,7 +9,8 @@
 // route overlay, its tail shorter at each of kStages stages on the way in. Lanes, when on, go in a layer of their own.
 // On the HUD's own picture field (hud6wa_profile.hpp hudFarField) the junction views and lanes are BMW's
 // (cluster/hud_bmw.hpp) in every approach mode, and with idrive (#255) the far view comes before them: until the main
-// prompt, a straight arrow with the next maneuver's symbol small in a corner, no street, no lanes.
+// prompt, a straight arrow with the next maneuver's symbol small in a corner, no street, no lanes. With lanes to show,
+// the far view with lanes instead, on the near view's panel: that arrow with the symbol on its tip, street, lanes.
 // Each event is one batch of calls, sent back to back:
 //   maneuver    RemoveAllItems(hidden buffer), the picture's items into it (SetFillColor whenever the colour changes),
 //               SwitchVisibility(shown -> hidden), RemoveAllItems(old buffer), [both route buffers emptied, for an
@@ -21,7 +22,8 @@
 //   route       a later stage of the route alone, the same double-buffered drawing in the route overlay
 //   lanes       the same in the lane layer, or both lane buffers emptied when the phone's lanes went away (lanes
 //               are the phone's, not the maneuver's: they come and go on their own). With a new picture on the HUD's
-//               field, drawn hidden in a batch just before it and switched (or emptied) in the picture's batch.
+//               field, drawn hidden in a batch just before it and switched (or emptied) in the picture's batch; the
+//               far view's batch empties them.
 //   distance    the distance text, and the unit text when it changed
 //   remind      the panel (frame) on again, at the main prompt: the driver may have dismissed it with the stalk
 //               button, as the factory navigation's turns can be (what the cluster does with it is a car check)
@@ -129,7 +131,8 @@ public:
     uint16_t visibleBuffer() const { return visible_; }
     uint16_t visibleRoute() const { return route_visible_; }
     bool nearShown() const { return near_shown_; }     // the picture queued is the junction view
-    bool farShown() const { return far_shown_; }       // the picture queued is the far view
+    bool farShown() const { return far_shown_; }       // the picture queued is a far view (with lanes too)
+    bool farLanes() const { return far_lanes_; }       // ... the far view with lanes, on panel 1 (BMW's approach)
     bool farPanel() const { return far_panel_; }       // panel 11 is active
     int routeStage() const { return stage_shown_; }    // the route stage queued (0 = none)
 
@@ -138,6 +141,8 @@ private:
     void takeMeasure();
     bool hudField() const { return far_field_ != NULL; }   // BMW's look, whatever the approach rule
     bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && hudField(); }
+    // The far view is due for v with BMW's lanes to draw, and the far view with lanes fits a batch without them.
+    bool farLanesDue(const NavView& v) const;
     bool hasFarPanel() const { return p_.farFrame && p_.farA && p_.farB && p_.farDistance && p_.farUnit; }
     void appendFarLeave(hudterm::Batch& b) const;
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
@@ -149,14 +154,16 @@ private:
     void fitLayout();
     void updateStage(const NavView& v);
     bool routeInOverlay() const { return p_.routeA && p_.routeB; }
+    bool laneLayer() const { return p_.laneA && p_.laneB; }
     bool lanesOn() const {
-        return p_.laneA && p_.laneB && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
+        return laneLayer() && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
     }
     bool lanesTouched() const { return lanesOn() || lanes_dirty_; }   // or ours still up from the last field
     uint16_t hiddenRoute() const { return route_visible_ == p_.routeA ? p_.routeB : p_.routeA; }
     uint16_t hiddenLane() const { return lane_visible_ == p_.laneA ? p_.laneB : p_.laneA; }
     void appendLanesOff(hudterm::Batch& b) const;   // both lane buffers emptied
-    // What the lane layer needs for v (far: under the far view): kLanesSwitch with pic drawn, kLanesOff, or none.
+    // What the lane layer needs for v (far: under a far view without lanes): kLanesSwitch with pic drawn, kLanesOff,
+    // or none.
     LanesMode lanesDue(const NavView& v, bool far, hudterm::Picture& pic) const;
     void lanesQueued(LanesMode due, const std::vector<AaLane>& lanes);   // the lane state once due is queued
     void logLanes(LanesMode due, const NavView& v, const char* fmt, ...);   // "LANES n (bmw|off) | " and fmt
@@ -202,7 +209,8 @@ private:
     bool has_layout_;        // laid out, and its way stays on this picture buffer (BMW's on the HUD's field always does)
     hudterm::Layout layout_;
     bool close_;             // the near view is due: from the main prompt (or near_m) until the next maneuver
-    bool far_shown_;         // the picture queued is the far view
+    bool far_shown_;         // the picture queued is a far view: until the near view is due
+    bool far_lanes_;         // ... the far view with lanes, on panel 1
     bool far_panel_;         // panel 11 is active
     bool far_left_;          // panel 11 may still be up after a yield/forget without clear
     uint16_t far_visible_;   // the far-view buffer on show

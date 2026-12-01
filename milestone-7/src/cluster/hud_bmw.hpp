@@ -134,6 +134,13 @@ inline void addDigitHoles(Picture& out, int digit, int x0, int y0, int x1, int y
     }
 }
 
+inline bool hasArea(const std::vector<Point>& q) {
+    long a = 0;
+    for (size_t k = 0; k < q.size(); ++k)
+        a += (long)q[k].x * q[(k + 1) % q.size()].y - (long)q[(k + 1) % q.size()].x * q[k].y;
+    return a != 0;
+}
+
 } // namespace bmw
 
 inline void bmwFarArrow(uint8_t fill, Picture& out) {
@@ -183,6 +190,31 @@ inline bool bmwSmallSymbol(const ShapeSpec& spec, uint8_t fill, Picture& out) {
         return true;
     }
     return false;
+}
+
+// The next maneuver's small symbol where the far view has it: BMW's, or the parametric shape in kBmwSmallFallbackBox
+// without the pieces that box flattens to a line.
+inline void bmwSymbol(const ShapeSpec& next, uint8_t fill, Picture& out) {
+    if (bmwSmallSymbol(next, fill, out)) return;
+    Shape design, fitted;
+    drawShape(next, design);
+    fitShape(design, kBmwSmallFallbackBox, fitted);
+    for (size_t i = 0; i < fitted.size(); ++i) {
+        if (!bmw::hasArea(fitted[i].pts)) continue;
+        Item it;
+        it.colour = fill;
+        it.poly = fitted[i];
+        out.push_back(it);
+    }
+}
+
+// BMW's approach (rec-0053): the far view's hollow arrow with the small symbol 24 px left, on the arrow's tip.
+inline void bmwApproachPicture(const ShapeSpec& next, uint8_t fill, Picture& out) {
+    bmwFarArrow(fill, out);
+    const size_t arrow = out.size();
+    bmwSymbol(next, fill, out);
+    for (size_t i = arrow; i < out.size(); ++i)
+        for (size_t k = 0; k < out[i].poly.pts.size(); ++k) out[i].poly.pts[k].x = (int16_t)(out[i].poly.pts[k].x - 24);
 }
 
 // BMW near-view roundabout roads on the 126x77 HUD field (centre 60,35, outer r=22, inner hole r=11), with BMW's rim:

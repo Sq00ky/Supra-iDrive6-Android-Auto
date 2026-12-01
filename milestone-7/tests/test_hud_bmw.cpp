@@ -172,6 +172,81 @@ static void testSmallFallback() {
     }
 }
 
+// The same points, in any order.
+static bool samePointSet(const Poly& p, const int (*want)[2], size_t n) {
+    if (p.pts.size() != n) return false;
+    for (size_t i = 0; i < n; ++i) {
+        bool found = false;
+        for (size_t k = 0; k < n && !found; ++k) found = p.pts[k].x == want[i][0] && p.pts[k].y == want[i][1];
+        if (!found) return false;
+    }
+    return true;
+}
+
+// BMW's approach (rec-0053 544.6 s): the far view's hollow arrow, the next maneuver's small symbol 24 px left, on its
+// tip; a symbol BMW has none for: the parametric shape in the fallback box, moved likewise.
+static void testApproachPicture() {
+    Picture arrow;
+    bmwFarArrow(4, arrow);
+    Picture slight;                                                   // slight right, as BMW drew it
+    bmwApproachPicture(shapeFor(6, false, 0), 4, slight);
+    assert(slight.size() == arrow.size() + 3);
+    checkInHud(slight);
+    for (size_t i = 0; i < slight.size(); ++i) assert(slight[i].colour == 4 || (i == 1 && slight[i].colour == kCut));
+    for (size_t i = 0; i < arrow.size(); ++i) {
+        assert(slight[i].poly.pts.size() == arrow[i].poly.pts.size());
+        for (size_t k = 0; k < arrow[i].poly.pts.size(); ++k) {
+            const Point& g = slight[i].poly.pts[k];
+            assert(g.x == arrow[i].poly.pts[k].x && g.y == arrow[i].poly.pts[k].y);
+        }
+    }
+    const int stem[4][2] = { {62,11}, {62,19}, {58,19}, {58,11} };
+    const int head[7][2] = { {58,10}, {63,5}, {60,2}, {70,1}, {69,11}, {66,8}, {62,12} };
+    assert(samePointSet(slight[2].poly, stem, 4));
+    checkPts(slight[4].poly, kPolygon, head, 7);
+
+    // Every symbol (left, AA 7, among them): BMW's moved 24 px left, else the parametric shape in { 51, 1, 69, 19 }
+    // without the pieces that box flattens to a line.
+    for (int t = 0; t <= 60; ++t)
+        for (int a = 0; a <= 360; a += 45) {
+            const ShapeSpec spec = shapeFor(t, true, a);
+            Picture want, pic;
+            if (bmwSmallSymbol(spec, 4, want)) {
+                for (size_t i = 0; i < want.size(); ++i)
+                    for (size_t k = 0; k < want[i].poly.pts.size(); ++k)
+                        want[i].poly.pts[k].x = (int16_t)(want[i].poly.pts[k].x - 24);
+            } else {
+                const Rect box = { 51, 1, 69, 19 };
+                Shape design, fitted;
+                drawShape(spec, design);
+                fitShape(design, box, fitted);
+                for (size_t i = 0; i < fitted.size(); ++i) {
+                    long area = 0;
+                    for (size_t k = 0; k < fitted[i].pts.size(); ++k) {
+                        const Point& u = fitted[i].pts[k];
+                        const Point& w = fitted[i].pts[(k + 1) % fitted[i].pts.size()];
+                        area += (long)u.x * w.y - (long)w.x * u.y;
+                    }
+                    if (!area) continue;
+                    Item it;
+                    it.colour = 4;
+                    it.poly = fitted[i];
+                    want.push_back(it);
+                }
+            }
+            bmwApproachPicture(spec, 4, pic);
+            assert(!want.empty() && pic.size() == arrow.size() + want.size());
+            for (size_t i = 0; i < want.size(); ++i) {
+                const Item& got = pic[arrow.size() + i];
+                assert(got.colour == want[i].colour && got.poly.pts.size() == want[i].poly.pts.size());
+                for (size_t k = 0; k < got.poly.pts.size(); ++k) {
+                    assert(got.poly.pts[k].x == want[i].poly.pts[k].x && got.poly.pts[k].y == want[i].poly.pts[k].y);
+                    assert(got.poly.pts[k].x >= 0 && got.poly.pts[k].x <= 125 && got.poly.pts[k].y <= 76);
+                }
+            }
+        }
+}
+
 static void testRoundabout90() {
     Picture roads, route;
     bmwRoundaboutRoads(true, 90, false, 1, 7, 3, 4, roads);
@@ -672,6 +747,7 @@ int main() {
     testSmallSlight();
     testSmallRoundabout();
     testSmallFallback();
+    testApproachPicture();
     testRoundabout90();
     testRoundaboutAnglesAndMirror();
     testRoundaboutNoAngle();
