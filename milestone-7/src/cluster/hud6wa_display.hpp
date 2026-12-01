@@ -20,7 +20,8 @@
 //               switched here; longer still: the route follows in its own, the old one emptied right after the switch).
 //   route       a later stage of the route alone, the same double-buffered drawing in the route overlay
 //   lanes       the same in the lane layer, or both lane buffers emptied when the phone's lanes went away (lanes
-//               are the phone's, not the maneuver's: they come and go on their own)
+//               are the phone's, not the maneuver's: they come and go on their own). With a new picture on the HUD's
+//               field, drawn hidden in a batch just before it and switched (or emptied) in the picture's batch.
 //   distance    the distance text, and the unit text when it changed
 //   remind      the panel (frame) on again, at the main prompt: the driver may have dismissed it with the stalk
 //               button, as the factory navigation's turns can be (what the cluster does with it is a car check)
@@ -107,12 +108,17 @@ public:
     // a new measurement first.
     bool farView();
 
+    // pictureBatch's lanes: kLanesSwitch switches to what lanesAheadBatch drew, kLanesOff empties both lane buffers.
+    enum { kLanesSwitch = 1, kLanesOff = 2 };
+
     // The batches, built without sending (tests; the driver uses them itself).
     hudterm::Batch showBatch(bool isNew, const HudTexts& t, const hudterm::ShapeSpec& spec) const;
     hudterm::Batch pictureBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
                                 const hudterm::Picture* route = NULL, bool resetWidth = false,
-                                bool routeAhead = false) const;   // routeAhead: drawn by routeAheadBatch, only switched
+                                bool routeAhead = false,   // routeAhead: drawn by routeAheadBatch, only switched
+                                int lanes = 0) const;
     hudterm::Batch routeAheadBatch(const hudterm::Picture& pic) const;   // the route into its hidden buffer, no switch
+    hudterm::Batch lanesAheadBatch(const hudterm::Picture& pic) const;   // the lanes into the hidden buffer, no switch
     hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch farBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch routeBatch(const hudterm::Picture& pic, bool resetWidth = false) const;
@@ -146,6 +152,9 @@ private:
         return p_.laneA && p_.laneB && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
     }
     bool lanesTouched() const { return lanesOn() || lanes_dirty_; }   // or ours still up from the last field
+    // What the lane layer needs for v (far: under the far view): kLanesSwitch with pic drawn, kLanesOff, or 0.
+    int lanesDue(const NavView& v, bool far, hudterm::Picture& pic) const;
+    void lanesQueued(int due, const std::vector<AaLane>& lanes);   // the lane state once a batch with due is queued
     hudterm::JunctionColours colours() const;
     void fitJunction(hudterm::Picture& pic) const {   // F20 layout -> this profile's picture area
         hudterm::fitPicture(pic, hudterm::k6wa.glyph, hudterm::k6wa.canvas.y1 + 1, p_.glyph, p_.canvas.y1 + 1);

@@ -42,6 +42,7 @@ struct FakePort : public Port {
     SubmitResult result;
     bool idle;
     bool wait;               // a batch waits behind the one in progress
+    int waitSlot;            // ... of this slot only (-1: any)
     int resets;
     Status afterReset;
     std::vector<Batch> batches;
@@ -52,8 +53,9 @@ struct FakePort : public Port {
     uint32_t refusals;       // TextareaSetText calls the "cluster" refused (a glyph its font lacks)
     uint16_t refusedHandle;
     const HudProfile& profile;
-    explicit FakePort(const HudProfile& p = k6wa) : st(kReady), ep(0), result(kQueued), idle(true), wait(false), resets(0), afterReset(kReady), mw(0),
-                 mh(0), sizing(false), claimable(false), claims(0), refusals(0), refusedHandle(0), profile(p) {}
+    explicit FakePort(const HudProfile& p = k6wa) : st(kReady), ep(0), result(kQueued), idle(true), wait(false),
+                 waitSlot(-1), resets(0), afterReset(kReady), mw(0), mh(0), sizing(false), claimable(false), claims(0),
+                 refusals(0), refusedHandle(0), profile(p) {}
     SubmitResult submit(const Batch& b) {
         if (st != kReady) return kNotReady;
         for (size_t i = 0; i < b.calls.size(); ++i) assert(callOk(b.calls[i], handlesOf(profile)));
@@ -63,7 +65,7 @@ struct FakePort : public Port {
     }
     Status status() const { return st; }
     uint32_t epoch() const { return ep; }
-    bool waiting(int) const { return wait; }
+    bool waiting(int slot) const { return wait && (waitSlot < 0 || waitSlot == slot); }
     void reset() { ++resets; if (st == kFailed) st = afterReset; }
     bool waitIdle(uint32_t) { return st == kReady && idle; }
     bool measuredSize(int& w, int& h) const { if (!mw) return false; w = mw; h = mh; return true; }
@@ -2385,10 +2387,10 @@ static void testFarDriver() {
     assert(d.sameManeuver(v, 2) && logged("NEAR type 8: 19 s, 350 m: junction view"));
     assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
     assert(d.nearShown() && !d.farShown() && port.batches.size() == 3);
-    assert(port.batches[1].label == "redraw" && textOn(port.batches[1], 2) == "Testroad");
-    assert(callsOn(port.batches[1], 7) + callsOn(port.batches[1], 8) > 2);   // the route with its roads
-    assert(port.batches[2].label == "lanes" && logged("in the picture's batch"));
-    assert(polysIn(port.batches[2], kLaneRows) && logged("LANES 2 (bmw)"));
+    assert(port.batches[1].label == "lanes ahead" && polysIn(port.batches[1], kLaneRows) && logged("LANES 2 (bmw)"));
+    assert(port.batches[2].label == "redraw" && textOn(port.batches[2], 2) == "Testroad");
+    assert(callsOn(port.batches[2], 7) + callsOn(port.batches[2], 8) > 2);   // the route with its roads
+    assert(callAt(port.batches[2], kSwitchVisibility, 10) >= 0 && logged("ROUTE stage 4/4"));
     v = timed(8, "Testroad", "600", 1, 600, 40);                 // a jam: the near view stays
     v.lanes = lanes;
     assert(!d.sameManeuver(v, 3) && !d.farShown());
@@ -2933,8 +2935,8 @@ static void testLanesDefault() {
                 assert(lanes == 0 && callsOn(d.clearBatch(), 9) == 0);
                 continue;
             }
-            const Batch& l = port.batches.back();
-            assert(l.label == "lanes" && drawsPicture(l, 9, hud ? bmw : arrows));
+            const Batch& l = port.batches[port.batches.size() - (hud ? 2 : 1)];   // on the HUD's field: before it
+            assert(l.label == (hud ? "lanes ahead" : "lanes") && drawsPicture(l, 9, hud ? bmw : arrows));
             assert(!hud || polysIn(l, kLaneRows));
             assert(callAt(d.clearBatch(), kRemoveAllItems, 9) >= 0);
         }
@@ -2953,8 +2955,8 @@ static void testFieldSwitch() {
     NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
     v.lanes = threeLanes();
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
-    assert(bottomEdges(port.batches[0], 54, 67) && port.batches[1].label == "lanes");
-    assert(polysIn(port.batches[1], kLaneRows));
+    assert(port.batches[0].label == "lanes ahead" && polysIn(port.batches[0], kLaneRows));
+    assert(bottomEdges(port.batches[1], 54, 67));
     port.mw = 176;
     port.mh = 126;
     tick(d, v, 1);
@@ -2965,8 +2967,8 @@ static void testFieldSwitch() {
     port.mw = 126;
     port.mh = 77;
     tick(d, v, 3);
-    assert(port.batches.size() == 6 && bottomEdges(port.batches[4], 54, 67) && port.batches[5].label == "lanes");
-    assert(polysIn(port.batches[5], kLaneRows));
+    assert(port.batches.size() == 6 && port.batches[4].label == "lanes ahead" && polysIn(port.batches[4], kLaneRows));
+    assert(bottomEdges(port.batches[5], 54, 67));
 
     // idrive: the move to the cluster ends the guidance there with a clear (cluster/nav_core.cpp), which empties the
     // lanes the HUD had.
@@ -2974,12 +2976,233 @@ static void testFieldSwitch() {
     pi.mw = 126;
     pi.mh = 77;
     Hud6waDisplay di(pi, k6wa, false);
-    assert(di.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && pi.batches.back().label == "lanes");
+    assert(di.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && pi.batches[0].label == "lanes ahead");
     pi.mw = 176;
     pi.mh = 126;
     assert(!di.farView() && di.clear(NULL));
     const Batch& c = pi.batches.back();
     assert(c.label == "clear" && callAt(c, kRemoveAllItems, 9) >= 0 && callAt(c, kRemoveAllItems, 10) >= 0);
+}
+
+// ---- lanes with their picture ---------------------------------------------------------------------------------------
+
+// The lane layer (9/10) as the batches leave it: what each buffer holds, and which one is on show.
+struct LaneLayer {
+    std::vector<std::vector<uint8_t> > items[2];
+    uint16_t shown;
+    explicit LaneLayer(const std::vector<Batch>& bs) : shown(10) {
+        for (size_t i = 0; i < bs.size(); ++i)
+            for (size_t k = 0; k < bs[i].calls.size(); ++k) {
+                const Call& c = bs[i].calls[k];
+                const uint16_t h = c.handle();
+                if (h != 9 && h != 10) continue;
+                if (c.fkt == kRemoveAllItems) items[h - 9].clear();
+                if (c.fkt == kAddPolygon) items[h - 9].push_back(c.payload);
+                if (c.fkt == kSwitchVisibility) {
+                    assert(h == shown);
+                    shown = rdBe16(&c.payload[2]);
+                }
+            }
+    }
+    // pic on show, nothing left in the hidden buffer.
+    bool holds(const Picture& pic) const {
+        const std::vector<std::vector<uint8_t> >& on = items[shown - 9];
+        if (!items[shown == 9 ? 1 : 0].empty() || on.size() != pic.size()) return false;
+        for (size_t i = 0; i < pic.size(); ++i)
+            if (on[i] != addPolygon(shown, (uint16_t)i, pic[i].poly.type, pic[i].poly.pts)) return false;
+        return true;
+    }
+};
+
+static Picture hudLanePicture(const std::vector<kombinav::AaLane>& lanes) {
+    Picture p;
+    assert(kombinav::hudLanes(lanes, *hudFarField(126, 77), p));
+    return p;
+}
+
+// On the HUD's field the lanes are drawn into their hidden buffer in a batch just before the picture, and switched
+// in the picture's batch, right after the picture and its route: they show together.
+static void testLanesWithPicture() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    const uint16_t shown = d.visibleBuffer();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown() && port.batches.size() == 2);
+    const Batch& a = port.batches[0];
+    const Batch& p = port.batches[1];
+    assert(a.label == "lanes ahead" && a.slot == kSlotLanes && drawsPicture(a, 9, hudLanePicture(v.lanes)));
+    assert(callsOn(a, 9) == a.calls.size() && callAt(a, kSwitchVisibility, 9) < 0);
+    const int sp = callAt(p, kSwitchVisibility, shown), sl = callAt(p, kSwitchVisibility, 10);
+    assert(p.label == "maneuver" && switchedTogether(p, shown, 8) && sl == sp + 2);
+    assert(rdBe16(&p.calls[sl].payload[2]) == 9);
+    assert(callAt(p, kRemoveAllItems, 10) > sl && callsOn(p, 9) == 0 && callsOn(p, 10) == 2);
+    char line[120];
+    snprintf(line, sizeof(line), "LANES 3 (bmw) | %u calls, drawn hidden just before, switched in the picture's batch",
+             (unsigned)a.calls.size());
+    assert(logged(line));
+    tick(d, v, 1);
+    assert(port.batches.size() == 2 && LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+
+    // A lanes batch still waiting: the picture goes alone, the lanes follow once nothing of theirs waits.
+    FakePort pw;
+    pw.mw = 126;
+    pw.mh = 77;
+    pw.wait = true;
+    pw.waitSlot = kSlotLanes;
+    Hud6waDisplay dw(pw, k6wa, false);
+    assert(dw.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && pw.batches.size() == 1);
+    assert(pw.batches[0].label == "maneuver" && callsOn(pw.batches[0], 9) == 0 && callsOn(pw.batches[0], 10) == 0);
+    tick(dw, v, 1);
+    assert(pw.batches.size() == 1);
+    pw.wait = false;
+    tick(dw, v, 2);
+    assert(pw.batches.size() == 2 && pw.batches[1].label == "lanes");
+    assert(LaneLayer(pw.batches).holds(hudLanePicture(v.lanes)));
+}
+
+// The next picture with the same lanes leaves them alone.
+static void testLanesUnchanged() {
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+    NavView w = timed(7, "Sample Way", "100", 1, 100, 8);
+    w.lanes = threeLanes();
+    assert(d.showManeuver(w, 1, true, false) == ClusterDisplay::kOk && port.batches.size() > 2);
+    tick(d, w, 2);
+    assert(port.batches.back().label == "maneuver");
+    for (size_t i = 2; i < port.batches.size(); ++i)
+        assert(callsOn(port.batches[i], 9) == 0 && callsOn(port.batches[i], 10) == 0);
+    assert(LaneLayer(port.batches).holds(hudLanePicture(w.lanes)));
+}
+
+// A new maneuver without lanes: its picture's batch empties both lane buffers, right after the switch.
+static void testLanesGoWithPicture() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+    NavView x = timed(7, "Sample Way", "100", 1, 100, 8);
+    const uint16_t shown = d.visibleBuffer();
+    assert(d.showManeuver(x, 1, true, false) == ClusterDisplay::kOk);
+    tick(d, x, 2);
+    const Batch& g = port.batches.back();
+    assert(g.label == "maneuver" && callsOn(g, 9) == 1 && callsOn(g, 10) == 1);
+    assert(callAt(g, kRemoveAllItems, 9) > callAt(g, kSwitchVisibility, shown) && callAt(g, kRemoveAllItems, 10) >= 0);
+    for (size_t i = 2; i + 1 < port.batches.size(); ++i)
+        assert(callsOn(port.batches[i], 9) == 0 && callsOn(port.batches[i], 10) == 0);
+    assert(logged("LANES 0 (off) | in the picture's batch"));
+    assert(LaneLayer(port.batches).holds(Picture()));
+}
+
+// Lanes changing under the same picture: their own batch as before (drawn, switched, the old buffer emptied). Nothing
+// old is left in a hidden buffer, whichever way they went out.
+static void testLanesOnlyChange() {
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+    v.lanes[0][0].highlighted = true;
+    assert(!d.sameManeuver(v, 1) && d.keepUp(v, 1) == ClusterDisplay::kOk && port.batches.size() == 3);
+    const Batch& l = port.batches[2];
+    assert(l.label == "lanes" && l.slot == kSlotLanes && drawsPicture(l, 10, hudLanePicture(v.lanes)));
+    expectCall(l.calls[0], kRemoveAllItems, 10);
+    const int sw = callAt(l, kSwitchVisibility, 9);
+    assert(sw > 0 && rdBe16(&l.calls[sw].payload[2]) == 10 && callAt(l, kRemoveAllItems, 9) > sw);
+    assert(LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+
+    NavView w = timed(7, "Sample Way", "100", 1, 100, 8);            // a new picture with other lanes: into 9 again
+    w.lanes = threeLanes();
+    w.lanes.pop_back();
+    w.lanes[1][0].highlighted = true;
+    assert(d.showManeuver(w, 2, true, false) == ClusterDisplay::kOk);
+    tick(d, w, 3);
+    assert(port.batches.back().label == "maneuver" && drawsPicture(port.batches[port.batches.size() - 2], 9,
+                                                                  hudLanePicture(w.lanes)));
+    assert(LaneLayer(port.batches).holds(hudLanePicture(w.lanes)));
+}
+
+static void quietLog(const char* line, void*) { g_log.push_back(line); }
+
+// No batch over the limit: forced lanes on BMW's roundabout (AA sends none there), whose route already goes ahead,
+// with hides on top. Too long with the lanes' two calls, the picture goes out without them and they follow.
+static void testLanesBatchLimit() {
+    HudProfile many = k6wa;
+    many.nHide = 8;
+    for (int i = 0; i < 8; ++i) many.hide[i] = (uint16_t)(30 + i);
+    const HudProfile* profiles[2] = { &k6wa, &many };
+    for (int k = 0; k < 2; ++k) {
+        int together = 0, after = 0;
+        for (int a = 0; a < 360; a += 15)
+            for (int x = 0; x <= 1; ++x) {
+                g_log.clear();
+                FakePort port(*profiles[k]);
+                port.mw = 126;
+                port.mh = 77;
+                Hud6waDisplay d(port, *profiles[k], false);
+                d.setLog(&quietLog, NULL);
+                NavView rb = timed(35, "Ring Road", "150", 1, 150, 10);
+                rb.has_exit_angle = true;
+                rb.exit_angle = a;
+                rb.has_exit_number = x == 1;
+                rb.exit_number = 3;
+                rb.lanes = threeLanes();
+                assert(d.showManeuver(rb, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
+                tick(d, rb, 1);
+                const std::vector<Batch>& b = port.batches;
+                size_t pic = 0;
+                while (pic < b.size() && b[pic].label != "maneuver") ++pic;
+                assert(pic < b.size() && pic > 0 && b[pic - 1].label != "lanes");
+                if (b[pic - 1].label == "lanes ahead" && b.size() == pic + 1) {
+                    ++together;
+                } else {
+                    assert(b.size() == pic + 2 && b[pic + 1].label == "lanes" && callsOn(b[pic], 9) == 0);
+                    assert(logged("LANES 3 (bmw) | too long for the picture's batch: after it"));
+                    ++after;
+                }
+                assert(LaneLayer(b).holds(hudLanePicture(rb.lanes)));
+            }
+        assert(k == 0 ? after == 0 : after > 0);
+        printf("  lanes on BMW's roundabout, %s: %d with the picture, %d after it\n", k ? "eight hides" : "the profile",
+               together, after);
+    }
+}
+
+// In the cluster's field (NBT_HUD_LANES=1) the order stays: the picture, then the lanes in their own batch.
+static void testLanesClusterOrder() {
+    FakePort port;
+    port.mw = 176;
+    port.mh = 126;
+    Hud6waDisplay d(port, k6wa, false);
+    Settings s;
+    s.hud_lanes = kombinav::kHudLanesOn;
+    d.setSettings(s);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    Picture arrows;
+    assert(drawLanes(v.lanes, k6wa.lanes, k6wa.laneOther, k6wa.laneTake, arrows));
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+    assert(port.batches[0].label == "maneuver" && callsOn(port.batches[0], 9) + callsOn(port.batches[0], 10) == 0);
+    assert(port.batches[1].label == "lanes" && drawsPicture(port.batches[1], 9, arrows));
+    NavView w = timed(7, "Sample Way", "100", 1, 100, 8);
+    assert(d.showManeuver(w, 1, true, false) == ClusterDisplay::kOk && port.batches.size() == 4);
+    assert(callsOn(port.batches[2], 9) == 0 && port.batches[3].label == "lanes off");
 }
 
 int main() {
@@ -3025,6 +3248,12 @@ int main() {
     testLookByField();
     testLanesDefault();
     testFieldSwitch();
+    testLanesWithPicture();
+    testLanesUnchanged();
+    testLanesGoWithPicture();
+    testLanesOnlyChange();
+    testLanesBatchLimit();
+    testLanesClusterOrder();
     testStates();
     testClaim();
     testShadow();
