@@ -608,6 +608,7 @@ ServiceDiscovery sessionManifest(const SdrIdentity& id, bool radioTileUp) {
     configureMainVideo(m);
     configureRailHide(m);
     configureTouchScreen(m);
+    configureTouchPad(m);
     dropSdrChannels(m);
     retypeGuidanceSink(m);
     addSystemAudioSink(m);
@@ -936,6 +937,21 @@ bool configureTouchScreen(ServiceDiscovery& m) {
     c->input.touchScreen.width = w;
     c->input.touchScreen.height = h;
     printf("[SDR] touchscreen declared %dx%d\n", w, h);
+    return true;
+}
+
+namespace {
+bool g_touchPadAbsolute = false;
+}
+
+void setTouchPadAbsolute(bool on) { g_touchPadAbsolute = on; }
+
+bool configureTouchPad(ServiceDiscovery& m) {
+    AaChannel* c = findChannel(m, AA_CH_MAIN_INPUT);
+    if (!g_touchPadAbsolute || !c || c->service != AaChannel::INPUT_SOURCE || !c->input.hasTouchPad) return false;
+    c->input.touchPad.uiAbsolute = 1;
+    c->input.touchPad.tapAsSelect = 0;
+    printf("[SDR] touchpad: absolute positions, no select on tap\n");
     return true;
 }
 

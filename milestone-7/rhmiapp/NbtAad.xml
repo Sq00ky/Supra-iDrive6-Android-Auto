@@ -39,6 +39,7 @@
       <raAction id="478"/>
       <raAction id="486"/>
       <raAction id="496"/>
+      <raAction id="500"/>
       <raAction id="132"/>
       <raAction id="136"/>
       <raAction id="137"/>
@@ -192,6 +193,10 @@
       <textIdModel id="498" textId="57">
         <synonyms/>
       </textIdModel>
+      <raBoolModel id="501"/>
+      <textIdModel id="502" textId="58">
+        <synonyms/>
+      </textIdModel>
       <textIdModel id="134" textId="29">
         <synonyms/>
       </textIdModel>
@@ -329,6 +334,7 @@
           <checkbox action="24" id="64" model="34" text="Start automatically" textModel="35"/>
           <checkbox action="26" id="67" model="38" text="Save logs to USB" textModel="39"/>
           <checkbox action="27" id="68" model="42" text="MENU key opens iDrive" textModel="43"/>
+          <checkbox action="500" id="503" model="501" text="iDrive touchpad (i3, beta)" textModel="502"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="29" id="72" model="46" text="Show navigation in HUD/gauge cluster" textModel="47"/>
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>

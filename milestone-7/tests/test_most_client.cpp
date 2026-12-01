@@ -428,6 +428,49 @@ static void testSend() {
     assert(!c.send(m) && c.selfAddress() == 0);
 }
 
+static void testSendTouchpadConfig() {
+    Msg config = command(0xE5, 0x5000, kOpSet);
+    config.inst = 0x01;
+    config.fkt = 0xC41;
+    config.data.assign(8, 0);  // fixture for the shape check, not a real controller configuration
+
+    for (int optIn = 0; optIn <= 1; ++optIn) {
+        fake_dsi::reset();
+        Client c;
+        assert(c.addRoute(0xE5, 0x01, kAny, kAny, &handler, NULL));
+        if (optIn) assert(c.allowSend(0xE5, 0x01));
+        assert(c.allowSend(0xE5, 0x03));
+        assert(c.allowSend(0x82, 0));
+        assert(c.start("X"));
+        fake_dsi::attach();
+        assert(!c.send(config));  // before registration, even with opt-in
+        respond(61, 0x2077);
+
+        const size_t before = countRequests(kReqProcessMessage);
+        assert(c.send(config) == (optIn != 0));
+        Msg wrong = config;
+        wrong.dst = 0x5001;
+        assert(!c.send(wrong));
+        wrong = config;
+        wrong.fblock = 0x82;
+        wrong.inst = 0;
+        assert(!c.send(wrong));
+        wrong = config;
+        wrong.inst = 0x03;
+        assert(!c.send(wrong));
+        wrong = config;
+        wrong.fkt = 0xC42;
+        assert(!c.send(wrong));
+        wrong = config;
+        wrong.opType = kOpGet;
+        assert(!c.send(wrong));
+        wrong = config;
+        wrong.data.pop_back();
+        assert(!c.send(wrong));
+        assert(countRequests(kReqProcessMessage) == before + optIn);
+    }
+}
+
 static void testSendRefusedRegistration() {
     fake_dsi::reset();
     Client c;
@@ -488,6 +531,7 @@ int main() {
     testLinkState();
     testMessages();
     testSend();
+    testSendTouchpadConfig();
     testSendRefusedRegistration();
     testRegistryListener();
     testSetupLimits();
