@@ -1324,11 +1324,11 @@ static void testJunctionIdriveWholeRoute() {
     port.mh = 77;
     Hud6waDisplay d(port, k6wa, false);
     d.setLog(&logFn, NULL);
-    NavView v = timed(8, "Testroad", "300", 7, 280, 19);
+    NavView v = timed(8, "Testroad", "100", 7, 100, 10);
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
     assert(d.nearShown() && d.routeStage() == 4);
     const size_t n = port.batches.size();
-    const int64_t m[] = { 200, 120, 60, 10 };
+    const int64_t m[] = { 90, 70, 40, 10 };
     for (int i = 0; i < 4; ++i) {
         v.step_m = m[i];
         if (d.sameManeuver(v, i + 1)) assert(d.showManeuver(v, i + 1, false, false) == ClusterDisplay::kOk);
@@ -2422,9 +2422,9 @@ static void testFarDriver() {
     assert(logged("SHOW type 8 -> far view, next arrow +90 (panel 11) | '2.0' 'mi' | road 'Testroad' -> ''"));
     v = timed(8, "Testroad", "0.9", 5, 900, 60);
     assert(!d.sameManeuver(v, 1) && d.keepUp(v, 1) == ClusterDisplay::kOk && port.batches.size() == 1);
-    v = timed(8, "Testroad", "350", 1, 350, 19);                 // the main prompt
+    v = timed(8, "Testroad", "150", 1, 150, 10);                 // the last prompt
     v.lanes = lanes;
-    assert(d.sameManeuver(v, 2) && logged("NEAR type 8: 19 s, 350 m: junction view"));
+    assert(d.sameManeuver(v, 2) && logged("NEAR type 8: 10 s, 150 m: junction view"));
     assert(d.showManeuver(v, 2, false, false) == ClusterDisplay::kOk);
     assert(d.nearShown() && !d.farShown() && port.batches.size() == 3);
     assert(port.batches[1].label == "lanes ahead" && polysIn(port.batches[1], kLaneRows) && logged("LANES 2 (bmw)"));
@@ -2452,15 +2452,15 @@ static void testFarDriver() {
     a.setSettings(sa);
     NavView w = timed(8, "Testroad", "2.0", 5, 2000, 120);
     assert(a.showManeuver(w, 0, true, true) == ClusterDisplay::kOk && a.farShown());
-    w = timed(8, "Testroad", "350", 1, 350, 19);
-    assert(a.sameManeuver(w, 1) && logged("NEAR type 8: 19 s, 350 m: near view"));
+    w = timed(8, "Testroad", "150", 1, 150, 10);
+    assert(a.sameManeuver(w, 1) && logged("NEAR type 8: 10 s, 150 m: near view"));
     assert(a.showManeuver(w, 1, false, false) == ClusterDisplay::kOk && !a.farShown() && !a.nearShown());
     assert(textOn(pa.batches[1], 2) == "Testroad" && polysIn(pa.batches[1], box));
     w = timed(8, "Testroad", "100", 1, 100, 6);                  // within near_m: at once
     assert(a.showManeuver(w, 2, true, false) == ClusterDisplay::kOk && !a.farShown());
     assert(logged("near view at once"));
 
-    // Off-ramps without seconds: near from 3 km on the HUD; in the cluster from 1 km, as before.
+    // Off-ramps without seconds: near within 100 m on the HUD; in the cluster from 1 km, as before.
     g_log.clear();
     FakePort pr;
     pr.mw = 126;
@@ -2470,7 +2470,10 @@ static void testFarDriver() {
     NavView x = view(22, "Sample Exit", "3.1", 5, 3100);
     assert(r.showManeuver(x, 0, true, true) == ClusterDisplay::kOk && r.farShown());
     x.step_m = 2900;
-    assert(r.sameManeuver(x, 1) && logged("NEAR type 22: -1 s, 2900 m"));
+    assert(!r.sameManeuver(x, 1));
+    x.step_m = 90;
+    assert(r.sameManeuver(x, 2) && logged("NEAR type 22: -1 s, 90 m"));
+    x.step_m = 2900;
     g_log.clear();
     FakePort pc;
     pc.mw = 176;
@@ -2499,6 +2502,24 @@ static void testFarDriver() {
     assert(!sameBatches(hud, farRoute(126, 77, kombinav::kApproachTime)));
     assert(sameBatches(farRoute(176, 126, kombinav::kApproachIdrive), farRoute(176, 126, kombinav::kApproachTime)));
     assert(sameBatches(farRoute(0, 0, kombinav::kApproachIdrive), farRoute(0, 0, kombinav::kApproachTime)));
+}
+
+// Under the far view a turn gets the junction view at 10 s or 100 m; roundabouts keep the main prompt or near_m.
+static bool nearAt(int type, int64_t m, int64_t s, int mw = 126, int mh = 77) {
+    FakePort port;
+    port.mw = mw;
+    port.mh = mh;
+    Hud6waDisplay d(port, k6wa, false);
+    NavView v = timed(type, "Testroad", "x", 5, m, s);
+    return d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown();
+}
+
+static void testJunctionTiming() {
+    assert(!nearAt(8, 150, 15) && nearAt(8, 100, -1) && !nearAt(8, 120, 12) && nearAt(8, 300, 10));
+    assert(!nearAt(22, 2500, 90) && nearAt(22, 230, 10));
+    assert(nearAt(35, 290, -1) && nearAt(35, 350, 20) && !nearAt(35, 350, 25));
+    assert(!nearAt(8, -1, -1));
+    assert(nearAt(8, 350, 20, 176, 126));
 }
 
 // Through the state machine on the HUD's field (#255): every maneuver at once in the far view, a new one only on a
@@ -2531,7 +2552,7 @@ static void testFarCore() {
     b.step_pos_seq = 3;
     core.step(&b, 2);
     assert(port.batches.size() == 2 && d.farShown() && logged("SHOW type 7 -> far view, next"));
-    b = timed(7, "Sample Way", "350", 1, 350, 19);                 // the main prompt: the junction view
+    b = timed(7, "Sample Way", "150", 1, 150, 10);                 // the last prompt: the junction view
     b.pos_seq = 5;
     b.step_pos_seq = 3;
     core.step(&b, 3);
@@ -2644,7 +2665,7 @@ static void testFarPanel11() {
     assert(sw14_15 && textOn(b2, 12) == "1.5" && textOn(b2, 13) == "km");
 
     // 4. Far -> near: draws near picture on Panel 1, switches 11->1, empties 14/15 and 12/13.
-    NavView vNear = timed(7, "Sample Way", "250", 1, 250, 15);
+    NavView vNear = timed(7, "Sample Way", "90", 1, 90, 8);
     assert(d.sameManeuver(vNear, 3) && d.showManeuver(vNear, 3, false, false) == ClusterDisplay::kOk);
     assert(d.nearShown() && !d.farShown() && port.batches.size() == 4);
     const Batch& bn = port.batches[3];
@@ -2658,7 +2679,7 @@ static void testFarPanel11() {
         if (c.fkt == kRemoveAllItems && c.handle() == 15) clr15 = true;
     }
     assert(sw11_1 && clr14 && clr15);
-    assert(textOn(bn, 2) == "Sample Way" && textOn(bn, 3) == "250" && textOn(bn, 4) == "m");
+    assert(textOn(bn, 2) == "Sample Way" && textOn(bn, 3) == "90" && textOn(bn, 4) == "m");
     assert(textOn(bn, 12) == "" && textOn(bn, 13) == "");
     assert(callsOn(bn, 7) + callsOn(bn, 8) > 2);   // the route with its roads, and the far view left in one go
 
@@ -3456,6 +3477,7 @@ int main() {
     testJunctionCore();
     testJunctionTogether();
     testFarDriver();
+    testJunctionTiming();
     testFarCore();
     testFarPanel11();
     testBmwRoundabout();

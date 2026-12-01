@@ -73,6 +73,9 @@ bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
 }
 
 namespace {
+const double kJunctionS = 10;    // the phone's last prompt: seconds ...
+const double kJunctionM = 100;   // ... and at least this many metres before the maneuver
+
 // A picture's items into handle h: fill colour and line width sent whenever they change.
 void addItems(Batch& b, uint16_t h, const Picture& pic, bool resetWidth = false) {
     int fill = -1, width = -1;
@@ -430,19 +433,22 @@ bool Hud6waDisplay::submit(const Batch& b, SubmitResult* r) {
 
 // ---- the junction view --------------------------------------------------------------------------------------------
 
-// Due from the main prompt, as the state machine times it (the phone's seconds, or an off-ramp's or a fork's distance;
-// under the far view, a farther one), or within near_m whatever the approach rule. A position stored before the step
-// changed may be the last step's.
+// Due from the main prompt, as the state machine times it (the phone's seconds, or an off-ramp's or a fork's distance),
+// or within near_m whatever the approach rule. Under the far view: with the last prompt (kJunctionS, kJunctionM),
+// roundabouts as before. A position stored before the step changed may be the last step's.
 bool Hud6waDisplay::closeDue(const NavView& v, double* m) const {
     if (m) *m = 0;
     bool stale = v.pos_seq != 0 && v.pos_seq == v.step_pos_seq;
     double d = 0;
     bool has_m = !stale && distanceMetres(v, d);
     if (m && has_m) *m = d;
+    const bool far = farNow();
+    const bool ring = far && shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle).kind == kShapeRoundabout;
+    if (far && !ring) return (has_m && d <= kJunctionM) || (!stale && v.has_step_s && v.step_s <= kJunctionS);
     if (has_m && d <= s_.near_m) return true;
     if (stale || !timedApproach(s_.approach) || s_.main_s <= 0) return false;
     if (v.has_step_s && v.step_s <= s_.main_s) return true;
-    return has_m && motorwayTurn(v.aa_type) && d <= (farNow() ? s_.mway_near_m : s_.mway_main_m);
+    return !far && has_m && motorwayTurn(v.aa_type) && d <= s_.mway_main_m;
 }
 
 void Hud6waDisplay::startManeuver(const NavView& v) {

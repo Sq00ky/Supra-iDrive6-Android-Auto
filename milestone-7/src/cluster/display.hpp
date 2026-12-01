@@ -45,7 +45,7 @@ struct Settings {
     double main_s;         // kApproachTime: the main prompt (0 = none), below warn_s
     double mway_warn_m;    // kApproachTime: off-ramps and forks are also warned within this many metres
     double mway_main_m;    // ... and get their main prompt within this many
-    double mway_near_m;    // kApproachIdrive's far view: off-ramps and forks get the near view within this many metres
+    double mway_near_m;    // kApproachIdrive's far view: unused by the 6WA driver (near view at 10 s or 100 m)
     double approach_mi;    // kApproachDistance: show a maneuver only within this many miles (0 = at once)
     double hysteresis;     // once shown, the same maneuver hides again only past approach_mi * hysteresis
     size_t dist_chars;     // with an approach rule on: distance text <= 3 chars + the KOMBI's mi/ft
