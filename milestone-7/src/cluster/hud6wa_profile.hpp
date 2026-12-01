@@ -215,7 +215,7 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
 
 // A HUD's own picture field, told from the cluster's by its measured size (the iDrive setting moves the guidance
 // between them): there junction views and lanes are BMW's (cluster/hud_bmw.hpp) in every approach mode, the lanes on
-// by default, and idrive has a far view (#255), with the next maneuver's symbol in `icon`, right of the distance text,
+// by default, and idrive has a far view, with the next maneuver's symbol in `icon`, right of the distance text,
 // which the HUD draws left of the buffer. NULL: none of that. A HUD of another size needs its entry.
 struct HudFarField {
     int w, h;

@@ -162,7 +162,7 @@ bool Core::timeHold(const NavView& v, double now) {
     return false;
 }
 
-// The far view (#255) has every maneuver up at once: nothing held back but a new one on the last step's position. No
+// The far view has every maneuver up at once: nothing held back but a new one on the last step's position. No
 // main prompt either: the driver's switch to the near view redraws, and a picture switches the panel on.
 bool Core::farHold(const NavView& v, double now) {
     return newNext(v, now, isShown(v));
@@ -619,8 +619,8 @@ std::string KombiNav::approachText() const {
         snprintf(t, sizeof(t), "warning %g s, main %g s, off-ramps/forks %g/%g m; no seconds: %g mi", s.warn_s,
                  s.main_s, s.mway_warn_m, s.mway_main_m, s.approach_mi);
         if (s.approach == kApproachIdrive)
-            snprintf(b, sizeof(b), "idrive (HUD far view, the near view at 10 s or 100 m, roundabouts at %g s or %g m; "
-                     "elsewhere time: %s)", s.main_s, s.near_m, t);
+            snprintf(b, sizeof(b), "idrive (HUD far view, the near view at %d s or %d m, roundabouts at %g s or %g m; "
+                     "elsewhere time: %s)", kJunctionS, kJunctionM, s.main_s, s.near_m, t);
         else
             snprintf(b, sizeof(b), "time (%s)", t);
     } else if (s.approach == kApproachDistance && s.approach_mi > 0) {

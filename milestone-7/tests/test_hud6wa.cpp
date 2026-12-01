@@ -1363,7 +1363,7 @@ static void testJunctionLanes() {
     Hud6waDisplay d(port, k6wa, false);
     d.setLog(&logFn, NULL);
     Settings s;
-    s.hud_lanes = true;
+    s.hud_lanes = kombinav::kHudLanesOn;
     d.setSettings(s);
     NavView v = timed(8, "Testroad", "0.5", 5, 800, 60);
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
@@ -2154,7 +2154,7 @@ static void testBackToHudAtJunction() {
     assert(c.nearShown() && samePolys(pc.batches[2], onField(a, 176, 126)[0]));
 }
 
-// The far view needs the HUD's own field (#255), known by its measured size: not the cluster's, not without a
+// The far view needs the HUD's own field known by its measured size: not the cluster's, not without a
 // measurement, not in shadow mode, not with another approach rule. Asking takes a new measurement, sending nothing.
 static void testFarField() {
     const HudFarField* f = hudFarField(126, 77);
@@ -2205,7 +2205,7 @@ static bool itemIn(const Item& it, const Rect& r) {
     return true;
 }
 
-// The far view's picture (#255): the straight arrow where the near view's arrow goes, then the next maneuver's symbol
+// The far view's picture: the straight arrow where the near view's arrow goes, then the next maneuver's symbol
 // in the icon box, for every maneuver, in one batch. The arrow follows NBT_HUD_GLYPHS (pieces a box flattens to a line
 // left out), the symbol is the parametric shape either way.
 static void testFarPicture() {
@@ -2365,7 +2365,7 @@ static std::vector<Batch> farRoute(int w, int h, kombinav::Approach a) {
     Hud6waDisplay d(port, k6wa, false);
     Settings s;
     s.approach = a;
-    s.hud_lanes = true;
+    s.hud_lanes = kombinav::kHudLanesOn;
     d.setSettings(s);
     std::vector<kombinav::AaLane> lanes;
     lanes.push_back(oneLane(1, false));
@@ -2397,7 +2397,7 @@ static bool sameBatches(const std::vector<Batch>& a, const std::vector<Batch>& b
 }
 
 // The far view through the driver (without lanes; with them: testFarLanes): the whole way on the HUD, no street; the
-// near view (junction or arrow, street, route, lanes) from the main prompt, off-ramps from 3 km, and for good once it
+// near view (junction or arrow, street, route, lanes) from 10 s or 100 m (roundabouts: the main prompt), and for good once it
 // came; the next maneuver's far view empties the lanes in its batch; the cluster's field and an unmeasured one draw
 // exactly what the time rule does.
 static void testFarDriver() {
@@ -2412,7 +2412,7 @@ static void testFarDriver() {
     Hud6waDisplay d(port, k6wa, false);
     d.setLog(&logFn, NULL);
     Settings s;
-    s.hud_lanes = true;
+    s.hud_lanes = kombinav::kHudLanesOn;
     d.setSettings(s);
     NavView v = timed(8, "Testroad", "2.0", 5, 2000, 120);
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
@@ -2527,7 +2527,7 @@ static void testJunctionTiming() {
     assert(nearAt(8, 400, 15, 126, 77, true) && !nearAt(8, 400, 25, 126, 77, true));
 }
 
-// Through the state machine on the HUD's field (#255): every maneuver at once in the far view, a new one only on a
+// Through the state machine on the HUD's field: every maneuver at once in the far view, a new one only on a
 // position of its own, the junction view at the main prompt without a reminder; the guidance moving to the cluster
 // clears it and the time rule judges from scratch, back on the HUD the far view again. The song title waits for the
 // end of the guidance, and time on the HUD holds back as before.
@@ -2616,7 +2616,7 @@ static void testFarPanel11() {
     Hud6waDisplay d(port, k6wa, false);
     d.setLog(&logFn, NULL);
     Settings s;
-    s.hud_lanes = true;
+    s.hud_lanes = kombinav::kHudLanesOn;
     d.setSettings(s);
 
     // 1. First far view: enters Panel 11 like BMW (12/13 on, draws on 14, switches 15->14, clears 15,
@@ -3258,6 +3258,25 @@ static void testLanesClusterOrder() {
     assert(callsOn(port.batches[2], 9) == 0 && port.batches[3].label == "lanes off");
 }
 
+// Panel 11 on show, the cluster loses our work, and the picture comes back as the far view with lanes: its batch
+// leaves panel 11 and empties 12..15.
+static void testFarLanesAfterLoss() {
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    NavView v = timed(6, "Sample Road", "500", 1, 500, 40);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.farPanel());
+    port.ep = 1;
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk && d.farLanes() && !d.farPanel());
+    const Batch& p = port.batches[port.batches.size() - 1];
+    const int leave = callAt(p, kSwitchVisibility, 11);
+    assert(leave >= 0 && rdBe16(&p.calls[leave].payload[2]) == 1);
+    assert(callAt(p, kRemoveAllItems, 14) > leave && callAt(p, kRemoveAllItems, 15) > leave);
+    assert(textOn(p, 12) == "" && textOn(p, 13) == "");
+}
+
 // ---- the far view with lanes ----------------------------------------------------------------------------------------
 
 // A clear from any state: panel 11 back to 1 and 1 off, 5..10 and 14/15 emptied, every text emptied.
@@ -3440,7 +3459,7 @@ static void testFarLanesBatchLimit() {
             if (redrawn) checkLanesWithPicture(port);
             ++(d.farLanes() ? with : without);
         }
-        assert(k == 0 ? without == 0 : without > 0);
+        assert(k == 0 ? without == 0 : (without > 0 && with > 0));
         printf("  far view with lanes, %s: %d with lanes, %d on panel 11\n", k ? "eight hides" : "the profile", with,
                without);
     }
@@ -3498,6 +3517,7 @@ int main() {
     testLanesBatchLimit();
     testLanesClusterOrder();
     testFarLanes();
+    testFarLanesAfterLoss();
     testFarLanesNone();
     testFarLanesBatchLimit();
     testStates();

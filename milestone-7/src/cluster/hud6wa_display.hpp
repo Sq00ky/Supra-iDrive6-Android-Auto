@@ -8,8 +8,8 @@
 // (or within near_m), a junction view: the maneuver's roads in the picture buffers and the route over them in the
 // route overlay, its tail shorter at each of kStages stages on the way in. Lanes, when on, go in a layer of their own.
 // On the HUD's own picture field (hud6wa_profile.hpp hudFarField) the junction views and lanes are BMW's
-// (cluster/hud_bmw.hpp) in every approach mode, and with idrive (#255) the far view comes before them: until the main
-// prompt, a straight arrow with the next maneuver's symbol small in a corner, no street, no lanes. With lanes to show,
+// (cluster/hud_bmw.hpp) in every approach mode, and with idrive the far view comes before them: until 10 s or
+// 100 m before the maneuver (roundabouts: the main prompt), a straight arrow with the next maneuver's symbol small in a corner, no street, no lanes. With lanes to show,
 // the far view with lanes instead, on the near view's panel: that arrow with the symbol on its tip, street, lanes.
 // Each event is one batch of calls, sent back to back:
 //   maneuver    RemoveAllItems(hidden buffer), the picture's items into it (SetFillColor whenever the colour changes),
@@ -74,7 +74,7 @@ const char* hudUnitText(int aa_unit);   // "m", "km", "mi", "ft", "yd"; "" when 
 
 bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b);
 
-// The far view (#255): the straight arrow in p's glyph box, where the near view's arrow goes, and the next maneuver's
+// The far view: the straight arrow in p's glyph box, where the near view's arrow goes, and the next maneuver's
 // symbol, small, in icon.
 void farPicture(const hudterm::ShapeSpec& next, const hudterm::HudProfile& p, const hudterm::Rect& icon,
                 hudterm::Picture& pic);
@@ -210,7 +210,7 @@ private:
     int layout_type_;        // its AA type, for the log
     bool has_layout_;        // laid out, and its way stays on this picture buffer (BMW's on the HUD's field always does)
     hudterm::Layout layout_;
-    bool close_;             // the near view is due: from the main prompt (or near_m) until the next maneuver
+    bool close_;             // the near view is due: from 10 s or 100 m (idrive; else the main prompt or near_m) until the next maneuver
     bool far_shown_;         // the picture queued is a far view: until the near view is due
     bool far_lanes_;         // ... the far view with lanes, on panel 1
     bool far_panel_;         // panel 11 is active

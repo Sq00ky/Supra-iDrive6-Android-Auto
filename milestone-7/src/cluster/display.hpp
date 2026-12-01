@@ -35,6 +35,10 @@ enum Approach { kApproachOff = 0, kApproachDistance, kApproachTime, kApproachIdr
 const char* approachName(Approach a);
 inline bool timedApproach(Approach a) { return a == kApproachTime || a == kApproachIdrive; }
 
+// The near view under the far view comes at this many seconds or metres before the maneuver.
+const int kJunctionS = 10;
+const int kJunctionM = 100;
+
 // 6WA lanes (Settings::hud_lanes, NBT_HUD_LANES as envFlag reads it): auto = on the HUD's own field only
 // (hud6wa_profile.hpp hudFarField).
 enum HudLanes { kHudLanesAuto = -1, kHudLanesOff = 0, kHudLanesOn = 1 };
@@ -63,7 +67,7 @@ struct Settings {
                            // 2 = the same without the 0x07 guiding model, 0 = full graph (NBT_KOMBI_NAV_INPLACE)
     bool junction;         // 6WA: a junction view (roads and route) in place of the arrow near a maneuver
                            // (NBT_HUD_JUNCTION=0 turns it off)
-    double near_m;         // 6WA: the junction view comes in at the main prompt (kApproachTime), or this close
+    double near_m;         // 6WA: the junction view comes in at the main prompt (kApproachTime), or this close; with idrive in the HUD: roundabouts only
     int hud_lanes;         // 6WA: the phone's lanes in their own layer, a HudLanes
     double media_refresh_s; // the idle text's panel is switched on again this often (0 = only when the text changes)
     double media_show_s;    // the idle text is cleared again this long after it changed (0 = it stays while it plays)

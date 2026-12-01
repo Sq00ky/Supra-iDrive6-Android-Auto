@@ -73,9 +73,6 @@ bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
 }
 
 namespace {
-const double kJunctionS = 10;    // the phone's last prompt: seconds ...
-const double kJunctionM = 100;   // ... and at least this many metres before the maneuver
-
 // A picture's items into handle h: fill colour and line width sent whenever they change.
 void addItems(Batch& b, uint16_t h, const Picture& pic, bool resetWidth = false) {
     int fill = -1, width = -1;
@@ -156,6 +153,7 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
         log("the cluster may have lost what we drew: drawing it again");
         redraw_ = true;
         fresh_ = true;
+        if (far_panel_) far_left_ = true;
         far_panel_ = false;
         far_lanes_ = false;
         stage_shown_ = 0;                    // the route and the lanes too, once the picture is back
