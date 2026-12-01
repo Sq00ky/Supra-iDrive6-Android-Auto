@@ -261,7 +261,7 @@ static void testHoldThenStation() {
     assert(!nextTileMessage(sv[1], 2500, m));
     dab(tap, kMostFktDabStation, dabStation(0xD002, "TESTFUNK", ""));
     expectMsg(sv[1], 1000, status(2, "DAB"));
-    expectMsg(sv[1], 1000, metadata("TESTFUNK", "", "TESTFUNK"));
+    expectMsg(sv[1], 1000, metadata("TESTFUNK", "", ""));
     assert(!nextTileMessage(sv[1], 700, m));   // the end of the hold sends nothing more
 
     const uint32_t t1 = monoMs();
@@ -333,7 +333,7 @@ static void testPhonePlaybackStopsTile() {
     AASession* s = newSession(tap, sv);
     dab(tap, kMostFktDabStation, dabStation(0xD001, "TESTFUNK", "Testfunk Radio"));
     openTile(sv[1]);
-    const Bytes meta = metadata("Testfunk Radio", "", "Testfunk Radio");
+    const Bytes meta = metadata("Testfunk Radio", "", "");
     expectMsg(sv[1], 2000, status(2, "DAB"));
     expectMsg(sv[1], 1000, meta);
     phoneSends(sv[1], 12, phoneMedia(2));
@@ -353,10 +353,10 @@ static void testNewSessionStartsOver() {
     dab(tap, kMostFktDabStation, dabStation(0xD001, "TESTFUNK", "Testfunk Radio"));
     openTile(sv[1]);
     expectMsg(sv[1], 2000, status(2, "DAB"));
-    expectMsg(sv[1], 1000, metadata("Testfunk Radio", "", "Testfunk Radio"));
+    expectMsg(sv[1], 1000, metadata("Testfunk Radio", "", ""));
     phoneSends(sv[1], 12, phoneMedia(2));
     expectMsg(sv[1], 1000, status(1, "DAB"));
-    expectMsg(sv[1], 1000, metadata("Testfunk Radio", "", "Testfunk Radio"));
+    expectMsg(sv[1], 1000, metadata("Testfunk Radio", "", ""));
     s->stop();
     close(sv[1]);
 

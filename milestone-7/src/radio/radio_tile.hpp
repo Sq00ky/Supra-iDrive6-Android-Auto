@@ -17,13 +17,14 @@ enum { kSettleMs = 300, kMaxDelayMs = 1000, kTuneHoldMs = 3000 };
 
 struct RadioTileView {
     bool show;                  // false: send nothing now
+    bool stationKnown;          // false: no station name, the fallback name stands in
     bool hold;                  // shown tuner tunes or waits for DL+ while playing: keep the last tile until holdUntilMs
     uint32_t holdUntilMs;
     const char* holdReason;     // NULL unless hold
     int state;                  // 1 stopped, 2 playing
     std::string source, song, artist, album;
     std::vector<uint8_t> art;
-    RadioTileView() : show(false), hold(false), holdUntilMs(0), holdReason(NULL), state(1) {}
+    RadioTileView() : show(false), stationKnown(false), hold(false), holdUntilMs(0), holdReason(NULL), state(1) {}
 };
 
 struct RadioTileSent {
@@ -84,8 +85,8 @@ inline RadioTileView radioTileView(const RadioState& s, bool phonePlaying, uint3
          radio_detail::holdFor(v, t.plusWaiting, t.plusWaitStartMs, kPlusWaitMs, nowMs, "waiting for DL+")))
         return v;
     v.source = kind == kTunerDab ? "DAB" : "FM";
-    const std::string station = t.name.empty() ? radio_detail::fallbackName(kind, t) : t.name;
-    v.album = t.name;
+    v.stationKnown = !t.name.empty();
+    const std::string station = v.stationKnown ? t.name : radio_detail::fallbackName(kind, t);
     if (!t.title.empty()) {
         v.song = t.title;
         v.artist = t.artist.empty() ? station : t.artist;
@@ -93,6 +94,7 @@ inline RadioTileView radioTileView(const RadioState& s, bool phonePlaying, uint3
         v.song = station;
         v.artist = t.text;
     }
+    if (!v.artist.empty()) v.album = t.name;   // without an artist Android Auto shows the album as the second line
     v.art = radioTileArt(s, kind);
     v.show = !v.song.empty();
     return v;

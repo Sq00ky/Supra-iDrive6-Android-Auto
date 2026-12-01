@@ -76,6 +76,19 @@ static void testWithoutTitle() {
     assert(radioTileView(s, false, kLater).artist == "");
 }
 
+static void testAlbumOnlyWithSecondLine() {
+    RadioState s;
+    dabStationShown(s);
+    RadioTileView v = radioTileView(s, false, kLater);
+    assert(v.song == "Testfunk Radio" && v.artist.empty() && v.album.empty() && v.stationKnown);
+    dabMsg(s, kMostFktDynamicLabel, label("Lauftext Probe"));
+    v = radioTileView(s, false, kLater);
+    assert(v.artist == "Lauftext Probe" && v.album == "Testfunk Radio");
+    dabMsg(s, kMostFktDlPlus, dlPlus("Probe Titel", ""));
+    v = radioTileView(s, false, kLater);
+    assert(v.song == "Probe Titel" && v.artist == "Testfunk Radio" && v.album == "Testfunk Radio");
+}
+
 static void testFmTitleBold() {
     RadioState s;
     fmHeard(s, 0xD002);
@@ -264,13 +277,13 @@ static void testFallbackNames() {
     dabAudible(d);
     dabMsg(d, kMostFktDynamicLabel, label("Lauftext Probe"));
     RadioTileView v = radioTileView(d, false, kLater);
-    assert(v.show && v.song == "DAB" && v.album.empty() && v.source == "DAB");
+    assert(v.show && v.song == "DAB" && v.album.empty() && !v.stationKnown && v.source == "DAB");
 
     RadioState f;
     fmAudible(f);
     fmMsg(f, kMostFktFmStation, fmStation("", 100000, -1), 1);
     v = radioTileView(f, false, 10);
-    assert(v.show && v.song == "FM 100.0" && v.album.empty() && v.source == "FM");
+    assert(v.show && v.song == "FM 100.0" && v.album.empty() && !v.stationKnown && v.source == "FM");
     fmMsg(f, kMostFktFmStation, fmStation("", 101000, -1), 1);
     assert(radioTileView(f, false, 5000).song == "FM 101.0");
     fmMsg(f, kMostFktFmStation, fmStation("", 100060, -1), 1);
@@ -289,7 +302,7 @@ static void testFmWithName() {
     RadioState s;
     fmHeard(s, 0xD002);
     const RadioTileView v = radioTileView(s, false, 10);
-    assert(v.show && v.song == "TESTFUNK" && v.album == "TESTFUNK" && v.source == "FM");
+    assert(v.show && v.song == "TESTFUNK" && v.album.empty() && v.stationKnown && v.source == "FM");
 }
 
 static void testPlaceholderJpeg() {
@@ -510,6 +523,7 @@ int main() {
     testSelectedTunerShowsBeforeItSpeaks();
     testTitleBold();
     testWithoutTitle();
+    testAlbumOnlyWithSecondLine();
     testFmTitleBold();
     testTitleWithFallbackName();
     testHoldWhileTuning();

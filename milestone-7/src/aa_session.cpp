@@ -1284,7 +1284,7 @@ void AASession::pushRadioTile(RadioTap* tap) {
     if (!v.show || !radioTileChanged(radio_sent_, v)) return;
     radioTileRemember(radio_sent_, v);
     const WallTime at;
-    if (v.album.empty()) printf("[RadioTile] %s no station name yet: \"%s\"\n", at.hms, v.song.c_str());
+    if (!v.stationKnown) printf("[RadioTile] %s no station name yet: \"%s\"\n", at.hms, v.song.c_str());
     const uint32_t t0 = monoMs();
     const bool ok = sendChannelMessage(AA_CH_LOCAL_MEDIA, localMediaStatus(v.state, v.source, std::vector<int>())) &&
                     sendChannelMessage(AA_CH_LOCAL_MEDIA, localMediaMetadata(v.song, v.artist, v.album, v.art));
