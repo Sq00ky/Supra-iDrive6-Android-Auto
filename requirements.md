@@ -41,6 +41,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_X20511I|BMW x3|G01|2018|
 |NBTevo_R19144I|BMW X3|G01|2018|
 |NBTevo_Y21432J|BMW M2|F87|2020|
+|NBTevo_X20511I|BMW M6|F06|2018|
 ||BMW 340i|F30|2018|
 ||BMW 3 Series|F30|2017|
 |NBTevo_Y22292I|BMW 3 Series|F30|2012 [Retrofit]|
