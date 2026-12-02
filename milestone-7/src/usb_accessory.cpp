@@ -392,6 +392,7 @@ UsbAccessory::UsbAccessory(ClientConnectedCallback callback, void* user_data, Ow
       watch_thread_(0),
       is_running_(false),
       phone_present_(false),
+      phone_waiting_(false),
       session_failed_(false),
       session_stale_(false),
       bridge_(NULL),
@@ -512,6 +513,7 @@ void UsbAccessory::stop() {
         direct_ = NULL;
     }
     setFlag(phone_present_, false);
+    setFlag(phone_waiting_, false);
     aoap::usbLog("[UsbAccessory] stopped.\n");
 }
 
@@ -637,6 +639,7 @@ void UsbAccessory::watchLoop() {
             }
         }
         setFlag(phone_present_, usbWantsPhone(androids, accs, accessory_plugged && accs.empty(), now));
+        setFlag(phone_waiting_, !bridge_ && owner == kTransportTcp && phoneLeftAlone(androids, accs));
 
         for (int i = 0; i < 5 && flag(is_running_); ++i) usleep(100000);
     }
@@ -660,6 +663,23 @@ bool UsbAccessory::usbWantsPhone(const std::vector<std::string>& androids, const
         if (!n || (n->sessions < kMaxSessionsPerNode && n->open_fails < kMaxOpenFails)) return true;
     }
     return false;
+}
+
+// What phoneWaiting() reports while a wireless session owns the car: a node USB has not finished with, or (io-usb) a
+// device still to be switched. Nothing is switched or opened meanwhile.
+bool UsbAccessory::phoneLeftAlone(const std::vector<std::string>& androids, const std::vector<std::string>& accs) {
+    for (size_t i = 0; i < androids.size(); ++i) {
+        const SwitchNode* s = NULL;
+        for (size_t j = 0; j < switches_.size(); ++j) {
+            if (switches_[j].name == androids[i]) s = &switches_[j];
+        }
+        if (!s || !s->done) return true;
+    }
+    for (size_t i = 0; i < accs.size(); ++i) {
+        const AccessoryNode* n = findNode(accs[i]);
+        if (!n || (n->sessions < kMaxSessionsPerNode && n->open_fails < kMaxOpenFails)) return true;
+    }
+    return direct_ && direct_->pendingPhones() > 0;
 }
 
 UsbAccessory::TriggerResult UsbAccessory::trigger(const char* path) {

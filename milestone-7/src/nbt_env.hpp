@@ -126,6 +126,12 @@ inline bool usbEnabled() { return usbSettingOn(getenv("NBT_USB"), usbFlagFileSet
 // first and connects over Wi-Fi instead of the cable, which is the one thing USB mode is meant to avoid.
 inline bool wirelessEnabledForTransport() { return wirelessEnabled() && !usbEnabled(); }
 
+// "Switch to USB?" (NBT_USB_OFFER=1 in nbt-aad.env, off by default, for testing): Wi-Fi stays the transport and the USB
+// watcher runs alongside it. A phone plugged in with no session gets USB at once; during a Wi-Fi session it gets a popup
+// (usb_offer.hpp) and only a press switches. Needs Wi-Fi: with "Android Auto over USB" ticked (cable only) or
+// NBT_WIRELESS=0 there is nothing to offer, and those win.
+inline bool usbOfferEnabled() { return envFlag("NBT_USB_OFFER") == 1 && wirelessEnabled() && !usbEnabled(); }
+
 // "Prompts on car radio (BT, beta)" (iDrive Settings checkbox; the "speech-bt" flag, resolved by nbt_paths.hpp so a
 // package install keeps it in its own data dir; NBT_SPEECH_BT=1 / 0 wins either way, same words as NBT_USB). Only
 // meaningful in Bluetooth audio mode, where it turns the speech path on with the nav prompter defaults and keeps the

@@ -67,7 +67,8 @@ public:
     // The daemon is stopping: asks the phone to end the session (ByeByeRequest, sent by the session thread) and waits
     // up to wait_ms for its answer, which ends the session. true: the session has ended. Thread-safe. Call it while
     // the connection is still up. Before the TLS handshake has finished nothing can be sent, and it just waits.
-    bool byeAndWait(uint32_t wait_ms);
+    // reason: the ByeByeReason sent (aa_control_msgs.hpp), QUIT unless the caller says otherwise.
+    bool byeAndWait(uint32_t wait_ms, int reason = 1 /* AA_BYE_REASON_QUIT */);
     // Touch forwarding (default on, NBT_TOUCH_FWD=0 disables): thread-safe, called from the touch thread.
     // Events are queued and sent by the session thread.
     void postTouchEvent(const TouchEventOut& ev);
@@ -138,8 +139,9 @@ private:
     // sinks send it; 0 = none (video).
     bool sendAvMediaAck(uint8_t channel, uint64_t rx_wall_ns = 0);
     bool sendAudioFocusResponse(uint8_t focus_state);
-    bool sendByeRequest();
+    bool sendByeRequest(int reason);
     bool pending_bye_;                             // guarded by touch_mutex_: send a ByeByeRequest on next drain
+    int pending_bye_reason_;                       // guarded by touch_mutex_: its ByeByeReason
     bool readExact(uint8_t* buffer, size_t length);
     static uint32_t rxTimeoutMs();
     bool isRunning() const;

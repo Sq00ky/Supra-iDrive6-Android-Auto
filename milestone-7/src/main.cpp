@@ -96,6 +96,9 @@
 #include "license_text.hpp"
 #include "tcp_server.hpp"
 #include "usb_accessory.hpp"
+#include "usb_offer.hpp"
+#include "usb_offer_osd.hpp"
+#include "aa_control_msgs.hpp"
 #include "session_owner.hpp"
 #include "aa_session.hpp"
 #include "bluetooth_manager.hpp"
@@ -645,6 +648,11 @@ static void writeUiState(const char* state, int overlay, bool favouritePeek) {
 }
 static volatile bool g_sessionActive = false;   // AA session running (set by connect/end callbacks)
 static nbt::SessionOwner g_owner;               // which transport that session came in on (session_owner.hpp)
+// NBT_USB_OFFER=1: Wi-Fi by default, a "switch to USB?" popup for a phone plugged in during a Wi-Fi session.
+static nbt::UsbOffer g_usbOffer;
+// Accepted, and the Wi-Fi session was asked to end with a ByeByeRequest (serviceUsbOffer): only from then on may the USB
+// watcher switch the phone while a Wi-Fi session is still there (the phone did not answer the goodbye in time).
+static volatile bool g_offerByeDone = false;
 static pthread_mutex_t g_connectMutex = PTHREAD_MUTEX_INITIALIZER;   // serializes startSession() (TCP and USB)
 static bool wirelessSessionActive() { return g_owner.get() == nbt::kTransportTcp; }
 static nbt::VideoManager* g_video = NULL;       // for the session callbacks (valid between init and teardown)
@@ -1696,7 +1704,13 @@ static void onSessionEnded(void* user_data) {
 // UsbAccessory: no new USB session (and no accessory switch) while a phone is already connected, and a USB bridge
 // whose session is over (owner no longer USB) is ended.
 static nbt::Transport sessionOwner(void*) {
-    return g_owner.get();
+    const nbt::Transport o = g_owner.get();
+    // NBT_USB_OFFER: the driver accepted the popup and the Wi-Fi session was asked to end (ByeByeRequest) but is still
+    // there, so USB may switch the phone anyway; startSession() then lets the USB session replace the Wi-Fi one. Wi-Fi
+    // keeps going if the phone never comes over the cable. Normally the goodbye ends the session first and USB sees
+    // a free car here.
+    const bool granted = o == nbt::kTransportTcp && g_usbOffer.takeoverGranted() && g_offerByeDone;
+    return granted ? nbt::kTransportNone : o;
 }
 
 // The one way a session starts, for both transports (the TCP accept / connector threads and the USB watch thread
@@ -1713,13 +1727,25 @@ static void startSession(int client_fd, nbt::TcpServer* server, nbt::Transport t
         pthread_mutex_unlock(&g_connectMutex);
         return;
     }
-    if (!nbt::mayStart(cur, t)) {
+    // NBT_USB_OFFER: the driver chose USB, so a phone that comes back over Wi-Fi meanwhile (it lost its Wi-Fi session)
+    // is turned away until the USB session has started.
+    if (t == nbt::kTransportTcp && g_usbOffer.takeoverGranted()) {
+        printf("[UsbOffer] [%9.3f] refusing the wireless connection on fd %d: switching this phone to USB\n", upSec(),
+               client_fd);
+        close(client_fd);
+        pthread_mutex_unlock(&g_connectMutex);
+        return;
+    }
+    const bool takeover = t == nbt::kTransportUsb && cur == nbt::kTransportTcp && g_usbOffer.takeoverGranted();
+    if (!takeover && !nbt::mayStart(cur, t)) {
         printf("[Main] [%9.3f] %s Android Auto session running: refusing the %s connection on fd %d\n", upSec(),
                nbt::transportName(cur), nbt::transportName(t), client_fd);
         close(client_fd);
         pthread_mutex_unlock(&g_connectMutex);
         return;
     }
+    if (takeover) printf("[UsbOffer] [%9.3f] the phone is on USB: ending the Wi-Fi session for it\n", upSec());
+    if (t == nbt::kTransportUsb) g_usbOffer.takeoverDone();
     // End the session this one replaces (a wireless phone that reconnected before we noticed it left) before
     // starting: its onSessionEnded() runs now, so it cannot clear the new session's flags afterwards.
     g_session.stop();
@@ -1916,8 +1942,94 @@ static void syncVolOsdSurface(nbt::VideoManager& vm) {
            want ? "added on top of 1280 in" : "taken out of", now ? "" : " (picture hidden: applied when it is shown)");
 }
 
+// ---- "Switch to USB?" popup (NBT_USB_OFFER=1) -----------------------------------------------------------------------
+static nbt::UsbOfferOsd g_usbOfferOsd;
+static void* g_usbOfferParent = NULL;   // main loop: the projection window the popup window was made for
+static bool g_usbOfferOn = false;       // main loop: its window is up
+
+static double offerTouchParam(const char* name, double def) {
+    const char* e = getenv(name);
+    return (e && *e) ? strtod(e, NULL) : def;
+}
+
+// A finger put down on the popup answers it; that finger never reaches the phone, up to its release.
+static bool offerTouch(const nbt::TouchEventOut& ev) {
+    static bool s_held = false;
+    if (s_held) {
+        if (ev.action == 1) s_held = false;   // the last finger up
+        return true;
+    }
+    if (ev.action != 0 || ev.n <= 0 || !g_usbOffer.visible()) return false;
+    int x, y, w, h;
+    if (!g_usbOfferOsd.rect(x, y, w, h)) return false;
+    // The touch forwarder's own panel -> canvas mapping (touch_probe.cpp), run backwards.
+    static const double sx = offerTouchParam("NBT_TOUCH_SX", nbt::touchScale());
+    static const double sy = offerTouchParam("NBT_TOUCH_SY", nbt::touchScale());
+    static const double ox = offerTouchParam("NBT_TOUCH_OX", nbt::defaultTouchOffsetX(nbt::carConfig()));
+    static const double oy = offerTouchParam("NBT_TOUCH_OY", 0.0);
+    const int i = ev.index >= 0 && ev.index < ev.n ? ev.index : 0;
+    if (!nbt::usbOfferTouchHit(ev.p[i].x, ev.p[i].y, sx, sy, ox, oy, x, y, w, h)) return false;
+    if (!g_usbOffer.accept()) return false;
+    printf("[UsbOffer] [%9.3f] tap on the popup: USB accepted\n", upSec());
+    s_held = true;
+    return true;
+}
+
+// Main loop, every tick. onScreen: the Android Auto picture is shown.
+static void serviceUsbOffer(nbt::VideoManager& vm, bool onScreen) {
+    if (!nbt::usbOfferEnabled()) return;
+    // One popup window per projection window, like the volume pill (it reads the panel size from it).
+    if (vm.hasWindow() && (void*)vm.screenWindow() != g_usbOfferParent) {
+        if (g_usbOfferOn) {   // out of the render order before its window goes
+            vm.setOfferSurface(0);
+            vm.applyOverlayOrder();
+            g_usbOfferOsd.stop();
+        }
+        g_usbOfferParent = (void*)vm.screenWindow();
+        g_usbOfferOn = g_usbOfferOsd.start(g_usbOfferParent);
+    }
+    const int surface = (g_usbOfferOn && g_usbOfferOsd.surfaceReady()) ? nbt::UsbOfferOsd::kSurfaceId : 0;
+    if (surface != vm.offerSurface()) {
+        vm.setOfferSurface(surface);
+        const bool now = vm.applyOverlayOrder();
+        printf("[UsbOffer] popup surface %d %s the Android Auto layer%s\n", nbt::UsbOfferOsd::kSurfaceId,
+               surface ? "added under the volume pill in" : "taken out of",
+               now ? "" : " (picture hidden: applied when it is shown)");
+    }
+    nbt::UsbAccessory* usb = g_usb;
+    const bool wifi = g_sessionActive && g_owner.get() == nbt::kTransportTcp;
+    g_usbOfferOsd.setSecondsLeft(
+        g_usbOffer.step(monoMs(), wifi, usb && usb->phoneWaiting(), onScreen && vm.offerSurface() > 0));
+
+    // Accepted: end the Wi-Fi session with a goodbye first, so the phone knows it ended on purpose and does not try to
+    // get back on Wi-Fi while it is asked to start over USB (car 2026-12-01: cut without one, the phone stayed silent on
+    // USB and kept reopening Bluetooth). Once it is gone the USB watcher sees a free car and switches the phone as for
+    // any plug-in. No answer within kByeMs: the session is replaced by the USB one as before (g_offerByeDone).
+    static const uint32_t kByeMs = 1000;
+    if (g_usbOffer.granted() && !g_offerByeDone) {
+        if (g_sessionActive && g_owner.get() == nbt::kTransportTcp) {
+            printf("[UsbOffer] [%9.3f] ending the Wi-Fi session with a ByeByeRequest before the phone goes to USB\n",
+                   upSec());
+            const double t0 = upSec();
+            // Reason DEVICE_SWITCH, not QUIT: after QUIT the A53 left the car's Bluetooth during the USB session and
+            // never came back on Wi-Fi after the unplug (car 2026-12-01, 16:17). Main loop waits: the popup is gone.
+            const bool ended = g_session.byeAndWait(kByeMs, nbt::AA_BYE_REASON_DEVICE_SWITCH);
+            if (ended)
+                printf("[UsbOffer] [%9.3f] the phone ended the Wi-Fi session after %.0f ms: USB takes it from here\n",
+                       upSec(), (upSec() - t0) * 1000.0);
+            else
+                printf("[UsbOffer] [%9.3f] no answer to the ByeByeRequest in %u ms: the USB session will replace the "
+                       "Wi-Fi one\n", upSec(), (unsigned)kByeMs);
+        }
+        g_offerByeDone = true;
+    } else if (!g_usbOffer.granted()) {
+        g_offerByeDone = false;
+    }
+}
+
 static void onTouchEvent(const nbt::TouchEventOut& ev, void* user) {
     if (!g_inputToPhone) return;   // iDrive owns the screen (driver exited AA or reverse camera)
+    if (offerTouch(ev)) return;    // NBT_USB_OFFER: a tap on the "switch to USB?" popup
     static_cast<nbt::AASession*>(user)->postTouchEvent(ev);
 }
 
@@ -2211,6 +2323,20 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         return;
     }
     if (!g_inputToPhone) return;   // knob drives iDrive while it owns the screen
+    // NBT_USB_OFFER: a knob push while the "switch to USB?" popup is up answers it; that push (down, repeats and up)
+    // never reaches the phone.
+    if (ev.kind == 1 && ev.keycode == nbt::AAK_DPAD_CENTER) {
+        static bool s_offerPush = false;
+        if (s_offerPush) {
+            if (!ev.down) s_offerPush = false;
+            return;
+        }
+        if (ev.down && g_usbOffer.accept()) {
+            printf("[UsbOffer] [%9.3f] knob push on the popup: USB accepted\n", upSec());
+            s_offerPush = true;
+            return;
+        }
+    }
     if (ev.kind == 1 && ev.keycode == nbt::AAK_HOME) {
         if (menuOpensIdrive()) {
             if (ev.down) {
@@ -2704,6 +2830,21 @@ int main(int argc, char* argv[]) {
         if (usb.start()) g_usb = &usb;
         else printf("[Main] Android Auto over USB failed to start.\n");
     }
+    {
+        const char* offerEnv = getenv("NBT_USB_OFFER");
+        if (offerEnv && *offerEnv && !nbt::usbOfferEnabled())
+            printf("[Main] NBT_USB_OFFER=%s ignored: %s\n", offerEnv,
+                   nbt::envFlag("NBT_USB_OFFER") != 1 ? "not a 1 / on / yes / true"
+                   : nbt::usbEnabled() ? "Android Auto over USB (cable only) is selected"
+                                       : "wireless is off (NBT_WIRELESS=0)");
+    }
+    if (!nbt::usbEnabled() && nbt::usbOfferEnabled()) {
+        printf("[Main] NBT_USB_OFFER=1: Wi-Fi stays on; a phone on the USB cable gets USB when no session runs, and a "
+               "\"switch to USB?\" popup during a Wi-Fi session (through %s)\n",
+               nbt::usbDirectEnabled() ? "io-usb" : "/dev/oap* (NBT_USB_DIRECT=0)");
+        if (usb.start()) g_usb = &usb;
+        else printf("[Main] USB watcher failed to start: no USB offer this run.\n");
+    }
 
     // 5. Initialize Bluetooth SDP Subsystem (Advertise Wireless AA UUID)
     nbt::BluetoothManager bluetooth;
@@ -3136,6 +3277,7 @@ int main(int argc, char* argv[]) {
             }
         }
         g_inputToPhone = (want && act) ? 1 : 0;
+        serviceUsbOffer(video, want && act);   // NBT_USB_OFFER: the "switch to USB?" popup
         nbt::setTouchOwned(g_inputToPhone != 0);      // UDP 30567 goes back to the HMI whenever iDrive has the screen
         const bool previewGeometryChanged = video.setFavouritePreview(want && favouritePeek);
         if (previewGeometryChanged && !favouritePeek) {
@@ -3217,6 +3359,7 @@ int main(int argc, char* argv[]) {
     g_audioBackend->cancelPending();   // no queued audioconn starts while we tear down
     video.setVisible(false);   // give iDrive back first: any of the stop() calls below may block
     g_volumeOsd.setShown(false);
+    g_usbOfferOsd.setSecondsLeft(0);
     printf("[Main] [+%.2f s] overlay hidden\n", upSec() - t0);
     if (mic_live) g_audioBackend->stopMic(mic);
     voice.deactivate("shutdown");   // never leave the car mic scenario active behind us
