@@ -1,6 +1,8 @@
 # NBT Evo emulator compatibility — 2026-11-30
 
-This is the historical tested **v1.9.124 / RHMI 102 integration** (`7df8f67ee2d245c3`), not the newer upstream-main v1.9.125 PR binary. Validation of the main-based port will be reported separately; no results for that candidate are inferred here.
+This is the historical tested **v1.9.124 / RHMI 102 integration** (`7df8f67ee2d245c3`). The upstream-main v1.9.125 port has a [separate, narrower revalidation](MAIN_REVALIDATION.md); these full settings/app results are not inferred for that newer binary.
+
+The pinned [IDEmu execution/fixture guide](https://github.com/FreZZZeR/IDEmu/blob/7eb8444a52e7da406bea453e156b62ab4bdc9352/docs/verification/NBT_EMULATION_SETUP.md) and [stock-file BOM](https://github.com/FreZZZeR/IDEmu/blob/7eb8444a52e7da406bea453e156b62ab4bdc9352/docs/verification/NBT_STOCK_SERVICE_BOM_2026-11-30.json) describe the modified boot chain, graphics translation, native PPS/MM-Renderer, synthetic diagnostics and extra RAM overlays. The normal builder does not assemble this extended application fixture.
 
 Five exact firmware stands passed the checks below with the same frozen IDEmu shim and NBT-AAD candidate003. These results cover guest HMI menus, settings, synthetic diagnostic reads, patch installation and process lifecycle. **No vehicle or phone was connected; projection and hardware compatibility are not established.**
 
@@ -31,7 +33,7 @@ Tested provenance:
 - NBT-AAD v1.9.124/RHMI 102, base `ab2812986f5341cacc588ac09dc628d620ba169e`, tested working-tree fingerprint `7df8f67ee2d245c3`. Full source-manifest and binary hashes are in the companion JSON.
 - N57 `888c1c2511860c77a29950723e6f27d81464e970`; 105 production inputs match `e4f0d1681591823b7fa1a35bae4354c319d554fd`. CarPlay baseline `2b1877f02f23324650d448cdbf2ff490ee0fe05a`; the local 030 port is based on `5a2a44fce0e55f9fee2b7e318f08ca661302a275`.
 
-This document was added after the tested code freeze; it does not relabel a later documentation commit as a separately boot-tested build. SHA-256 checks confirmed unchanged original/stock-copy images and matching frozen code, libraries and staged applications. All owned VMs/renderers stopped. Runs used cold boot, SMP 2, no snapshots, no NIC, no SSH/CAN/GPS bridges or map service, and native PPS/MM-Renderer.
+This document was added after the tested code freeze; it does not relabel a later documentation commit as a separately boot-tested build. SHA-256 checks confirmed unchanged original/stock-copy images and matching frozen code, libraries and staged applications. The boot IFS was repacked and the shim patched HMI memory; this was not an untouched stock boot chain. All owned VMs/renderers stopped. Runs used cold boot, SMP 2, no snapshots, no NIC, no external SSH/CAN/GPS bridges or map downloads, and native PPS/MM-Renderer. Internal CAN/GPS, V850, MOST and local MapService plumbing remained active; the AAD-only fault fixture used a smaller service set.
 
 Earlier input, blackout and false early-Stop failures remain regression evidence. External host Quit events and sleep affected superseded attempts and are excluded from final counts; no host sleep occurred during the final window. On 030, pausing the test controller after AAD pages caused a host timeout while recapturing the mature graph; a separate finalizer checked fresh HMI health and completed cleanup.
 

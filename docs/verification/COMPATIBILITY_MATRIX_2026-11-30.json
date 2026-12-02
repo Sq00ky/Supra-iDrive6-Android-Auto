@@ -246,7 +246,10 @@
     "snapshots": false,
     "NIC": "none",
     "SSH_CAN_GPS_bridges": false,
-    "map_service": false,
+    "map_downloads": false,
+    "internal_map_service_plumbing": true,
+    "internal_virtual_car_simulation": true,
+    "untouched_stock_boot_chain": false,
     "native_PPS_and_factory_MMR_staged_before_HMI": true,
     "host_sleep_during_final_run": false
   },
