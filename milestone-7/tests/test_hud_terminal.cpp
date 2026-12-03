@@ -166,6 +166,44 @@ static void testMeasure() {
     printf("  measure: a late answer taken, its copies ours, another handle and an error let go, asked again on a move, not on a repeat\n");
 }
 
+static void testMeasureRefusedAfterTakeover() {
+    Config c = config();
+    c.measureHandle = 5;
+    Core k = readyCore(c);
+    most::Msg msg;
+    assert(k.next(0, msg) && msg.fkt == kGetSize);
+
+    Wire factory = navAnswer(0xC02, std::vector<uint8_t>(3, 0));
+    k.onMessage(factory.v, 1);
+    assert(k.status() == kNavActive);
+
+    // The cluster replied to the discarded startup measurement while factory navigation held the HUD.
+    const uint8_t payload[] = {0x00, 0x05, 0x07, 0x01};
+    Wire refused(kHost, kSelf, kGetSize, most::kOpErrorAck, std::vector<uint8_t>(payload, payload + sizeof(payload)));
+    k.onMessage(refused.v, 2);
+    k.onMessage(refused.v, 3);
+    assert(k.status() == kNavActive && k.stats().errors == 0 && k.stats().lateErrors == 2);
+
+    const uint32_t ready = c.navQuietMs + 4;
+    assert(k.claim(ready));
+    assert(k.next(ready, msg) && msg.fkt == kGetSize);
+    k.onMessage(refused.v, ready + 1);
+    int w, h;
+    assert(k.status() == kReady && !k.measuredSize(w, h));
+    assert(k.submit(batchOf(1), ready + 2) == kQueued);
+    assert(pumpAnswered(k, ready + 2) == 1 && k.stats().batchesDone == 1);
+
+    const uint8_t otherPayload[] = {0x00, 0x04, 0x07, 0x01};
+    Wire other(kHost, kSelf, kGetSize, most::kOpErrorAck,
+               std::vector<uint8_t>(otherPayload, otherPayload + sizeof(otherPayload)));
+    k.onMessage(other.v, ready + 3);
+    assert(k.status() == kFailed && k.stats().errors == 1);
+
+    Core withoutMeasurement = readyCore();
+    withoutMeasurement.onMessage(refused.v, 2);
+    assert(withoutMeasurement.status() == kFailed);
+}
+
 static void testReplyBarrier() {
     Core k = readyCore();
     Batch b("ordered");
@@ -1022,6 +1060,7 @@ static void testWatchOnly() {
 int main() {
     testStatusAndOffline();
     testMeasure();
+    testMeasureRefusedAfterTakeover();
     testReplyBarrier();
     testRequestBytes();
     testRefusals();

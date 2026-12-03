@@ -349,8 +349,7 @@ void Core::onMessage(const most::View& m, uint32_t now) {
 }
 
 // ErrorAck (9) carries the handle first, like every answer to an Ack method; Error (F) does not, so it matches on the
-// function alone. An error fails the terminal even when it matches nothing in flight: one of our calls is wrong. Only
-// an answer to a call we dropped a moment ago is let go (see the header).
+// function alone. A refusal fails the terminal unless it belongs to a dropped call or the optional size measurement.
 void Core::onAnswer(const most::View& m, uint32_t now) {
     if (m.op == most::kOpProcessingAck || m.op == most::kOpProcessing) return;   // still working: the timeout stands
     bool sized = (m.op == most::kOpResultAck || m.op == most::kOpStatus) && (m.len == 6 || m.len == 7);
@@ -384,6 +383,12 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         ++stats_.lateErrors;
         printf("[HudTerm] %s(%X) to %03X %s handle %u, a call dropped when the terminal left ready: not a failure\n",
                most::opName(m.op), m.op, m.fkt, fktName(m.fkt), h);
+        return;
+    }
+    if (!matched && m.op == most::kOpErrorAck && m.fkt == kGetSize && cfg_.measureHandle && h == cfg_.measureHandle) {
+        // Factory navigation or a display change can drop the optional measurement before its reply arrives.
+        ++stats_.lateErrors;
+        printf("[HudTerm] late ImageGetSize refusal ignored; keeping the current bounds\n");
         return;
     }
     if (error) {
