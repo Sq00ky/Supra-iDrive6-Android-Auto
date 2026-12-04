@@ -25,6 +25,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          46: "Show directions at any distance",       # 45 = Version row/page title, 46 = the "at any distance" box
          47: "Disable logging (performance test)",     # 47 = no-log checkbox (rhmiapp-56); env NBT_NO_LOG wins
          54: "Cluster map profile", 55: "Off", 56: "Automatic", 57: "Toyota Supra (J29)", 58: "BMW G30",
+         100001: "Rolls-Royce IC High HUD", 100002: "BMW F-series 6WB HUD",
+         100003: "BMW F-series 6WB HUD (NBT layout)",
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
