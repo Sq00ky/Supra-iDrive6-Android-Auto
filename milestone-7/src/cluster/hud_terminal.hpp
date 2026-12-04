@@ -46,6 +46,11 @@
 //     traffic is a car test still to do. Its state is kept when the link drops (a route that ended meanwhile leaves us
 //     yielded until the next one ends, the safe side) and reset when the host changes.
 //
+// A cold cluster answers late: for minutes after a cold start every answer came alike 1.1 to 7.5 s after its call, none
+// was lost (6WA, 2026-11-20). So replyMs is long, and the cluster's copy of an answer to us is ours while its call
+// waits and within copyMs of the call or of our answer. A window from the call alone took a late copy for the
+// navigation drawing; one of replyMs would take the navigation for our copies for that long.
+//
 // Answers to calls the terminal dropped (leaving kReady drops the calls in flight) can still arrive. Within replyMs of
 // the drop, a success is a stray and an error is counted (lateErrors) and does not fail the terminal: a navigation
 // taking over the instances can make a call of ours fail that was fine when it was sent.
@@ -66,15 +71,16 @@ const char* statusName(Status s);
 struct Config {
     HandleSet handles;       // the only handles calls may use
     int navFrame;            // the factory navigation's frame instance: SetVisibility(navFrame, 0) ends a route
-    uint32_t replyMs;        // per call, and the copy window
+    uint32_t replyMs;        // per call: no answer in this long fails the terminal
+    uint32_t copyMs;         // the copy window; an answer later than this is slow
     uint32_t navQuietMs;     // quiet after the frame went off before the navigation counts as finished
     unsigned maxInFlight;    // calls sent and not yet answered; a batch goes out back to back up to this
     unsigned maxBatch;       // calls in one batch
     bool logBatches;         // a line per finished batch (otherwise only status changes, refusals and failures)
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
-    Config() : navFrame(-1), replyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32), logBatches(false),
-               measureHandle(0) {}
+    Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
+               logBatches(false), measureHandle(0) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -87,7 +93,9 @@ struct Batch {
     uint8_t slot;            // Slot; kSlotAll (a clear) replaces every waiting batch
     Batch() : full(false), slot(kSlotMain) {}
     explicit Batch(const char* l, bool f = false, uint8_t s = kSlotMain) : label(l), full(f), slot(s) {}
-    void add(uint16_t fkt, const std::vector<uint8_t>& p) { calls.push_back(Call(fkt, p)); }
+    void add(uint16_t fkt, const std::vector<uint8_t>& p, bool afterReplies = false, bool allowTimeout = false) {
+        calls.push_back(Call(fkt, p, afterReplies, allowTimeout));
+    }
 };
 
 enum SubmitResult {
@@ -103,6 +111,7 @@ struct TerminalStats {
     uint32_t batches, batchesDone, batchesDropped, replaced, merged, refused;
     uint32_t calls, answers, copies, strays, navMsgs, timeouts, errors, lateErrors;
     uint32_t remeasures;     // the guidance moved (kGuidanceMovedFkt): the picture buffer asked again
+    uint32_t slow;           // answers later than copyMs
 };
 
 class Core {
@@ -132,6 +141,10 @@ public:
     uint16_t host() const { return host_; }
     // The cluster's answer to the measureHandle ImageGetSize, once it has arrived; false until then.
     bool measuredSize(int& w, int& h) const;
+    // TextareaSetText calls the cluster answered with an error (a glyph its font lacks), and the last one's handle.
+    uint32_t textRefusals(uint16_t* lastHandle) const;
+    // A measurement is due or awaited and not yet late: a picture drawn now would be on the last size.
+    bool measuring() const { return measureDue_ || (measureInFlight_ && !measureLate_); }
     // How long until tick() has something to do, for the send thread's wait; a large value when nothing is timed.
     uint32_t msUntilDeadline(uint32_t now) const;
     // A status change since the last call, for the listener.
@@ -139,7 +152,7 @@ public:
     TerminalStats stats() const { return stats_; }
 
 private:
-    struct InFlight { uint16_t fkt, handle; uint32_t sentMs; };
+    struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
 
     void onAnswer(const most::View& m, uint32_t now);
     void onNav(const most::View& m, uint32_t now);
@@ -147,7 +160,9 @@ private:
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
     void dropWork(uint32_t now);
+    void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
+    bool awaited(const most::View& m, uint32_t now) const;
     void finishIfDone(uint32_t now);
 
     Config cfg_;
@@ -175,12 +190,14 @@ private:
     // inFlight_, so no answer keeps the defaults instead of failing the terminal; a late one is still taken.
     bool measureDue_;        // ready, not yet asked this ready-session
     bool measureInFlight_;   // asked, waiting for the answer
-    bool measureLate_;       // past the reply timeout, and still listening
+    bool measureLate_;       // past copyMs, and still listening
     uint32_t measureSentMs_;
     bool haveSize_;
     int sizeW_, sizeH_;
     std::vector<uint8_t> movedTo_;   // the last place the cluster named in kGuidanceMovedFkt
     bool haveMovedTo_;
+    uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
+    uint16_t lastRefusedText_;       // the handle of the last one
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.
@@ -199,10 +216,16 @@ public:
     // The cluster's picture-buffer size (ImageGetSize), once it has arrived; false until then, or when the transport
     // does not measure. A driver fits its box to it. Default false: a test fake need not implement it.
     virtual bool measuredSize(int& w, int& h) const { (void)w; (void)h; return false; }
+    // The picture buffer is being measured (again, once the guidance moved) and the answer is not late yet: a driver
+    // waits with its picture. Default false.
+    virtual bool measuring() const { return false; }
     // A new guidance of ours meets a navigation we yield to: take the HUD over when that navigation has been quiet for
     // navQuietMs, even with its route still on screen (Core::claim). True when the terminal is then ready. Default
     // false: a test fake need not implement it.
     virtual bool claim() { return false; }
+    // How many TextareaSetText calls the cluster refused since the start, and the last one's handle: a driver that sent
+    // letters the font may lack sends that text again without them. Default 0: a test fake need not implement it.
+    virtual uint32_t textRefusals(uint16_t* lastHandle) const { if (lastHandle) *lastHandle = 0; return 0; }
 };
 
 // A Core on its own thread. attach() before the client's start(). The listener runs on the terminal's thread with no
@@ -230,7 +253,9 @@ public:
     bool waiting(int slot) const;
     bool waitIdle(uint32_t ms);
     bool measuredSize(int& w, int& h) const;
+    bool measuring() const;
     bool claim();
+    uint32_t textRefusals(uint16_t* lastHandle) const;
     TerminalStats stats() const;
     void logHealth();                             // one line, from main's 60 s loop
 

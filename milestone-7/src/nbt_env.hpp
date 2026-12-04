@@ -144,12 +144,36 @@ static const char* const kPhoneGpsFlagName = "phone-gps";
 inline bool phoneGpsFlagFileSet() { return flagSet(kPhoneGpsFlagName); }
 inline bool phoneGpsEnabled() { return usbSettingOn(getenv("NBT_PHONE_GPS"), phoneGpsFlagFileSet()); }
 // "Native Functionality Media Controls Restore" (iDrive Settings checkbox, rhmiapp-45; flag kLciMediaFlagName, a hand-made
-// one also counts; NBT_LCI_MEDIA=1 / 0 wins either way, same words as NBT_USB). Off by default: the steering wheel's
-// previous / next / play-pause (MOST 15/02, car/mfl.hpp, NBT_MFL_*) become Android media keys only with it on, and
-// still only in a non-Bluetooth audio mode. Read at the start of the daemon.
+// one also counts; NBT_LCI_MEDIA=1 / 0 wins either way, same words as NBT_USB). The steering wheel's previous / next /
+// play-pause (MOST 15/02, car/mfl.hpp, NBT_MFL_*) become Android media keys only with it on, and still only in a
+// non-Bluetooth audio mode. Since kl4 the default is ON whenever native audio is the audio path (browser mode,
+// "Use Native Audio instead of Bluetooth"): in browser mode iDrive's own keys command the Bluetooth source and are
+// lost, so a second setting would only be a way to break it. The checkbox is hidden then (rhmiapp), the flag file no
+// longer matters, and only an explicit NBT_LCI_MEDIA in nbt-aad.env can turn it off. In Bluetooth mode it is off
+// unless the flag file says otherwise. Read at the start of the daemon.
 static const char* const kLciMediaFlagName = "lci-media";
 inline bool lciMediaFlagFileSet() { return flagSet(kLciMediaFlagName); }
-inline bool lciMediaKeysEnabled() { return usbSettingOn(getenv("NBT_LCI_MEDIA"), lciMediaFlagFileSet()); }
+// Pure part (host-tested): is native audio (browser mode) the effective audio path? The same precedence as
+// audio/config.hpp::audioModeSetting() - NBT_AUDIO_MODE, then NBT_AUDIO_BT, then the "native-audio" checkbox - so this
+// file can answer the one question the restore setting asks without including the audio config.
+inline bool nativeAudioActiveSetting(const char* mode, int bt, bool nativeFlag) {
+    if (mode && *mode) {
+        if (strcmp(mode, "browser") == 0) return true;
+        if (strcmp(mode, "bt") == 0 || strcmp(mode, "a2i") == 0) return false;
+    }
+    if (bt >= 0) return false;                      // NBT_AUDIO_BT set: bt (1) or a2i (0), never browser
+    return nativeFlag;
+}
+inline bool nativeAudioActive() {
+    return nativeAudioActiveSetting(getenv("NBT_AUDIO_MODE"), envFlag("NBT_AUDIO_BT"), flagSet("native-audio"));
+}
+// Pure part (host-tested): an explicit env value wins, otherwise the flag file and native audio each turn it on.
+inline bool lciMediaEnabledSetting(const char* env, bool flagFileSet, bool nativeAudio) {
+    return usbSettingOn(env, flagFileSet || nativeAudio);
+}
+inline bool lciMediaKeysEnabled() {
+    return lciMediaEnabledSetting(getenv("NBT_LCI_MEDIA"), lciMediaFlagFileSet(), nativeAudioActive());
+}
 // Native audio: the Android Auto track title in the J29 cluster's track list and the thumb-wheel press on Previous /
 // Next title (cluster/ric_media.hpp) come with the same setting (v1.9.116). NBT_KOMBI_TRACKS=1 / 0 wins either way.
 // Native audio: the camera's two-finger gesture becomes AA key 87 (next track, gesture_sniff.hpp) unless the iDrive
@@ -160,6 +184,12 @@ inline bool lciMediaKeysEnabled() { return usbSettingOn(getenv("NBT_LCI_MEDIA"),
 static const char* const kGestureMuteFlagName = "gesture-mute";
 inline bool gestureSkipEnabled() { return usbSettingOn(getenv("NBT_GESTURE_SKIP"), !flagSet(kGestureMuteFlagName)); }
 inline bool kombiTracksEnabled() { return usbSettingOn(getenv("NBT_KOMBI_TRACKS"), lciMediaKeysEnabled()); }
+
+inline const char* clusterProfile(char* flag, size_t size) {
+    const char* profile = getenv("NBT_CLUSTER");
+    if (!(profile && *profile) && flagText("cluster", flag, size)) profile = flag;
+    return profile && *profile ? profile : "j29";
+}
 // "CarPlay compatibility" (iDrive Settings checkbox, rhmiapp-54-cpcompat; flag kCpCompatFlagName, a hand-made one
 // also counts; NBT_CP_COMPAT=1 / 0 wins either way, same words as NBT_USB). Off by default: for cars that use the
 // factory CarPlay as well as Android Auto (issue #156). On = the three CarPlay fixes: Android Auto yields

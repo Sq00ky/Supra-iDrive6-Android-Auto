@@ -53,7 +53,7 @@ const uint16_t kGuidanceMovedFkt = 0xCFF;
 enum Fkt {
     kSetVisibility = 0x204, kIsVisible = 0x205, kSwitchVisibility = 0x20E, kTextareaSetText = 0x210,
     kSetLineColor = 0x218, kSetLineWidth = 0x219, kSetFillColor = 0x21B, kSetFillMode = 0x21C, kAddPolygon = 0x21D,
-    kAddCircle = 0x21E, kRemoveAllItems = 0x220, kGetSize = 0xC04, kAddCircleDiameter = 0xC09
+    kAddCircle = 0x21E, kRemoveAllItems = 0x220, kPotentiometerSetValue = 0x227, kGetSize = 0xC04, kAddCircleDiameter = 0xC09
 };
 enum PolyType { kPolyline = 2, kPolygon = 3 };
 enum { kMaxPoints = 99, kMaxTextChars = 32, kMaxHandle = 255 };
@@ -81,7 +81,7 @@ inline const char* fktName(uint16_t f) {
         case 0x21F: return "ImageRemoveItem";
         case kRemoveAllItems: return "ImageRemoveAllItems";
         case 0x226: return "PotentiometerSetType";
-        case 0x227: return "PotentiometerSetValue";
+        case kPotentiometerSetValue: return "PotentiometerSetValue";
         case 0x229: return "PotentiometerSetRange";
         case 0x22B: return "FrameAddItem";
         case 0x300: return "TerminalInterface";
@@ -134,6 +134,13 @@ inline std::vector<uint8_t> switchVisibility(uint16_t hide, uint16_t show) {
     std::vector<uint8_t> p; putBe16(p, hide); putBe16(p, show); return p;
 }
 inline std::vector<uint8_t> removeAllItems(uint16_t h) { std::vector<uint8_t> p; putBe16(p, h); return p; }
+inline std::vector<uint8_t> setBarValue(uint16_t h, uint8_t value) {
+    std::vector<uint8_t> p;
+    putBe16(p, h);
+    putBe32(p, value);
+    p.push_back(0x02);
+    return p;
+}
 inline std::vector<uint8_t> getSize(uint16_t h) { std::vector<uint8_t> p; putBe16(p, h); return p; }
 inline std::vector<uint8_t> setFillColor(uint16_t h, uint8_t colour) { return handleAnd(h, colour); }
 inline std::vector<uint8_t> setLineColor(uint16_t h, uint8_t colour) { return handleAnd(h, colour); }
@@ -191,13 +198,40 @@ inline std::vector<uint8_t> setText(uint16_t h, const char* s) {
     return p;
 }
 
+// Which scripts toClusterText lets through besides ASCII (Latin letters with an ASCII form are always reduced to it).
+enum TextScripts {
+    kTextLatin = 0,      // ASCII only: every other letter becomes a space (the old default)
+    kTextCyrillic = 1,   // + Cyrillic (U+0400..U+04FF): extended set off, NBT_HUD_CYRILLIC=1
+    kTextAll = 2         // + the letters of every script that has no ASCII form (Hangul, CJK, Cyrillic, Greek, Thai, ...)
+};
+
+// kTextAll: a BMP code point from U+0370 up that is a letter of a script with no ASCII form, sent as it is. Left out
+// (a space): punctuation and symbols (U+2000..U+2BFF, U+3000..U+303F), combining marks, surrogates and private use,
+// variation selectors and specials, and the right-to-left scripts (Hebrew, Arabic, ...), which need a bidi and shaping
+// pass the cluster is not known to do. Whether the cluster's font has a glyph is not known here: a text it refuses
+// comes back as an error, and the 6WA display then falls back to kTextLatin (hud6wa_display.cpp).
+inline bool keepScriptLetter(uint32_t cp) {
+    if (cp < 0x0370 || cp > 0xFFEF) return false;
+    if (cp >= 0x0590 && cp <= 0x08FF) return false;   // Hebrew, Arabic, Syriac, Thaana, NKo, ...: right to left
+    if (cp >= 0x1AB0 && cp <= 0x1AFF) return false;   // combining marks
+    if (cp >= 0x1DC0 && cp <= 0x1DFF) return false;
+    if (cp >= 0x2000 && cp <= 0x2BFF) return false;   // punctuation, arrows, maths, shapes, dingbats, symbols
+    if (cp >= 0x3000 && cp <= 0x303F) return false;   // CJK punctuation
+    if (cp >= 0xD800 && cp <= 0xF8FF) return false;   // surrogates, private use
+    if (cp >= 0xFB1D && cp <= 0xFDFF) return false;   // Hebrew and Arabic presentation forms
+    if (cp >= 0xFE00 && cp <= 0xFEFF) return false;   // variation selectors, CJK forms, Arabic forms, BOM
+    if (cp >= 0xFF00 && cp <= 0xFF60) return false;   // fullwidth punctuation (fullwidth ASCII is folded before this)
+    return true;
+}
+
 // UTF-8 -> text setText() takes and the cluster's font can show. Letters, digits and spaces are kept; Latin-1 and
 // Latin Extended-A letters become their plain letters (German umlauts and sharp s the German way: ae, oe, ue, ss);
-// the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal comma in a distance); anything
-// else becomes a space. Runs of spaces become one, the ends are trimmed, and the result is cut to maxChars.
+// fullwidth ASCII becomes ASCII; the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal
+// comma in a distance); letters of the scripts `scripts` lets through are kept as they are; anything else becomes a
+// space. Runs of spaces become one, the ends are trimmed, and the result is cut to maxChars code points.
 // Which characters a cluster's font has is its profile's business: a comma made the 6WA show nothing at all.
 inline std::string toClusterText(const std::string& utf8, const char* punct, size_t maxChars, bool commaToDot,
-                                 bool unicode = false) {
+                                 int scripts = kTextLatin) {
     // U+00C0..U+017F, one entry per code point.
     static const char* const kLatin =
         "A|A|A|A|Ae|A|AE|C|E|E|E|E|I|I|I|I|D|N|O|O|O|O|Oe| |O|U|U|U|Ue|Y|Th|ss|"
@@ -217,6 +251,8 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
         for (size_t j = 1; j < k; ++j) cp = (cp << 6) | ((unsigned char)utf8[i + j] & 0x3Fu);
         if (k == 1 && c >= 0x80) cp = 0xFFFD;                         // a stray continuation or bad lead byte
         i += k;
+        if (cp >= 0xFF01 && cp <= 0xFF5E) cp -= 0xFEE0;                 // fullwidth ASCII (CJK text) -> ASCII
+        else if (cp == 0x3000) cp = ' ';                               // ideographic space
         if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') || cp == ' ') {
             raw.push_back((char)cp);
         } else if (cp == ',' && commaToDot) {
@@ -227,9 +263,15 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
             const char* p = kLatin;
             for (uint32_t n = cp - 0xC0; n; --n) p = strchr(p, '|') + 1;
             while (*p && *p != '|') raw.push_back(*p++);
-        } else if (unicode && cp >= 0x0400 && cp <= 0x04FF) {
-            raw.push_back((char)(0xC0 | (cp >> 6)));                   // Cyrillic kept as UTF-8 (2 bytes), re-decoded
-            raw.push_back((char)(0x80 | (cp & 0x3F)));                 // to UTF-16BE in setText; NBT_HUD_CYRILLIC
+        } else if ((scripts == kTextCyrillic && cp >= 0x0400 && cp <= 0x04FF) ||
+                   (scripts == kTextAll && keepScriptLetter(cp))) {
+            if (cp < 0x800) {                                          // kept as UTF-8, re-decoded to UTF-16BE in
+                raw.push_back((char)(0xC0 | (cp >> 6)));               // setText: 2 bytes (Cyrillic, Greek, ...)
+            } else {
+                raw.push_back((char)(0xE0 | (cp >> 12)));              // or 3 (Hangul, CJK, Thai, ...)
+                raw.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+            }
+            raw.push_back((char)(0x80 | (cp & 0x3F)));
         } else {
             raw.push_back(' ');
         }
@@ -239,7 +281,7 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
         if (raw[j] == ' ' && (out.empty() || out[out.size() - 1] == ' ')) continue;
         out.push_back(raw[j]);
     }
-    // cut to maxChars CODE POINTS (not bytes: a Cyrillic letter is 2 UTF-8 bytes)
+    // cut to maxChars CODE POINTS (not bytes: a Cyrillic letter is 2 UTF-8 bytes, a Hangul syllable 3)
     size_t cps = 0, pos = 0;
     while (pos < out.size()) {
         if (cps == maxChars) { out.resize(pos); break; }
@@ -270,6 +312,7 @@ inline bool payloadShapeOk(uint16_t fkt, const std::vector<uint8_t>& p) {
         case kSetVisibility: return n == 3 && p[2] <= 1;
         case kRemoveAllItems: case kGetSize: return n == 2;
         case kSwitchVisibility: return n == 4;
+        case kPotentiometerSetValue: return n == 7 && p[2] == 0 && p[3] == 0 && p[4] == 0 && p[6] == 0x02;
         case kSetFillColor: case kSetLineColor: case kSetLineWidth: case kSetFillMode: return n == 3;
         case kAddCircle: case kAddCircleDiameter: {
             if (n != 19 || (p[4] != kPolyline && p[4] != kPolygon)) return false;
@@ -291,8 +334,11 @@ inline bool payloadShapeOk(uint16_t fkt, const std::vector<uint8_t>& p) {
 struct Call {
     uint16_t fkt;
     std::vector<uint8_t> payload;
-    Call() : fkt(0) {}
-    Call(uint16_t f, const std::vector<uint8_t>& p) : fkt(f), payload(p) {}
+    bool afterReplies;
+    bool allowTimeout;       // an idle media label can be skipped if the HUD ignores it
+    Call() : fkt(0), afterReplies(false), allowTimeout(false) {}
+    Call(uint16_t f, const std::vector<uint8_t>& p, bool barrier = false, bool optional = false)
+        : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional) {}
     uint16_t handle() const { return payload.size() >= 2 ? rdBe16(&payload[0]) : 0; }
 };
 
@@ -362,8 +408,9 @@ inline std::string describeCall(const Call& c) {
 // ---- the cluster's copies of our answers ----
 
 // The cluster answers each of our calls twice: to us, and with the same function and handle to the factory
-// navigation's address, in the same millisecond (car, S19). The copy is matched on function and handle within the
-// reply timeout, not on the whole payload: the answer to a text leaves out the 00 00 we send. A real navigation answer
+// navigation's address, in the same millisecond (car, S19); a cold cluster answers late, the copy first. The copy is
+// matched on function and handle within a short window of the call or of our answer (hudterm::Config::copyMs), not on
+// the whole payload: the answer to a text leaves out the 00 00 we send. A real navigation answer
 // that happens to share a function and handle with one of our calls in that window is taken for a copy; the navigation
 // sends many calls at the start of a route, so the next one is seen.
 class RecentCalls {

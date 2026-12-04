@@ -39,9 +39,12 @@ The following versions have been tested and confirmed working:
 |NBTevo_X20511L|BMW M3|F80|2017|
 |NBTevo_N18032I|BMW 2 Series|F22|2017[Retrofit]|
 |NBTevo_X20511I|BMW x3|G01|2018|
+|NBTevo_R19144I|BMW X3|G01|2018|
 |NBTevo_Y21432J|BMW M2|F87|2020|
 ||BMW 340i|F30|2018|
+||BMW 3 Series|F30|2017|
 |NBTevo_Y22292I|BMW 3 Series|F30|2012 [Retrofit]|
+|NBTevo_Y22292I|BMW X1|F48|2019|
 |NBTevo_Y24073J|BMW 3 Series|F30|2017|
 |NBTevo_Y24073J|BMW X3|F25|2017|
 |NBTevo_Y24073J|BMW 5 Series|G31|2017|
@@ -59,4 +62,4 @@ The following versions have been tested and confirmed working:
 **If you have tested a version and confirmed that it is NOT working, please submit a PR on this file!**
 |Navigation Version|Car Model|Year|Reason|
 |-|-|-|-|
-|NBTevo_T22181I|Toyota Supra|2023|HMI App Won't Install|
+|x|x|x|x|

@@ -23,7 +23,7 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
     ev.kind = 1;
     ev.keycode = e.keycode;
     ev.down = e.down;
-    ev.delta = 0;
+    ev.delta = e.turn;
     ev.what = e.what;
     ev.cancel = 0;
     return ev;
@@ -31,7 +31,9 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
 
 } // namespace
 
-CcsInput::CcsInput() : pttAssistant_(false), lastRotary_(-1), cb_(NULL), user_(NULL), statusLogged_(0), ccsLogged_(0) {}
+CcsInput::CcsInput()
+    : pttAssistant_(false), lastRotary_(-1), wheelLog_(envFlag("NBT_KOMBI_LIST") == 1), cb_(NULL), user_(NULL),
+      statusLogged_(0), ccsLogged_(0) {}
 
 bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {
     cb_ = cb;
@@ -51,7 +53,7 @@ bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb,
         printf("[MFL] steering-wheel keys:");
         if (!mc.n) printf(" none mapped");
         for (int i = 0; i < mc.n; ++i) {
-            if (mc.b[i].key == kMflWheelKey) printf(" %s=%03X->the cluster list's row", mc.b[i].what, mc.b[i].fkt);
+            if (mc.b[i].key == kMflWheelKey) printf(" %s=%03X->cluster media selection", mc.b[i].what, mc.b[i].fkt);
             else if (mc.b[i].value < 0) printf(" %s=%03X->%u", mc.b[i].what, mc.b[i].fkt, mc.b[i].key);
             else printf(" %s=%03X:%02X->%u", mc.b[i].what, mc.b[i].fkt, (unsigned)mc.b[i].value, mc.b[i].key);
         }
@@ -75,6 +77,7 @@ void CcsInput::linkTramp(most::LinkState s, void* self) { static_cast<CcsInput*>
 void CcsInput::onLink(most::LinkState s) {
     if (s == most::kUp) return;
     ptt_.reset();
+    mfl_.reset();
     CcsEvent ev[CCS_MAX_RESET_EVENTS];
     int n = dec_.reset(ev, CCS_MAX_RESET_EVENTS);
     for (int i = 0; i < n; ++i) {
@@ -109,6 +112,16 @@ void CcsInput::onPtt(const most::View& m) {
 // Steering-wheel buttons other than the voice one: MflDecoder maps the configured fkts to AA media keys and logs every
 // function the block carries once, so the mapping can be read off a single drive (car/mfl.hpp).
 void CcsInput::onMfl(const most::View& m) {
+    // The cluster's own list has no wheel input: the wheel goes to the head unit, so the daemon reads it here. While our
+    // pop-up is up (NBT_KOMBI_LIST) every frame of the block gets one raw line - if the C30 / C31 guess is ever wrong,
+    // the next car log names the function that really carries the turn / the press. The voice button (512) keeps its own
+    // tracker line, and nothing here is sent back on MOST: iDrive receives the same frames and still acts on them.
+    if (wheelLog_ && m.fkt != kFktPttButton1) {
+        printf("[KombiList] wheel event: fblock=0x%02X inst=0x%02X fkt=%03X op=%X len=%u data=", m.fblock, m.inst, m.fkt,
+               m.op, (unsigned)m.len);
+        for (size_t i = 0; i < m.len && i < 8; ++i) printf("%s%02x", i ? " " : "", m.data[i]);
+        printf("%s\n", m.len ? "" : "-");
+    }
     if (m.fkt == kFktPttButton1) return;   // pttTramp owns it
     // Thumb-wheel rotation (fkt C30, rest 7f): each new value goes out as "MFL_ROTARY", delta = value - 7f. Never a key
     // for the phone: the daemon uses it to tell which row of the cluster's track list a press means (issue #299).
@@ -121,7 +134,7 @@ void CcsInput::onMfl(const most::View& m) {
         }
     }
     MflEvent ev[2];
-    int n = mfl_.feed(m.fkt, m.op, m.len ? m.data : NULL, m.len, ev, 2);
+    int n = mfl_.feed(m.fkt, m.op, m.len ? m.data : NULL, m.len, ev, 2, m.rxMs);
     for (int i = 0; i < n; ++i) {
         if (ev[i].keycode == kMflWheelKey) printf("[MFL] %s %s\n", ev[i].what, ev[i].down ? "down" : "up");
         else printf("[MFL] %s %s -> AA key %u\n", ev[i].what, ev[i].down ? "down" : "up", ev[i].keycode);

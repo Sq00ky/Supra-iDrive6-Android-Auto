@@ -32,6 +32,7 @@ SRC_test_favourite_composition :=
 SRC_test_favourite_ready :=
 SRC_test_favourite_retry :=
 SRC_test_favourite_release :=
+SRC_test_favourite_owner :=
 SRC_test_favourite_press :=
 SRC_test_favourite_colour :=
 SRC_test_favourite_picker :=
@@ -39,6 +40,7 @@ SRC_test_aa_sensor_msg     :=
 SRC_test_alt_wifi          := src/wireless_setup.cpp
 SRC_test_ap_candidates     := src/wireless_setup.cpp
 SRC_test_audio_acks        := src/audio/audio_acks.cpp
+SRC_test_audio_backlog     :=
 SRC_test_audio_channels    :=
 SRC_test_audio_config      := src/audio/config.cpp
 SRC_test_audio_format      := src/sdr_builder.cpp
@@ -65,6 +67,7 @@ SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
 SRC_test_hud_terminal      := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_hudterm           :=
+SRC_test_hudprobe          :=
 SRC_test_j29_golden        := $(SRC_KOMBI_NAV)
 SRC_test_frame_queue       :=
 SRC_test_input_activity    := src/car/input_activity.cpp src/car/ccs_input.cpp src/most/client.cpp tests/fake_dsi_client.cpp
@@ -91,6 +94,8 @@ SRC_test_nbt_paths         :=
 SRC_test_status_hint       :=
 SRC_test_neutral_resume    :=
 SRC_test_ric_list          :=
+SRC_test_ric_list_client   := src/cluster/ric_list_client.cpp
+SRC_test_riclist_frames    :=
 SRC_test_ric_media         := src/cluster/ric_media.cpp
 SRC_test_ric_sniff         :=
 SRC_test_gesture_sniff     := src/gesture_sniff.cpp
@@ -141,12 +146,16 @@ all: $(TESTS)
 check: check-native run-test_aa_proto32
 	@echo "[CHECK] all host tests passed"
 
-check-native: $(addprefix run-,$(TESTS)) run-test_media_payload run-test_schema run-test_favourite_resources run-test_rhmi_actions run-test_settings_refresh run-test_check_tools tsan
+check-native: $(addprefix run-,$(TESTS)) run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_check_tools tsan
 	@echo "[CHECK] native host tests passed (run-test_aa_proto32 is separate)"
 
 run-test_check_tools: | $(OUT)
 	@python3 test_check_tools.py > $(OUT)/test_check_tools.log 2>&1 \
 	  && echo "[PASS] test_check_tools.py" || { echo "[FAIL] test_check_tools.py"; cat $(OUT)/test_check_tools.log; exit 1; }
+
+.PHONY: run-test_text_ids
+run-test_text_ids:
+	@python3 test_text_ids.py
 
 .PHONY: run-test_favourite_resources
 run-test_favourite_resources:

@@ -24,6 +24,7 @@ public:
     size_t size() const;
     size_t capacity() const { return capacity_; }
     size_t clear();   // returns the bytes discarded
+    size_t skip(size_t len);   // discards up to len of the OLDEST bytes; returns how many
     uint64_t droppedBytes() const;
     uint64_t writtenBytes() const;   // every byte ever written (dropped ones too)
 

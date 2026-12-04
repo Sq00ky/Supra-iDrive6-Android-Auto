@@ -13,7 +13,7 @@ static int fails = 0;
 
 static const char* const kVars[] = {
     "NBT_AUDIO_MODE", "NBT_AUDIO_BT",
-    "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
+    "NBT_BROWSER_ENT", "NBT_BROWSER_ENT_EP", "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
     "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_DRIFT",
     "NBT_BROWSER_DRIFT_LOOP", "NBT_BROWSER_PRIO", "NBT_BROWSER_RESAMPLER", "NBT_BROWSER_SPEEX_Q",
     "NBT_BROWSER_RESAMPLER_FILE", "NBT_BROWSER_REFOCUS", "NBT_BROWSER_ASOUND", "NBT_BROWSER_PCM", "NBT_BROWSER_FRAG",
@@ -32,11 +32,24 @@ static bool same(const char* a, const char* b) { return a && b && strcmp(a, b) =
 int main() {
     clearAll();
 
+    // 0. NBT_BROWSER_ENT=0: the browser source through the shim, as before v1.9.124; NBT_BROWSER_ENT_EP moves the input.
+    {
+        setenv("NBT_BROWSER_ENT", "0", 1);
+        const BrowserConfig c = readBrowserConfig();
+        CHECK(!c.ent && c.a2i_ep == NULL && c.conn == 0xb8);
+        setenv("NBT_BROWSER_ENT", "1", 1);
+        setenv("NBT_BROWSER_ENT_EP", "/input_stereo_1", 1);
+        const BrowserConfig e = readBrowserConfig();
+        CHECK(e.ent && same(e.a2i_ep, "/input_stereo_1") && e.conn == 0x1d0);
+        clearAll();
+    }
+
     // 1. Browser defaults: read from an empty environment, and the struct's own defaults, agree.
     {
         const BrowserConfig c = readBrowserConfig();
         const BrowserConfig d;
-        CHECK(c.conn == 0xb8 && d.conn == 0xb8);
+        CHECK(c.conn == 0x1d0 && d.conn == 0x1d0);                // Entertainment source by default (v1.9.124)
+        CHECK(c.ent && d.ent && same(c.a2i_ep, "/input_stereo_0") && same(d.a2i_ep, "/input_stereo_0"));
         CHECK(c.want_rate == 48000 && d.want_rate == 48000);
         CHECK(c.force_rate == 0 && d.force_rate == 0);
         CHECK(c.idle_s == 10 && d.idle_s == 10);
@@ -215,6 +228,12 @@ int main() {
         CHECK(navPromptOwnChannelSetting("", false));
         CHECK(navPromptOwnChannelSetting("1", true));
         CHECK(!navPromptOwnChannelSetting("0", false));
+        CHECK(browserEntSetting(NULL, false));                   // Entertainment source: on by default
+        CHECK(!browserEntSetting(NULL, true));                   // "Disable Entertainment audio source" ticked
+        CHECK(browserEntSetting("1", true));                     // NBT_BROWSER_ENT wins either way
+        CHECK(!browserEntSetting("0", false));
+        CHECK(!browserEntSetting("", true));                     // empty = unset: the checkbox decides
+        CHECK(kBrowserEntConn == 0x1d0 && strcmp(kBrowserEntEndpoint, "/input_stereo_0") == 0);
         CHECK(audioModeSetting("", -1, true) == AUDIO_MODE_BROWSER);
         CHECK(audioModeSetting(NULL, -1, false) == AUDIO_MODE_BT);
         CHECK(audioModeSetting("bt", -1, true) == AUDIO_MODE_BT);
@@ -222,6 +241,31 @@ int main() {
         CHECK(audioModeSetting(NULL, 0, true) == AUDIO_MODE_A2I);
         CHECK(audioModeSetting("junk", -1, true) == AUDIO_MODE_BROWSER);
         CHECK(audioModeSetting("a2i", -1, false) == AUDIO_MODE_A2I);
+        // kl4: "Native Functionality Media Controls Restore" defaults to ON while native audio is the mode, and an
+        // explicit NBT_LCI_MEDIA wins either way. The two audio-mode readings must never disagree.
+        CHECK(!nativeAudioActiveSetting(NULL, -1, false));
+        CHECK(nativeAudioActiveSetting(NULL, -1, true));
+        CHECK(nativeAudioActiveSetting("browser", -1, false));
+        CHECK(!nativeAudioActiveSetting("bt", -1, true));
+        CHECK(!nativeAudioActiveSetting("a2i", -1, true));
+        CHECK(nativeAudioActiveSetting("junk", -1, true));        // unknown word: falls through, as audioModeSetting
+        CHECK(!nativeAudioActiveSetting(NULL, 1, true));
+        CHECK(!nativeAudioActiveSetting(NULL, 0, true));
+        {
+            const char* const modes[] = { NULL, "", "bt", "browser", "a2i", "junk" };
+            for (int m = 0; m < 6; ++m)
+                for (int b = -1; b <= 1; ++b)
+                    for (int f = 0; f <= 1; ++f)
+                        CHECK(nativeAudioActiveSetting(modes[m], b, f == 1) ==
+                              (audioModeSetting(modes[m], b, f == 1) == AUDIO_MODE_BROWSER));
+        }
+        CHECK(lciMediaEnabledSetting(NULL, false, true));          // native audio: always on
+        CHECK(!lciMediaEnabledSetting(NULL, false, false));         // Bluetooth, no checkbox: off
+        CHECK(lciMediaEnabledSetting(NULL, true, false));           // the checkbox / flag file turns it on
+        CHECK(!lciMediaEnabledSetting("0", true, true));            // NBT_LCI_MEDIA=0 wins over both
+        CHECK(lciMediaEnabledSetting("1", false, false));
+        CHECK(lciMediaEnabledSetting("", false, true));             // empty = unset: the default decides
+        CHECK(!lciMediaEnabledSetting("", false, false));
         CHECK(!nativeAudioFlagSet());                              // the host has no flag file
         setenv("NBT_AUDIO_MODE", "browser", 1);
         CHECK(audioMode() == AUDIO_MODE_BROWSER && !btAudioEnabled() && browserAudioEnabled());
