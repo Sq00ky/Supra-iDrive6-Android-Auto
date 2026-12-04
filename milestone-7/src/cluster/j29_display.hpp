@@ -42,9 +42,9 @@ struct Link {
 
 class J29Display : public ClusterDisplay {
 public:
-    J29Display(const Graph& g, const Link& link);
+    J29Display(const Graph& g, const Link& link, const char* profile = "j29");
 
-    const char* name() const { return "j29"; }
+    const char* name() const { return profile_; }
     void setSettings(const Settings& s) { s_ = s; }
     void setLog(LogFn log, void* user) { log_fn_ = log; log_user_ = user; }
 
@@ -66,6 +66,7 @@ private:
     void lanesOf(const NavView& v, KombiLanes& out) const;
     void log(const char* fmt, ...);
 
+    const char* profile_;
     const Graph& g_;
     Link link_;
     Settings s_;

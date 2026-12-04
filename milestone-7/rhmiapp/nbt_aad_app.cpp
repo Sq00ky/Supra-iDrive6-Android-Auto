@@ -66,6 +66,7 @@
 #include "boot_guard.hpp"
 #include "overlay_watch.hpp"
 #include "entry_key.hpp"
+#include "../src/cluster/video_settings.hpp"
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
 #include "../src/favourite_colour.hpp"
 #include "../src/status_hint.hpp"
@@ -455,6 +456,8 @@ const unsigned    kActBrowserEnt    = 486;
 const unsigned    kBrowserEntModel  = 487;
 const char* const kBrowserEntFlag   = "no-browser-ent";
 const unsigned    kActNoLog         = 173;   // "Disable logging (performance test)" checkbox
+const unsigned    kKombiVideoRow    = 491;
+const unsigned    kMapProfileState  = 19;
 const unsigned    kNoLogModel       = 175;   // raBoolModel
 const unsigned    kActSpeechBt      = 174;   // "Prompts on car radio (BT, beta)" checkbox
 const unsigned    kSpeechBtModel    = 177;   // raBoolModel
@@ -2489,6 +2492,40 @@ bool serviceAutostartHandoff(bmw::PluginApp* app, const DaemonState& d, bool con
 
 // ---- Version page + "Show directions at any distance" (rhmiapp-55-navset) -------------------------------------
 bool g_anyDistShown = false;
+bool g_kombiVideoShown = false;
+void showKombiVideo(bmw::PluginApp* app) {
+#ifdef NBT_CLUSTER_VIDEO
+    const aa_cluster::MapProfile selected = aa_cluster::map_setting();
+    app->updateModel(500, selected == aa_cluster::MapOff);
+    app->updateModel(501, selected == aa_cluster::MapAutomatic);
+    app->updateModel(502, selected == aa_cluster::MapJ29);
+    app->updateModel(503, selected == aa_cluster::MapG30);
+    app->updateModel(523, selected == aa_cluster::MapSixwbNbt);
+    app->updateModel(519, selected == aa_cluster::MapSixwb);
+    app->updateModel(515, selected == aa_cluster::MapRollsHud);
+#else
+    bmw::Parcel hidden(false);
+    app->setProperty(kKombiVideoRow, 3, hidden);
+#endif
+    g_kombiVideoShown = true;
+}
+
+template<aa_cluster::MapProfile choice>
+bool onMapProfilePick(void*, const bmw::Parcel&) {
+#ifdef NBT_CLUSTER_VIDEO
+    if (!aa_cluster::setting_write(choice))
+        alog("menu: could not save cluster map profile");
+    if (g_app) showKombiVideo(g_app);
+#endif
+    return true;
+}
+
+bool onMapProfileFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) showKombiVideo(g_app);
+    return true;
+}
 bool anyDistOn() { return nbt::flagSet(kAnyDistFlag); }
 void showAnyDist(bmw::PluginApp* app) { app->updateModel(kAnyDistModel, anyDistOn()); g_anyDistShown = true; }
 bool g_noLogShown = false;
@@ -2639,6 +2676,7 @@ void statusRun(void* /*self*/) {
 
 void statusRunBody(bmw::PluginApp* app) {
     if (!g_anyDistShown) showAnyDist(app);
+    if (!g_kombiVideoShown) showKombiVideo(app);
     if (!g_kombiMediaShown) showKombiMedia(app);
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
@@ -2994,6 +3032,9 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         showMenuIdrive(g_app);
         showDriveMode(g_app);
         showKombiNav(g_app);
+        showKombiVideo(g_app);
+        showAnyDist(g_app);
+        showNoLog(g_app);
         showHudCyrillic(g_app);
         showClusterType(g_app);
         showWarnings(g_app);
@@ -3063,6 +3104,14 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
+    using namespace aa_cluster;
+    addAction(self, 494, &onMapProfilePick<MapOff>);
+    addAction(self, 495, &onMapProfilePick<MapAutomatic>);
+    addAction(self, 496, &onMapProfilePick<MapJ29>);
+    addAction(self, 497, &onMapProfilePick<MapG30>);
+    addAction(self, 522, &onMapProfilePick<MapSixwbNbt>);
+    addAction(self, 518, &onMapProfilePick<MapSixwb>);
+    addAction(self, 514, &onMapProfilePick<MapRollsHud>);
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);
     addAction(self, kActPfCheck, &onPfCheckRow);
@@ -3083,6 +3132,10 @@ bool appOnInit(bmw::PluginApp* self) {
         cluster.object = self;
         cluster.stub = &onClusterFocus;
         self->addHandler(kClusterState, kHandlerFocus, cluster);
+        bmw::ActionDelegate map;
+        map.object = self;
+        map.stub = &onMapProfileFocus;
+        self->addHandler(kMapProfileState, kHandlerFocus, map);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;

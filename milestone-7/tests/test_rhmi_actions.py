@@ -5,6 +5,7 @@
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+from zipfile import ZipFile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'rhmiapp/nbt_aad_app.cpp').read_text()
@@ -33,4 +34,24 @@ auto = next(c for c in vehicle.iter('radiobutton') if c.get('text') == 'Auto')
 assert cyrillic.get('action') != auto.get('action'), 'Cyrillic and manufacturer Auto share an action'
 assert handlers[cyrillic.get('action')] == 'onHudCyrillicToggle'
 assert handlers[auto.get('action')] == 'onVehiclePick<0>'
+# The original map draft used the same text ID as upstream's Bluetooth prompts.
+text_models = {m.get('id'): m.get('textId') for m in main.iter('textIdModel')}
+with ZipFile(root / 'rhmiapp/NbtAad_ALL_Texts.zip') as bundle:
+    english = dict(line.split('=', 1) for line in bundle.read('en-US.txt').decode().splitlines() if '=' in line)
+speech = next(c for c in main.iter('checkbox') if c.get('text') == 'Prompts on car radio (BT, beta)')
+assert handlers[speech.get('action')] == 'onSpeechBtToggle'
+assert english[text_models[speech.get('textModel')]] == speech.get('text')
+
+row = next(c for c in main.iter('button') if c.get('text') == 'Cluster map profile')
+link = main.find(f"actions/hmiAction[@id='{row.get('action')}']")
+picker = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
+assert picker.get('parentId') == '14' and picker.get('textModel') == row.get('model')
+assert english[text_models[row.get('model')]] == row.get('text')
+choices = list(picker.iter('radiobutton'))
+assert [c.get('text') for c in choices] == ['Off', 'Automatic', 'Toyota Supra (J29)', 'BMW G30', 'Rolls-Royce IC High HUD', 'BMW F-series 6WB HUD', 'BMW F-series 6WB HUD (NBT layout)']
+for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30', 'MapRollsHud', 'MapSixwb', 'MapSixwbNbt']):
+    assert handlers[choice.get('action')] == f'onMapProfilePick<{profile}>'
+    assert english[text_models[choice.get('textModel')]] == choice.get('text')
+    assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
+    assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 print('test_rhmi_actions: all passed')

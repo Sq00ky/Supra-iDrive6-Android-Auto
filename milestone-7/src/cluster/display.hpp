@@ -8,7 +8,7 @@
 //
 // What stays in the state machine, for every cluster: when guidance counts as gone (grace time), the approach hold,
 // a maneuver with no distance yet, the distance text clean-up, the distance update rate, and what is a new maneuver.
-// What a driver decides: how a maneuver, a distance and a clear are drawn, what else it shows of a maneuver (the J29's
+// What a driver decides: how a maneuver, a distance and a clear are drawn, what else it shows of a maneuver (the Guidance
 // lane row), and its own fallbacks. A driver logs what it draws through the log function it is given.
 #ifndef CLUSTER_DISPLAY_HPP
 #define CLUSTER_DISPLAY_HPP
