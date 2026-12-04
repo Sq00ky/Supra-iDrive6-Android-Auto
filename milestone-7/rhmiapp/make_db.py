@@ -5,7 +5,7 @@
 import os, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 LANGS = {"de": "Deutsch", "en-UK": "English (UK)", "en-US": "English (US)", "es-ES": "Espanol", "es-US": "Espanol (US)",
-         "fr-FR": "Francais", "fr-CA": "Francais (CA)", "it": "Italiano", "pt": "Portugues", "ru": "Russian", "pl": "Polski", "hu": "Hungarian", "tr": "Turkce"}
+         "fr-FR": "Francais", "fr-CA": "Francais (CA)", "it": "Italiano", "pt": "Portugues", "ru": "Русский", "pl": "Polski", "hu": "Hungarian", "tr": "Turkce"}
 ABOUT = ("NBT-AAD: native wireless Android Auto\\nDeveloped by nanaisu\\n"
          "Contributors: @houssems, @tom-pryor, @dn00, @sabifa,\\n"
          "@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY\\n"
@@ -173,6 +173,84 @@ LANG_TEXTS = {
          "tr": {53: "Eglence ses kaynagini devre disi birak", 52: "Navigasyon sesleri Muzige karistirilsin", 51: "Iki Parmak Hareketini Sessize Almaya Cevir", 49: "Gosterge panelinde sarki adi", 340: "Aracta kullanilabilir Wi-Fi yok: USB kullanin", 341: "WiFi Direct kullanilamiyor: SSID adini manuel ayarlayin", 339: "Bluetooth aygitti bekleniyor", 335: "Wi-Fi Direct uzerinde telefon bekleniyor", 336: "Bluetooth baglantisi yok: telefonu aractan silin, tekrar eslestirin", 337: "Telefon Wi-Fi'de degil: aractan silin, tekrar eslestirin", 338: "Arac telefonu reddetti: coding-requirements.md (GitHub)", 48: "Arac radiosunda sesli uyarilar (BT, beta)", 22: "iDrive uyarilarini goster", 21: "Navigasyonu gosterge/HUD'da goster", 47: "Gunluk kaydini devre disi birak (performans testi)", 45: "Surum", 46: "Her mesafede yonlendirmeleri goster", 20: "Surus modu degisikliklerini goster", 19: "MENU tusu iDrive'i acar", 2: "Android Auto: Baglaniyor...", 18: "Gunlukleri USB'ye kaydet", 10: "Android Auto'yu Baslat", 11: "Zorla Durdur", 12: "Yeniden Baslat", 1: "Android Auto",
           13: "Baglaniyor...", 14: "Android Auto'yu Ac", 15: "Otomatik baslat", 16: "Hakkinda", 23: "Ayarlar", 24: "USB uzerinden Android Auto", 25: "Telefon GPS'ini kullan", 26: "WiFi Direct Agini kullan (kendi sifresi)", 27: "Bluetooth yerine Yerel Ses kullan", 28: "Yerel Medya Kontrollerini Geri Yukle (beta)", 29: "PF Kurallarini Yukle", 30: "PF Kurallarini Kontrol Et", 31: "PF Kurallarini Kaldir", 32: "Kurallar yaziliyor...", 33: "Kurallar basariyla yazildi", 34: "Kurallar aktif", 35: "Kurallar kontrol ediliyor...", 36: "Kurallar mevcut", 37: "Kurallar mevcut, aktif degil", 38: "Kurallar mevcut degil", 39: "Kurallar kaldiriliyor...", 40: "Kurallar basariyla kaldirildi", 41: "Paket filtresi kapali, eskisi gibi", 42: "Tamamlandi, aktif degil - gunluge bakin", 43: "Basarisiz - gunluge bakin", 44: "CarPlay uyumlulugu", 320: "Android Auto", 321: "Telefona baglaniliyor...", 322: "Baglandi", 323: "Telefon bekleniyor", 324: "Android Auto: Wi-Fi Direct yok, USB kullanin", 325: "Android Auto: CarPlay agi yok, Wi-Fi Direct kullaniliyor", 326: "CarPlay Wi-Fi uzerinde telefon bekleniyor", 327: "CarPlay yok: WiFi Direct'i etkinlestirin", 328: "CarPlay veya WiFi Direct yok: USB kullanin", 329: "Wi-Fi uzerinden baglandi", 330: "USB uzerinden baglandi", 331: "Telefona baglaniliyor...", 332: "USB uzerinden telefon bekleniyor", 333: "Bekleniyor: CarPlay Wi-Fi", 334: "CarPlay yok: WiFi Direct'i etkinlestirin", 400: "HUD profilleri", 404: "G Serisi/Supra", 405: "F serisi (6WA)", 406: "6WB (henuz surucu yok)", 407: "HUD'da Kiril sokak isimleri",
           17: "NBT-AAD: NBT Evo icin yerel kablosuz Android Auto.\\nGelistiren: nanaisu.\\nKatkida bulunanlar: @houssems, @tom-pryor, @dn00, @sabifa,\\n@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY.\\ngithub.com/Sq00ky/Supra-iDrive6-Android-Auto\\nUcretsizdir. Bunun icin para odediyseniz dolandirildiniz."},
+    "ru": {
+        2: "Android Auto: подключение...",
+        10: "Запустить Android Auto",
+        11: "Принудительно остановить",
+        12: "Перезапустить",
+        13: "Подключение...",
+        14: "Открыть Android Auto",
+        15: "Запускать автоматически",
+        16: "О программе",
+        17: ("NBT-AAD: встроенная поддержка беспроводного Android Auto для NBT Evo.\\n"
+             "Разработчик: nanaisu\\n"
+             "Участники: @houssems, @tom-pryor, @dn00, @sabifa,\\n"
+             "@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY\\n"
+             "github.com/Sq00ky/Supra-iDrive6-Android-Auto\\n"
+             "Программа бесплатная. Если вы за неё заплатили, вас обманули."),
+        18: "Сохранять журналы на USB",
+        19: "Кнопка MENU открывает iDrive",
+        20: "Показывать смену режима движения",
+        21: "Навигация на HUD и приборной панели",
+        22: "Показывать предупреждения iDrive",
+        23: "Настройки",
+        24: "Android Auto через USB",
+        25: "Использовать GPS телефона",
+        26: "Wi-Fi Direct со своим паролем",
+        27: "Штатный звук вместо Bluetooth",
+        28: "Вернуть штатное управление медиа (бета)",
+        29: "Установить правила PF",
+        30: "Проверить правила PF",
+        31: "Удалить правила PF",
+        32: "Запись правил...",
+        33: "Правила успешно записаны",
+        34: "Правила действуют",
+        35: "Проверка правил...",
+        36: "Правила установлены",
+        37: "Правила установлены, но не действуют",
+        38: "Правила не установлены",
+        39: "Удаление правил...",
+        40: "Правила успешно удалены",
+        41: "Пакетный фильтр остался выключен",
+        42: "Правила не действуют. См. журнал",
+        43: "Ошибка. См. журнал",
+        44: "Совместимость с CarPlay",
+        45: "Версия",
+        46: "Подсказки на любом расстоянии",
+        47: "Отключить журнал (тест быстродействия)",
+        48: "Подсказки через магнитолу (BT, бета)",
+        49: "Название трека на приборной панели",
+        51: "Жест двумя пальцами отключает звук",
+        52: "Подсказки навигации поверх музыки",
+        53: "Отключить аудиоисточник «Мультимедиа»",
+        321: "Подключение к телефону...",
+        322: "Подключено",
+        323: "Ожидание телефона",
+        324: "Нет Wi-Fi Direct. Подключите USB",
+        325: "Нет сети CarPlay. Используется Wi-Fi Direct",
+        326: "Ожидание телефона в сети CarPlay",
+        327: "Нет CarPlay. Включите Wi-Fi Direct",
+        328: "Нет CarPlay и Wi-Fi Direct. Подключите USB",
+        329: "Подключено по Wi-Fi",
+        330: "Подключено по USB",
+        331: "Подключение к телефону...",
+        332: "Ожидание телефона по USB",
+        333: "Ожидание в сети CarPlay",
+        334: "Нет CarPlay. Включите Wi-Fi Direct",
+        335: "Ожидание телефона по Wi-Fi Direct",
+        336: "Нет Bluetooth. Удалите телефон из iDrive и подключите заново",
+        337: "Телефон вне сети Wi-Fi. Удалите его из iDrive и подключите заново",
+        338: "Автомобиль отклонил подключение. См. coding-requirements.md на GitHub",
+        339: "Ожидание устройства Bluetooth",
+        340: "Нет доступной сети Wi-Fi. Подключите USB",
+        341: "Wi-Fi Direct недоступен. Укажите SSID вручную",
+        400: "Профили HUD",
+        404: "Серия G / Supra",
+        405: "Серия F (6WA)",
+        406: "6WB (пока не поддерживается)",
+        407: "Расширенный набор символов HUD",
+        408: "Серия F (6WA-F15)",
+    }
 }
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
