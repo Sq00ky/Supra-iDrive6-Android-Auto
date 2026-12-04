@@ -483,7 +483,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "not a J29, or a changed instance handle: NBT_KOMBI_NAV_HANDLE";
         return true;
     }
-    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15")) {
+    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15") || !strcmp(id, "6wa-f30")) {
         if (!most) {
             printf("[KombiNav] NBT_CLUSTER=%s: no MOST client to send through: cluster arrows disabled\n", id);
             return false;
@@ -492,7 +492,9 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         shadow_ = h && *h && strcmp(h, "on") != 0;
         if (shadow_ && strcmp(h, "log") != 0)
             printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
-        hudterm::HudProfile p = !strcmp(id, "6wa-f15") ? hudterm::k6waF15 : hudterm::k6wa;   // a copy: env can retune the box on the car without a rebuild
+        hudterm::HudProfile p = hudterm::k6wa;
+        if (!strcmp(id, "6wa-f15")) p = hudterm::k6waF15;
+        if (!strcmp(id, "6wa-f30")) p = hudterm::k6waF30;
         hudterm::applyHudEnv(p);
         printf("[KombiNav] HUD %s: start canvas %d,%d-%d,%d glyph %d,%d-%d,%d fill %u (fitted to the cluster's own "
                "picture buffer at start; NBT_HUD_CANVAS/GLYPH/FILL pin it)\n",
@@ -518,7 +520,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
         return true;
     }
-    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, 6wa, 6wa-f15): cluster arrows disabled\n", id);
+    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, 6wa, 6wa-f15, 6wa-f30): cluster arrows disabled\n", id);
     return false;
 }
 

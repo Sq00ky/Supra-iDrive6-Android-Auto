@@ -35,6 +35,7 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          405: "F-series (6WA)",
          406: "6WB (no driver yet)",
          408: "F-Series (6WA-F15)",
+         409: "F-Series (6WA-F30)",
          407: "Extended character set in HUD",   # 407 = 6WA HUD: Hangul/CJK/Cyrillic/... street names (default on)
          22: "Show iDrive warnings",   # 22 = iDrive warnings checkbox (rhmiapp-32)
          23: "Settings",   # 23 = Settings row (hmiState 10) / page title (hmiState 14), rhmiapp-39
