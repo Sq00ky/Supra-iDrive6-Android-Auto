@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+"""Host regressions for the G30 stream, native player lifecycle and pixel contract."""
+
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SOURCE = ROOT / "src/cluster/video"
+OUTPUT = ROOT / "tests/build/cluster_video"
+
+COMPILER = shlex.split(os.environ.get("CXX", "clang++"))
+COMPILER_FLAGS = [
+    "-std=c++11",
+    "-O1",
+    "-g",
+    "-fsanitize=address,undefined",
+    "-fno-omit-frame-pointer",
+]
+INCLUDES = ["-I" + str(ROOT / "src")]
+TEST_ENV = dict(
+    os.environ,
+    UBSAN_OPTIONS="halt_on_error=1",
+    ASAN_OPTIONS="detect_leaks=0" if sys.platform == "darwin" else "detect_leaks=1",
+)
+TEST_PROGRAMS = (
+    "hardware_decoder",
+    "hardware_capture",
+    "hardware_scaling",
+    "recovery",
+    "player_service",
+    "router",
+    "manifest",
+    "router_faults",
+    "encoded_queue",
+    "live_setting",
+    "screen",
+    "control",
+    "control_recovery",
+    "pixels",
+    "sixwb",
+    "player_lifecycle",
+    "service_log",
+)
+NATIVE_PEER_TESTS = {"screen", "control", "control_recovery", "pixels", "player_lifecycle"}
+DECODER_TESTS = {"pixels", "player_lifecycle"}
+
+
+def run(name, command, cwd=ROOT):
+    """Keep a full stage log and include its tail in any failure."""
+    process = subprocess.run(
+        [str(argument) for argument in command],
+        cwd=cwd,
+        env=TEST_ENV,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=180,
+    )
+    (OUTPUT / (name + ".log")).write_text(process.stdout)
+    if process.returncode:
+        raise RuntimeError(name + " failed:\n" + process.stdout[-4000:])
+    return process.stdout
+
+
+def openssl_flags():
+    flags = shlex.split(os.environ.get("OPENSSL_CFLAGS", ""))
+    if flags:
+        return flags
+    process = subprocess.run(
+        ["pkg-config", "--cflags", "openssl"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    if process.returncode:
+        raise RuntimeError("Set OPENSSL_CFLAGS to your OpenSSL include directory")
+    return shlex.split(process.stdout)
+
+
+def main():
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    # A stale result must never make a failed/incomplete run look successful.
+    (OUTPUT / "result.json").unlink(missing_ok=True)
+    passed = []
+    run("compile-profiles", [*COMPILER, *COMPILER_FLAGS, *INCLUDES,
+        HERE / "test_profiles.cpp", "-o", OUTPUT / "profiles"])
+    run("profiles", [OUTPUT / "profiles"])
+    passed.append("profiles")
+    run("compile-j29-pip-transport", [*COMPILER, *COMPILER_FLAGS,
+        *INCLUDES, "-pthread", HERE / "test_j29_pip_transport.cpp",
+        ROOT / "src/cluster/j29_client.cpp", "-o", OUTPUT / "j29-pip-transport"])
+    run("j29-pip-transport", [OUTPUT / "j29-pip-transport"])
+    passed.append("j29-pip-transport")
+    print("PASS j29-pip-transport", flush=True)
+    run("fixture", [sys.executable, HERE / "make_fixture.py", OUTPUT])
+
+    for name in TEST_PROGRAMS:
+        peer_flags = ["-DNBT_CLUSTER_HOST_TEST", "-I" + str(HERE)] if name in NATIVE_PEER_TESTS else []
+        peer_sources = [HERE / "player_renderer_peer.cpp"] if name in DECODER_TESTS else []
+        run(
+            "compile-" + name,
+            [
+                *COMPILER,
+                *COMPILER_FLAGS,
+                *peer_flags,
+                "-pthread",
+                *INCLUDES,
+                HERE / f"test_{name}.cpp",
+                *peer_sources,
+                "-o",
+                OUTPUT / name,
+            ],
+        )
+        run(name, [OUTPUT / name], OUTPUT)
+        passed.append(name)
+        print("PASS", name, flush=True)
+
+    # Exercise AASession itself with test TLS rather than a router-only peer.
+    session_sources = [
+        ROOT / path
+        for path in (
+            "src/aa_session.cpp",
+            "src/audio/audio_acks.cpp",
+            "src/crash_handler.cpp",
+            "src/sdr_builder.cpp",
+        )
+    ]
+    run(
+        "compile-source-session",
+        [
+            *COMPILER,
+            *COMPILER_FLAGS,
+            "-pthread",
+            "-DNBT_HOST_TEST",
+            "-DNBT_CLUSTER_VIDEO",
+            "-include",
+            ROOT / "tests/stub_cryptor.hpp",
+            "-I" + str(ROOT / "src"),
+            "-I" + str(ROOT / "include"),
+            *openssl_flags(),
+            HERE / "test_source_session.cpp",
+            *session_sources,
+            "-o",
+            OUTPUT / "source-session",
+        ],
+    )
+    run("source-session", [OUTPUT / "source-session"])
+    passed.append("source-session")
+    print("PASS source-session", flush=True)
+
+    run(
+        "compile-supervisor",
+        [
+            *COMPILER,
+            *COMPILER_FLAGS,
+            *INCLUDES,
+            HERE / "supervisor_fixture.cpp",
+            SOURCE / "supervisor.cpp",
+            "-o",
+            OUTPUT / "supervisor-fixture",
+        ],
+    )
+    TEST_ENV["CLUSTER_TEST_SUPERVISOR_BIN"] = str(OUTPUT / "supervisor-fixture")
+    run("supervisor", [sys.executable, HERE / "test_supervisor.py"])
+    passed.append("native-supervisor (18 tests)")
+    print("PASS native-supervisor (18 tests)", flush=True)
+    (OUTPUT / "result.json").write_text(
+        json.dumps(
+            {
+                "passed": passed,
+                "native_qnx_build": False,
+                "physical_car_test": False,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
+if __name__ == "__main__":
+    main()

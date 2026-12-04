@@ -141,7 +141,7 @@ TESTS := $(patsubst SRC_%,%,$(filter SRC_test_%,$(.VARIABLES)))
 .PHONY: all check tsan clean $(TESTS) $(addprefix run-,$(TESTS)) run-test_media_payload run-test_aa_proto32 run-test_schema
 all: $(TESTS)
 
-check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh tsan
+check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh tsan check-cluster-video
 	@echo "[CHECK] all host tests passed"
 
 .PHONY: run-test_text_ids
@@ -160,6 +160,13 @@ run-test_rhmi_actions:
 .PHONY: run-test_settings_refresh
 run-test_settings_refresh:
 	@python3 test_settings_refresh.py
+
+# G30 tests compile the native protocol/player against deterministic peers.
+# Requires Python 3, FFmpeg with libx264, and the same OpenSSL headers as above.
+.PHONY: check-cluster-video check-g30
+check-g30: check-cluster-video
+check-cluster-video:
+	CXX="$(HOST_CXX)" python3 cluster_video/check.py
 
 $(OUT):
 	@mkdir -p $(OUT)
