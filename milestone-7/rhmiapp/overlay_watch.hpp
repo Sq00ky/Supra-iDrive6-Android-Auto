@@ -196,10 +196,11 @@ private:
 // Camera screens (rhmiapp-46): iDrive contexts that are a camera view. The full-screen camera reports only
 // GFXIDENTIFIER_INVALID (1023 on an F-series NBTevo_Y24073J, 2026-11-09: never a real widget, so the overlay watch
 // above skips it and the hold's OPTIONS fallback put Android Auto back over the camera within ~2 s, six times in a
-// row); 692 is the Supra's Top View (widget TopViewCamera). NBT_AA_CAMERA_CTX in nbt-aad.env replaces the list.
-// Pure (host-tested): parses "692,1023" (any separators) into out[], returns the count; NULL/empty = the default.
+// row); 692 is the Supra's Top View (widget TopViewCamera); 835 is Night Vision on a G31 (#412: GFXIDENTIFIER_INVALID,
+// no title, once per NiVi button press; NBT_AA_CAMERA_CTX=835 fixed it on two cars). NBT_AA_CAMERA_CTX in nbt-aad.env replaces the list.
+// Pure (host-tested): parses "692,1023,835" (any separators) into out[], returns the count; NULL/empty = the default.
 namespace nbt {
-static const char* const kDefaultCameraCtx = "692,1023";
+static const char* const kDefaultCameraCtx = "692,1023,835";
 inline int parseCameraContexts(const char* s, int* out, int max) {
     if (!s || !*s) s = kDefaultCameraCtx;
     int n = 0;
