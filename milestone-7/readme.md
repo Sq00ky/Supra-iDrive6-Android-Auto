@@ -11,11 +11,16 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
-> **Unreleased: Settings -> Restart iDrive (head unit reboot).**
-> - The Settings page gets **Restart iDrive**: two presses (so it cannot happen by accident), refused while the car
->   is in R or a driving gear and while a software update is running; nbt-aad is stopped cleanly first, then the
->   unit runs its own `OnOffDSICommander ecureset`. What that resets (the head unit only) and the alternatives
->   considered: [docs/idrive-reboot.md](docs/idrive-reboot.md).
+> **v1.9.126 / rhmiapp-103: calls over Bluetooth, Settings -> Restart iDrive.**
+> - **#385**: Android Auto never carries call audio - a call is Bluetooth HFP between the phone and the car - and the
+>   phone only sets that up when the service discovery response announces the car's Bluetooth adapter. Every session
+>   sent no Bluetooth channel (`BT channel: none`), so calls stayed on the handset. The adapter address is now read from
+>   the head unit itself (`/var/opt/conn/bdaddr.txt`, named by `Bluetooth.BT_ADDR_FILE` in `pss_config.cfg`), and
+>   `BluetoothPairingRequest` is answered with `already_paired`, so HFP comes up. `NBT_BT_ADDR` and
+>   `<data dir>/bt-addr` still override it.
+> - **Settings -> Restart iDrive**: two presses (so it cannot happen by accident), refused while the car is in R or a
+>   driving gear and while a software update is running; nbt-aad is stopped cleanly first, then the unit runs its own
+>   `OnOffDSICommander ecureset`. The head unit only: [docs/idrive-reboot.md](docs/idrive-reboot.md).
 >
 > **v1.9.122 / rhmiapp-99: iDrive freeze with other iDrive apps, every script on the 6WA HUD, Settings restart.**
 > - Supersedes the v1.9.121-pr370 test build (#370 only), which was published without an NBTApps package.
