@@ -59,6 +59,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_X20511|BMW i3 LCI|i01|2021|
 |NBTevo_R19144I|BMW 1 Series|F20|2017|
 |NBTevo_Y23236I|BMW 5 Series|G30|2017|
+|NBTevo_P18362I|BMW 3 Series|F34|2017|
 |NBTevo_Y24073J|BMW 1 Series|F20|2017|
 
 ### Confirmed Non Compatible Versions
