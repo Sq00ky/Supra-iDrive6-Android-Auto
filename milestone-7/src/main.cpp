@@ -130,6 +130,7 @@
 #include "tile_process.hpp"
 #include "cluster/nav_core.hpp"
 #include "cluster/ric_media.hpp"
+#include "cluster/ric_list_client.hpp"
 #include "gesture_sniff.hpp"
 #include <termios.h>
 
@@ -165,6 +166,7 @@ static nbt::AASession g_session;
 static nbt::kombinav::KombiNav g_kombiNav;   // Android Auto turn arrows on the J29 cluster / HUD (opt-in)
 static nbt::gesture::Sniffer g_gestureSniff;     // two-finger gesture -> next track in native audio (gesture_sniff.hpp)
 static nbt::riclist::KombiMedia g_kombiMedia;
+static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (NBT_KOMBI_LIST=1)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
@@ -2011,6 +2013,7 @@ static void resetMedia(const char* why) {
     writeMediaRecordLocked();
     g_kombiNav.setNowPlaying(std::string());
     g_kombiMedia.update(std::string(), false);
+    g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
     pthread_mutex_unlock(&g_mediaMutex);
     printf("[Media] cleared (%s)\n", why);
 }
@@ -2036,6 +2039,7 @@ static void expireMedia() {
         writeMediaRecordLocked();
         g_kombiNav.setNowPlaying(std::string());
         g_kombiMedia.update(std::string(), false);
+        g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
         printf("[Media] cleared (playback status expired)\n");
     } else if (g_mediaDirty && (uint32_t)(now - g_mediaWriteMs) >= 200) {
         g_mediaWriteMs = now;
@@ -2069,6 +2073,7 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
         writeMediaRecordLocked();
     }
     if (changed) g_kombiNav.setNowPlaying(nbt::mediaClusterLine(g_media));
+    g_kombiList.update(g_media.song, g_media.artist, g_media.album, g_media.source, g_media.state == 2);
     pthread_mutex_unlock(&g_mediaMutex);
 }
 
@@ -2079,6 +2084,16 @@ static void sendMediaKey(uint32_t key, const char* what) {
     printf("[Media] %s -> AA key %u\n", what, key);
     g_session.postKeyEvent(key, true);
     g_session.postKeyEvent(key, false);
+}
+
+// A selection the KOMBI reports back on our own list instance (0x2C; no J29 capture has one, so this may never run):
+// the row means the same thing a thumb-wheel press on it means. Only Previous and Next are selectable - the title row
+// is display-only, so it has no action. Client worker thread.
+static void onKombiListSelect(int action, void*) {
+    if (action == (int)nbt::ricown::KombiListClient::kPressPrevious)
+        sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "cluster list selection: Previous");
+    else if (action == (int)nbt::ricown::KombiListClient::kPressNext)
+        sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list selection: Next");
 }
 
 // The gesture camera's two-finger gesture (capture thread, once per gesture; native audio only). iDrive got the same
@@ -2202,13 +2217,32 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         }
         return;                                   // st == 2: the hold already minimized AA, swallow the release
     }
-    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn: only remembered, for the press below
+    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn (fkt C30, rest 7f)
         g_wheelTurns.turn((uint8_t)(ev.delta + 0x7F), monoMs());
-        mirrorNativeMediaWheel(ev.delta, true);
+        if (g_kombiList.handlesWheel()) {
+            // One step per excursion away from 7f: a single notch arrives as 7f -> 83 -> 80 -> 7f (or 7c -> 7d), so only
+            // the frame that LEAVES 7f counts; the way back is the same notch, not a second one.
+            static int s_lastDelta = 0;
+            const int prev = s_lastDelta;
+            s_lastDelta = ev.delta;
+            if (ev.delta != 0 && prev == 0) g_kombiList.wheelTurn(ev.delta);
+        } else mirrorNativeMediaWheel(ev.delta, true);
         return;
     }
-    if (ev.what && !strcmp(ev.what, "MFL_WHEEL")) {   // thumb-wheel press: the row under the cluster list's cursor
-        if (!ev.down) { g_wheelTurns.touch(monoMs()); mirrorNativeMediaWheel(0, false, false); return; }
+    if (ev.what && !strcmp(ev.what, "MFL_WHEEL")) {   // thumb-wheel press (fkt C31, 01 down / 00 up)
+        if (!ev.down) {
+            g_wheelTurns.touch(monoMs());
+            if (!g_kombiList.handlesWheel()) mirrorNativeMediaWheel(0, false, false);
+            return;
+        }
+        if (g_kombiList.handlesWheel()) {             // our own list instance is up: its cursor row decides
+            const nbt::ricown::KombiListClient::WheelAction a = g_kombiList.wheelPress();
+            if (a == nbt::ricown::KombiListClient::kPressPrevious)
+                sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "cluster list: Previous");
+            else if (a == nbt::ricown::KombiListClient::kPressNext)
+                sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list: Next");
+            return;
+        }
         if (!g_wheelMediaKeys) {
             printf("[Media] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
             return;
@@ -2298,7 +2332,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     }
 }
 
-#define NBT_AAD_BUILD "v1.9.124"
+#define NBT_AAD_BUILD "v1.9.125"
 
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
@@ -2622,8 +2656,10 @@ int main(int argc, char* argv[]) {
     g_mediaKeysToPhone = audio_mode != nbt::AUDIO_MODE_BT;
     g_wheelMediaKeys = nbt::lciMediaKeysEnabled();
     printf("[Media] steering-wheel media keys: %s\n",
-           g_wheelMediaKeys ? "on (Native Functionality Media Controls Restore)"
-                            : "off (tick Native Functionality Media Controls Restore, or NBT_LCI_MEDIA=1)");
+           g_wheelMediaKeys ? (nbt::nativeAudioActive() ? "on (native audio: always on; NBT_LCI_MEDIA in nbt-aad.env "
+                                                          "overrides)"
+                                                        : "on (Native Functionality Media Controls Restore)")
+                            : "off (NBT_LCI_MEDIA=0, or NFC Media Controls off in Bluetooth mode)");
     printf("[CarPlay] CarPlay compatibility: %s - yield when CarPlay takes the screen: %s, factory CarPlay decoder "
            "context: %s, CarPlay window after a hand-over: %s\n",
            nbt::cpCompatEnabled() ? "on" : "off (tick CarPlay compatibility, or NBT_CP_COMPAT=1)",
@@ -2715,6 +2751,12 @@ int main(int argc, char* argv[]) {
     // An explicit fallback setting or a measured BMW profile selects the two-second roll-and-press policy.
     g_useProfileWheelPolicy = f15Wheel || nbt::envFlag("NBT_MFL_WHEEL_FALLBACK") == 1;   // =0 must not count as on
     g_kombiMedia.start(audio_mode != nbt::AUDIO_MODE_BT, NULL, f15Wheel);
+    if (nbt::ricown::KombiListClient::enabled()) {
+        g_kombiList.setSelectHook(&onKombiListSelect, NULL);   // a 0x2C selection from the KOMBI, if one ever comes
+        g_kombiList.start(nbt::ricown::KombiListClient::hostFromEnv(), nbt::ricown::KombiListClient::portFromEnv());
+    }
+    else
+        printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=1 turns it on)\n");
     if (audio_mode == nbt::AUDIO_MODE_BT)
         printf("[Gesture] two-finger gesture capture off: audio mode is Bluetooth (iDrive skips the phone itself)\n");
     else if (nbt::envFlag("NBT_GESTURE_SNIFF") == 0)
@@ -3256,6 +3298,7 @@ int main(int argc, char* argv[]) {
     voice.deactivate("shutdown");   // never leave the car mic scenario active behind us
     g_gestureSniff.stop();
     g_kombiMedia.stop();
+    g_kombiList.stop();             // closes our pop-up and disposes the list instance
     g_kombiNav.stop();              // clears a cluster/HUD arrow (one quick attempt)
     printf("[Main] [+%.2f s] cluster/HUD arrows stopped\n", upSec() - t0);
     tcp_server.stop();         // no more onClientConnected -> no session can start behind our back

@@ -46,6 +46,13 @@ struct Tracks {
     bool playing;
     void update(const std::string& s, bool p) { locked(); text = s; playing = p; }
 } g_kombiMedia;
+struct OwnList {
+    std::string title, artist, album, source;
+    bool playing;
+    void update(const std::string& t, const std::string& a, const std::string& b, const std::string& s, bool p) {
+        locked(); title = t; artist = a; album = b; source = s; playing = p;
+    }
+} g_kombiList;
 struct Browser {
     bool active;
     bool mediaListActive() { return active; }
@@ -104,6 +111,8 @@ static void cleared(uint32_t now) {
     assert(!snapshot(now).active);
     assert(snapshot(now).cursor == nbt::kNativeMediaCursorNone && snapshot(now).cursorMs == 0);
     assert(g_kombiNav.text.empty() && g_kombiMedia.text.empty() && !g_kombiMedia.playing);
+    assert(g_kombiList.title.empty() && g_kombiList.artist.empty() && g_kombiList.album.empty() &&
+           g_kombiList.source.empty() && !g_kombiList.playing);
     assert(record().find("song=\n") != std::string::npos && !g_mediaDirty);
 }
 int main() {
@@ -113,6 +122,8 @@ int main() {
     browser.active = true;
     status(2, "Player A", 1000);
     metadata("Трек A", "Автор A", 1010);
+    assert(g_kombiList.title == "Трек A" && g_kombiList.artist == "Автор A" &&
+           g_kombiList.source == "Player A" && g_kombiList.playing);
     assert(g_mediaDirty && !snapshot(1010).active);
     tick(1250);
     assert(snapshot(1250).active && !strcmp(snapshot(1250).artist, "Автор A"));
@@ -285,6 +296,7 @@ input_harness = r'''
 #include "audio/native_media_record.hpp"
 #include "car/ccs_input.hpp"
 #include "cluster/ric_media.hpp"
+#include "cluster/ric_list_client.hpp"
 #include "most_fixture.hpp"
 #include <assert.h>
 #include <errno.h>
@@ -319,6 +331,15 @@ struct Tracks {
     int wheelPress(std::string* why, int) { if (why) *why = "fake MOST cluster"; return nbt::riclist::kPressNone; }
     bool kombiSeen() { return false; }
 } g_kombiMedia;
+struct OwnList {
+    bool active = false;
+    int turns = 0;
+    nbt::ricown::KombiListClient::WheelAction action = nbt::ricown::KombiListClient::kPressNone;
+    void update(const std::string&, const std::string&, const std::string&, const std::string&, bool) {}
+    bool handlesWheel() { return active; }
+    void wheelTurn(int) { ++turns; }
+    nbt::ricown::KombiListClient::WheelAction wheelPress() { return action; }
+} g_kombiList;
 struct Browser { bool mediaListActive() { return true; } } browser;
 static Browser* g_browserAudio = &browser;
 BLOCK
@@ -428,8 +449,23 @@ int main() {
     assert(phoneKeys.size() == beforeProfilePress);
     assert(g_kombiMedia.directKeys > 0);
     g_useProfileWheelPolicy = false;
+    // The upstream own-list cursor takes precedence over the legacy Browser popup and sends one key pair.
+    const size_t beforeOwnList = phoneKeys.size();
+    const nbt::NativeMediaCursor previousCursor = snapshot(31010).cursor;
+    g_kombiList.active = true;
+    frame(0xC30, 0x7F, 32000); frame(0xC30, 0x83, 32010); frame(0xC30, 0x80, 32020);
+    frame(0xC30, 0x7F, 32030);
+    assert(g_kombiList.turns == 1 && snapshot(32030).cursor == previousCursor);
+    g_kombiList.action = nbt::ricown::KombiListClient::kPressPrevious;
+    frame(0xC31, 1, 32040); frame(0xC31, 0, 32050); pair(beforeOwnList, nbt::AAK_MEDIA_PREVIOUS);
+    g_kombiList.action = nbt::ricown::KombiListClient::kPressNext;
+    frame(0xC31, 1, 32060); frame(0xC31, 0, 32070); pair(beforeOwnList + 2, nbt::AAK_MEDIA_NEXT);
+    g_kombiList.action = nbt::ricown::KombiListClient::kPressNone;
+    frame(0xC31, 1, 32080); frame(0xC31, 0, 32090);
+    assert(phoneKeys.size() == beforeOwnList + 4 && snapshot(32090).cursor == previousCursor);
+    g_kombiList.active = false;
     refreshNativeMediaSource(); resetMedia("input fixture ended");
-    pair(count + 4, nbt::AAK_MEDIA_NEXT);
+    assert(phoneKeys.size() == beforeOwnList + 4);
     puts("PASS native media input: real C30/C31, remembered buttons after timeout, one pair per press, legacy fallback and C07/511 dispatch gates");
 }
 '''.replace("BLOCK", block).replace("KEY", source[key_start:key_end]).replace("KNOB", source[knob_start:knob_end])

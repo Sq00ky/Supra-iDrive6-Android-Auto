@@ -31,7 +31,9 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
 
 } // namespace
 
-CcsInput::CcsInput() : pttAssistant_(false), lastRotary_(-1), cb_(NULL), user_(NULL), statusLogged_(0), ccsLogged_(0) {}
+CcsInput::CcsInput()
+    : pttAssistant_(false), lastRotary_(-1), wheelLog_(envFlag("NBT_KOMBI_LIST") == 1), cb_(NULL), user_(NULL),
+      statusLogged_(0), ccsLogged_(0) {}
 
 bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {
     cb_ = cb;
@@ -110,6 +112,16 @@ void CcsInput::onPtt(const most::View& m) {
 // Steering-wheel buttons other than the voice one: MflDecoder maps the configured fkts to AA media keys and logs every
 // function the block carries once, so the mapping can be read off a single drive (car/mfl.hpp).
 void CcsInput::onMfl(const most::View& m) {
+    // The cluster's own list has no wheel input: the wheel goes to the head unit, so the daemon reads it here. While our
+    // pop-up is up (NBT_KOMBI_LIST) every frame of the block gets one raw line - if the C30 / C31 guess is ever wrong,
+    // the next car log names the function that really carries the turn / the press. The voice button (512) keeps its own
+    // tracker line, and nothing here is sent back on MOST: iDrive receives the same frames and still acts on them.
+    if (wheelLog_ && m.fkt != kFktPttButton1) {
+        printf("[KombiList] wheel event: fblock=0x%02X inst=0x%02X fkt=%03X op=%X len=%u data=", m.fblock, m.inst, m.fkt,
+               m.op, (unsigned)m.len);
+        for (size_t i = 0; i < m.len && i < 8; ++i) printf("%s%02x", i ? " " : "", m.data[i]);
+        printf("%s\n", m.len ? "" : "-");
+    }
     if (m.fkt == kFktPttButton1) return;   // pttTramp owns it
     // Thumb-wheel rotation (fkt C30, rest 7f): each new value goes out as "MFL_ROTARY", delta = value - 7f. Never a key
     // for the phone: the daemon uses it to tell which row of the cluster's track list a press means (issue #299).

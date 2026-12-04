@@ -9,7 +9,7 @@ Android Auto title and artist while Browser Audio owns the media route. It uses
 the existing native high publisher and subscribers. Raw input decoding and
 audio-source selection are unchanged.
 
-Upstream v1.9.124 defaults Native Audio to the Entertainment route `0x1d0`.
+Upstream v1.9.125 defaults Native Audio to the Entertainment route `0x1d0`.
 This adapter retains the verified legacy Browser route `0xb8` guard: select
 **Disable Entertainment audio source**, or set `NBT_BROWSER_ENT=0`, to use the
 tested list path. The upstream source default and A2I fallback stay unchanged.
@@ -62,9 +62,10 @@ These are sender receipts, not physical HUD acknowledgements.
 This ownership path is specific to the fingerprinted Build66 IC controller. It
 does not add a general audio-source observer or change the daemon's existing
 media-key policy for inactive sources, J29, F15 or A2I. Offline tests cover the
-controller and native high-list protocol. The owner confirmed the forward
-CarPlay-to-AA media handoff and radio suppression on `32215b6`; withdrawal after
-AA-to-CarPlay without music needs a separate car check for this follow-up.
+controller and native high-list protocol. The owner accepted the complete
+AA-to-CarPlay-to-AA handoff, including withdrawal without CarPlay music, in
+integrated legacy Browser build `85fbbe2` on 2026-11-29. That is component
+evidence, rather than a new installation of this refreshed PR head.
 
 ## Two different native states
 
@@ -149,6 +150,11 @@ controller is activated; the daemon's Android Auto key callback is unchanged.
 Previous sends the existing Android Auto Previous command once; restart-from-beginning
 versus previous-track behavior remains the phone player's decision.
 
+The upstream opt-in `NBT_KOMBI_LIST` instance keeps priority when it owns the
+wheel: its cursor supplies Previous/Next, its title row sends no key, and its
+wheel events do not change this adapter's remembered selection. Media updates,
+expiry and session cleanup also reach that list.
+
 The instrument cluster and HUD consume this native high-list protocol. Exact
 header placement, orange highlighting and truncation remain physical display
 checks; a virtual MOST consumer verifies the emitted layout and selection but
@@ -163,9 +169,10 @@ does not emulate the cluster's own renderer.
   on6WA. The [v1.9.116 release notes](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases/tag/v1.9.116)
   distinguish it from J29's native track-list support. It is not required for
   the F30 high-list adapter and can remain off.
-- **Native Functionality Media Controls Restore** enables the existing wheel
-  media handler. Its Native Audio choice now follows the remembered upper/lower
-  button; raw input decoding, console keys and single key dispatch stay unchanged.
+- **Native Functionality Media Controls Restore** follows upstream v1.9.125:
+  Native Audio forces it on and hides the checkbox; an explicit `NBT_LCI_MEDIA`
+  still wins. The legacy Browser choice follows the remembered upper/lower
+  button when the upstream own-list instance does not own the wheel.
 - **Nav prompts mixed into Music** changes prompt audio routing, not native
   media-list recognition or Unicode metadata.
 
@@ -175,11 +182,15 @@ document these internal window IDs or the aftermarket Browser Audio adapter.
 
 ## Validation scope
 
-The owner accepted the BT-style list, title/artist, remembered previous/next
-selection and track changes on BMW F30 / 6WA / HUD with Build66 / NBTevo_N18032I.
-The acceptance came from the integrated local candidate `9c90ca5`, with the
-`df316e6` media library. This main-based PR carries the same adapter, record
-format and compatibility profile; its new commit is not a separate car test.
+The owner accepted the BT-style list, track titles, remembered previous/next
+selection, track changes and bidirectional media handoff on BMW F30 / 6WA / HUD
+with Build66 / NBTevo_N18032I, ending with integrated legacy Browser build
+`85fbbe2`. Artist metadata is displayed when supplied; stock BT/Yandex Music
+also showed title-only behavior on this car, which this change does not fix.
+This main-based PR carries the same adapter, record format and compatibility
+profile; its new commit and the upstream own-list interaction are host-checked,
+not a separate car test. Entertainment/front-player extensions require their
+own validation and are not included here.
 
 Navigation graphics, roundabouts and native speed-bar suppression are maintained
 in separate PRs #317, #318 and #346. They are not included in this media patch.

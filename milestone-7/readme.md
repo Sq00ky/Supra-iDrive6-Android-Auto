@@ -930,6 +930,29 @@ cluster, so the arrow, distance and street show in the cluster and the windscree
 
 Not covered: the "then" preview, the cluster's small map, road shields / route-number icons.
 
+### Now playing list on the cluster (J29, `NBT_KOMBI_LIST`)
+
+Off by default; `NBT_KOMBI_LIST=1` in `nbt-aad.env` turns it on. The daemon creates **its own** instance of the
+KOMBI's list service (SOME/IP `0xB00E` at `160.48.199.96:30502`) instead of writing into iDrive's list, and draws the
+phone's now playing in the cluster's media pop-up: the header is the app name (or `App - Artist` when it fits), the
+rows are **Previous** / the track title / **Next**.
+
+- **The title row is display-only.** The cursor only ever sits on Previous or Next (a turn skips the title), so the
+  cluster never highlights the song name, and nothing on this list sends play/pause. A press on Previous is Android
+  Auto previous, a press on Next is next.
+- **The thumb wheel** (MOST 15/02 fkt `C30` roll, `C31` press) is read on the head unit side: the cluster has no
+  wheel input of its own, and iDrive receives the same frames and still acts on them. One step per excursion away
+  from the rest position `7f`.
+- **It fades.** `NBT_KOMBI_LIST_SHOW_MS` (default 5000) after the last paint or wheel step the pop-up closes and the
+  instance stays, so the next track change or wheel turn repaints it with no create. Only a wheel turn opens it:
+  `NBT_KOMBI_LIST_SHOW_ON_TRACK=1` also opens it on a track change (the default is silent because the car's HUD
+  mirrors this pop-up, which put the song list on the HUD).
+- **Fail closed.** On the car iDrive already owns handle 0x64: every frame carries only the handle and model ids our
+  own create reply returned, and a reply that hands us iDrive's models is never written to. After three refusals the
+  feature disposes and stays off for the run. Watch the `[KombiList]` lines in the log.
+- **Tested** on the emulated Supra cluster (create accepted, pop-up drawn and closed byte-identically) and on a J29
+  (create accepted, rows drawn; kl3 works well). Address overrides: `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT`.
+
 ### Tips
 
 - **Assistant replies are quiet next to music.** During a reply, Android switches to a call-like Assistant mode and
@@ -980,7 +1003,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_KNOB` | `0` | iDrive controller to the phone |
 | `NBT_CAR_GPS` | `0` | The car's GPS position to the phone (LOCATION sensor). See also `NBT_PHONE_GPS` / **Use Phone GPS** |
 | `NBT_AA_CAMERA_CTX` | `692,1023` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
-| `NBT_LCI_MEDIA` | `0` | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says. On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Off by default |
+| `NBT_LCI_MEDIA` | native audio | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says (and even in native audio, where it is otherwise always on). On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Default: **on whenever native audio is active** (browser mode - the Settings row is hidden then, because in browser mode iDrive's own keys command the Bluetooth source and are lost), otherwise on only with the Settings checkbox or the flag file |
 | `NBT_PHONE_GPS` | `0` | Only matters when set: `1` = Use Phone GPS on, `0` = off, whatever the Settings checkbox says. On = no car GPS read, and no location / compass / GPS satellite / accelerometer sensors offered |
 | `NBT_CAR_SPEED` | `0` | The car's wheel speed to the phone (CAR_SPEED sensor) |
 | `NBT_CAR_GEAR` | `0` | The car's gear to the phone (GEAR sensor). Reverse-gear handling is `NBT_GEAR_ACTION` |
@@ -1094,6 +1117,10 @@ Leave these unset unless you are testing.
 | `NBT_KOMBI_TRACKS_MODE` | `slot` (default): the title is written into iDrive's own title text model. `list`: iDrive's list is answered with a list naming a text model of our own (not shown by the cluster so far) |
 | `NBT_KOMBI_TRACKS_PRESS` | With `NBT_KOMBI_TRACKS=1`: the steering-wheel function whose press picks the row under the cluster list's cursor (default `C31`, the thumb-wheel press; `0` = off; `fkt[:value]` hex as the `[MFL]` log prints it) |
 | `NBT_KOMBI_TRACKS_IF`, `NBT_KOMBI_TRACKS_INDEX` | Override the capture interface. By default the daemon uses the interface for an on-link route to the KOMBI, or `vlan73` if it cannot find one. The default text model index is `0x7E01`. |
+| `NBT_KOMBI_LIST` | Our **own** list instance on the KOMBI (0xB00E): rows **Previous / the track title / Next**, header = the app name (or `App - Artist` when it fits the text model), drawn in the cluster's media pop-up. The **title row is display-only** (kl3): the cursor only ever sits on Previous or Next, the thumb wheel moves it (MOST 15/02 fkt `C30`, one step per excursion from `7f`) and a press (`C31`) is Previous -> AA previous or Next -> AA next - there is **no play/pause**. Only a wheel turn opens the pop-up (`NBT_KOMBI_LIST_SHOW_ON_TRACK` opts back in to opening on a track change; the car's HUD mirrors this pop-up, which is why the default is silent), and it **fades** (`NBT_KOMBI_LIST_SHOW_MS`) on the same instance. Off by default (experimental); `1` turns it on. Needs iDrive to let a second client create an instance - if the cluster refuses, the feature disposes what it made and gives up after 3 refusals (`[KombiList]` lines in the log) |
+| `NBT_KOMBI_LIST_SHOW_MS` | With `NBT_KOMBI_LIST=1`: how long the pop-up stays up after the last wheel step / track change while it is open, default `5000`; `0` = never fade. The instance and the TCP socket stay alive either way - only an AA disconnect or the daemon's stop disposes |
+| `NBT_KOMBI_LIST_SHOW_ON_TRACK` | With `NBT_KOMBI_LIST=1`: `1` opens the pop-up on every track change and on pause/resume (the kl2 behaviour). Default `0`: a track change only refreshes the texts and the list on our instance - no `0x2E` open - so nothing pops up unless the thumb wheel rolls. On the car the HUD mirrors the cluster's list pop-up, so the default avoids the song list appearing on the HUD |
+| `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT` | With `NBT_KOMBI_LIST=1`: the KOMBI address (default `160.48.199.96:30502`). For the emulated cluster / a port forward |
 | `NBT_MFL_WHEEL_FALLBACK=1` | Enable the Native Audio thumb-wheel fallback on other cars that report MOST `C30` rotation around `7F` and a `C31` press. With media controls restored, turn then press within two seconds. Once an Ethernet track list or mapped Next/Previous key is seen, the fallback stops for that daemon run. The `6wa-f15` BMW profile enables this policy by default. Other profiles use the upstream wheel policy unless explicitly configured. Set to `0` to disable it. |
 | `NBT_MFL_WHEEL_INVERT=1` | Reverse the thumb-wheel fallback direction. |
 | `NBT_KOMBI_NAV_SHOW_BAR` | With `6wa-f15`, the factory HUD distance bar is enabled by default and counts down from the first reported distance to each turn. Set `0` to hide it. On J29, `1` keeps the factory distance bar visible. |

@@ -95,7 +95,7 @@ LANG_TEXTS = {
     "pl": {53: "Wyłącz źródło audio rozrywki", 52: "Komunikaty nawigacji miksowane z muzyką", 51: "Gest dwoma palcami: wycisz", 49: "Tytuł utworu na zegarach", 340: "Brak użytecznego Wi-Fi w aucie: użyj USB", 341: "Wi-Fi Direct nieużywalne: ustaw SSID ręcznie", 339: "Czekam na urządzenie Bluetooth", 335: "Czekam na telefon przez Wi-Fi Direct", 336: "Brak Bluetooth: usuń telefon w aucie i sparuj ponownie", 337: "Telefon nie w Wi-Fi: usuń go w aucie, sparuj ponownie", 338: "Auto odrzuca telefon: coding-requirements.md (GitHub)", 48: "Komunikaty głosowe przez radio (BT, beta)", 22: "Pokazuj ostrzeżenia iDrive", 21: "Pokazuj nawigację na zegarach/HUD", 47: "Wyłącz zapis logów (test wydajności)", 45: "Wersja", 46: "Pokazuj wskazówki niezależnie od odległości", 20: "Pokazuj zmiany trybu jazdy", 19: "Przycisk MENU otwiera iDrive", 2: "Android Auto: Łączenie...", 18: "Zapisuj logi na USB", 10: "Uruchom Android Auto", 11: "Wymuś zatrzymanie", 12: "Uruchom ponownie", 1: "Android Auto",
            13: "Łączenie...", 14: "Otwórz Android Auto", 15: "Uruchamiaj automatycznie", 16: "Informacje", 23: "Ustawienia", 24: "Android Auto przez USB", 25: "Używaj GPS telefonu", 26: "Używaj sieci Wi-Fi Direct (własne hasło)", 27: "Używaj natywnego audio zamiast Bluetooth", 28: "Przywróć natywne sterowanie multimediami (beta)", 29: "Zainstaluj reguły PF", 30: "Sprawdź reguły PF", 31: "Odinstaluj reguły PF", 32: "Zapisywanie reguł...", 33: "Reguły zapisane pomyślnie", 34: "Reguły aktywne", 35: "Sprawdzanie reguł...", 36: "Reguły zainstalowane", 37: "Reguły zainstalowane, ale nieaktywne", 38: "Brak zainstalowanych reguł", 39: "Usuwanie reguł...", 40: "Reguły usunięte pomyślnie", 41: "Filtr pakietów wyłączony, jak wcześniej", 42: "Gotowe, reguły nieaktywne - sprawdź log", 43: "Błąd - sprawdź log", 44: "Zgodność z CarPlay",
            17: "NBT-AAD: natywne, bezprzewodowe Android Auto dla NBT Evo.\\nAutor: nanaisu.\\nWspółtwórcy: @houssems, @tom-pryor, @dn00, @sabifa,\\n@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY.\\ngithub.com/Sq00ky/Supra-iDrive6-Android-Auto\\nBezpłatne. Jeśli za to zapłaciłeś, zostałeś oszukany."},
-    "hu": {
+"hu": {
         2: "Android Auto: Csatlakozás...",                          # Android Auto: Connecting...
         10: "Android Auto indítása",                                # Start Android Auto
         11: "Kényszerített leállítás",                              # Force Stop
@@ -111,11 +111,11 @@ LANG_TEXTS = {
         21: "Navigáció megjelenítése a műszerfalon/HUD-on",         # Show navigation in HUD/gauge cluster
         22: "iDrive-figyelmeztetések megjelenítése",                # Show iDrive warnings
         23: "Beállítások",                                          # Settings
-        24: "Android Auto USB-kapcsolaton",                  # Android Auto over USB (beta)
+        24: "Android Auto USB-kapcsolaton",                         # Android Auto over USB
         25: "Telefon GPS használata",                               # Use Phone GPS
         26: "WiFi Direct hálózat használata (saját jelszóval)",     # Use WiFi Direct Network (own password)
         27: "Natív hang Bluetooth helyett",                         # Use Native Audio instead of Bluetooth
-        28: "Natív médiavezérlés visszaállítása (béta)",                         # Media Controls for LCI Steering Wheels
+        28: "Natív médiavezérlés visszaállítása (béta)",            # Native Functionality Media Controls Restore (beta)
         29: "Tűzfal-szabályok telepítése",                          # Install PF Rules
         30: "Tűzfal-szabályok ellenőrzése",                         # Check PF Rules
         31: "Tűzfal-szabályok eltávolítása",                        # Uninstall PF Rules
@@ -130,12 +130,16 @@ LANG_TEXTS = {
         40: "Szabályok sikeresen eltávolítva",                      # Rules successfully removed
         41: "Csomagszűrő kikapcsolva, mint korábban",               # Packet filter off, as before
         42: "Kész, nem aktív - lásd a logot",                       # Done, not active - see log
-        43: "Sikertelen - lásd a logot",                            # Failed - see log
+        43: "Sikertelen - lásd a LOG-ot",                            # Failed - see log
         44: "CarPlay-kompatibilitás",                               # CarPlay compatibility
         45: "Verzió",                                               # Version
         46: "Navigációs utasítások távolságtól függetlenül",        # Show directions at any distance
         47: "Naplózás kikapcsolása (teljesítményteszt)",            # Disable logging (performance test)
         48: "Navigációs hangok a rádión (BT, béta)",                # Prompts on car radio (BT, beta)
+        49: "Zeneszám címe a műszerfalon",                          # Song title in gauge cluster
+        51: "Kétujjas mozdulat (Gesture) némítás",                  # Switch 2 Finger Gesture to Mute
+        52: "Navigációs hangok a zenébe keverve",                   # Nav prompts mixed into Music
+        53: "Média hangforrás kikapcsolása",                        # Disable Entertainment audio source
         # 320-338: állapotsorok (belépő sor és Start sor), rhmiapp-98 / rhmiapp-100
         320: "Android Auto",                                        # Android Auto
         321: "Csatlakozás a telefonhoz...",                         # Connecting to the phone...
@@ -156,12 +160,16 @@ LANG_TEXTS = {
         336: "Nincs Bluetooth: töröld a telefont az autóban, párosítsd újra",  # No Bluetooth link: forget phone in car, pair again
         337: "Telefon nincs Wi-Fi-n: töröld az autóban, párosítsd újra",       # Phone not on Wi-Fi: forget phone in car, pair again
         338: "Az autó elutasítja a telefont: lásd coding-requirements.md (GitHub)",  # Car refused phone: see coding-requirements.md (GitHub)
-        # 400-407: HUD profilok (sor, oldalcím, választások) és a 6WA HUD cirill opció
+        339: "Várakozás Bluetooth-eszközre",                        # Waiting for Bluetooth device
+        340: "Nincs használható Wi-Fi az autóban: használj USB csatlakozást",  # No usable Wi-Fi in car: use USB
+        341: "WiFi Direct nem használható: add meg az SSID-t",  # Can't use WiFi Direct: set SSID name manually
+        # 400-408: HUD profilok (sor, oldalcím, választások) és a 6WA HUD bővített karakterkészlet
         400: "HUD profilok",                                        # HUD profiles
-        404: "G sorozat/Supra",                                     # G Series/Supra
+        404: "G-széria/Supra",                                     # G Series/Supra
         405: "F-széria (6WA)",                                      # F-series (6WA)
         406: "6WB (még nem támogatott)",                            # 6WB (no driver yet)
         407: "Bővített karakterkészlet a HUD-on",                    # Extended character set in HUD
+        408: "F-széria (6WA-F15)",                                  # F-Series (6WA-F15)
     },
          "tr": {53: "Eglence ses kaynagini devre disi birak", 52: "Navigasyon sesleri Muzige karistirilsin", 51: "Iki Parmak Hareketini Sessize Almaya Cevir", 49: "Gosterge panelinde sarki adi", 340: "Aracta kullanilabilir Wi-Fi yok: USB kullanin", 341: "WiFi Direct kullanilamiyor: SSID adini manuel ayarlayin", 339: "Bluetooth aygitti bekleniyor", 335: "Wi-Fi Direct uzerinde telefon bekleniyor", 336: "Bluetooth baglantisi yok: telefonu aractan silin, tekrar eslestirin", 337: "Telefon Wi-Fi'de degil: aractan silin, tekrar eslestirin", 338: "Arac telefonu reddetti: coding-requirements.md (GitHub)", 48: "Arac radiosunda sesli uyarilar (BT, beta)", 22: "iDrive uyarilarini goster", 21: "Navigasyonu gosterge/HUD'da goster", 47: "Gunluk kaydini devre disi birak (performans testi)", 45: "Surum", 46: "Her mesafede yonlendirmeleri goster", 20: "Surus modu degisikliklerini goster", 19: "MENU tusu iDrive'i acar", 2: "Android Auto: Baglaniyor...", 18: "Gunlukleri USB'ye kaydet", 10: "Android Auto'yu Baslat", 11: "Zorla Durdur", 12: "Yeniden Baslat", 1: "Android Auto",
           13: "Baglaniyor...", 14: "Android Auto'yu Ac", 15: "Otomatik baslat", 16: "Hakkinda", 23: "Ayarlar", 24: "USB uzerinden Android Auto", 25: "Telefon GPS'ini kullan", 26: "WiFi Direct Agini kullan (kendi sifresi)", 27: "Bluetooth yerine Yerel Ses kullan", 28: "Yerel Medya Kontrollerini Geri Yukle (beta)", 29: "PF Kurallarini Yukle", 30: "PF Kurallarini Kontrol Et", 31: "PF Kurallarini Kaldir", 32: "Kurallar yaziliyor...", 33: "Kurallar basariyla yazildi", 34: "Kurallar aktif", 35: "Kurallar kontrol ediliyor...", 36: "Kurallar mevcut", 37: "Kurallar mevcut, aktif degil", 38: "Kurallar mevcut degil", 39: "Kurallar kaldiriliyor...", 40: "Kurallar basariyla kaldirildi", 41: "Paket filtresi kapali, eskisi gibi", 42: "Tamamlandi, aktif degil - gunluge bakin", 43: "Basarisiz - gunluge bakin", 44: "CarPlay uyumlulugu", 320: "Android Auto", 321: "Telefona baglaniliyor...", 322: "Baglandi", 323: "Telefon bekleniyor", 324: "Android Auto: Wi-Fi Direct yok, USB kullanin", 325: "Android Auto: CarPlay agi yok, Wi-Fi Direct kullaniliyor", 326: "CarPlay Wi-Fi uzerinde telefon bekleniyor", 327: "CarPlay yok: WiFi Direct'i etkinlestirin", 328: "CarPlay veya WiFi Direct yok: USB kullanin", 329: "Wi-Fi uzerinden baglandi", 330: "USB uzerinden baglandi", 331: "Telefona baglaniliyor...", 332: "USB uzerinden telefon bekleniyor", 333: "Bekleniyor: CarPlay Wi-Fi", 334: "CarPlay yok: WiFi Direct'i etkinlestirin", 400: "HUD profilleri", 404: "G Serisi/Supra", 405: "F serisi (6WA)", 406: "6WB (henuz surucu yok)", 407: "HUD'da Kiril sokak isimleri",
