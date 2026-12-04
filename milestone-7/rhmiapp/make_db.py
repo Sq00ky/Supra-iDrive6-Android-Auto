@@ -11,7 +11,7 @@ ABOUT = ("NBT-AAD: native wireless Android Auto\\nDeveloped by nanaisu\\n"
          "@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY\\n"
          "github.com/Sq00ky/Supra-iDrive6-Android-Auto\\n"
          "Free of charge. If you paid for it, you were scammed.")
-TEXTS = { 54: "iDrive neu starten", 55: "Erneut druecken: iDrive neu starten", 56: "iDrive startet neu...", 1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text while nbt-aad is connecting
+TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text while nbt-aad is connecting
          # Android Auto menu (hmiState 10): row 1 changes with the daemon state (10 / 13 / 14)
          10: "Start Android Auto", 11: "Force Stop", 12: "Restart", 13: "Connecting...", 14: "Open Android Auto",
          # 15 = "start at boot" checkbox, 16 = About row / page title, 17 = About page text (hmiState 12): a Richtext
@@ -77,6 +77,7 @@ TEXTS = { 54: "iDrive neu starten", 55: "Erneut druecken: iDrive neu starten", 5
 
 
          44: "CarPlay compatibility",   # 44 = CarPlay compatibility checkbox (rhmiapp-54-cpcompat)
+         54: "Restart iDrive", 55: "Press again to restart iDrive", 56: "Restarting iDrive...",   # Settings: Restart iDrive row
          17: ABOUT}
 # Per-language overrides (ASCII only, like the language names above).
 LANG_TEXTS = {
