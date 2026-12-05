@@ -11,6 +11,15 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.128 / rhmiapp-104: cluster list back to J29-only, thumb wheel fixed on F-series (#431).**
+> - v1.9.127 started the now-playing cluster list on every car. On F-series the KOMBI is on MOST, the list never
+>   connects, and it still took every thumb-wheel turn and press: the wheel did nothing until `NBT_KOMBI_LIST=0`.
+> - The wheel now belongs to the list only after the KOMBI accepted its instance, and goes back after three refusals
+>   (root cause and fix by @sabifa in #431).
+> - Without `NBT_KOMBI_LIST` the list is on only for a J29 Supra (Toyota head unit, cluster profile `j29`); other cars
+>   need `NBT_KOMBI_LIST=1`. `NBT_KOMBI_LIST=0` still turns it off on the Supra. Remove a workaround
+>   `NBT_KOMBI_LIST=0` line once on this release if you like; it is harmless.
+>
 > **v1.9.127 / rhmiapp-104: v1.9.126 plus the cluster list on by default, Night Vision, English Restart iDrive text.**
 > - v1.9.126 was tagged but never released; this is the release that carries it (everything below under v1.9.126).
 > - **Now-playing list on the cluster / HUD is on by default** (was `NBT_KOMBI_LIST=1` only; car-tested on the Supra
