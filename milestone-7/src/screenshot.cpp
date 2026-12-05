@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 //
-// nbt-aad --screenshot: reads the composed display 0 once and writes it to stdout as a PNG. Property ids and flags are
-// QNX 6.5.0 SP1's (the unit's libscreen is SP1); include/screen_video.h differs and is not used here.
+// nbt-aad --screenshot: reads the composed display 0 once and writes it to stdout as a PNG.
+//
+// Screen property ids and usage bits come from include/screen_video.h - the single set the rest of the tree uses. Two
+// of them are worth knowing about, and both are documented where they are defined:
+//   - SCREEN_PROPERTY_STRIDE is 44 on the unit's 6.5.0 SP1 libscreen (car-verified: it returns exactly width*4), not
+//     the 58 that header used to carry; the header was corrected rather than copied here.
+//   - SCREEN_USAGE_HW_NATIVE (bit 3) is the native-format bit this pixmap asks for. The daemon's window overlays set
+//     bit 0|bit 2, which is a different (equally valid) pair; both are left at their car-proven values.
+//
+// The 10 s SIGALRM guard is armed before the first libscreen call and disarmed as soon as the pixels are in a malloc'd
+// buffer, so a hang in context/pixmap/read is killed too, while the stdout transfer may take as long as SSH needs.
 
 #include "screenshot.hpp"
 #include "screenshot_png.hpp"
 #include "nbt_paths.hpp"
+#include "screen_video.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -21,42 +31,7 @@
 #define NBT_SCREENSHOT_TIMEOUT_S 10
 #endif
 
-extern "C" {
-typedef void* screen_context_t;
-typedef void* screen_display_t;
-typedef void* screen_pixmap_t;
-typedef void* screen_buffer_t;
-int screen_create_context(screen_context_t* ctx, int type);
-int screen_destroy_context(screen_context_t ctx);
-int screen_get_context_property_iv(screen_context_t ctx, int prop, int* val);
-int screen_get_context_property_pv(screen_context_t ctx, int prop, void** val);
-int screen_get_display_property_iv(screen_display_t disp, int prop, int* val);
-int screen_create_pixmap(screen_pixmap_t* pix, screen_context_t ctx);
-int screen_destroy_pixmap(screen_pixmap_t pix);
-int screen_set_pixmap_property_iv(screen_pixmap_t pix, int prop, const int* val);
-int screen_create_pixmap_buffer(screen_pixmap_t pix);
-int screen_get_pixmap_property_pv(screen_pixmap_t pix, int prop, void** val);
-int screen_get_buffer_property_iv(screen_buffer_t buf, int prop, int* val);
-int screen_get_buffer_property_pv(screen_buffer_t buf, int prop, void** val);
-int screen_read_display(screen_display_t disp, screen_buffer_t buf, int count, const int* rects, int flags);
-}
-
 namespace {
-
-const int kCtxDisplayManager = 1 << 3;
-const int kPropBufferSize = 5;
-const int kPropFormat = 14;
-const int kPropPointer = 34;
-const int kPropRenderBuffers = 37;
-const int kPropSize = 40;
-const int kPropStride = 44;
-const int kPropUsage = 48;
-const int kPropDisplayCount = 59;
-const int kPropDisplays = 60;
-const int kUsageRead = 1 << 1;
-const int kUsageNative = 1 << 3;
-const int kFormatRgba8888 = 8;
-const int kFormatRgbx8888 = 9;
 
 enum {
     kExitOk = 0,
@@ -132,24 +107,24 @@ int failErrno(Shot& s, int code, int err) { return fail(s, code, "errno %d (%s)"
 
 int grab(Shot& s, Screen& scr) {
     g_step = "context";
-    if (screen_create_context(&scr.ctx, kCtxDisplayManager) != 0) {
+    if (screen_create_context(&scr.ctx, SCREEN_DISPLAY_MANAGER_CONTEXT) != 0) {
         scr.ctx = NULL;
         return failErrno(s, kExitContext, errno);
     }
 
     g_step = "displays";
     int count = 0;
-    if (screen_get_context_property_iv(scr.ctx, kPropDisplayCount, &count) != 0) return failErrno(s, kExitDisplays, errno);
+    if (screen_get_context_property_iv(scr.ctx, SCREEN_PROPERTY_DISPLAY_COUNT, &count) != 0) return failErrno(s, kExitDisplays, errno);
     if (count < 1) return fail(s, kExitDisplays, "count %d", count);
     scr.disps = (screen_display_t*)calloc((size_t)count, sizeof(screen_display_t));
     if (!scr.disps) return failErrno(s, kExitDisplays, ENOMEM);
-    if (screen_get_context_property_pv(scr.ctx, kPropDisplays, (void**)scr.disps) != 0)
+    if (screen_get_context_property_pv(scr.ctx, SCREEN_PROPERTY_DISPLAYS, (void**)scr.disps) != 0)
         return failErrno(s, kExitDisplays, errno);
     screen_display_t disp = scr.disps[0];
 
     g_step = "size";
     int size[2] = {0, 0};
-    if (screen_get_display_property_iv(disp, kPropSize, size) != 0) return failErrno(s, kExitSize, errno);
+    if (screen_get_display_property_iv(disp, SCREEN_PROPERTY_SIZE, size) != 0) return failErrno(s, kExitSize, errno);
     if (!nbt::png::sizeOk(size[0], size[1])) return fail(s, kExitSize, "%dx%d", size[0], size[1]);
     s.w = size[0];
     s.h = size[1];
@@ -159,17 +134,17 @@ int grab(Shot& s, Screen& scr) {
         scr.pix = NULL;
         return failErrno(s, kExitPixmap, errno);
     }
-    const int format = kFormatRgba8888;
-    const int usage = kUsageRead | kUsageNative;
-    if (screen_set_pixmap_property_iv(scr.pix, kPropFormat, &format) != 0 ||
-        screen_set_pixmap_property_iv(scr.pix, kPropUsage, &usage) != 0 ||
-        screen_set_pixmap_property_iv(scr.pix, kPropBufferSize, size) != 0)
+    const int format = SCREEN_FORMAT_RGBA8888;
+    const int usage = SCREEN_USAGE_READ | SCREEN_USAGE_HW_NATIVE;
+    if (screen_set_pixmap_property_iv(scr.pix, SCREEN_PROPERTY_FORMAT, &format) != 0 ||
+        screen_set_pixmap_property_iv(scr.pix, SCREEN_PROPERTY_USAGE, &usage) != 0 ||
+        screen_set_pixmap_property_iv(scr.pix, SCREEN_PROPERTY_BUFFER_PIXELS, size) != 0)
         return failErrno(s, kExitPixmap, errno);
 
     g_step = "buffer";
     screen_buffer_t buf = NULL;
     if (screen_create_pixmap_buffer(scr.pix) != 0) return failErrno(s, kExitBuffer, errno);
-    if (screen_get_pixmap_property_pv(scr.pix, kPropRenderBuffers, (void**)&buf) != 0)
+    if (screen_get_pixmap_property_pv(scr.pix, SCREEN_PROPERTY_RENDER_BUFFERS, (void**)&buf) != 0)
         return failErrno(s, kExitBuffer, errno);
 
     g_step = "read";
@@ -181,15 +156,15 @@ int grab(Shot& s, Screen& scr) {
     g_step = "layout";
     void* ptr = NULL;
     int bufSize[2] = {0, 0};
-    if (screen_get_buffer_property_pv(buf, kPropPointer, &ptr) != 0 ||
-        screen_get_buffer_property_iv(buf, kPropStride, &s.stride) != 0 ||
-        screen_get_buffer_property_iv(buf, kPropFormat, &s.fmt) != 0 ||
-        screen_get_buffer_property_iv(buf, kPropBufferSize, bufSize) != 0)
+    if (screen_get_buffer_property_pv(buf, SCREEN_PROPERTY_POINTER, &ptr) != 0 ||
+        screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_STRIDE, &s.stride) != 0 ||
+        screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_FORMAT, &s.fmt) != 0 ||
+        screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_BUFFER_PIXELS, bufSize) != 0)
         return failErrno(s, kExitLayout, errno);
     if (!ptr) return fail(s, kExitLayout, "pointer NULL");
     if (bufSize[0] != s.w || bufSize[1] != s.h)
         return fail(s, kExitLayout, "buffer %dx%d != display %dx%d", bufSize[0], bufSize[1], s.w, s.h);
-    if (s.fmt != kFormatRgba8888 && s.fmt != kFormatRgbx8888) return fail(s, kExitLayout, "format %d", s.fmt);
+    if (s.fmt != SCREEN_FORMAT_RGBA8888 && s.fmt != SCREEN_FORMAT_RGBX8888) return fail(s, kExitLayout, "format %d", s.fmt);
     if (s.stride < s.w * 4) return fail(s, kExitLayout, "stride %d < %d", s.stride, s.w * 4);
 
     g_step = "memory";
@@ -234,12 +209,12 @@ int nbt::runScreenshotCommand(int argc, char**) {
     }
     signal(SIGPIPE, SIG_IGN);  // a vanished receiver becomes "FAIL write", not a silent death
     signal(SIGALRM, onAlarm);
-    alarm(NBT_SCREENSHOT_TIMEOUT_S);
+    alarm(NBT_SCREENSHOT_TIMEOUT_S);  // armed before the first libscreen call: a hung context/pixmap/read is killed too
 
     Shot s;
     memset(&s, 0, sizeof s);
     int code = capture(s);
-    alarm(0);  // the transfer may take as long as SSH needs
+    alarm(0);  // pixels are in our own memory now: the transfer may take as long as SSH needs
 
     if (code == kExitOk) {
         s.step = "write";

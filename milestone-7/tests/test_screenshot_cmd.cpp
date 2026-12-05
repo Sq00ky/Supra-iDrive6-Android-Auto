@@ -2,9 +2,36 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test for src/screenshot.cpp (nbt-aad --screenshot) against a fake libscreen that only knows QNX 6.5.0 SP1's
 // property ids.
+//
+// What these tests can and cannot prove: the fake answers exactly the ids written below (14 format, 48 usage, 5 buffer
+// size, 37 render buffers, 34 pointer, 44 stride, 40 display size, 59/60 display count and list) and fails every other
+// id with EINVAL, so a screenshot.cpp that asked for the wrong one would fail here instead of passing silently. But the
+// fake shares those numbers with the code - it cannot ask the driver what they mean. Whether 44 really is STRIDE on the
+// unit is what the car run settled (it returns width*4); no host test can. The asserts after the includes keep
+// include/screen_video.h, which src/screenshot.cpp now uses, in step with the numbers this fake implements: if someone
+// puts STRIDE back to the old 58, this file stops compiling instead of the image coming out sheared on the car.
 
 #include "screenshot.hpp"
 #include "screenshot_png.hpp"
+#include "screen_video.h"
+
+// Compile-time pin: the ids above must be the ones include/screen_video.h hands to src/screenshot.cpp.
+#define NBT_SCREENSHOT_ID(macro, value, tag) \
+    typedef char nbt_screenshot_id_##tag[((macro) == (value)) ? 1 : -1]
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_FORMAT, 14, format);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_USAGE, 48, usage);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_BUFFER_PIXELS, 5, buffer_pixels);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_RENDER_BUFFERS, 37, render_buffers);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_POINTER, 34, pointer);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_STRIDE, 44, stride);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_SIZE, 40, display_size);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_DISPLAY_COUNT, 59, display_count);
+NBT_SCREENSHOT_ID(SCREEN_PROPERTY_DISPLAYS, 60, displays);
+NBT_SCREENSHOT_ID(SCREEN_DISPLAY_MANAGER_CONTEXT, 8, ctx_type);
+NBT_SCREENSHOT_ID(SCREEN_USAGE_READ, 2, usage_read);
+NBT_SCREENSHOT_ID(SCREEN_USAGE_HW_NATIVE, 8, usage_native);
+NBT_SCREENSHOT_ID(SCREEN_FORMAT_RGBA8888, 8, rgba8888);
+NBT_SCREENSHOT_ID(SCREEN_FORMAT_RGBX8888, 9, rgbx8888);
 
 #if NBT_SCREENSHOT_TIMEOUT_S != 1
 #error "the timings below assume the 1 s read guard from tests/Makefile"
