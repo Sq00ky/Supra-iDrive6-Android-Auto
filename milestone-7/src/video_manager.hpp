@@ -22,7 +22,7 @@ public:
 
     bool init(uint32_t width = NBT_SCREEN_WIDTH_SUPRA_WIDESCREEN,
               uint32_t height = NBT_SCREEN_HEIGHT_SUPRA_WIDESCREEN,
-              uint32_t fps = NBT_SCREEN_MAX_FPS);
+              uint32_t fps = NBT_SCREEN_MAX_FPS, bool (*stopRequested)() = NULL);
     void start();
     void stop();
 

@@ -76,6 +76,9 @@
 #include "../src/status_hint.hpp"
 #include <vector>
 #ifdef __QNX__
+#include <sys/procfs.h>
+#include <devctl.h>
+#include <limits.h>
 #include <sys/slog.h>
 #include <sys/slogcodes.h>
 #include <string>
@@ -647,6 +650,76 @@ bool fileExists(const char* p) {
 // ---- launching the daemon (same as plugin/nbt_aad_plugin.cpp) ---------------------------------------------------
 time_t g_lastLaunch = 0;
 
+struct DaemonIdentity { pid_t pid; uint64_t started; };
+DaemonIdentity g_launchedDaemon = { 0, 0 };
+DaemonIdentity g_stoppingDaemon = { 0, 0 };
+
+bool sameDaemonIdentity(const DaemonIdentity& a, const DaemonIdentity& b) {
+    return a.pid > 1 && a.started != 0 && a.pid == b.pid && a.started == b.started;
+}
+
+bool daemonExecutablePath(const char* kernelPath, char* path, size_t size) {
+    if (!kernelPath || !kernelPath[0] || !path || size < 2) return false;
+    // QNX MAPDEBUG_BASE returns a kernel-root-relative name, not a name relative to HmiMain3D's cwd.
+    int n = snprintf(path, size, "%s%s", kernelPath[0] == '/' ? "" : "/", kernelPath);
+    return n > 0 && (size_t)n < size;
+}
+
+enum DaemonIdentityResult { IDENTITY_UNAVAILABLE, IDENTITY_VERIFIED, IDENTITY_OTHER };
+
+// procfs/maps can disappear before kill(pid, 0) observes exit. Only positive identity evidence means "other".
+DaemonIdentityResult queryDaemonIdentity(int pid, DaemonIdentity& out, const DaemonIdentity* captured = NULL) {
+    out.pid = 0;
+    out.started = 0;
+    if (pid <= 1) return IDENTITY_UNAVAILABLE;
+#ifdef __QNX__
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/%d/as", pid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return IDENTITY_UNAVAILABLE;
+    procfs_info info;
+    struct { procfs_debuginfo info; char path[PATH_MAX]; } map;
+    memset(&info, 0, sizeof(info));
+    memset(&map, 0, sizeof(map));
+    bool infoOk = devctl(fd, DCMD_PROC_INFO, &info, sizeof(info), 0) == EOK;
+    if (!infoOk || !info.start_time) { close(fd); return IDENTITY_UNAVAILABLE; }
+    out.pid = info.pid;
+    out.started = info.start_time;
+    if (info.pid != pid || (captured && !sameDaemonIdentity(*captured, out))) {
+        close(fd);
+        return IDENTITY_OTHER;
+    }
+    bool mapOk = devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &map, sizeof(map), 0) == EOK;
+    close(fd);
+    struct stat expected, actual;
+    char executable[PATH_MAX + 1];
+    if (!mapOk || !map.info.path[0] ||
+        !daemonExecutablePath(map.info.path, executable, sizeof(executable)) ||
+        stat(nbt::daemonPath(), &expected) != 0 || stat(executable, &actual) != 0) return IDENTITY_UNAVAILABLE;
+    if (expected.st_dev != actual.st_dev || expected.st_ino != actual.st_ino) return IDENTITY_OTHER;
+    return IDENTITY_VERIFIED;
+#else
+    (void)captured;
+    return IDENTITY_UNAVAILABLE;
+#endif
+}
+
+// A state-file PID, or a PID retained from spawn(), is not enough to signal a process after PID reuse.
+bool readDaemonIdentity(int pid, DaemonIdentity& out) {
+    return queryDaemonIdentity(pid, out) == IDENTITY_VERIFIED;
+}
+
+bool pidAlive(int pid);
+
+bool launchedDaemonAlive(DaemonIdentity& out) {
+    DaemonIdentityResult identity = queryDaemonIdentity((int)g_launchedDaemon.pid, out, &g_launchedDaemon);
+    if (identity == IDENTITY_VERIFIED) return true;
+    if (identity == IDENTITY_UNAVAILABLE && pidAlive((int)g_launchedDaemon.pid)) return false;
+    g_launchedDaemon.pid = 0;
+    g_launchedDaemon.started = 0;
+    return false;
+}
+
 pid_t launchDaemon() {
     time_t now = time(NULL);
     if (g_lastLaunch && now - g_lastLaunch < 3) { alog("launch ignored (pressed again within 3 s)"); return -1; }
@@ -712,8 +785,11 @@ pid_t launchDaemon() {
     close(in);
     close(out);
     if (pid < 0) alog("launch: spawn %s failed (errno %d)", nbt::daemonPath(), e);
-    else alog("launch: started %s pid %d (%d env overrides, output -> %s)", nbt::daemonPath(), (int)pid, nb,
-              kDaemonLog);
+    else {
+        if (!readDaemonIdentity((int)pid, g_launchedDaemon))
+            alog("launch: cannot verify spawned pid %d; state/control port must identify it", (int)pid);
+        alog("launch: started %s pid %d (%d env overrides, output -> %s)", nbt::daemonPath(), (int)pid, nb, kDaemonLog);
+    }
     return pid;
 }
 
@@ -1055,6 +1131,7 @@ struct DaemonState {
                         // 4 = same, another car control in the last 3 s; 5 = same, only the knob turned / pushed (v1.9.19+)
     bool favouritePeek; // optional fourth field: temporarily reveal the native favourite preview
     uint32_t srcBuildMs; // optional sixth field (v1.9.124+): nbt-aad's last audio source build, nowMs() clock; 0 = none
+    DaemonIdentity identity; // verified executable + kernel start time, never inferred from the UDP port
 };
 
 bool pidAlive(int pid) {
@@ -1108,7 +1185,25 @@ bool controlPortBusy(bool wait = false) {
     return s_pongMs && (uint32_t)(nowMs() - s_pongMs) < 3000u;
 }
 
-// pid > 0: running with a known pid. pid == -1: running (control port taken) but no usable state file.
+// Is anything bound to the daemon's control port right now? Non-blocking and side-effect free: nbt-aad binds
+// 127.0.0.1:52790 (without SO_REUSEADDR) in ctlClaimOrForward() before it touches the screen, so a bind that
+// succeeds here means no daemon holds the port. The probe socket is closed immediately and never receives, so it
+// cannot take a pong away from a running daemon. Only an explicit EADDRINUSE counts as "taken"; any other error
+// says nothing about the daemon, so it must not be read as an exit (#401 review F2).
+bool controlPortBound() {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return true;                             // cannot tell: assume alive
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(kDaemonCtlPort);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bool taken = bind(fd, (struct sockaddr*)&a, sizeof(a)) != 0 && errno == EADDRINUSE;
+    close(fd);
+    return taken;
+}
+
+// pid > 0: verified daemon. pid == -1: alive/control-port busy, but identity cannot currently authorize signals.
 // fresh = true: wait up to 200 ms for the control-port answer (driver actions only; see controlPortBusy).
 DaemonState readDaemonState(bool fresh = false) {
     DaemonState d;
@@ -1117,6 +1212,8 @@ DaemonState readDaemonState(bool fresh = false) {
     d.overlay = 0;
     d.favouritePeek = false;
     d.srcBuildMs = 0;
+    d.identity.pid = 0;
+    d.identity.started = 0;
     FILE* f = fopen(kStateFile, "r");
     if (f) {
         char st[24] = "";
@@ -1124,7 +1221,7 @@ DaemonState readDaemonState(bool fresh = false) {
         unsigned mask = 0, srcBuild = 0;
         int n = fscanf(f, "%23s %d %d %d %u %u", st, &pid, &ov, &favourite, &mask, &srcBuild);
         fclose(f);
-        if (n >= 2 && pidAlive(pid)) {
+        if (n >= 2 && readDaemonIdentity(pid, d.identity)) {
             strcpy(d.state, st);
             d.pid = pid;
             d.overlay = (n >= 3) ? ov : 0;
@@ -1132,6 +1229,18 @@ DaemonState readDaemonState(bool fresh = false) {
             d.srcBuildMs = n >= 6 ? (uint32_t)srcBuild : 0u;
             return d;
         }
+    }
+    if (launchedDaemonAlive(d.identity)) {
+        strcpy(d.state, "starting");
+        d.pid = (int)d.identity.pid;
+        return d;
+    }
+    if (g_launchedDaemon.pid > 1) {                     // alive spawn, temporarily unreadable: do not launch a duplicate
+        strcpy(d.state, "starting");
+        d.pid = -1;
+        d.identity.pid = 0;
+        d.identity.started = 0;
+        return d;
     }
     if (controlPortBusy(fresh)) {
         static bool s_logged = false;
@@ -1161,6 +1270,9 @@ pid_t g_stopPid = 0;
 time_t g_stopTime = 0;
 int g_stopStage = 0;           // 0 quit sent, 1 SIGTERM sent, 2 SIGKILL sent
 bool g_restartAfterStop = false;
+// Unverified pid (g_stopPid < 0): exit has to be proven by the control port instead of by pidAlive().
+bool g_stopSawPort = false;    // the daemon held UDP 52790 during this stop (so "port free" really means gone)
+time_t g_stopSilentSince = 0;  // first poll that saw the port free; 0 = it answered on the last poll
 
 // Where to go once connected: NBT_MENU_RETURN in nbt-aad.env = home (default) | media | off.
 unsigned menuReturnEvent() {
@@ -1717,9 +1829,12 @@ void beginStop(bool restart) {
         if (restart) { g_lastLaunch = 0; startDaemonOrShow(); }
         return;
     }
-    g_stopPid = (pid_t)d.pid;                            // -1: pid unknown, watch the control port instead
+    g_stopPid = (pid_t)d.pid;                            // -1: UDP quit only, never infer exit from a missing pong
+    g_stoppingDaemon = d.identity;
     g_stopTime = time(NULL);
     g_stopStage = 0;
+    g_stopSawPort = false;
+    g_stopSilentSince = 0;
     g_wantHome = false;
     g_entryStart = false;
     sendToDaemon("quit");
@@ -1809,30 +1924,81 @@ void recoverScreenIfUnclean() {
     unlink(kStateFile);
 }
 
+// The daemon is gone: restore the screen if it could not, then run at most one queued Restart.
+void finishStopAndMaybeRestart() {
+    recoverScreenIfUnclean();                            // SIGKILL stage: the daemon could not clean up
+    if (g_restartAfterStop) {
+        g_restartAfterStop = false;
+        g_lastLaunch = 0;
+        alog("restart: starting nbt-aad again");
+        startDaemonOrShow();
+    }
+}
+
 // Stop / restart progress, called from the status poll (1 s).
 void serviceStop() {
     if (!g_stopPid) return;
-    bool gone = g_stopPid > 0 ? !pidAlive((int)g_stopPid) : !controlPortBusy();
-    if (g_stopPid < 0 && !gone && time(NULL) - g_stopTime >= 3) {
+    if (g_stopPid < 0) {
         DaemonState d = readDaemonState();               // a state file may have appeared: escalate by pid then
-        if (d.pid > 0) g_stopPid = (pid_t)d.pid;
+        if (d.pid > 0) { g_stopPid = (pid_t)d.pid; g_stoppingDaemon = d.identity; }
+    }
+    long waited = (long)(time(NULL) - g_stopTime);
+    if (g_stopPid < 0) {                                 // no verified pid: 'quit' is all we can do
+        // A Restart must not be dropped just because the state file's pid never verified (#401 review F2:
+        // a daemon started from another path/binary, or a replaced state file). Nothing may be signalled without
+        // identity, so exit is proven by the control port instead: every nbt-aad claims UDP 52790 before it can do
+        // anything, and once this stop has seen the port live, a port that is free and silent for two polls is a
+        // real exit, not a lost pong. All checks are non-blocking (socket ops only), so this stays inside the 1 s
+        // status poll on iDrive's shared plugin thread - never a sleep or a wait here (#370).
+        bool portUp = controlPortBound() || controlPortBusy(false);
+        if (portUp) {
+            g_stopSawPort = true;
+            g_stopSilentSince = 0;
+        } else if (g_stopSawPort && waited >= 3) {       // 3 s: the daemon may still be claiming the port
+            if (!g_stopSilentSince) g_stopSilentSince = time(NULL);
+            else if (time(NULL) - g_stopSilentSince >= 2) {   // outlasts controlPortBusy()'s 3 s pong window
+                alog("nbt-aad pid unknown: control port %u free and silent %ld s after 'quit': treating it as exited",
+                     (unsigned)kDaemonCtlPort, waited);
+                g_stopPid = 0;
+                g_stopSawPort = false;
+                g_stopSilentSince = 0;
+                finishStopAndMaybeRestart();
+                return;
+            }
+        }
+        if (waited >= 10) {                              // still bound/answering (or never seen): unconfirmed
+            alog("nbt-aad pid unknown 10 s after 'quit': exit unconfirmed, no signal or restart");
+            g_stopPid = 0;
+            g_restartAfterStop = false;
+        }
+        return;
+    }
+    bool gone = !pidAlive((int)g_stopPid);
+    if (!gone) {
+        DaemonIdentity current;
+        DaemonIdentityResult identity = queryDaemonIdentity((int)g_stopPid, current, &g_stoppingDaemon);
+        if (identity == IDENTITY_OTHER) {
+            alog("stop target pid %d is no longer the verified daemon; no signal or restart", (int)g_stopPid);
+            g_stopPid = 0;
+            g_restartAfterStop = false;
+            return;
+        }
+        if (identity == IDENTITY_UNAVAILABLE) {
+            gone = !pidAlive((int)g_stopPid);             // exit may have happened between kill(0) and procfs reads
+            if (!gone) {
+                if (time(NULL) - g_stopTime >= 12) {
+                    alog("stop target pid %d identity unavailable after 12 s: exit unconfirmed, no signal or restart", (int)g_stopPid);
+                    g_stopPid = 0;
+                    g_restartAfterStop = false;
+                }
+                return;                                // wait for verified exit; never escalate an unavailable identity
+            }
+        }
     }
     if (gone) {
         alog("nbt-aad (pid %d) has exited", (int)g_stopPid);
         g_stopPid = 0;
-        recoverScreenIfUnclean();                        // SIGKILL stage: the daemon could not clean up
-        unlink(kStateFile);
-        if (g_restartAfterStop) {
-            g_restartAfterStop = false;
-            g_lastLaunch = 0;
-            alog("restart: starting nbt-aad again");
-            startDaemonOrShow();
-        }
-        return;
-    }
-    long waited = (long)(time(NULL) - g_stopTime);
-    if (g_stopPid < 0) {                                 // no pid: 'quit' is all we can do
-        if (waited >= 10) { alog("nbt-aad (pid unknown) still running 10 s after 'quit': giving up"); g_stopPid = 0; g_restartAfterStop = false; }
+        finishStopAndMaybeRestart();
         return;
     }
     if (g_stopStage == 0 && waited >= 3) {
@@ -1851,6 +2017,7 @@ void serviceStop() {
         g_restartAfterStop = false;
     }
 }
+
 
 // ---- connecting animation ------------------------------------------------------------------------------------------
 GearRunnable g_spinRunnable;

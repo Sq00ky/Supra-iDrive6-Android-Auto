@@ -1577,6 +1577,19 @@ static void signalHandler(int sig) {
     g_running = 0;   // session is stopped from main() (joining a thread in a signal handler can hang)
 }
 
+static bool startupStopRequested() { return g_running == 0; }
+
+static void finishStartupStop(nbt::VideoManager* video = NULL) {
+    // No audio/Bluetooth/transport has started at these cancellation points.
+    if (video) video->stop();
+    if (g_ctlFd >= 0) close(g_ctlFd);
+    unlink(kUiStateFile);
+    unlink(nbt::dataFile(kBootGuardName).c_str());
+    printf("[Main] Startup cancelled; startup resources released, daemon stopped.\n");
+    fflush(stdout);
+    _exit(0);   // the detached control thread must not race static destructors
+}
+
 // ---- Car microphone -> phone (Assistant / voice search), AA channel 14 (audio/mic_uplink.hpp) -------------------
 static void onMicRequest(bool open, void* user) {
     (void)user;
@@ -2495,6 +2508,12 @@ int main(int argc, char* argv[]) {
 
     if (!ctlClaimOrForward()) return 0;   // a daemon is already running (second start from the iDrive menu)
 
+    signal(SIGINT,  signalHandler);
+    signal(SIGTERM, signalHandler);
+    // Identify this instance before any potentially blocking startup. "starting" is not a ready/idle daemon.
+    writeUiRecord("starting", 0, false);
+    if (startupStopRequested()) finishStartupStop();
+
     // Child processes (audioconn, LayerManagerControl, pfctl, arp, ifconfig) inherit our environment, which comes from
     // the HMI. The bootloop log showed `ldd:FATAL: Could not preload library libEGL_X.gpp.so` from audioconn and
     // every LayerManagerControl run prints `unknown symbol: kdMain referenced from libKD.so.1`, i.e. each child loads
@@ -2519,9 +2538,7 @@ int main(int argc, char* argv[]) {
         int rc = system("pfctl -d");
         printf("[Main] 'pfctl -d' (disable packet filter) returned %d\n", rc);
     }
-
-    signal(SIGINT,  signalHandler);
-    signal(SIGTERM, signalHandler);
+    if (startupStopRequested()) finishStartupStop();
 
     applyVehicleChoice();
     // Vehicle + panel profile (NBT_VEHICLE / NBT_SCREEN, else the car's carplay.ini, else the display's own size for
@@ -2570,8 +2587,11 @@ int main(int argc, char* argv[]) {
     nbt::VideoManager video;
     if (!video.init((uint32_t)car.screenW,
                     (uint32_t)car.screenH,
-                    nbt::videoDecoderFps())) {
+                    nbt::videoDecoderFps(), &startupStopRequested)) {
         printf("[Main] Warning: Video initialization encountered an issue.\n");
+    }
+    if (startupStopRequested()) {
+        finishStartupStop(&video);
     }
     g_video = &video;
 
@@ -2766,7 +2786,7 @@ int main(int argc, char* argv[]) {
         // first write comes later). The record only: writeStatus() would cache a Wi-Fi Direct probe taken before the
         // network setup for 15 s and write Settings hints from settings not loaded yet. The thread also waits for its
         // pid (favourite_owner.hpp), so a failed seed only delays the bar.
-        if (!writeUiRecord("idle", 0, false))
+        if (!writeUiRecord("starting", 0, false))
             printf("[Favourites] could not seed %s: the overlay waits for the main loop's first record\n", kUiStateFile);
         if (pthread_create(&g_favOverlayThread, NULL, favouriteOverlayThreadFn, NULL) == 0) {
             g_favOverlayRunning = true;
