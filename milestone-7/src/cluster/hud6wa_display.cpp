@@ -79,6 +79,7 @@ bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
 namespace {
 bool readableHud(const HudProfile& p);
 bool explicitF30Near(const HudProfile& p);
+bool unifiedHud(const HudProfile& p);
 HudProfile nearPaintProfile(const HudProfile& p, bool night);
 // A picture's items into handle h: the fill colour set whenever it changes (it applies to the items added after it).
 void addItems(Batch& b, uint16_t h, const Picture& pic) {
@@ -227,6 +228,14 @@ bool readableHud(const HudProfile& p) {
         && p.glyph.x1 == 82 && p.glyph.y1 == 68;
 }
 
+// #318's art replaces main's glyph drawing on that measured HUD, and it is on there without any setting. An explicit
+// NBT_HUD_GLYPHS=0 is main's documented kill switch and has to bring main's whole picture back (arrow, roads, route,
+// lanes), so the art is off when the flag says 0; unset or 1 keeps it (review of #318: the kill switch must not be
+// swallowed by the new renderer).
+bool unifiedHud(const HudProfile& p) {
+    return readableHud(p) && nbt::envFlag("NBT_HUD_GLYPHS") != 0;
+}
+
 bool explicitF30Near(const HudProfile& p) {
     return readableHud(p) && !getenv("NBT_HUD_FILL") && p.bufA == 5 && p.bufB == 6 && p.routeA == 7 && p.routeB == 8;
 }
@@ -246,10 +255,10 @@ void drawHudRoute(const Layout& layout, int tail, const HudProfile&, const Junct
 bool arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic, int exitNumber = 0, bool night = false) {
     if (spec.kind == kShapeRoundabout) {
         if (isRoundaboutExit(spec)) return roundaboutExitPicture(spec, p, pic);
-        if (readableHud(p)) return ring60::picture(spec, p, pic, exitNumber);
+        if (unifiedHud(p)) return ring60::picture(spec, p, pic, exitNumber);
         return roundaboutPicture(spec, p, pic, exitNumber);
     }
-    if (readableHud(p)) {
+    if (unifiedHud(p)) {
         return unified::far(spec.aa_type, p, pic, night);
     }
     if (mbxManeuver(spec, p, pic)) return true;   // Mapbox ordinary glyph; else the parametric shape below
@@ -429,13 +438,13 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute(int type) {
     Picture pic;
     int tail = tailFor(layout_, stage_, kStages);
     const HudProfile paint = nearPaintProfile(p_,s_.hud_night);
-    if (readableHud(p_)) unified::route(type,paint,stage_,pic,explicitF30Near(p_) || s_.hud_night);
+    if (unifiedHud(p_)) unified::route(type,paint,stage_,pic,explicitF30Near(p_) || s_.hud_night);
     else { drawHudRoute(layout_,tail,p_,colours(),pic); fitJunction(pic); }
     Batch b = routeBatch(pic);
     log("ROUTE stage %d/%d, tail %d | %u calls%s", stage_, (int)kStages, tail, (unsigned)b.calls.size(),
         shadow_ ? " (shadow: not sent)" : "");
     log("PAINT path=near-route mode=%s renderer=%s buffer=%u ink=%u road=%u explicit=%d fill-pin=%d pen0=%d",
-        s_.hud_night ? "night" : "day", readableHud(p_) ? "unified" : "fallback",
+        s_.hud_night ? "night" : "day", unifiedHud(p_) ? "unified" : "fallback",
         (unsigned)b.calls.front().handle(), (unsigned)paint.route, (unsigned)paint.road,
         explicitF30Near(p_) ? 1 : 0, getenv("NBT_HUD_FILL") ? 1 : 0,
         readableHud(p_) && p_.routeA == 7 && p_.routeB == 8 && !pic.empty() ? 1 : 0);
@@ -452,7 +461,7 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute(int type) {
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     if (!lanesOn() || redraw_ || held_) return kOk;
     Picture pic;
-    bool unifiedLanes = readableHud(p_) && !getenv("NBT_HUD_LANES_BOX") &&
+    bool unifiedLanes = unifiedHud(p_) && !getenv("NBT_HUD_LANES_BOX") &&
                         p_.lanes.x0 == 0 && p_.lanes.y0 == 0 && p_.lanes.x1 == 183 && p_.lanes.y1 == 16;
     bool draw = !v.lanes.empty() && (unifiedLanes ? unified::lanes(v.lanes,p_.lanes,p_.road,p_.route,pic)
                                                 : drawLanes(v.lanes,p_.lanes,p_.road,p_.route,pic));
@@ -528,7 +537,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     Picture pic;
     std::string what;
     if (junction) {
-        if (readableHud(p_)) {
+        if (unifiedHud(p_)) {
             unified::roads(v.aa_type,paint,true,pic,explicitF30Near(p_) || s_.hud_night);
             if (!routeInOverlay()) unified::route(v.aa_type,paint,stage_,pic,explicitF30Near(p_) || s_.hud_night);
         } else {
