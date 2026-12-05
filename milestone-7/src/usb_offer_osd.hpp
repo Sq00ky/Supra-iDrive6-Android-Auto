@@ -10,6 +10,8 @@
 
 #include "usb_offer_pill.hpp"
 
+#include <pthread.h>
+
 namespace nbt {
 
 class UsbOfferOsd {
@@ -22,7 +24,11 @@ public:
 
     // Spawns the drawing thread, which creates the window in a context of its own. parentWindow (the projection window)
     // is only read for the panel size. False when Screen cannot provide a window.
+    // Never runs two loops at once: a previous one that stop() did not reap is joined first (same surface 1284).
     bool start(void* parentWindow);
+    // Ends the drawing thread and WAITS for it (bounded: its sleeps are 20 ms steps inside ~300 ms retries). Only then
+    // is it safe to restart or destroy: a thread still alive would clear the next start's ready_/surfaceReady_ and
+    // destroy the window the next one published (#419 review F1).
     void stop();
 
     // Thread-safe: the popup with this many seconds left on its countdown, 0 = no popup. Redrawn when it changes.
@@ -45,6 +51,8 @@ private:
     volatile int want_;
     volatile int rx_, ry_, rw_, rh_;
     void* parent_;
+    pthread_t thread_;          // joinable on purpose: stop() joins it (never detached)
+    bool threadAlive_;          // a created thread has not been joined yet
 };
 
 } // namespace nbt

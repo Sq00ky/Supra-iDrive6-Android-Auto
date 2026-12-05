@@ -34,6 +34,15 @@ int postFrame(screen_window_t win, void* const* bufs, void* const* ptrs, int& fr
     return rc;
 }
 
+// Sleeps up to ms in 20 ms steps while running_ holds, so stop()'s join never waits for a whole retry interval: the
+// 300 ms surface-retry sleep is the longest wait in loop() (#419 review F1).
+void nap(const volatile bool& running, int ms) {
+    for (int done = 0; done < ms; done += 20) {
+        if (!running) return;
+        usleep(20 * 1000);
+    }
+}
+
 // A surface LayerManager makes for a window has an empty source region and visibility 0 (osd1281probe): give it the
 // panel and make it visible; the Android Auto layer's render order then decides whether it is drawn. Returns the native
 // surface LayerManager reports: <= 0 or 4294967295 = no window bound (yet), -1 = no answer.
@@ -63,7 +72,9 @@ long long lmSetupSurface(int id, int w, int h) {
 const int UsbOfferOsd::kSurfaceId;
 
 UsbOfferOsd::UsbOfferOsd() : running_(false), ready_(false), surfaceReady_(false), want_(0), rx_(0), ry_(0), rw_(0),
-                             rh_(0), parent_(0) {}
+                             rh_(0), parent_(0), threadAlive_(false) {
+    memset(&thread_, 0, sizeof(thread_));
+}
 
 UsbOfferOsd::~UsbOfferOsd() { stop(); }
 
@@ -73,26 +84,31 @@ void* UsbOfferOsd::threadThunk(void* self) {
 }
 
 bool UsbOfferOsd::start(void* parentWindow) {
+    if (threadAlive_) stop();                            // a previous loop is still finishing: reap it first
     surfaceReady_ = false;
+    ready_ = false;
     parent_ = parentWindow;
-    pthread_t t;
     running_ = true;
-    if (pthread_create(&t, NULL, &UsbOfferOsd::threadThunk, this) != 0) {
+    if (pthread_create(&thread_, NULL, &UsbOfferOsd::threadThunk, this) != 0) {
         running_ = false;
         printf("[UsbOffer] could not start the popup's drawing thread\n");
         return false;
     }
-    pthread_detach(t);
+    threadAlive_ = true;
     for (int i = 0; i < 50 && !ready_ && running_; ++i) usleep(10 * 1000);
     printf("[UsbOffer] %s\n", ready_ ? "popup window up (panel-sized, transparent)" : "no popup window: USB is not offered");
     return ready_;
 }
 
 void UsbOfferOsd::stop() {
-    if (!running_) return;
     running_ = false;
-    for (int i = 0; i < 50 && ready_; ++i) usleep(10 * 1000);
-    usleep(20 * 1000);
+    if (!threadAlive_) return;
+    if (!pthread_equal(pthread_self(), thread_)) {
+        pthread_join(thread_, NULL);                     // bounded: loop() wakes every 20 ms and sees running_ == false
+        threadAlive_ = false;
+    }
+    ready_ = false;                                      // the loop's tail has already run: these are ours to clear
+    surfaceReady_ = false;
 }
 
 bool UsbOfferOsd::rect(int& x, int& y, int& w, int& h) const {
@@ -170,7 +186,8 @@ void UsbOfferOsd::loop() {
     if (rc) printf("[UsbOffer] first post of window \"%s\" failed (errno=%d)\n", idstr, errno);
     art.build(L);   // while LayerManager makes the surface; the popup is only offered once that is ready
     for (int tries = 0; running_ && !surfaceReady_ && tries < 10; ++tries) {
-        usleep(300 * 1000);
+        nap(running_, 300);
+        if (!running_) break;
         const long long native = lmSetupSurface(kSurfaceId, L.pw, L.ph);
         if (native > 0 && native != 4294967295LL) {
             surfaceReady_ = true;
@@ -188,11 +205,11 @@ void UsbOfferOsd::loop() {
             postFrame(win, bufs, ptrs, frame, L, art, s);
             cur = s;
         }
-        usleep(100 * 1000);
+        nap(running_, 100);
     }
 
     if (cur) postFrame(win, bufs, ptrs, frame, L, art, 0);
-    surfaceReady_ = false;
+    surfaceReady_ = false;                               // stop() joined this thread, so this never races a new start
     screen_destroy_window(win);
     screen_destroy_context(ctx);
     ready_ = false;
