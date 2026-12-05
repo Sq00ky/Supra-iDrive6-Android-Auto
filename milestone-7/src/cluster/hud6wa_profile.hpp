@@ -122,6 +122,13 @@ const HudProfile k6waF30 = {
     {0}, 0, false, true, 0,  // panel before text; distance bar unverified
 };
 
+// #346: role-based, so it matches both the 6wa/F20 profile and the F30's HUD (whose roles are the same 1..6); the
+// cluster's own 176x126 field is excluded by the measured size the terminal checks, and F15 by its role map.
+// This fixed role map is independent of manually pinned drawing rectangles.
+inline bool compactNativeBarProfile(const HudProfile& p) {
+    return p.frame == 1 && p.street == 2 && p.distance == 3 && p.unit == 4 && p.bufA == 5 && p.bufB == 6;
+}
+
 // The handles a profile lets the driver use: nothing else can be sent (cluster/hudterm.hpp buildCall).
 inline HandleSet handlesOf(const HudProfile& p) {
     HandleSet h;

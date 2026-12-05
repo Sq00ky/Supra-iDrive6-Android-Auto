@@ -509,6 +509,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         hudterm::Config c;
         c.handles = hudterm::handlesOf(p);
         c.navFrame = p.frame;
+        c.nativeBars = !shadow_ && hudterm::compactNativeBarProfile(p);
         c.logBatches = !shadow_;
         // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
         c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes || envFlag("NBT_HUD_LANES") == 1);
