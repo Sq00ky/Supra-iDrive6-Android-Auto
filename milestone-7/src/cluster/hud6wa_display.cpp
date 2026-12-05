@@ -577,7 +577,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     appendDistanceBar(b, level, true);
     log("PAINT path=%s mode=%s renderer=%s buffer=%u ink=%u road=%u near-eligible=%d pins=%d%d%d canvas=%d,%d-%d,%d glyph=%d,%d-%d,%d",
         junction ? "near-roads" : isRoundaboutExit(spec) ? "roundabout-exit" : spec.kind == kShapeRoundabout ? "ring" : "far", s_.hud_night ? "night" : "day",
-        readableHud(p_) ? "unified" : "fallback",
+        unifiedHud(p_) ? "unified" : "fallback",
         (unsigned)b.calls.front().handle(), (unsigned)(junction ? paint.route : p_.fill), (unsigned)p_.road,
         explicitF30Near(p_) ? 1 : 0, getenv("NBT_HUD_CANVAS") ? 1 : 0,getenv("NBT_HUD_GLYPH") ? 1 : 0,
         getenv("NBT_HUD_FILL") ? 1 : 0,p_.canvas.x0,p_.canvas.y0,p_.canvas.x1,p_.canvas.y1,
