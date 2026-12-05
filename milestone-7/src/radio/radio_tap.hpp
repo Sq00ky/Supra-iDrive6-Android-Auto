@@ -108,13 +108,8 @@ private:
         return print;
     }
 
-    // About the first 60 bytes of s, not cutting a UTF-8 sequence.
-    static int logTextLen(const std::string& s) {
-        size_t n = 60;
-        if (s.size() <= n) return (int)s.size();
-        while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80) --n;
-        return (int)n;
-    }
+    // About the first 60 bytes of s: already escaped, so pure ASCII - a plain cut cannot split a UTF-8 sequence.
+    static int logTextLen(const std::string& s) { return (int)(s.size() < 60 ? s.size() : 60); }
 
     static const char* kindName(int kind) { return kind == kTunerDab ? "dab" : (kind == kTunerFm ? "fm" : "?"); }
 
@@ -135,12 +130,15 @@ private:
         const int kind = fblock == kMostFBlockDabTuner ? kTunerDab : fblock == kMostFBlockFmTuner ? kTunerFm : shown;
         const TunerContent none;
         const TunerContent& t = kind == kTunerDab ? state_.dab : (kind == kTunerFm ? state_.fm : none);
+        // The text goes through radio_detail::logEscaped() like [RadioText] does: DAB texts really do carry 0x0A / 0x0B
+        // line breaks and 0x1F soft hyphens, which used to split the [RadioTap] line in two.
+        const std::string text = radio_detail::logEscaped(t.text);
         const int k = snprintf(line, size, "from %s shown %s audible %d name \"%s\" title \"%s\" "
                                "artist \"%s\" text \"%.*s\" slide %u logo %u\n",
                                fblock == kFBlockCds ? "cds" : fblock == kMostFBlockConnectionMaster ? "cm" : kindName(kind),
                                kindName(shown),
-                               state_.audible, t.name.c_str(), t.title.c_str(), t.artist.c_str(), logTextLen(t.text),
-                               t.text.c_str(), (unsigned)t.slide.size(), (unsigned)t.logo.size());
+                               state_.audible, t.name.c_str(), t.title.c_str(), t.artist.c_str(), logTextLen(text),
+                               text.c_str(), (unsigned)t.slide.size(), (unsigned)t.logo.size());
         if (k < 0 || k >= (int)size) {   // cut: keep the line end
             line[size - 2] = '\n';
             line[size - 1] = '\0';
