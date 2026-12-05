@@ -81,7 +81,7 @@
 #include <string>
 #endif
 
-#define NBT_AAD_APP_VERSION "rhmiapp-104 (" __DATE__ " " __TIME__ ")"
+#define NBT_AAD_APP_VERSION "rhmiapp-105 (" __DATE__ " " __TIME__ ")"
 
 extern char** environ;
 
@@ -224,6 +224,8 @@ const char* const kDaemonLog  = "/dev/null";               // the daemon opens i
 const unsigned    kEntryAction = 2;          // <entryButton action="2"> / <raAction id="2"/> in NbtAad.xml
 const char* const kGearProperty = "driving.gear";   // CDS property (libhmiremoting.so property table)
 const char* const kGearFile    = "/dev/shmem/nbt-aad-gear";
+const char* const kTunerProps[2] = { "entertainment.tuner.statusCurrentSource", "entertainment.tuner.statusMetaInfo" };
+const char* const kTunerFile       = "/dev/shmem/nbt-aad-tuner";
 // Park Distance Control / park assist state (libhmiremoting: CAN ParkingFunctions PDCStatus, published as
 // {"PDCStatus":%d}). It changes when the driver presses the park-assist button as well as in reverse.
 const char* const kPdcProperty = "sensors.PDCStatus";
@@ -818,6 +820,35 @@ bool onPdcChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value) 
     return true;
 }
 
+nbt::CdsTunerMerge g_tunerMerge;
+std::string g_tunerSent;
+
+void publishTuner() {
+    if (!g_tunerMerge.hasSource()) return;
+    nbt::CdsTuner t = g_tunerMerge.current();
+    std::string record = nbt::cdsTunerRecord(t);
+    if (record == g_tunerSent) return;
+    g_tunerSent = record;
+    alog("CDS tuner -> src %s play %s sid %u station '%s' title '%s' artist '%s'",
+         t.src.empty() ? "-" : t.src.c_str(), t.play.empty() ? "-" : t.play.c_str(), (unsigned)t.sid,
+         t.station.c_str(), t.title.c_str(), t.artist.c_str());
+    FILE* f = fopen(kTunerFile, "w");
+    if (f) { fputs(record.c_str(), f); fclose(f); }
+    sendToDaemon(record.c_str());
+}
+
+bool onTunerSource(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
+    nbt::cdsTunerSource(g_tunerMerge, nbt::cdsUtf8(value.raw()).c_str());
+    publishTuner();
+    return true;
+}
+
+bool onTunerMeta(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
+    nbt::cdsTunerMeta(g_tunerMerge, nbt::cdsUtf8(value.raw()).c_str());
+    publishTuner();
+    return true;
+}
+
 // Every "show" goes through here: the daemon takes it as the driver choosing Android Auto, over park assist too.
 void sendShow() {
     if (cameraOwnsScreen()) {
@@ -1018,6 +1049,14 @@ void runnableRun(void* /*self*/) {
             g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
             alog("CDS handler for %s registered", kCallProps[i]);
         }
+    }
+    for (int i = 0; i < 2; ++i) {
+        bmw::BasicString<char> prop(kTunerProps[i]);
+        bmw::CdsDelegate d;
+        d.object = g_runApp;
+        d.stub = i == 0 ? &onTunerSource : &onTunerMeta;
+        g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
+        alog("CDS handler for %s registered", kTunerProps[i]);
     }
 }
 
