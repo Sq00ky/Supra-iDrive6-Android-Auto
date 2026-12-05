@@ -232,13 +232,20 @@ struct Nav {
     }
 };
 
-static Settings timeApproach() { Settings s; s.min_update_s = 0; s.inplace = 0; return s; }   // the default rule
+static Approach g_timed = kApproachIdrive;   // the J29 has no far view: kApproachIdrive (the default) is the time rule
+static Settings timeApproach() {
+    Settings s;
+    s.approach = g_timed;
+    s.min_update_s = 0;
+    s.inplace = 0;
+    return s;
+}
 
-// kApproachTime (the default): warned by the phone's seconds, shown again at the main prompt, kept until the next
-// maneuver; off-ramps and forks by distance too; a new step judged only on a position of its own; no seconds = the
-// distance rule.
-static void testTimeApproach() {
-    assert(Settings().approach == kApproachTime);
+// kApproachTime: warned by the phone's seconds, shown again at the main prompt, kept until the next maneuver;
+// off-ramps and forks by distance too; a new step judged only on a position of its own; no seconds = the distance
+// rule. The same for kApproachIdrive on a cluster without a far view.
+static void testTimeApproach(Approach a) {
+    g_timed = a;
     {
         Rig r(timeApproach());
         Nav n;
@@ -648,6 +655,63 @@ static void testJ29Idle() {
         unsetenv("NBT_KOMBI_MEDIA_CYCLE_S");
         unsetenv("NBT_KOMBI_MEDIA_UNIT");
     }
+}
+
+static void clearApproachEnv() {
+    static const char* const names[] = { "NBT_KOMBI_NAV_APPROACH", "NBT_KOMBI_NAV_APPROACH_MI", "NBT_KOMBI_NAV_WARN_S",
+                                         "NBT_KOMBI_NAV_MAIN_S", "NBT_KOMBI_NAV_MWAY_WARN_M",
+                                         "NBT_KOMBI_NAV_MWAY_MAIN_M" };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) unsetenv(names[i]);
+}
+
+static Settings approachEnv(const char* approach, const char* mi, bool anyDistance = false) {
+    clearApproachEnv();
+    if (approach) setenv("NBT_KOMBI_NAV_APPROACH", approach, 1);
+    if (mi) setenv("NBT_KOMBI_NAV_APPROACH_MI", mi, 1);
+    Settings s;
+    approachFromEnv(s, anyDistance);
+    return s;
+}
+
+// kApproachIdrive unless NBT_KOMBI_NAV_APPROACH or _APPROACH_MI is set (they keep what they meant before it) or the
+// "Show directions at any distance" checkbox is on.
+static void testApproachFromEnv() {
+    assert(Settings().approach == kApproachIdrive && !strcmp(approachName(kApproachIdrive), "idrive"));
+    assert(timedApproach(kApproachTime) && timedApproach(kApproachIdrive) && !timedApproach(kApproachDistance));
+    assert(approachEnv(NULL, NULL).approach == kApproachIdrive);
+    assert(approachEnv("", "").approach == kApproachIdrive);                     // empty = unset
+    assert(approachEnv("time", NULL).approach == kApproachTime);
+    assert(approachEnv("idrive", NULL).approach == kApproachIdrive);
+    assert(approachEnv("distance", NULL).approach == kApproachDistance);
+    assert(approachEnv("off", NULL).approach == kApproachOff);
+    assert(approachEnv("foo", NULL).approach == kApproachTime);                  // unknown: time, as before
+    Settings s = approachEnv(NULL, "0.5");
+    assert(s.approach == kApproachTime && s.approach_mi == 0.5);
+    s = approachEnv(NULL, "0");
+    assert(s.approach == kApproachOff && s.approach_mi == 0);
+    s = approachEnv(NULL, "abc");
+    assert(s.approach == kApproachTime && s.approach_mi == 1.0);
+    s = approachEnv("idrive", "0.5");
+    assert(s.approach == kApproachIdrive && s.approach_mi == 0.5);
+    s = approachEnv(NULL, NULL, true);
+    assert(s.approach == kApproachOff && s.approach_mi == 0);
+    assert(approachEnv("idrive", NULL, true).approach == kApproachIdrive);
+    assert(approachEnv(NULL, "2", true).approach == kApproachTime);
+    // _MWAY_MAIN_M at or past the warning: half of it
+    clearApproachEnv();
+    setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "2500", 1);
+    s = Settings();
+    approachFromEnv(s, false);
+    assert(s.mway_main_m == 1000);
+    setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "1000", 1);
+    s = Settings();
+    approachFromEnv(s, false);
+    assert(s.mway_main_m == 1000);
+    setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "9000", 1);
+    s = Settings();
+    approachFromEnv(s, false);
+    assert(s.mway_main_m == 1000);
+    clearApproachEnv();
 }
 
 int main() {
@@ -1226,10 +1290,12 @@ int main() {
 #endif
     yieldThroughChild((1u << KombiNav::kWatchPosixSpawn) | (1u << KombiNav::kWatchQnxSpawn), KombiNav::kWatchPopen);
     yieldThroughChild(7u, -1);                                               // nothing starts: no yield, AA carries on
-    testTimeApproach();
+    testTimeApproach(kApproachTime);
+    testTimeApproach(kApproachIdrive);
     testRenewedStep();
     testDepart();
     testJ29Idle();
+    testApproachFromEnv();
     printf("test_kombi_nav OK\n");
     return 0;
 }

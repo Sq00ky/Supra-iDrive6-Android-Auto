@@ -37,8 +37,8 @@ struct HudProfile {
                                // (0: no overlay, a junction view's route is drawn into the picture with its roads)
     uint16_t laneA, laneB;     // the lanes; laneB visible at rest (0: no lanes)
     uint8_t fill;              // fill colour index for the picture (a role: the cluster's colour scheme picks the RGB)
-    uint8_t edge, road, route; // a junction view's colours: dark road edges, grey roads, the route (and the lanes to
-                               // take; the others are drawn in `road`)
+    uint8_t edge, road, route; // a junction view's colours: dark road edges, grey roads, the route
+    uint8_t laneOther, laneTake;   // the lanes' colours on laneA/laneB, which have their own palette
     Rect canvas;               // the drawable area, as far as it is known
     Rect glyph;                // where the picture goes, inside the canvas (a junction view is centred on it)
     Rect lanes;                // where the lanes go
@@ -51,6 +51,11 @@ struct HudProfile {
     bool singlePicture;        // draw on bufB until the other buffer is visually verified
     bool panelBeforeText;      // the panel must be visible while writing or clearing text
     uint16_t distanceBar;      // factory potentiometer, 0 when this layout has no known handle
+    uint16_t farFrame;         // far-view panel (0 = draw far view on `frame` instead)
+    uint16_t farA, farB;       // double-buffered far picture; farB is visible at rest
+    uint16_t farDistance, farUnit;
+    bool bmwFarLook;           // the iDrive look on a measured HUD field was driven on *this* profile's car: only such a
+                               // profile takes it (hudFarField); every other profile keeps the cluster's look (#420 review)
 };
 
 // The 6WA, as our F20 showed it:
@@ -73,16 +78,20 @@ const HudProfile k6wa = {
     9, 10,
     4,
     7, 3, 4,
+    3, 4,                  // lanes: 3/4, as on main. The HUD field's lanes are BMW's own drawing (cluster/hud_bmw.hpp), so
+                           // these are only the cluster's layer's; 8/5 measured on the F30's HUD were never seen there
     { 0, 0, 199, 129 },    // canvas: the F20's (above); a cluster that answers ImageGetSize gets its own (fitMeasured).
     { 70, 20, 170, 120 },  // glyph: the F20's; moved only where a measured buffer would cut it off (fitMeasured).
                            // Both stay the fallback for a cluster that does not answer. Pin either at the car:
                            // NBT_HUD_CANVAS / NBT_HUD_GLYPH "x0 y0 x1 y1".
     { 0, 0, 183, 16 },     // lanes: the laneA/laneB handles (9/10) measured 184x17; override NBT_HUD_LANES_BOX.
-                           // Lanes draw only with NBT_HUD_LANES=1 (hud_lanes); this is a starting box to tune on the car.
+                           // The small arrows' box off the HUD's own field (NBT_HUD_LANES=1); to tune on the car.
     32,
     8,
     "-./",
     {0}, 0, false, false, 0,
+    11, 14, 15, 12, 13,
+    true,                  // the F30 LCI (6WA + HUD) the far view, BMW's views and the HUD's lanes were driven on
 };
 
 // Separately opt-in F15 HUD layout, verified on the user's vehicle. Keep 6WA's F20 profile untouched.
@@ -97,6 +106,7 @@ const HudProfile k6waF15 = {
     0, 0,
     4,
     7, 3, 4,
+    3, 4,
     { 35, 20, 136, 110 },
     { 35, 20, 136, 110 },
     { 0, 0, 0, 0 },
@@ -104,6 +114,8 @@ const HudProfile k6waF15 = {
     8,
     "-./",
     {0}, 0, true, true, 0x13,
+    0, 0, 0, 0, 0,
+    false,                 // not the car the look was verified on: the cluster's look, whatever its buffer measures
 };
 
 // F30 82/00 swaps both arrow buffers. Use the smaller windshield geometry until
@@ -114,9 +126,12 @@ const HudProfile k6waF30 = {
     5, 6,                    // main picture buffers
     0, 0, 0, 0,              // secondary route and lane roles unverified
     4, 7, 3, 4,
+    3, 4,
     { 0, 0, 125, 76 }, { 37, 23, 82, 68 }, { 0, 0, 0, 0 },
     32, 8, "-./",
     {0}, 0, false, true, 0,  // panel before text; distance bar unverified
+    0, 0, 0, 0, 0,
+    false,                  // not verified on a car either: the cluster's look even on a 126x77 buffer
 };
 
 // The handles a profile lets the driver use: nothing else can be sent (cluster/hudterm.hpp buildCall).
@@ -136,6 +151,13 @@ inline HandleSet handlesOf(const HudProfile& p) {
     if (p.laneA && p.laneB) {
         h.allow(p.laneA);
         h.allow(p.laneB);
+    }
+    if (p.farFrame && p.farA && p.farB && p.farDistance && p.farUnit) {
+        h.allow(p.farFrame);
+        h.allow(p.farA);
+        h.allow(p.farB);
+        h.allow(p.farDistance);
+        h.allow(p.farUnit);
     }
     for (int i = 0; i < p.nHide; i++) h.allow(p.hide[i]);   // the surfaces we SetVisibility-off (NBT_HUD_HIDE)
     return h;
@@ -195,6 +217,28 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
         p.glyph.x0 = (int16_t)((w * 37 + 63) / 126); p.glyph.x1 = (int16_t)((w * 82 + 63) / 126);
         p.glyph.y0 = (int16_t)((h * 23 + 38) / 77);  p.glyph.y1 = (int16_t)((h * 68 + 38) / 77);
     }
+}
+
+// A HUD's own picture field, told from the cluster's by its measured size (the iDrive setting moves the guidance
+// between them): there junction views and lanes are BMW's (cluster/hud_bmw.hpp) in every approach mode, the lanes on
+// by default, and idrive has a far view, with the next maneuver's symbol in `icon`, right of the distance text,
+// which the HUD draws left of the buffer. NULL: none of that. A HUD of another size needs its entry.
+// The size alone does not switch the look on: the profile must also be the car it was driven on (bmwFarLook, k6wa). On
+// 6wa-f15/6wa-f30 a 126x77 buffer (a HUD in either) keeps the cluster's look and main's batches; one car proves one
+// profile, and a mis-guessed look would be the whole HUD guidance.
+struct HudFarField {
+    int w, h;
+    Rect icon;
+    int laneDy;          // BMW's lane rows (74..89) moved down this far in the lane buffers
+};
+
+inline const HudFarField* hudFarField(int w, int h) {
+    static const HudFarField fields[] = {
+        { 126, 77, { 0, 8, 17, 25 }, 0 },   // the F30's HUD; its cluster measures 176x126
+    };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+        if (fields[i].w == w && fields[i].h == h) return &fields[i];
+    return NULL;
 }
 
 } // namespace hudterm

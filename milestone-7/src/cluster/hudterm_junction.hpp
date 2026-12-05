@@ -24,12 +24,35 @@
 namespace nbt {
 namespace hudterm {
 
-// A filled polygon and the fill colour it is drawn with.
+const uint8_t kNoWidth = 0xFF;
+
+// A polygon or polyline, its fill colour, and an optional line width (kNoWidth = omit SetLineWidth).
 struct Item {
     uint8_t colour;
+    uint8_t width;
     Poly poly;
+    Item() : colour(0), width(kNoWidth) {}
 };
 typedef std::vector<Item> Picture;
+
+// A maneuver's shape (cluster/hudterm_shapes.hpp) fitted into box, in fill; dropFlat: without the pieces the box
+// flattens to a line.
+inline void shapePicture(const ShapeSpec& spec, const Rect& box, uint8_t fill, Picture& out, bool dropFlat = false) {
+    Shape design, fitted;
+    drawShape(spec, design);
+    fitShape(design, box, fitted);
+    for (size_t i = 0; i < fitted.size(); ++i) {
+        const std::vector<Point>& q = fitted[i].pts;
+        long a = 0;
+        for (size_t k = 0; dropFlat && k < q.size(); ++k)
+            a += (long)q[k].x * q[(k + 1) % q.size()].y - (long)q[(k + 1) % q.size()].x * q[k].y;
+        if (dropFlat && !a) continue;
+        Item it;
+        it.colour = fill;
+        it.poly = fitted[i];
+        out.push_back(it);
+    }
+}
 
 // The fill colours of a junction view, as colour indexes (roles: the cluster's colour scheme picks the RGB).
 struct JunctionColours {
