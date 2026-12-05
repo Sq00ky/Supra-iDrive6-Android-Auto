@@ -20,6 +20,7 @@
 
 #include "cluster/hudterm.hpp"
 #include "cluster/hudterm_shapes.hpp"
+#include "nbt_env.hpp"          // envFlag (NBT_HUD_GLYPHS / _HIDE / _LANES)
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -141,6 +142,21 @@ inline HandleSet handlesOf(const HudProfile& p) {
     }
     for (int i = 0; i < p.nHide; i++) h.allow(p.hide[i]);   // the surfaces we SetVisibility-off (NBT_HUD_HIDE)
     return h;
+}
+
+// How many calls one batch may carry on this terminal (hudterm::Config::maxBatch). main's 32 is the admission every
+// default picture needs: the measured F30 maneuver is 12 calls, its route 7, and the parametric arrows stay in single
+// digits. Two opt-in paths build more, and only their terminals are raised:
+//   - the Mapbox glyph set (NBT_HUD_GLYPHS=1) with the eight hidden handles NBT_HUD_HIDE allows: 55 calls;
+//   - the unified lane layer (NBT_HUD_LANES=1) with a busy sign: 53 calls.
+// #318 raised the limit for everyone to satisfy those two (review of #318: an admission relaxation for F15 and every
+// other terminal), so the raise is made per terminal here instead.
+const unsigned kDefaultMaxBatch = 32;
+const unsigned kOptInMaxBatch = 64;
+inline unsigned batchCap(const HudProfile& p, bool lanes) {
+    if (lanes) return kOptInMaxBatch;                                       // NBT_HUD_LANES / the Settings box
+    if (p.nHide > 0 || nbt::envFlag("NBT_HUD_GLYPHS") == 1) return kOptInMaxBatch;   // NBT_HUD_HIDE, NBT_HUD_GLYPHS
+    return kDefaultMaxBatch;
 }
 
 // On-car tuning without a rebuild: the cluster's exact buffer and the arrow's box are hardware, found by eye on the

@@ -510,6 +510,8 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         c.handles = hudterm::handlesOf(p);
         c.navFrame = p.frame;
         c.logBatches = !shadow_;
+        // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
+        c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes || envFlag("NBT_HUD_LANES") == 1);
         c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
         if (p.panelBeforeText) {
             settings_.show_departure = true;
