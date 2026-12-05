@@ -7,6 +7,7 @@
 #include "lm_geometry.hpp"
 #include "favourite_strip.hpp"
 #include "favourite_composition.hpp"
+#include "usb_offer.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -160,7 +161,7 @@ VideoManager::VideoManager()
       idr_dropped_(0),
       idr_wanted_(false),
       decoder_gen_(0), frames_in_gen_(0), window_ready_(false), overlay_surface_(0), overlay_verified_(false),
-      overlay_failed_(false), favourite_preview_(false), favourite_verified_(false), favourite_failed_(false),
+      overlay_failed_(false), offer_surface_(0), favourite_preview_(false), favourite_verified_(false), favourite_failed_(false),
       aa_surface_seen_(false), aa_surface_logged_(false), aa_surface_ticks_(0),
       cp_ctx_(NULL), cp_detached_(false), frame_queue_(nbt::videoQueueCapacity()) {
     memset(&sink_, 0, sizeof(sink_));
@@ -1382,7 +1383,7 @@ void VideoManager::setVisible(bool visible) {
         const nbt::FavouriteStripRegion r = nbt::favouriteStripRegion(cc.screenW, cc.screenH, false,
                                                                                     vidEnvInt("NBT_FAVOURITE_BAR_HEIGHT", 0));
         char order[80], nativeFirst[100] = "";
-        nbt::favouriteRenderOrder(order, sizeof(order), aa, overlay_surface_, favourite_preview_);
+        renderOrder(order, sizeof(order), favourite_preview_);
         if (favourite_preview_) snprintf(nativeFirst, sizeof(nativeFirst), "%s set surface 256 visibility 1 2>/dev/null; ", L);
         snprintf(cmd, sizeof(cmd),
                  "%s%s set layer 0x80000000 render order %s 2>/dev/null; "
@@ -1415,14 +1416,15 @@ void VideoManager::refreshFavouritePreview() {
     static nbt::FavouriteComposition composition;
     struct timespec before, after;
     clock_gettime(CLOCK_MONOTONIC, &before);
-    if (composition.apply((unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
+    // The atomic path knows no USB offer surface: with one, the order goes through LayerManagerControl below.
+    if (!offer_surface_ && composition.apply((unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
         clock_gettime(CLOCK_MONOTONIC, &after);
         long ms = (long)(after.tv_sec-before.tv_sec)*1000 + (after.tv_nsec-before.tv_nsec)/1000000;
         printf("[Favourites] atomic composition preview=%d duration=%ld ms\n", favourite_preview_, ms);
         return;
     }
     char order[80], cmd[512];
-    nbt::favouriteRenderOrder(order, sizeof(order), (unsigned)aaSurface(), overlay_surface_, favourite_preview_);
+    renderOrder(order, sizeof(order), favourite_preview_);
     snprintf(cmd, sizeof(cmd),
              "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s >/dev/null 2>&1; "
              "/opt/sys/bin/LayerManagerControl set surface 256 visibility %d >/dev/null 2>&1",
@@ -1495,8 +1497,11 @@ void VideoManager::verifyOverlayOrder() {
         }
     }
     pclose(p);
-    int ids[8];
-    const int n = parseLayerRenderOrder(buf, ids, 8);
+    int all[8], ids[8];
+    const int got = parseLayerRenderOrder(buf, all, 8);
+    int n = got < 0 ? got : 0;   // the USB offer's surface sits between the pill and the picture: not part of this check
+    for (int i = 0; i < got; ++i)
+        if (!offer_surface_ || all[i] != offer_surface_) ids[n++] = all[i];
     const int aa = aaSurface();
     if (n >= 2 && ids[0] == overlay_surface_ && ids[1] == aa) {
         printf("[VolOsd] Android Auto layer render order is now %d, %d: the volume pill is on top of the picture\n",
@@ -1512,7 +1517,7 @@ void VideoManager::verifyOverlayOrder() {
     overlay_failed_ = true;
     overlay_surface_ = 0;
     char cmd[192], order[80];
-    nbt::favouriteRenderOrder(order, sizeof(order), aa, 0, favourite_preview_);
+    renderOrder(order, sizeof(order), favourite_preview_);
     snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s 2>/dev/null", order);
     system(cmd);
 }
@@ -1520,12 +1525,17 @@ void VideoManager::verifyOverlayOrder() {
 bool VideoManager::applyOverlayOrder() {
     if (!window_ready_ || !sink_.is_visible) return false;   // hidden: the hide order holds neither surface
     char cmd[192], order[80];
-    const unsigned aa = (unsigned)aaSurface();
-    nbt::favouriteRenderOrder(order, sizeof(order), aa, overlay_surface_, favourite_preview_);
+    renderOrder(order, sizeof(order), favourite_preview_);
     snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s 2>/dev/null", order);
     system(cmd);
     if (overlay_surface_ > 0 && !overlay_verified_) verifyOverlayOrder();
     return true;
+}
+
+void VideoManager::renderOrder(char* out, size_t size, bool preview) const {
+    char base[80];
+    nbt::favouriteRenderOrder(base, sizeof(base), (unsigned)aaSurface(), overlay_surface_, preview);
+    nbt::usbOfferRenderOrder(out, size, base, overlay_surface_, offer_surface_);
 }
 
 // Lines of `LayerManagerControl get surface <id>` / `get layer <id>` worth a log line.
