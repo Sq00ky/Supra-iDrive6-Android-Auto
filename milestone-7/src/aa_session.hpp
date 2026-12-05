@@ -13,6 +13,7 @@
 #include "audio/audio_acks.hpp"
 #include "radio/radio_tile.hpp"
 #include "sdr_builder.hpp"
+#include "aa_input_msg.hpp"
 #include "touch_types.hpp"
 
 namespace nbt {
@@ -75,6 +76,8 @@ public:
     // Touch forwarding (default on, NBT_TOUCH_FWD=0 disables): thread-safe, called from the touch thread.
     // Events are queued and sent by the session thread.
     void postTouchEvent(const TouchEventOut& ev);
+    // The car's touchpad: the same, sent as the touchpad field. Never blocks (called from the MOST thread).
+    void postTouchpadEvent(const TouchEventOut& ev);
     // iDrive controller (default on, NBT_KNOB=0 disables): hard keys / tilt / push as Android key events, rotary as a
     // relative event (keycode 65536 ROTARY_CONTROLLER). Thread-safe; sent on input channel 7.
     void postKeyEvent(uint32_t keycode, bool down);
@@ -159,8 +162,9 @@ private:
     void wakeSession();      // shutdown(fd) so a blocked recv() returns
     void releaseSocket();    // session thread only: take + close the fd
     void finishSession();
+    void queueTouch(std::vector<TouchEventOut>& queue, const TouchEventOut& ev);
     void drainTouch();                       // session thread only
-    bool sendTouchEvent(const TouchEventOut& ev);  // session thread only
+    bool sendTouchEvent(const TouchEventOut& ev, TouchSurface surface);  // session thread only
     struct KeyOut { uint32_t keycode; int down; int delta; bool rel; };
     bool sendKeyEvent(const KeyOut& k);            // session thread only
     std::vector<KeyOut> key_queue_;                // guarded by touch_mutex_
@@ -238,6 +242,7 @@ private:
     bool sendBluetoothPairingResponse(uint8_t channel, bool alreadyPaired);
     bool sendSensorEvent(uint32_t sensor_type);
     std::vector<TouchEventOut> touch_queue_;
+    std::vector<TouchEventOut> touchpad_queue_;    // guarded by touch_mutex_
     pthread_mutex_t touch_mutex_;
     bool input_ready_;                       // guarded by touch_mutex_
     bool touch_fwd_;

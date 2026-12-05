@@ -28,6 +28,7 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
          57: "Show iDrive radio in Android Auto",   # 57 = radio tile checkbox (opt-in: DAB/FM in the AA media tile)
+         58: "iDrive touchpad (i3, beta)",
          49: "Song title in gauge cluster",   # 49 = now-playing checkbox (kombi_nav idle text, 6WA street line)
          48: "Prompts on car radio (BT, beta)",     # 48 = BT speech checkbox (rhmiapp-66)
          # 400 / 404-406 = the HUD profile row, page title and choices.
@@ -256,6 +257,17 @@ LANG_TEXTS = {
         408: "Серия F (6WA-F15)",
     }
 }
+for lang, label in {
+    "de": "iDrive-Touchpad (i3, Beta)",
+    "es-ES": "Touchpad del iDrive (i3, beta)",
+    "fr-FR": "Pavé tactile iDrive (i3, bêta)",
+    "hu": "iDrive érintőpad (i3, béta)",
+    "it": "Touchpad iDrive (i3, beta)",
+    "pl": "Touchpad iDrive (i3, beta)",
+    "pt": "Touchpad do iDrive (i3, beta)",
+    "tr": "iDrive dokunmatik yuzeyi (i3, beta)",
+}.items():
+    LANG_TEXTS[lang][58] = label
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:

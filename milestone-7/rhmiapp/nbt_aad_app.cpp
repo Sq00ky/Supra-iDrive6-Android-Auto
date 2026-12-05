@@ -478,6 +478,10 @@ const char* const kBrowserEntFlag   = "no-browser-ent";
 const unsigned    kActRadioTile    = 496;
 const unsigned    kRadioTileModel  = 497;
 const char* const kRadioTileFlag   = "radio-tile";
+// "iDrive touchpad (i3, beta)", off by default.
+const unsigned    kActTouchpad      = 500;
+const unsigned    kTouchpadModel    = 501;
+const char* const kTouchpadFlag     = "idrive-touchpad";
 const unsigned    kActNoLog         = 173;   // "Disable logging (performance test)" checkbox
 const unsigned    kNoLogModel       = 175;   // raBoolModel
 const unsigned    kActSpeechBt      = 174;   // "Prompts on car radio (BT, beta)" checkbox
@@ -3007,6 +3011,17 @@ bool onRadioTileToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
+bool g_touchpadShown = false;
+void showTouchpad(bmw::PluginApp* app) {
+    app->updateModel(kTouchpadModel, nbt::flagSet(kTouchpadFlag));
+    g_touchpadShown = true;
+}
+bool onTouchpadToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kTouchpadFlag, "iDrive touchpad (i3 only; read by nbt-aad live)");
+    if (g_runApp) showTouchpad(g_runApp);
+    return true;
+}
+
 bool onAnyDistToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     toggleFlagFile(kAnyDistFlag,
                    "Show directions at any distance (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)");
@@ -3085,6 +3100,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
     if (!g_radioTileShown) showRadioTile(app);
+    if (!g_touchpadShown) showTouchpad(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
     if (!g_usbLogShown) showUsbLog(app);
@@ -3277,6 +3293,7 @@ const char* const kSettingsFlags[] = {
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
     kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
+    kTouchpadFlag,   // read live, no restart needed: listed so every control behaves the same
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus three choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar.
@@ -3507,6 +3524,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
     addAction(self, kActRadioTile, &onRadioTileToggle);
+    addAction(self, kActTouchpad, &onTouchpadToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);

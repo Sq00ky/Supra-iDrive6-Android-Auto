@@ -117,7 +117,7 @@ message SensorEvent {
   repeated GpsSatelliteData gps_satellite = 21;
 }
 
-// 0x8001 on the input channel, with one of touch, buttons or relative.
+// 0x8001 on the input channel, with one of touch, buttons, relative or touchpad.
 message Pointer {
   optional uint32 x = 1;
   optional uint32 y = 2;
@@ -149,6 +149,7 @@ message InputEvent {
   optional TouchEvent touch = 3;
   optional ButtonEvents buttons = 4;
   optional RelativeEvents relative = 6;
+  optional TouchEvent touchpad = 7;
 }
 
 // ---- read from the phone -----------------------------------------------------------------------------------------

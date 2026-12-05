@@ -15,6 +15,7 @@
 #include "aa_phone_status.hpp"
 #include "aa_proto.hpp"
 #include "aa_frames.hpp"
+#include "aa_input_msg.hpp"
 #include "audio/aa_media_msgs.hpp"
 #include "audio/config.hpp"
 #include "radio/aa_local_media.hpp"
@@ -480,6 +481,7 @@ bool AASession::start(int client_fd) {
     pthread_mutex_lock(&touch_mutex_);
     input_ready_ = false;
     touch_queue_.clear();
+    touchpad_queue_.clear();
     key_queue_.clear();
     pending_focus_ = 0;
     night_started_ = false;
@@ -701,15 +703,18 @@ bool AASession::readExact(uint8_t* buffer, size_t length) {
     return total == length;
 }
 
-void AASession::postTouchEvent(const TouchEventOut& ev) {
+void AASession::postTouchEvent(const TouchEventOut& ev) { queueTouch(touch_queue_, ev); }
+void AASession::postTouchpadEvent(const TouchEventOut& ev) { queueTouch(touchpad_queue_, ev); }
+
+void AASession::queueTouch(std::vector<TouchEventOut>& queue, const TouchEventOut& ev) {
     if (!touch_fwd_) return;
     pthread_mutex_lock(&touch_mutex_);
     if (!input_ready_) { pthread_mutex_unlock(&touch_mutex_); return; }
     // Coalesce consecutive moves: only the newest positions matter.
-    if (ev.action == 2 && !touch_queue_.empty() && touch_queue_.back().action == 2) {
-        touch_queue_.back() = ev;
-    } else if (touch_queue_.size() < 256) {
-        touch_queue_.push_back(ev);
+    if (ev.action == 2 && !queue.empty() && queue.back().action == 2) {
+        queue.back() = ev;
+    } else if (queue.size() < 256) {
+        queue.push_back(ev);
     }
     pthread_mutex_unlock(&touch_mutex_);
     char b = 1;
@@ -784,29 +789,12 @@ bool AASession::sendKeyEvent(const KeyOut& k) {
     return sendFrame(7, 0x0B, &enc[0], enc.size());
 }
 
-// InputEventIndication (0x8001) on the touchscreen input channel:
-//   {1: timestamp(us), 3: TouchEvent{1 (repeated): Pointer{1:x 2:y 3:pointer_id}, 2: action_index, 3: action}}
-bool AASession::sendTouchEvent(const TouchEventOut& ev) {
+// InputEventIndication (0x8001) on input channel 7.
+bool AASession::sendTouchEvent(const TouchEventOut& ev, TouchSurface surface) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
-
-    std::vector<uint8_t> te;
-    for (int i = 0; i < ev.n; ++i) {
-        std::vector<uint8_t> ptr;
-        ptr.push_back(0x08); putVar(ptr, (uint32_t)ev.p[i].x);
-        ptr.push_back(0x10); putVar(ptr, (uint32_t)ev.p[i].y);
-        ptr.push_back(0x18); putVar(ptr, (uint32_t)ev.p[i].id);
-        te.push_back(0x0A); putVar(te, ptr.size());
-        te.insert(te.end(), ptr.begin(), ptr.end());
-    }
-    te.push_back(0x10); putVar(te, (uint32_t)ev.index);    // action_index
-    te.push_back(0x18); putVar(te, (uint32_t)ev.action);
-    std::vector<uint8_t> msg;
-    msg.push_back(0x80); msg.push_back(0x01);          // InputEventIndication
-    msg.push_back(0x08); putVar(msg, us);
-    msg.push_back(0x1A); putVar(msg, te.size());
-    msg.insert(msg.end(), te.begin(), te.end());
+    const std::vector<uint8_t> msg = aaTouchInput(ev, us, surface);
     std::vector<uint8_t> enc;
     if (!cryptor_.encrypt(&msg[0], msg.size(), enc)) return false;
     return sendFrame(7, 0x0B, &enc[0], enc.size());
@@ -814,9 +802,11 @@ bool AASession::sendTouchEvent(const TouchEventOut& ev) {
 
 void AASession::drainTouch() {
     std::vector<TouchEventOut> work;
+    std::vector<TouchEventOut> pad;
     std::vector<KeyOut> keys;
     pthread_mutex_lock(&touch_mutex_);
     work.swap(touch_queue_);
+    pad.swap(touchpad_queue_);
     keys.swap(key_queue_);
     int focus = pending_focus_;
     pending_focus_ = 0;
@@ -864,9 +854,16 @@ void AASession::drainTouch() {
             printf("[AASession] key -> phone: key=%u %s (%s)\n", keys[i].keycode, keys[i].down ? "down" : "up", ok ? "sent" : "SEND FAILED");
         if (!ok) return;
     }
+    for (size_t i = 0; i < pad.size(); ++i) {
+        const bool ok = sendTouchEvent(pad[i], kTouchPadField);
+        if (pad[i].action != 2 || !ok)
+            printf("[AASession] touchpad -> phone: action=%d (%d,%d) (%s)\n", pad[i].action, pad[i].p[0].x, pad[i].p[0].y,
+                   ok ? "sent" : "SEND FAILED");
+        if (!ok) return;
+    }
     static int logged = 0;
     for (size_t i = 0; i < work.size(); ++i) {
-        bool ok = sendTouchEvent(work[i]);
+        bool ok = sendTouchEvent(work[i], kTouchScreenField);
         if (work[i].action != 2 || logged < 40) {
             if (work[i].action == 2) ++logged;
             printf("[AASession] touch -> phone: action=%d idx=%d n=%d first=(%d,%d) (%s)\n",
@@ -1726,6 +1723,7 @@ void AASession::sessionLoop() {
                     pthread_mutex_lock(&touch_mutex_);
                     input_ready_ = true;
                     touch_queue_.clear();
+                    touchpad_queue_.clear();
                     key_queue_.clear();
                     pthread_mutex_unlock(&touch_mutex_);
                     printf("[AASession] Touch forwarding armed.\n");
