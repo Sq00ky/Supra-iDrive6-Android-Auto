@@ -13,6 +13,18 @@ static void testUtf8() {
     assert(nbt::cdsUtf8(NULL) == "");
 }
 
+// A value without its closing quote / NUL stops at kCdsMaxChars instead of running off the record (defence in depth).
+static void testCaps() {
+    unsigned short wide[nbt::kCdsMaxChars + 64];
+    for (size_t i = 0; i < sizeof wide / sizeof wide[0]; ++i) wide[i] = 'a';
+    assert(nbt::cdsUtf8(wide) == std::string(nbt::kCdsMaxChars, 'a'));
+    assert(nbt::cdsUtf8(wide, 8) == "aaaaaaaa");
+    const std::string json = "{\"title\":\"" + std::string(nbt::kCdsMaxChars + 100, 'x') + "\"}";
+    assert(nbt::cdsStrField(json.c_str(), "title") == std::string(nbt::kCdsMaxChars, 'x'));
+    const std::string open = "{\"title\":\"" + std::string(nbt::kCdsMaxChars + 100, 'y');   // no closing quote
+    assert(nbt::cdsStrField(open.c_str(), "title") == std::string(nbt::kCdsMaxChars, 'y'));
+}
+
 static void testStrFieldEscapes() {
     const char* j = "{\"title\":\"Song \\\"One\\\"\",\"artist\":\"A\\\\B\"}";
     assert(nbt::cdsStrField(j, "title") == "Song \"One\"");
@@ -78,6 +90,7 @@ int main() {
     assert(nbt::cdsIntField("{\"dayNightChangeOver\":1}", "dayNightChangeOver", -1) == 1);
     assert(nbt::cdsIntField("{}", "dayNightChangeOver", -1) == -1);
     testUtf8();
+    testCaps();
     testStrFieldEscapes();
     testStrFieldMissing();
     testCarLayouts();

@@ -15,6 +15,11 @@
 
 namespace nbt {
 
+// Cap on the text read out of one CDS value, so a record whose string is not NUL-terminated cannot walk away (the car
+// sends it NUL-terminated - existing code relies on that too - so this is defence in depth). Matches the bound the
+// handlers in nbt_aad_app.cpp already apply to themselves (`while (p && p[n] && n < sizeof(text)-1)`).
+static const size_t kCdsMaxChars = 192;
+
 // Start of the value after "<key>": (a "<key>" not followed by ':' is a value, skipped); NULL when missing.
 inline const char* cdsValueAt(const char* text, const char* key) {
     if (!text || !key) return NULL;
@@ -42,12 +47,14 @@ inline int cdsIntField(const char* text, const char* key, int def) {
     return atoi(p);
 }
 
-// UTF-16 (BMP) to UTF-8; control characters become ' ', surrogate code units '?'.
-inline std::string cdsUtf8(const unsigned short* text) {
+// UTF-16 (BMP) to UTF-8; control characters become ' ', surrogate code units '?'. Reads at most maxChars code units
+// (0 = kCdsMaxChars), so a string that is not NUL-terminated stops at the cap.
+inline std::string cdsUtf8(const unsigned short* text, size_t maxChars = 0) {
     std::string out;
     if (!text) return out;
-    for (; *text; ++text) {
-        unsigned c = *text;
+    const size_t cap = maxChars ? maxChars : kCdsMaxChars;
+    for (size_t i = 0; i < cap && text[i]; ++i) {
+        unsigned c = text[i];
         if (c < 0x20) out += ' ';
         else if (c >= 0xD800 && c <= 0xDFFF) out += '?';
         else if (c < 0x80) out += (char)c;
@@ -63,12 +70,13 @@ inline std::string cdsUtf8(const unsigned short* text) {
     return out;
 }
 
-// String value after "<key>":, with \" \\ and any other \x unescaped to x; "" when missing or not a string.
+// String value after "<key>":, with \" \\ and any other \x unescaped to x; "" when missing or not a string. At most
+// kCdsMaxChars bytes, so a missing closing quote cannot run to the end of an unterminated record.
 inline std::string cdsStrField(const char* text, const char* key) {
     std::string out;
     const char* p = cdsValueAt(text, key);
     if (!p || *p != '"') return out;
-    for (++p; *p && *p != '"'; ++p) {
+    for (++p; *p && *p != '"' && out.size() < kCdsMaxChars; ++p) {
         if (*p == '\\' && p[1]) ++p;
         out += *p;
     }
