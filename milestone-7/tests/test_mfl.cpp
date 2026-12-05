@@ -208,6 +208,27 @@ int main() {
         CHECK(!kombiListEnabled() && readMflConfig().n == 4);
         unsetenv("NBT_KOMBI_LIST");
     }
+    // #431: without NBT_KOMBI_LIST the list is on for a J29 Supra only (Toyota head unit and profile j29); a BMW with no
+    // NBT_CLUSTER also reports "j29", so the make decides. An explicit value always wins and is left alone.
+    {
+        CHECK(kombiListDefault(true, "j29"));
+        CHECK(!kombiListDefault(false, "j29"));
+        CHECK(!kombiListDefault(true, "6wa") && !kombiListDefault(false, "6wb") && !kombiListDefault(true, NULL));
+        bool fromEnv = true;
+        unsetenv("NBT_KOMBI_LIST");
+        CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
+        CHECK(readMflConfig().n == 4);                         // a BMW keeps the thumb-wheel press for #299 / 6wa-f15
+        unsetenv("NBT_KOMBI_LIST");
+        CHECK(applyKombiListDefault(true, "j29", &fromEnv) && !fromEnv && kombiListEnabled());
+        CHECK(readMflConfig().n == 5);
+        setenv("NBT_KOMBI_LIST", "1", 1);
+        CHECK(applyKombiListDefault(false, "6wb", &fromEnv) && fromEnv);     // asked for on a BMW: on
+        setenv("NBT_KOMBI_LIST", "0", 1);
+        CHECK(!applyKombiListDefault(true, "j29", &fromEnv) && fromEnv);     // asked off on the Supra: off
+        setenv("NBT_KOMBI_LIST", "junk", 1);
+        CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
+        unsetenv("NBT_KOMBI_LIST");
+    }
 
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("test_mfl: all checks passed\n");

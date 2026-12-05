@@ -68,7 +68,7 @@ public:
     KombiListClient();
     ~KombiListClient();
 
-    // On unless NBT_KOMBI_LIST=0 (nbt::kombiListEnabled()). NBT_KOMBI_LIST_HOST / _PORT
+    // nbt::kombiListEnabled(): NBT_KOMBI_LIST, defaulted by main() to on for a J29 only. NBT_KOMBI_LIST_HOST / _PORT
     // override the address (the bench points it at 127.0.0.1:<forwarded port>). Returns true once, logs nothing.
     static bool enabled();
     static std::string hostFromEnv();
@@ -112,7 +112,7 @@ public:
     unsigned fades() const;        // how often the pop-up was faded out
     unsigned cursorMoves() const;  // cursor groups sent
     unsigned events() const;       // unsolicited frames the KOMBI sent us
-    bool handlesWheel() const;     // running: the daemon's wheel path belongs to this client
+    bool handlesWheel() const;     // running, created at least once, not given up: the wheel belongs to this client
 
     // What the create reply gave us (0 before one). Logged at create time; the accessors are for the log line, the
     // bench and the host test.

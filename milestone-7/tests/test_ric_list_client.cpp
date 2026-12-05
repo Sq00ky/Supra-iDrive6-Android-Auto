@@ -782,6 +782,55 @@ void testKombiSelection(unsigned row, int expect) {
     printf("testKombiSelection row %u OK\n", row);
 }
 
+// #431: the wheel is the list's only after an accepted create, and not after giving up or with no KOMBI at all.
+void testWheelOwnership() {
+    {   // nothing listens (an F-series car: the KOMBI is on MOST): running, retrying, but the wheel stays iDrive's
+        FakeKombi probe;
+        assert(probe.start());
+        const uint16_t port = probe.port();
+        probe.shutdown();                                   // a port that refuses connections
+        KombiListClient c;
+        c.setIoTimeoutMs(200);
+        c.setBackoffMs(50, 50);
+        assert(c.start("127.0.0.1", port));
+        c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+        usleep(600000);
+        assert(c.running() && c.creates() == 0 && !c.handlesWheel());
+        c.stop();
+    }
+    {   // the emulated Supra: ours from the first create on
+        FakeKombi fake;
+        fake.setDup(true);
+        assert(fake.start());
+        KombiListClient c;
+        c.setIoTimeoutMs(500);
+        assert(c.start("127.0.0.1", fake.port()));
+        assert(!c.handlesWheel());                          // before any create reply
+        c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+        assert(waitClients(1, c, 5000));
+        assert(c.creates() >= 1 && c.handlesWheel());
+        c.stop();
+        assert(!c.handlesWheel());
+        fake.shutdown();
+    }
+    {   // three refusals: given up, the wheel goes back
+        FakeKombi fake;
+        fake.setHandle(0x77);
+        fake.setModelRc(0x22);
+        assert(fake.start());
+        KombiListClient c;
+        c.setIoTimeoutMs(300);
+        c.setBackoffMs(50, 50);
+        assert(c.start("127.0.0.1", fake.port()));
+        c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+        assert(waitGaveUp(c, 6000));
+        assert(c.running() && c.creates() > 0 && !c.handlesWheel());
+        c.stop();
+        fake.shutdown();
+    }
+    printf("testWheelOwnership OK\n");
+}
+
 void testNotEnabled() {
     assert(!KombiListClient().running());
     printf("testNotEnabled OK\n");
@@ -807,6 +856,7 @@ int main() {
     testKombiSelection(2, (int)KombiListClient::kPressNext);
     testKombiSelection(0, (int)KombiListClient::kPressPrevious);
     testKombiSelection(1, 0x7F);          // the title row: no action at all
+    testWheelOwnership();
     printf("test_ric_list_client OK\n");
     return 0;
 }

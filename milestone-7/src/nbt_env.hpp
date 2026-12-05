@@ -184,9 +184,27 @@ inline bool lciMediaKeysEnabled() {
 static const char* const kGestureMuteFlagName = "gesture-mute";
 inline bool gestureSkipEnabled() { return usbSettingOn(getenv("NBT_GESTURE_SKIP"), !flagSet(kGestureMuteFlagName)); }
 inline bool kombiTracksEnabled() { return usbSettingOn(getenv("NBT_KOMBI_TRACKS"), lciMediaKeysEnabled()); }
-// Now-playing list on the J29 cluster (cluster/ric_list_client.hpp, the HUD mirrors it). On by default since
-// v1.9.126 (car-tested as kl4); NBT_KOMBI_LIST=0 in nbt-aad.env turns it off, 1 keeps it on.
+// Now-playing list on the J29 cluster (cluster/ric_list_client.hpp, the HUD mirrors it). NBT_KOMBI_LIST=1 / 0 in
+// nbt-aad.env wins. Unset: on for a J29 Supra only (#431) - main() calls applyKombiListDefault() before anything reads
+// it. kombiListEnabled() itself treats unset as on, so whatever runs before that (or in a test) keeps the old meaning.
 inline bool kombiListEnabled() { return envFlag("NBT_KOMBI_LIST") != 0; }
+// Pure (host-tested): the default without NBT_KOMBI_LIST. A Toyota head unit (carplay.ini Manufacturer) whose cluster
+// profile is j29. The profile alone is not enough: clusterProfile() answers "j29" when nothing is set, which is every
+// F-series car without NBT_CLUSTER (#431: their KOMBI is on MOST, the TCP list never connects).
+inline bool kombiListDefault(bool toyota, const char* profile) {
+    return toyota && profile && !strcmp(profile, "j29");
+}
+// Writes the default into NBT_KOMBI_LIST when it is unset (or not an on/off word), so every reader - the list client,
+// the thumb-wheel press binding (car/mfl.hpp), the wheel log - follows it. Returns whether the list is on and sets
+// *fromEnv when nbt-aad.env decided.
+inline bool applyKombiListDefault(bool toyota, const char* profile, bool* fromEnv) {
+    const int f = envFlag("NBT_KOMBI_LIST");
+    if (fromEnv) *fromEnv = f >= 0;
+    if (f >= 0) return f == 1;
+    const bool on = kombiListDefault(toyota, profile);
+    setenv("NBT_KOMBI_LIST", on ? "1" : "0", 1);
+    return on;
+}
 
 inline const char* clusterProfile(char* flag, size_t size) {
     const char* profile = getenv("NBT_CLUSTER");

@@ -165,7 +165,7 @@ static nbt::AASession g_session;
 static nbt::kombinav::KombiNav g_kombiNav;   // Android Auto turn arrows on the J29 cluster / HUD (opt-in)
 static nbt::gesture::Sniffer g_gestureSniff;     // two-finger gesture -> next track in native audio (gesture_sniff.hpp)
 static nbt::riclist::KombiMedia g_kombiMedia;
-static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (on unless NBT_KOMBI_LIST=0)
+static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (J29 default; NBT_KOMBI_LIST)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
@@ -2527,6 +2527,16 @@ int main(int argc, char* argv[]) {
     // the screen, else Toyota 1280x480).
     // Parsed here, before any thread starts.
     const nbt::CarConfig& car = nbt::carConfig();
+    {
+        char clusterFlag[24];
+        const char* prof = nbt::clusterProfile(clusterFlag, sizeof(clusterFlag));
+        bool fromEnv = false;
+        const bool on = nbt::applyKombiListDefault(car.make == nbt::MAKE_TOYOTA, prof, &fromEnv);
+        printf("[KombiList] now playing list on the cluster: %s (%s)\n", on ? "on" : "off",
+               fromEnv ? "NBT_KOMBI_LIST in nbt-aad.env"
+                       : on ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
+                            : "default off unless the car is a J29 Supra: NBT_KOMBI_LIST=1 turns it on");
+    }
     g_carplayIni = car.iniPath;                 // "" = no carplay.ini: the status line says so
     printf("[Car] vehicle %s (%s; Manufacturer=%s, logo %s), screen %dx%d (%s), carplay.ini %s%s%s%s\n",
            nbt::carMakeName(car.make), car.vehicleFrom,
@@ -2681,7 +2691,7 @@ int main(int argc, char* argv[]) {
         g_kombiList.start(nbt::ricown::KombiListClient::hostFromEnv(), nbt::ricown::KombiListClient::portFromEnv());
     }
     else
-        printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=0 in nbt-aad.env)\n");
+        printf("[KombiList] not started (off, see above)\n");
     if (audio_mode == nbt::AUDIO_MODE_BT)
         printf("[Gesture] two-finger gesture capture off: audio mode is Bluetooth (iDrive skips the phone itself)\n");
     else if (nbt::envFlag("NBT_GESTURE_SNIFF") == 0)
