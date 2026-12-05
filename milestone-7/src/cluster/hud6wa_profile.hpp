@@ -54,6 +54,8 @@ struct HudProfile {
     uint16_t farFrame;         // far-view panel (0 = draw far view on `frame` instead)
     uint16_t farA, farB;       // double-buffered far picture; farB is visible at rest
     uint16_t farDistance, farUnit;
+    bool bmwFarLook;           // the iDrive look on a measured HUD field was driven on *this* profile's car: only such a
+                               // profile takes it (hudFarField); every other profile keeps the cluster's look (#420 review)
 };
 
 // The 6WA, as our F20 showed it:
@@ -88,6 +90,7 @@ const HudProfile k6wa = {
     "-./",
     {0}, 0, false, false, 0,
     11, 14, 15, 12, 13,
+    true,                  // the F30 LCI (6WA + HUD) the far view, BMW's views and the HUD's lanes were driven on
 };
 
 // Separately opt-in F15 HUD layout, verified on the user's vehicle. Keep 6WA's F20 profile untouched.
@@ -111,6 +114,7 @@ const HudProfile k6waF15 = {
     "-./",
     {0}, 0, true, true, 0x13,
     0, 0, 0, 0, 0,
+    false,                 // not the car the look was verified on: the cluster's look, whatever its buffer measures
 };
 
 // F30 82/00 swaps both arrow buffers. Use the smaller windshield geometry until
@@ -126,6 +130,7 @@ const HudProfile k6waF30 = {
     32, 8, "-./",
     {0}, 0, false, true, 0,  // panel before text; distance bar unverified
     0, 0, 0, 0, 0,
+    false,                  // not verified on a car either: the cluster's look even on a 126x77 buffer
 };
 
 // The handles a profile lets the driver use: nothing else can be sent (cluster/hudterm.hpp buildCall).
@@ -217,6 +222,9 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
 // between them): there junction views and lanes are BMW's (cluster/hud_bmw.hpp) in every approach mode, the lanes on
 // by default, and idrive has a far view, with the next maneuver's symbol in `icon`, right of the distance text,
 // which the HUD draws left of the buffer. NULL: none of that. A HUD of another size needs its entry.
+// The size alone does not switch the look on: the profile must also be the car it was driven on (bmwFarLook, k6wa). On
+// 6wa-f15/6wa-f30 a 126x77 buffer (a HUD in either) keeps the cluster's look and main's batches; one car proves one
+// profile, and a mis-guessed look would be the whole HUD guidance.
 struct HudFarField {
     int w, h;
     Rect icon;

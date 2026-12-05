@@ -180,7 +180,9 @@ void Hud6waDisplay::takeMeasure() {
     fitMeasured(mw, mh, p_);
     measured_w_ = mw;
     measured_h_ = mh;
-    far_field_ = hudFarField(mw, mh);
+    // The look is the profile's as well as the field's: only the car it was driven on takes it (bmwFarLook); a 6wa-f15
+    // or 6wa-f30 with a HUD's 126x77 buffer keeps the cluster's look.
+    far_field_ = base_.bmwFarLook ? hudFarField(mw, mh) : NULL;
     log("HUD picture buffer measured %dx%d: canvas %d,%d-%d,%d glyph %d,%d-%d,%d", mw, mh, p_.canvas.x0, p_.canvas.y0,
         p_.canvas.x1, p_.canvas.y1, p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
     fitLayout();

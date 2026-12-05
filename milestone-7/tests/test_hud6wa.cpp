@@ -2871,6 +2871,13 @@ static void testBmwNearTurns() {
     }
 }
 
+// The items the cluster's own arrow for a turn has, in p's box.
+static size_t arrowSize(const HudProfile& p) {
+    Picture pic;
+    shapePicture(shapeFor(8, false, 0), p.glyph, p.fill, pic);
+    return pic.size();
+}
+
 static size_t polys(const Batch& b) {
     size_t n = 0;
     for (size_t i = 0; i < b.calls.size(); ++i)
@@ -2921,6 +2928,15 @@ static bool drawsPicture(const Batch& b, uint16_t h, const Picture& pic) {
         ++n;
     }
     return n == pic.size() && n > 0;
+}
+
+// Some call of b switches to h (SwitchVisibility's second handle).
+static bool switchesTo(const Batch& b, uint16_t h) {
+    for (size_t i = 0; i < b.calls.size(); ++i) {
+        const Call& c = b.calls[i];
+        if (c.fkt == kSwitchVisibility && c.payload.size() >= 4 && rdBe16(&c.payload[2]) == h) return true;
+    }
+    return false;
 }
 
 static bool switches(const std::vector<Batch>& bs, uint16_t h) {
@@ -3465,6 +3481,52 @@ static void testFarLanesBatchLimit() {
     }
 }
 
+// The look is the profile's, not the measured size's: only k6wa, the car it was driven on (bmwFarLook), takes BMW's
+// views, the far view and the lanes by default. 6wa-f15 and 6wa-f30 on the same 126x77 buffer keep the cluster's look
+// and main's batches: the arrow on panel 1, no lanes, no handle 11..15 (#420 review).
+static void testLookByProfile() {
+    assert(k6wa.bmwFarLook && !k6waF15.bmwFarLook && !k6waF30.bmwFarLook);
+    assert(k6waF15.farFrame == 0 && k6waF30.farFrame == 0);
+    unsetenv("NBT_HUD_GLYPHS");
+    NavView v = timed(8, "Sample Road", "1.4", 2, 1400, 70);
+    v.lanes = threeLanes();
+    const HudProfile* others[2] = { &k6waF15, &k6waF30 };
+    for (int k = 0; k < 2; ++k) {
+        const HudProfile& p = *others[k];
+        FakePort port(p);
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, p, false);
+        Settings s = arrows();
+        s.approach = kombinav::kApproachIdrive;       // the mode that would have to have a far view
+        d.setSettings(s);
+        assert(!d.farView());
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+        const Batch& b = port.batches[0];
+        assert(b.label == "maneuver" && !d.farShown() && !d.farPanel() && !d.farLanes());
+        if (p.laneA && p.laneB)                           // the HUD's lanes by default: none here
+            assert(callsOn(b, p.laneA) == 0 && callsOn(b, p.laneB) == 0);
+        HudProfile fitted = p;                               // as the display fits it: the box the 126x77 buffer takes
+        fitMeasured(126, 77, fitted);
+        assert(polys(b) == arrowSize(fitted));             // the plain arrow, not BMW's far picture or a junction
+        Picture arrow;
+        shapePicture(shapeFor(8, false, 0), fitted.glyph, fitted.fill, arrow);
+        assert(drawsPicture(b, d.visibleBuffer(), arrow));
+    }
+    // the tested profile on the same buffer: BMW's picture, panel 11
+    FakePort hud;
+    hud.mw = 126;
+    hud.mh = 77;
+    Hud6waDisplay dh(hud, k6wa, false);
+    Settings sh = arrows();
+    sh.approach = kombinav::kApproachIdrive;
+    dh.setSettings(sh);
+    NavView w = timed(8, "Sample Road", "1.4", 2, 1400, 70);   // no lanes: the far view on panel 11
+    assert(dh.farView());
+    assert(dh.showManeuver(w, 0, true, true) == ClusterDisplay::kOk && dh.farShown() && dh.farPanel());
+    assert(switchesTo(hud.batches[0], 11));
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -3516,6 +3578,7 @@ int main() {
     testLanesPictureRefused();
     testLanesBatchLimit();
     testLanesClusterOrder();
+    testLookByProfile();
     testFarLanes();
     testFarLanesAfterLoss();
     testFarLanesNone();
