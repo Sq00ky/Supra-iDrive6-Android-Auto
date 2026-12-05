@@ -42,7 +42,10 @@
 //
 // The transport works on its own thread, so a draw returns once the batch is queued; how the cluster took it shows on
 // the next call: a failed terminal (no answer, an error answer) stops guidance for the session
-// like a rejected J29 frame, an offline one like a lost link. Work the terminal dropped (its status left ready) makes
+// like a rejected J29 frame, an offline one like a lost link. A batch the transport refused that carried one of the
+// look's own handles (the far view's 11..15, the HUD field's lanes 9/10) is contained instead: that look is off for
+// the rest of the run, the cluster's look is drawn again, and the guidance goes on. The handles the cluster's look
+// already used stop it, as on main: a refusal there means our own data is wrong. Work the terminal dropped (its status left ready) makes
 // the next step draw the maneuver again, and its route and lanes. While the factory navigation uses the terminal,
 // factoryActive() is true and the state machine yields; nothing is sent.
 //
@@ -139,7 +142,7 @@ public:
 private:
     Result health(uint32_t* epoch);
     void takeMeasure();
-    bool hudField() const { return far_field_ != NULL; }   // BMW's look, whatever the approach rule
+    bool hudField() const { return far_field_ != NULL && !look_off_; }   // BMW's look, whatever the approach rule
     bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && hudField(); }
     // The far view is due for v with BMW's lanes to draw, and the far view with lanes (into pic) fits one batch.
     bool farLanesDue(const NavView& v, hudterm::Picture& pic) const;
@@ -147,6 +150,10 @@ private:
     bool hasFarPanel() const { return p_.farFrame && p_.farA && p_.farB && p_.farDistance && p_.farUnit; }
     void appendFarLeave(hudterm::Batch& b) const;
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
+    // The look's own handles in b: the far view's, or the HUD field's lanes.
+    bool lookHandles(const hudterm::Batch& b) const;
+    // What a refused batch means: kInternal as before, or kOk with the look off and a redraw for one of the look's.
+    Result refused(const hudterm::Batch& b, hudterm::SubmitResult sr);
     void log(const char* fmt, ...);
     // The near view (with the far view, what replaces it; with a layout, the junction view): is it due for v, and
     // which route stage is (1..kStages, kStages the longest tail).
@@ -189,6 +196,7 @@ private:
     hudterm::HudProfile p_;
     hudterm::HudProfile base_;   // as given: each measurement is fitted from it, not from the last fit
     bool shadow_;
+    bool look_off_;          // a batch of the look's handles was refused: the cluster's look for the rest of the run
     Settings s_;
     LogFn log_fn_;
     void* log_user_;

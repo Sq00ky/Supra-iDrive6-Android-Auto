@@ -97,7 +97,8 @@ void addHides(Batch& b, const HudProfile& p) {
 }
 
 Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
-    : port_(port), p_(p), base_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
+    : port_(port), p_(p), base_(p), shadow_(shadow), look_off_(false), log_fn_(NULL), log_user_(NULL), sent_any_(false),
+      fresh_(true),
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
       far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
       close_(false), far_shown_(false), far_lanes_(false), far_panel_(false), far_left_(false), far_visible_(p.farB),
@@ -427,8 +428,54 @@ bool Hud6waDisplay::submit(const Batch& b, SubmitResult* r) {
         return true;
     }
     *r = port_.submit(b);
-    if (*r == kRefused) log("internal error: the terminal refused the %s batch", b.label.c_str());
+    // A refusal of the look's own handles is contained (refused()): no error line, its fallback line says it once.
+    if (*r == kRefused && !(look_off_ && lookHandles(b)))
+        log("internal error: the terminal refused the %s batch", b.label.c_str());
     return *r == kQueued || *r == kReplaced || *r == kMerged;
+}
+
+// The look's own handles: the far view's (11..15 on the 6WA) and the HUD field's lanes. A refusal of one of them is
+// contained instead of stopping the guidance (refused()).
+bool Hud6waDisplay::lookHandles(const Batch& b) const {
+    if (far_field_ == NULL) return false;
+    for (size_t i = 0; i < b.calls.size(); ++i) {
+        const Call& c = b.calls[i];
+        uint16_t h[2];
+        h[0] = c.handle();
+        h[1] = c.fkt == kSwitchVisibility && c.payload.size() >= 4 ? rdBe16(&c.payload[2]) : (uint16_t)0;
+        for (int k = 0; k < 2; ++k) {
+            if (h[k] == 0) continue;
+            if (h[k] == p_.farFrame || h[k] == p_.farA || h[k] == p_.farB || h[k] == p_.farDistance ||
+                h[k] == p_.farUnit || h[k] == p_.laneA || h[k] == p_.laneB)
+                return true;
+        }
+    }
+    return false;
+}
+
+// A refused batch as the caller's result (see the header). Nothing of a refused batch was sent, so only the look's
+// flags change here: the cluster's look is what the next step draws (redraw_), and the guidance goes on.
+ClusterDisplay::Result Hud6waDisplay::refused(const Batch& b, SubmitResult sr) {
+    if (sr != kRefused) return health(NULL);
+    if (!lookHandles(b)) return kInternal;   // a handle the cluster's look already used: our own data is wrong
+    const bool first = !look_off_;
+    look_off_ = true;
+    far_shown_ = false;
+    far_lanes_ = false;
+    s_.hud_lanes = kHudLanesOff;             // the lane handles too: nothing more of ours goes to them this run
+    lanes_shown_.clear();
+    lanes_dirty_ = false;
+    if (first)
+        log("the terminal refused the %s batch: the far view and the HUD's lanes are off for this run, the cluster's "
+            "look from here", b.label.c_str());
+    else {                                   // leaving panel 11 was refused too: draw over it
+        far_panel_ = false;
+        far_left_ = false;
+    }
+    redraw_ = true;
+    fresh_ = true;
+    stage_shown_ = 0;
+    return kOk;
 }
 
 // ---- the junction view --------------------------------------------------------------------------------------------
@@ -533,7 +580,7 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
-    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (!ok) return refused(b, sr);
     route_visible_ = hiddenRoute();
     route_dirty_ = true;
     stage_shown_ = stage_;
@@ -581,7 +628,7 @@ ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
-    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (!ok) return refused(b, sr);
     lanesQueued(due, v.lanes);
     return kOk;
 }
@@ -671,7 +718,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         SubmitResult sr;
         bool ok = submit(b, &sr);
         sent_any_ = true;
-        if (!ok) return sr == kRefused ? kInternal : health(NULL);
+        if (!ok) return refused(b, sr);
         far_visible_ = far_visible_ == p_.farA ? p_.farB : p_.farA;
         far_panel_ = true;
         far_left_ = false;
@@ -784,14 +831,21 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     else if (lanes != kLanesNone)
         logLanes(lanes, v, "too long for the picture's batch: after it");
     SubmitResult sr;
-    if ((routeAhead && !submit(routeAheadBatch(route), &sr)) ||
-        (withLanes == kLanesSwitch && !submit(lanesAhead, &sr))) {
+    Batch ahead;
+    if (routeAhead) {
+        ahead = routeAheadBatch(route);
+        if (!submit(ahead, &sr)) {
+            sent_any_ = true;
+            return refused(ahead, sr);
+        }
+    }
+    if (withLanes == kLanesSwitch && !submit(lanesAhead, &sr)) {
         sent_any_ = true;
-        return sr == kRefused ? kInternal : health(NULL);
+        return refused(lanesAhead, sr);
     }
     bool ok = submit(b, &sr);
     sent_any_ = true;
-    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (!ok) return refused(b, sr);
     if (!p_.singlePicture) visible_ = visible_ == p_.bufA ? p_.bufB : p_.bufA;
     fresh_ = false;
     far_panel_ = false;
@@ -880,7 +934,7 @@ ClusterDisplay::Result Hud6waDisplay::showIdleText(const std::string& line, doub
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
-    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (!ok) return refused(b, sr);
     if (whole) {
         fresh_ = false;
         redraw_ = false;
@@ -947,7 +1001,7 @@ ClusterDisplay::Result Hud6waDisplay::updateDistance(const NavView& v, double) {
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
-    if (!ok) return sr == kRefused ? kInternal : health(NULL);
+    if (!ok) return refused(b, sr);
     shown_.distance = t.distance;
     shown_.unit = t.unit;
     barLevel_ = level;
@@ -973,7 +1027,7 @@ ClusterDisplay::Result Hud6waDisplay::remind(const NavView& v, double) {
     if (!far_panel_) addHides(b, p_);
     log("REMIND type %d: panel on again%s", v.aa_type, shadow_ ? " (shadow: not sent)" : "");
     SubmitResult sr;
-    if (!submit(b, &sr)) return sr == kRefused ? kInternal : health(NULL);
+    if (!submit(b, &sr)) return refused(b, sr);
     return kOk;
 }
 

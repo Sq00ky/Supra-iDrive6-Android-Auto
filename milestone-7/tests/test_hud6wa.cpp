@@ -3188,25 +3188,35 @@ static void testLanesOnlyChange() {
 
 // The lanes ahead went out, the picture was refused: the lanes stay as they were, and the next step draws them
 // again into the same hidden buffer and switches them with the picture.
+// A refused lane batch on the HUD's field is contained, not fatal: the HUD's lanes go for the run, the picture is
+// drawn again with the cluster's look, and the guidance goes on (#420 review).
 static void testLanesPictureRefused() {
     g_log.clear();
     FakePort port;
     port.mw = 126;
     port.mh = 77;
-    port.refuseIn = 2;
+    port.refuseIn = 1;                              // two lanes drawn hidden, before the picture
     Hud6waDisplay d(port, k6wa, false);
     d.setLog(&logFn, NULL);
     NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
     v.lanes = threeLanes();
-    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kInternal);
-    assert(port.batches.size() == 1 && port.batches[0].label == "lanes ahead" && logged("refused the maneuver batch"));
-    assert(LaneLayer(port.batches).shown == 10);
-    tick(d, v, 1);
-    assert(port.batches.size() == 3 && port.batches[1].label == "lanes ahead" && port.batches[2].label == "redraw");
-    assert(drawsPicture(port.batches[1], 9, hudLanePicture(v.lanes)));
-    assert(callAt(port.batches[2], kSwitchVisibility, 10) >= 0);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(port.batches.empty() && logged("refused the lanes ahead batch") && logged("are off for this run"));
+    tick(d, v, 1);                                  // the redraw: the near view, no lanes anywhere
+    assert(port.batches.size() == 1 && port.batches[0].label == "redraw");
+    assert(callsOn(port.batches[0], 9) == 0 && callsOn(port.batches[0], 10) == 0);
+    assert(LaneLayer(port.batches).holds(Picture()));
     tick(d, v, 2);
-    assert(port.batches.size() == 3 && LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+    assert(port.batches.size() == 1);
+    // the same through the state machine: a refusal there does not stop it
+    FakePort pc;
+    pc.mw = 126;
+    pc.mh = 77;
+    pc.refuseIn = 1;
+    Hud6waDisplay dc(pc, k6wa, false);
+    kombinav::Core core(dc, Settings(), NULL, NULL);
+    core.step(&v, 0);
+    assert(core.stopped() == kombinav::Core::kRunning && !dc.farLanes());
 }
 
 // No batch over the limit: forced lanes on BMW's roundabout (AA sends none there), whose route already goes ahead,
@@ -3527,6 +3537,45 @@ static void testLookByProfile() {
     assert(switchesTo(hud.batches[0], 11));
 }
 
+// A refused batch that carried the far view's handles is contained: the far view is off for the run (logged once),
+// the cluster's look is drawn again, and the guidance is not stopped (#420 review).
+static void testRefusedFarLook() {
+    g_log.clear();
+    unsetenv("NBT_HUD_GLYPHS");
+    HudProfile p = k6wa;
+    fitMeasured(126, 77, p);
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    port.refuseIn = 1;                              // the far view's entry, nothing of it sent
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(8, "Sample Road", "1.4", 2, 1400, 70);   // no lanes: the far view on panel 11
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(port.batches.empty() && logged("refused the maneuver batch") && logged("are off for this run"));
+    assert(!d.farView() && !d.farLanes());
+    assert(d.sameManeuver(v, 1) && d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk);
+    assert(port.batches.size() == 1 && port.batches[0].label == "redraw");
+    const Batch& b = port.batches[0];
+    assert(!switchesTo(b, 11));
+    assert(callsOn(b, 12) + callsOn(b, 13) + callsOn(b, 14) + callsOn(b, 15) == 0);
+    assert(callsOn(b, 9) + callsOn(b, 10) == 0);    // the HUD's lanes went with the look
+    Picture arrow;
+    shapePicture(shapeFor(8, false, 0), p.glyph, p.fill, arrow);
+    assert(drawsPicture(b, d.visibleBuffer(), arrow));
+    assert(!d.farShown() && !d.farPanel());
+    assert(!d.sameManeuver(v, 2));                  // drawn: no redraw every step
+    // the state machine keeps running, and the next maneuver is a cluster arrow too
+    FakePort pc;
+    pc.mw = 126;
+    pc.mh = 77;
+    pc.refuseIn = 1;
+    Hud6waDisplay dc(pc, k6wa, false);
+    kombinav::Core core(dc, Settings(), &logFn, NULL);
+    core.step(&v, 0);
+    assert(core.stopped() == kombinav::Core::kRunning && !dc.farShown());
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -3579,6 +3628,7 @@ int main() {
     testLanesBatchLimit();
     testLanesClusterOrder();
     testLookByProfile();
+    testRefusedFarLook();
     testFarLanes();
     testFarLanesAfterLoss();
     testFarLanesNone();
