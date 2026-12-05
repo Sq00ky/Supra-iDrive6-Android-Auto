@@ -114,8 +114,11 @@ inline bool mbxOriginalBounds(int family, Rect& bounds) {
     for (size_t i = 0; i < sizeof(mbx::kOriginalBounds) / sizeof(mbx::kOriginalBounds[0]); ++i) {
         const mbx::OriginalBounds& b = mbx::kOriginalBounds[i];
         if (b.family != key) continue;
-        bounds = Rect{ (int16_t)(mirror ? 240 - b.x1 : b.x0), b.y0,
-                       (int16_t)(mirror ? 240 - b.x0 : b.x1), b.y1 };
+        // Member by member: Rect{...} is C++11 aggregate brace-init and this tree is built as gnu++0x on GCC 4.4.2.
+        bounds.x0 = (int16_t)(mirror ? 240 - b.x1 : b.x0);
+        bounds.y0 = b.y0;
+        bounds.x1 = (int16_t)(mirror ? 240 - b.x0 : b.x1);
+        bounds.y1 = b.y1;
         return true;
     }
     return false;   // destination and non-arrow glyphs retain their current bounds

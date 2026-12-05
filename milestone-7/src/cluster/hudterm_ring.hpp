@@ -280,8 +280,19 @@ inline int knownBottom(const ShapeSpec& spec, const Rect& bounds, int side) {
     int entrance = offset(kOuter, side) + (side > 0 ? 2 : 0);
     return spec.exit != 360 && entrance > bottom ? entrance : bottom;
 }
-inline int floorRatio(int64_t numerator, int64_t denominator) {
-    return (int)(numerator >= 0 ? numerator / denominator : -((-numerator + denominator - 1) / denominator));
+// 32-bit on purpose: a 64-bit division pulls __aeabi_ldivmod into armv7le, and mapbox_hud.hpp:30 states the same rule
+// for this ABI. The range allows it: entryEnd's points are canvas pixels (canvasPoint -> shapes::pt -> int16_t), so
+// |x|,|y| <= 32767 and |nx|,|ny| <= 2*32767, and the ring is fitted to the profile's canvas, which is a few hundred
+// pixels wide at most (the F15's 136, the F30's 176x126 cluster field): |nx*base0.x| and |nx*left| stay below
+// 2*300*300 = 1.8e5, so the numerator is under 4e5. narrow32 only covers the theoretical case of an int16-wide pinned
+// canvas (where the product could reach 4.3e9): it cannot bite for any canvas we ship, and its clamp only shortens or
+// lengthens the entrance bar, whose end is clamped to the footer below anyway.
+inline int narrow32(int64_t v) {
+    const int64_t k = 1000000000;
+    return (int)(v > k ? k : (v < -k ? -k : v));
+}
+inline int floorRatio(int numerator, int denominator) {
+    return numerator >= 0 ? numerator / denominator : -((-numerator + denominator - 1) / denominator);
 }
 // Keep the incoming bar behind the final, rounded head base. No special angle cutoff or nonradial exit is needed.
 inline int entryEnd(const Point& base0, const Point& base1, const Point& tip,
@@ -290,7 +301,7 @@ inline int entryEnd(const Point& base0, const Point& base1, const Point& tip,
     if (nx * ((int)tip.x - base0.x) + ny * ((int)tip.y - base0.y) < 0) { nx = -nx; ny = -ny; }
     if (ny <= 0) return footer;
     int64_t edge0 = nx * left, edge1 = nx * right;
-    int cap = floorRatio(nx * base0.x + ny * base0.y - (edge0 > edge1 ? edge0 : edge1), ny);
+    int cap = floorRatio(narrow32(nx * base0.x + ny * base0.y - (edge0 > edge1 ? edge0 : edge1)), narrow32(ny));
     return cap < footer ? cap : footer;
 }
 } // namespace ring
