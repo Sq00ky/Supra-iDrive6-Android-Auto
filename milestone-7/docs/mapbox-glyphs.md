@@ -1,6 +1,6 @@
 # Mapbox maneuver glyphs on the 6WA HUD
 
-The automatically measured **126x77 F30 profile** now uses the [unified maneuver artwork](hud-unified.md) in both glyph modes, including the optional lane layer. The shared roundabout renderer and digit shapes are unchanged.
+The automatically measured **126x77 F30 profile** now uses the [unified maneuver artwork](hud-unified.md) -- unless `NBT_HUD_GLYPHS=0` -- including the optional lane layer. The shared roundabout renderer and digit shapes are unchanged.
 
 For other profiles and explicit canvas/glyph pins, `NBT_HUD_GLYPHS=1` (or `on` / `yes` / `true`) selects the adapted Mapbox glyphs; unset or `0` / `off` keeps the legacy parametric look. The following sections describe that retained renderer. The earlier Mapbox version was car-verified on the F30 6WA on 18.11.2026; the new unified artwork has not been checked on the car.
 
@@ -12,7 +12,7 @@ For other profiles and explicit canvas/glyph pins, `NBT_HUD_GLYPHS=1` (or `on` /
   copied from the CarPlay plugin's `hudglyphs.h`. The production arrows have adapted wings; the original
   attribution is retained. Points are in the **6WA box** (x 70..170, y 20..120); `tone` 0 = route, 1 = context.
 - **`src/cluster/mapbox_hud.hpp`** — the drawing + the maneuver → glyph picker.
-- **`src/cluster/hudterm_ring.hpp`** — the shared known/unknown-angle roundabout drawings, used in both glyph modes.
+- **`src/cluster/hudterm_ring.hpp`** — the shared known/unknown-angle roundabout drawings, used wherever the unified art draws.
 
 ## How it works
 

@@ -1,6 +1,6 @@
 # Unified F30 maneuver artwork
 
-The automatically measured **126x77** F30 main-picture profile uses one set of native integer contours for ordinary maneuvers, in both `NBT_HUD_GLYPHS` modes. Far and near views share their arrowheads and bends. Only the incoming tail changes with the four near-route stages; roads supply the near-view context. Other measured sizes, the F20 fallback and explicit canvas/glyph pins keep their existing renderers.
+The automatically measured **126x77** F30 main-picture profile uses one set of native integer contours for ordinary maneuvers, where `NBT_HUD_GLYPHS` is unset or 1; an explicit `NBT_HUD_GLYPHS=0` keeps the pre-#318 arrow, roads and route. Far and near views share their arrowheads and bends. Only the incoming tail changes with the four near-route stages; roads supply the near-view context. Other measured sizes, the F20 fallback and explicit canvas/glyph pins keep their existing renderers.
 
 The set contains 18 representative forms: straight, slight/normal/sharp turns, U-turns, on/off ramps, forks, merges and destination. Android Auto aliases retain their family mapping and unknown types retain the straight fallback. The main shaft is 10 native pixels wide; the common source head is 20 pixels long and 26 pixels across, with an 80-degree wing return. Diagonal rounding introduces the expected one-pixel variation. Normal and sharp turns have raised bends and extended outgoing stems. AA9/AA10 have smaller convex outside elbows; the head, inside curve and incoming cap are retained. A minimum-gap regression checks the complete opposing edge segments, keeping the native stem clearance at least 9.8px instead of allowing the elbow to pinch.
 
@@ -22,7 +22,7 @@ python3 milestone-7/tools/gen_unified_hud.py --check
 make -C milestone-7/tests hud-preview hud-matrix
 ```
 
-The preview decodes the production driver's submitted MOST commands and follows buffer visibility. It writes 32 SVG sheets: both glyph modes, far/all four near stages, CCW/CW ring matrices and selected/unselected lane shapes. They contain 2,906 cells. [Review images](hud-preview/README.md) enlarge these exact polygons without changing their coordinates.
+The preview decodes the production driver's submitted MOST commands and follows buffer visibility. It writes 32 SVG sheets: both glyph modes (mode 0 is the kill-switch picture), far/all four near stages, CCW/CW ring matrices and selected/unselected lane shapes. They contain 2,906 cells. [Review images](hud-preview/README.md) enlarge these exact polygons without changing their coordinates.
 
 `make check` includes frozen accepted-contour hashes from `tests/fixtures/hud-unified-approved.json`, read back through the actual driver. It also checks generator determinism, inclusive self-contact, exact mirrors, sharp-turn clearance, matching lane widths/heads/corner cuts and the 16-facet pin window, fixed heads and bends, stage tails including their borders, mode/overlay equivalence, lane bounds/fallbacks and real terminal batch admission. Compatibility regressions cover the F20 fallback, other measured sizes and manual pins. [The approved F30 60px ring](hud-ring60.md) has its own data, frozen reference and regression checks.
 

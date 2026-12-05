@@ -1,6 +1,6 @@
 # F30 roundabouts: approved 60px ring
 
-The automatically measured 126×77 HUD, without explicit canvas/glyph pins, uses the same native artwork in both glyph modes and at every distance. Other measured sizes, F15, the F20 fallback and manual pins retain their previous renderer.
+The automatically measured 126×77 HUD, without explicit canvas/glyph pins, uses the same native artwork at every distance, unless `NBT_HUD_GLYPHS=0` asks for the pre-#318 picture. Other measured sizes, F15, the F20 fallback and manual pins retain their previous renderer.
 
 - The circle stays 60px across. Its nominal band and branch width is 7.425px; integer fitting gives 7–8px locally. Outer and inner arcs share convex lattice contours, avoiding small radial dents from independent sample rounding.
 - Known angles have radial exits. The exit head is 9.1667px long, one third shorter than the original, with its 16.4766px wing span preserved. Its whole head sits outside the circle. Entrance and external exit neck extend up to 6px and 5px respectively; near 180° their extensions decrease to fit the frame. The accepted 180° keeps its previous entrance, exit and centre.
