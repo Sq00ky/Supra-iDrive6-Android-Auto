@@ -5,7 +5,12 @@
 
 namespace nbt {
 
-// On unless NBT_RADIO_TILE=0.
-inline bool radioTileEnabled() { return envFlag("NBT_RADIO_TILE") != 0; }
+// The iDrive radio (DAB and FM) in the Android Auto media tile (Car Local Media, channel 18). Opt-in, off by default:
+// it has only been run on one car (F30 NBT Evo with DAB, SA 654) and it adds a channel to every ServiceDiscovery.
+// On with the iDrive Settings checkbox "Show iDrive radio in Android Auto" (flag file "radio-tile" in the data dir; a
+// hand-made one in the app dir also counts, nbt_paths.hpp) or NBT_RADIO_TILE=1 / on / yes / true; any other
+// NBT_RADIO_TILE value (0, off, no, false) forces it off whatever the checkbox says. Read once at daemon start: a
+// change applies at the next Start / Restart (leaving the Settings page restarts nbt-aad by itself).
+inline bool radioTileEnabled() { return usbSettingOn(getenv("NBT_RADIO_TILE"), flagSet("radio-tile")); }
 
 } // namespace nbt

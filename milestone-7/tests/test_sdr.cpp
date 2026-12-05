@@ -40,11 +40,25 @@ static int countChannelId(const ServiceDiscovery& m, int id) {
     for (size_t i = 0; i < m.trailingChannels.size(); ++i) if (m.trailingChannels[i].id == id) ++n;
     return n;
 }
-static void testRadioTileDefaultOn() {
+// Opt-in (maintainer decision): unset stays off, the Settings checkbox or 1 / on / yes / true turns the tile on, and
+// any other value (0, off, no, false, an unrecognised word) leaves it off.
+static void testRadioTileOptIn() {
     unsetenv("NBT_RADIO_TILE");
+    assert(!radioTileEnabled());
     ServiceDiscovery unset = sessionManifest(dhuIdentity());
-    assert(radioTileEnabled() && countChannelId(unset, 18) == 1);
-    printf("radio tile default on OK\n");
+    assert(countChannelId(unset, 18) == 0);
+    const char* on[] = { "1", "on", "yes", "true" };
+    for (size_t i = 0; i < sizeof on / sizeof on[0]; ++i) {
+        setenv("NBT_RADIO_TILE", on[i], 1);
+        assert(radioTileEnabled());
+    }
+    const char* off[] = { "0", "off", "no", "false", "maybe", "2", "" };
+    for (size_t i = 0; i < sizeof off / sizeof off[0]; ++i) {
+        setenv("NBT_RADIO_TILE", off[i], 1);
+        assert(!radioTileEnabled());
+    }
+    unsetenv("NBT_RADIO_TILE");
+    printf("radio tile opt-in OK\n");
 }
 static void testRadioTileZeroOff() {
     setenv("NBT_RADIO_TILE", "0", 1);
@@ -54,20 +68,6 @@ static void testRadioTileZeroOff() {
     assert(addRadioTile(zero, false) == 0 && serializeManifest(zero) == before);
     unsetenv("NBT_RADIO_TILE");
     printf("radio tile 0 off OK\n");
-}
-static void testRadioTileOffWords() {
-    const char* words[] = { "off", "no", "false" };
-    for (size_t i = 0; i < sizeof words / sizeof words[0]; ++i) {
-        setenv("NBT_RADIO_TILE", words[i], 1);
-        assert(!radioTileEnabled());
-    }
-    const char* unknown[] = { "maybe", "2" };
-    for (size_t i = 0; i < sizeof unknown / sizeof unknown[0]; ++i) {
-        setenv("NBT_RADIO_TILE", unknown[i], 1);
-        assert(radioTileEnabled());
-    }
-    unsetenv("NBT_RADIO_TILE");
-    printf("radio tile off words OK\n");
 }
 static void testRadioTileOn() {
     const uint8_t ch18[] = { 0x08, 0x12, 0x82, 0x01, 0x00 };
@@ -88,9 +88,8 @@ static void testRadioTileOn() {
     printf("radio tile on OK\n");
 }
 int main() {
-    testRadioTileDefaultOn();
+    testRadioTileOptIn();
     testRadioTileZeroOff();
-    testRadioTileOffWords();
     testRadioTileOn();
     // The reference manifest is byte for byte what Google's Desktop Head Unit sends.
     {
