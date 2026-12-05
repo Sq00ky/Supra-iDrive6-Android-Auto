@@ -74,6 +74,21 @@ int main() {
     check(ALEF QAMATS BET, BET ALEF QAMATS);
     check(RLM ALEF BET, BET ALEF);
 
+    // a line too long for the cluster: cut at its logical end with "...", which then shows on its left
+    using nbt::bidi::fitLine;
+    check(fitLine(ALEF BET GIMEL DALET HE ALEF BET, 6), "..." GIMEL BET ALEF);
+    check(fitLine(ALEF BET " " GIMEL DALET HE ALEF, 6), "..." BET ALEF);    // no space before the dots
+    check(fitLine(ALEF QAMATS BET GIMEL DALET HE ALEF BET, 6), "..." GIMEL BET ALEF QAMATS);  // marks take no room
+    assert(fitLine(ALEF QAMATS BET GIMEL DALET HE, 5) == ALEF QAMATS BET GIMEL DALET HE);
+    assert(fitLine(ALEF BET GIMEL DALET HE, 5) == ALEF BET GIMEL DALET HE);   // fits
+    assert(fitLine(ALEF BET GIMEL DALET HE, 0) == ALEF BET GIMEL DALET HE);   // 0 = no cut
+    assert(fitLine("abcdefgh", 4) == "abcdefgh");                             // left to right: the cluster's cut is fine
+    assert(fitLine(ALEF BET GIMEL DALET HE, 3) == ALEF BET GIMEL);            // too short for dots
+    check(fitLine("Waze - " ALEF BET GIMEL DALET HE, 11), "Waze - " ALEF "...");   // a left-to-right line: dots on the right
+    check(fitLine(RLM ALEF BET GIMEL DALET HE ALEF BET, 6), "..." GIMEL BET ALEF);
+    assert(nbt::bidi::drawnChars(ALEF QAMATS BET RLM) == 2);
+    assert(nbt::bidi::hasRightToLeft("a " AR1) && !nbt::bidi::hasRightToLeft("abc 123"));
+
     // NBT_KOMBI_BIDI=0 turns it off
     setenv("NBT_KOMBI_BIDI", "0", 1);
     assert(nbt::bidi::visualOrder(ALEF BET) == ALEF BET);

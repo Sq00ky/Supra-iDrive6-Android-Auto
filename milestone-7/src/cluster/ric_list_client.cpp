@@ -3,6 +3,7 @@
 // See cluster/ric_list_client.hpp for what this is and why. The socket work mirrors cluster/ric_media.cpp (connect
 // with a timeout, one message at a time, magic cookies skipped); the worker-thread shape mirrors cluster/j29_client.cpp.
 #include "cluster/ric_list_client.hpp"
+#include "cluster/bidi.hpp"
 #include "nbt_env.hpp"
 
 #include <errno.h>
@@ -135,7 +136,7 @@ KombiListClient::KombiListClient()
       events_(0), handle_(0), listModel_(0), stateModel_(0), textBase_(0), textCount_(0), creates_(0), groups_(0),
       refusals_(0), dropped_(0), port_(kDefaultPort), rateLimitMs_((uint32_t)kRateLimitMs),
       maxRefusals_((uint32_t)kMaxRefusals), backoffFirst_(1000), backoffMax_(30000), nextPaintMs_(0),
-      showMs_((uint32_t)kShowMs), showMsExplicit_(false), ioMs_(1000), selectHook_(0), selectUser_(0), fd_(-1), session_(0), created_(false),
+      showMs_((uint32_t)kShowMs), rtlChars_((unsigned)kRtlChars), showMsExplicit_(false), ioMs_(1000), selectHook_(0), selectUser_(0), fd_(-1), session_(0), created_(false),
       paintedVersion_(0),
       retryAtMs_(0), backoffMs_(1000), needPaint_(false), fadeAtMs_(0) {
     for (int i = 0; i < (int)kCursorQueue; ++i) cursorQueue_[i] = kRowDefault;
@@ -178,6 +179,17 @@ uint32_t KombiListClient::showMsFromEnv() {
 
 bool KombiListClient::showOnTrackFromEnv() { return nbt::envFlag("NBT_KOMBI_LIST_SHOW_ON_TRACK") == 1; }
 
+unsigned KombiListClient::rtlCharsFromEnv() {
+    if (!nbt::bidi::enabled()) return 0;
+    const char* e = getenv("NBT_KOMBI_LIST_RTL_CHARS");
+    if (!e || !*e) return (unsigned)kRtlChars;
+    char* end = NULL;
+    const long v = strtol(e, &end, 10);
+    if (!end || end == e || v < 0) return (unsigned)kRtlChars;
+    if (v == 0) return 0;
+    return v < 4 ? 4u : v > 60 ? 60u : (unsigned)v;
+}
+
 bool KombiListClient::start(const std::string& host, uint16_t port) {
     pthread_mutex_lock(&mu_);
     if (running_) { pthread_mutex_unlock(&mu_); return true; }
@@ -191,6 +203,7 @@ bool KombiListClient::start(const std::string& host, uint16_t port) {
     needPaint_ = false;
     if (!showMsExplicit_) showMs_ = showMsFromEnv();
     if (!showOnTrackExplicit_) showOnTrack_ = showOnTrackFromEnv();
+    rtlChars_ = rtlCharsFromEnv();
     fadeAtMs_ = 0;
     pthread_mutex_lock(&mu_);
     shown_ = false;
@@ -209,10 +222,11 @@ bool KombiListClient::start(const std::string& host, uint16_t port) {
     running_ = true;
     pthread_mutex_unlock(&mu_);
     printf("[KombiList] now playing list on the cluster: ON (NBT_KOMBI_LIST), KOMBI %s:%u, one group per %u ms at "
-           "most, gives up after %u refusals, pop-up fades %s, opens on %s\n", host_.c_str(), (unsigned)port_,
+           "most, gives up after %u refusals, pop-up fades %s, opens on %s, right-to-left lines cut at %u characters\n",
+           host_.c_str(), (unsigned)port_,
            (unsigned)rateLimitMs_, (unsigned)maxRefusals_, showMs_ ? "after the last wheel step / track change" :
            "never (NBT_KOMBI_LIST_SHOW_MS=0)",
-           showOnTrack_ ? "a track change too (NBT_KOMBI_LIST_SHOW_ON_TRACK=1)" : "the thumb wheel only");
+           showOnTrack_ ? "a track change too (NBT_KOMBI_LIST_SHOW_ON_TRACK=1)" : "the thumb wheel only", rtlChars_);
     return true;
 }
 
@@ -354,13 +368,26 @@ KombiListClient::WheelAction KombiListClient::wheelPress() {
     return a;
 }
 
-std::string KombiListClient::headerFor(const std::string& source, const std::string& artist, unsigned maxUnits) {
+std::string KombiListClient::headerFor(const std::string& source, const std::string& artist, unsigned maxUnits,
+                                       unsigned rtlChars) {
     const std::string app = source.empty() ? std::string("Android Auto") : source;
-    // "App - Artist" only when the whole line fits the text model (the car's list instance offers 30 units). A cut-off
-    // artist is worse than the app name alone, so anything longer keeps the plain app name.
+    // "App - Artist" only when the whole line fits the text model (the car's list instance offers 30 units) and, with
+    // right-to-left letters, the width the cluster shows (rtlChars). A cut-off artist is worse than the app name
+    // alone, so anything longer keeps the plain app name.
     if (artist.empty() || maxUnits == 0) return app;
     const std::string both = app + " - " + artist;
-    return utf16Units(both) <= maxUnits ? both : app;
+    if (utf16Units(both) > maxUnits) return app;
+    if (rtlChars && nbt::bidi::hasRightToLeft(both) && nbt::bidi::drawnChars(both) > rtlChars) return app;
+    return both;
+}
+
+std::string KombiListClient::headerRow(const std::string& source, const std::string& artist, unsigned maxUnits,
+                                       unsigned rtlChars) {
+    return fitText(nbt::bidi::fitLine(headerFor(source, artist, maxUnits, rtlChars), rtlChars), maxUnits);
+}
+
+std::string KombiListClient::titleRow(const std::string& title, unsigned maxUnits, unsigned rtlChars) {
+    return fitText(nbt::bidi::fitLine(title, rtlChars), maxUnits);
 }
 
 // ---- worker ------------------------------------------------------------------------------------------------------
@@ -667,9 +694,9 @@ bool KombiListClient::paint(const std::string& title, const std::string& artist,
                             const std::string& source, unsigned version, bool open) {
     (void)album;      // the three rows are Previous / title / Next: the artist moved into the header when it fits
     std::string texts[4];
-    texts[0] = fitText(headerFor(source, artist, ids_.maxText), ids_.maxText);
+    texts[0] = headerRow(source, artist, ids_.maxText, rtlChars_);
     texts[1] = fitText("Previous", ids_.maxText);
-    texts[2] = fitText(title, ids_.maxText);
+    texts[2] = titleRow(title, ids_.maxText, rtlChars_);
     texts[3] = fitText("Next", ids_.maxText);
     pthread_mutex_lock(&mu_);
     const unsigned row = cursorRow_;

@@ -53,7 +53,7 @@ class KombiListClient {
 public:
     static const uint16_t kDefaultPort = 30502;
     static const char* const kDefaultHost;   // 160.48.199.96
-    enum { kRateLimitMs = 500, kMaxRefusals = 3, kShowMs = 5000, kRowsShown = 3 };
+    enum { kRateLimitMs = 500, kMaxRefusals = 3, kShowMs = 5000, kRowsShown = 3, kRtlChars = 24 };
 
     // What a thumb-wheel press means on the row the cursor is on. There is no play/pause: the title row is not a
     // menu option, so nothing can select it.
@@ -79,6 +79,17 @@ public:
     // NBT_KOMBI_LIST_SHOW_ON_TRACK: opt back in to opening the pop-up on a track change (default 0 = only the thumb
     // wheel opens it; a silent update sends the texts and the list but no 0x2E open).
     static bool showOnTrackFromEnv();
+    // NBT_KOMBI_LIST_RTL_CHARS: the longest header / title line with right-to-left letters (Hebrew, Arabic, ...), in
+    // characters (default kRtlChars; 0 = no cut of our own, else 4..60). The cluster cuts off what does not fit on the
+    // right, which is the beginning of a right-to-left line, so a longer one is cut here at its end and ends in "...".
+    // Off with NBT_KOMBI_BIDI=0.
+    static unsigned rtlCharsFromEnv();
+
+    // The texts of the header row and the title row, as paint() sends them before they are put in drawing order:
+    // maxUnits = the text model's size in UTF-16 units (0 = no limit), rtlChars as rtlCharsFromEnv().
+    static std::string headerRow(const std::string& source, const std::string& artist, unsigned maxUnits,
+                                 unsigned rtlChars);
+    static std::string titleRow(const std::string& title, unsigned maxUnits, unsigned rtlChars);
 
     // Starts the worker. Empty host / port 0 fall back to kDefaultHost / kDefaultPort. Returns false (and logs why)
     // when the thread cannot be started; the rest of the daemon is not affected.
@@ -151,7 +162,8 @@ private:
     bool sendCursor(unsigned row);
     bool fadeOut();
     void noteEvent(const Bytes& m);
-    static std::string headerFor(const std::string& source, const std::string& artist, unsigned maxUnits);
+    static std::string headerFor(const std::string& source, const std::string& artist, unsigned maxUnits,
+                                 unsigned rtlChars);
     bool closeAndDispose();
     void linkLost();
     void refuse(const char* why, uint8_t rc);
@@ -190,6 +202,7 @@ private:
     std::string host_;
     uint16_t port_;
     uint32_t rateLimitMs_, maxRefusals_, backoffFirst_, backoffMax_, nextPaintMs_, showMs_;
+    unsigned rtlChars_;
     bool showMsExplicit_;
     int ioMs_;
     SelectFn selectHook_;
