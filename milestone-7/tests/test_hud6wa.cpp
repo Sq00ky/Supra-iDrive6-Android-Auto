@@ -53,17 +53,18 @@ struct FakePort : public Port {
     std::vector<Batch> batches;
     int mw, mh;              // the picture buffer's size once "measured" (ImageGetSize); 0 = no answer
     bool sizing;             // a measurement is due or awaited
+    bool lanes;              // the terminal's Config raises the batch cap for the lane layer (as nav_core does)
     bool claimable;          // claim() takes the HUD from the navigation we yield to
     int claims;
     uint32_t refusals;       // TextareaSetText calls the "cluster" refused (a glyph its font lacks)
     uint16_t refusedHandle;
     const HudProfile& profile;
     explicit FakePort(const HudProfile& p = k6wa) : st(kReady), ep(0), result(kQueued), idle(true), wait(false), resets(0), afterReset(kReady), mw(0),
-                 mh(0), sizing(false), claimable(false), claims(0), refusals(0), refusedHandle(0), profile(p) {}
+                 mh(0), sizing(false), lanes(false), claimable(false), claims(0), refusals(0), refusedHandle(0), profile(p) {}
     SubmitResult submit(const Batch& b) {
         if (st != kReady) return kNotReady;
         for (size_t i = 0; i < b.calls.size(); ++i) assert(callOk(b.calls[i], handlesOf(profile)));
-        assert(b.calls.size() <= Config().maxBatch);
+        assert(b.calls.size() <= batchCap(profile, lanes));   // what nav_core puts in Config::maxBatch per terminal
         batches.push_back(b);
         return result;
     }
@@ -1106,8 +1107,9 @@ static void testUnknownRoundabout() {
     const ExitAngle angles[] = {{false,0},{false,90},{true,-1},{true,0},{true,361},{true,400}};
     unsetenv("NBT_HUD_CANVAS");
     unsigned cases = 0;
-    for (int mb = 0; mb <= 1; ++mb) {
-        setenv("NBT_HUD_GLYPHS", mb ? "1" : "0", 1);
+    {   // #318 review: the ring is what NBT_HUD_GLYPHS=1 draws on the measured 126x77 HUD; an explicit 0 keeps main's
+        // parametric arrow there (testGlyphKillSwitch), so the packet is checked in the unified mode only.
+        setenv("NBT_HUD_GLYPHS", "1", 1);
         for (int measured = 0; measured < 4; ++measured)
             for (int pinned = 0; pinned <= 1; ++pinned) {
                 if (pinned) setenv("NBT_HUD_GLYPH", "4 5 34 35", 1);
@@ -1139,7 +1141,7 @@ static void testUnknownRoundabout() {
                             }
             }
     }
-    assert(cases == 6144);
+    assert(cases == 3072);
     unsetenv("NBT_HUD_GLYPH"); unsetenv("NBT_HUD_GLYPHS");
 
     // Refit from the original profile as guidance moves HUD -> cluster -> HUD -> MINI -> HUD.
@@ -1516,14 +1518,17 @@ static void testReadableHudArrows() {
     unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH");
     HudProfile profile = k6wa; fitMeasured(126,77,profile);
     std::map<int,Picture> baseline;
-    for (int mode = 0; mode < 2; ++mode) {
-        setenv("NBT_HUD_GLYPHS",mode ? "1" : "0",1);
+    // #318 review: the unified art is the picture with glyphs on; an explicit NBT_HUD_GLYPHS=0 is main's kill switch and
+    // draws main's parametric arrow instead (testGlyphKillSwitch). The two passes are therefore the same configuration
+    // twice: the art has to be deterministic.
+    for (int pass = 0; pass < 2; ++pass) {
+        setenv("NBT_HUD_GLYPHS","1",1);
         FakePort port; Hud6waDisplay display(port,profile,false);
         for (int type = 0; type <= 60; ++type) {
             ShapeSpec spec = shapeFor(type,true,90);
             if (spec.kind == kShapeRoundabout) continue;
             Picture pic = batchPicture(display.showBatch(true,HudTexts(),spec));
-            if (!mode) baseline[type] = pic; else samePictureItems(pic,baseline[type]);
+            if (!pass) baseline[type] = pic; else samePictureItems(pic,baseline[type]);
             Rect bounds = pictureBounds(pic);
             assert(std::max(bounds.x1-bounds.x0,bounds.y1-bounds.y0) >= 40);
             for (size_t i = 0; i < pic.size(); ++i) {
@@ -1553,7 +1558,7 @@ static void testReadableHudArrows() {
         }
     }
     unsetenv("NBT_HUD_GLYPHS");
-    printf("  unified F30 arrows: identical modes, native bounds, exact mirrors and 16-facet pin window\n");
+    printf("  unified F30 arrows: identical passes, native bounds, exact mirrors and 16-facet pin window\n");
 }
 
 static void testReadableHudCompatibility() {
@@ -1607,7 +1612,17 @@ static void testGlyphBatchBudget() {
                     // showBatch uses the production fitter; add the worst-case previous-route cleanup to that picture.
                     Batch normal = display.showBatch(true, HudTexts(), shapeFor(type, true, angle));
                     Batch complete = display.pictureBatch("budget", batchPicture(normal), HudTexts(), true);
+                    // #318 review: main's 32-call admission refuses this picture; the per-terminal cap (batchCap, set
+                    // in nav_core) admits it only because this profile opts into a path that builds more.
+                    if (complete.calls.size() > kDefaultMaxBatch) {
+                        Config tight; tight.handles = handlesOf(profile);
+                        hudterm::Core refused(tight);
+                        refused.setLink(true, 0x2077, 0); refused.setHost(0x0123, 0);
+                        assert(refused.submit(complete, 0) != kQueued);
+                        assert(batchCap(profile, false) == kOptInMaxBatch);
+                    }
                     Config config; config.handles = handlesOf(profile);
+                    config.maxBatch = batchCap(profile, false);
                     hudterm::Core terminal(config);
                     terminal.setLink(true, 0x2077, 0); terminal.setHost(0x0123, 0);
                     assert(terminal.submit(complete, 0) == kQueued);
@@ -1616,7 +1631,7 @@ static void testGlyphBatchBudget() {
         }
     }
     unsetenv("NBT_HUD_GLYPHS");
-    assert(largest > 32 && largest <= Config().maxBatch);
+    assert(largest > kDefaultMaxBatch && largest <= kOptInMaxBatch);
     printf("  production glyph batches: maximum %u calls with fresh texts, eight hides and old-route cleanup\n", largest);
 }
 
@@ -1670,8 +1685,8 @@ static size_t fills(const Batch& b) {
 static void testKnownRoundaboutDriver() {
     HudProfile profile = k6wa; fitMeasured(126, 77, profile);
     const int angles[] = {1,90,225,359,360};
-    for (int mb = 0; mb <= 1; ++mb) {
-        setenv("NBT_HUD_GLYPHS", mb ? "1" : "0", 1);
+    {   // #318 review: the ring is the glyphs-on picture on this HUD; glyphs=0 keeps main's (testGlyphKillSwitch).
+        setenv("NBT_HUD_GLYPHS", "1", 1);
         for (int type = 33; type <= 34; ++type)
             for (size_t a = 0; a < sizeof(angles)/sizeof(angles[0]); ++a)
                 for (int label = 0; label <= 1; ++label) {
@@ -1704,8 +1719,11 @@ static void testKnownRoundaboutDriver() {
     }
     unsetenv("NBT_HUD_GLYPHS");
 
-    // Switching from an ordinary junction clears its dirty overlay in the first roundabout batch, exactly once.
-    FakePort port; Hud6waDisplay display(port, k6wa, false);
+    // Switching from an ordinary junction clears its dirty overlay in the first roundabout batch, exactly once. On the
+    // measured F30 HUD, where a roundabout is the ring picture and owns no annotation; the F20 keeps main's roundabout
+    // junction view and is covered by testRoundaboutJunctionScope (review of #318).
+    HudProfile hud = k6wa; fitMeasured(126, 77, hud);
+    FakePort port; Hud6waDisplay display(port, hud, false);
     NavView turn = timed(8, "Testroad", "200", 1, 280, 15);
     assert(display.showManeuver(turn, 0, true, true) == ClusterDisplay::kOk);
     assert(port.batches.size() == 2 && display.nearShown() && display.routeStage() == 4);
@@ -1733,8 +1751,9 @@ static void testRoundaboutAngleLimits() {
                           {true,329,329},{true,330,330},{true,331,330},{true,359,330},{true,360,360},
                           {true,0,0},{true,-1,0},{true,361,0},{false,1,0},{false,359,0}};
     HudProfile profile = k6wa; fitMeasured(126,77,profile);
-    for (int mode = 0; mode < 2; ++mode) {
-        setenv("NBT_HUD_GLYPHS", mode ? "1" : "0", 1);
+    {   // #318 review: on this HUD the roundabout is the ring picture in glyphs mode only; glyphs=0 keeps main's
+        // arrow and its junction view, which is covered by testRoundaboutJunctionScope.
+        setenv("NBT_HUD_GLYPHS", "1", 1);
         for (int type = 33; type <= 34; ++type)
             for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i)
                 for (int numbered = 0; numbered < 2; ++numbered) {
@@ -1914,20 +1933,25 @@ static void testJunctionDriver() {
     assert(d.showManeuver(v3, 10, true, false) == ClusterDisplay::kOk);
     assert(callsOn(port.batches[8], 7) == 0 && callsOn(port.batches[8], 8) == 0);
 
-    // A known roundabout remains the same standalone picture even when already near; it owns no route overlay.
-    NavView ra = timed(32, "Ring Road", "150", 1, 150, 12);
-    ra.has_exit_angle = true; ra.exit_angle = 270;
-    ra.has_exit_number = true; ra.exit_number = 3;
-    assert(d.showManeuver(ra, 11, true, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 10 && !d.nearShown() && d.routeStage() == 0);
-    const Batch& rb = port.batches[9];
-    assert(rb.label == "maneuver" && callsOn(rb, 7) == 0 && callsOn(rb, 8) == 0);
+    // A known roundabout remains one standalone picture even when already near and owns no route overlay -- on the
+    // measured F30 HUD, where the ring is what draws; this F20 keeps main's roundabout junction view instead (review of
+    // #318, testRoundaboutJunctionScope).
+    {
+        HudProfile hud = k6wa; fitMeasured(126, 77, hud);
+        FakePort rp(hud); Hud6waDisplay rd(rp, hud, false);
+        NavView ra = timed(32, "Ring Road", "150", 1, 150, 12);
+        ra.has_exit_angle = true; ra.exit_angle = 270;
+        ra.has_exit_number = true; ra.exit_number = 3;
+        assert(rd.showManeuver(ra, 11, true, false) == ClusterDisplay::kOk);
+        assert(rp.batches.size() == 1 && !rd.nearShown() && rd.routeStage() == 0);
+        assert(rp.batches[0].label == "maneuver" && callsOn(rp.batches[0], 7) == 0 && callsOn(rp.batches[0], 8) == 0);
+    }
 
     // The destination keeps its flag, near or not; the roundabout left no overlay to empty.
     NavView dest = timed(39, "Example Close", "50", 1, 50, 5);
     assert(d.showManeuver(dest, 12, true, false) == ClusterDisplay::kOk);
-    assert(port.batches.size() == 11 && !d.nearShown() && !d.sameManeuver(dest, 13));
-    assert(callsOn(port.batches[10], 7) == 0 && callsOn(port.batches[10], 8) == 0);
+    assert(port.batches.size() == 10 && !d.nearShown() && !d.sameManeuver(dest, 13));
+    assert(callsOn(port.batches[9], 7) == 0 && callsOn(port.batches[9], 8) == 0);
 
     // The clear puts the route overlay back as the factory navigation leaves it: both empty, 8 on show.
     std::string detail;
@@ -2116,10 +2140,9 @@ static void testSmallRoundaboutExits() {
 
 static void testNearPolygonsSimple() {
     unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH");
-    for (int mode = 0; mode < 2; ++mode)
-        for (int overlay = 0; overlay < 2; ++overlay)
-            for (int type = 9; type <= 12; ++type) {
-                setenv("NBT_HUD_GLYPHS", mode ? "1" : "0", 1);
+    setenv("NBT_HUD_GLYPHS", "1", 1);   // #318 review: glyphs=0 keeps main's picture (testGlyphKillSwitch)
+    for (int overlay = 0; overlay < 2; ++overlay)
+        for (int type = 9; type <= 12; ++type) {
                 HudProfile profile = k6wa; fitMeasured(126, 77, profile);
                 if (!overlay) profile.routeA = profile.routeB = 0;
                 FakePort port; Hud6waDisplay display(port, profile, false);
@@ -2139,8 +2162,8 @@ static void testNearPolygonsSimple() {
                     size_t start = overlay ? 0 : layout.roads.size() * 2;
                     for (size_t i = start; i < route.size(); ++i) {
                         if (!simplePolygon(route[i].poly))
-                            fprintf(stderr, "self-intersecting near polygon: mode%d overlay%d type%d stage%d item%u\n",
-                                    mode, overlay, type, stage, (unsigned)i);
+                            fprintf(stderr, "self-intersecting near polygon: overlay%d type%d stage%d item%u\n",
+                                    overlay, type, stage, (unsigned)i);
                         assert(simplePolygon(route[i].poly));
                     }
                 }
@@ -2153,11 +2176,11 @@ static void testReadableNearArrows() {
     unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH");
     std::map<int,Picture> scenes;
     unsigned checked = 0;
-    for (int mode = 0; mode < 2; ++mode) for (int overlay = 0; overlay < 2; ++overlay)
+    for (int pass = 0; pass < 2; ++pass) for (int overlay = 0; overlay < 2; ++overlay)
         for (int type = 0; type <= 60; ++type) {
             ShapeSpec spec = shapeFor(type,false,0);
             if (spec.kind == kShapeRoundabout || spec.kind == kShapeFlag) continue;
-            setenv("NBT_HUD_GLYPHS",mode ? "1" : "0",1);
+            setenv("NBT_HUD_GLYPHS","1",1);
             HudProfile profile = k6wa; fitMeasured(126,77,profile);
             if (!overlay) profile.routeA = profile.routeB = 0;
             FakePort port; Hud6waDisplay display(port,profile,false);
@@ -2228,13 +2251,13 @@ static void testReadableNearArrows() {
                 if(overlay) { Picture ink=route; for(size_t i=0;i<ink.size();++i)ink[i].colour=4; full.insert(full.end(),ink.begin(),ink.end()); }
                 else full.insert(full.end(),route.end()-2,route.end());
                 int key = type*5+stage;
-                if (!mode && !overlay) scenes[key] = full; else samePictureItems(full,scenes[key]);
+                if (!pass && !overlay) scenes[key] = full; else samePictureItems(full,scenes[key]);
                 ++checked;
             }
         }
     assert(checked == 752);
     unsetenv("NBT_HUD_GLYPHS");
-    printf("  unified F30 near: %u stages, equal modes/overlay/fused, fixed heads/curves, all tail-border vertices move\n",checked);
+    printf("  unified F30 near: %u stages, equal passes/overlay/fused, fixed heads/curves, all tail-border vertices move\n",checked);
 }
 
 static void testNearArrowCompatibility() {
@@ -2351,7 +2374,7 @@ static void testUnifiedLanes() {
     unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH"); unsetenv("NBT_HUD_LANES_BOX");
     unsigned largest = 0;
     for (int n = 1; n <= 8; ++n) for (int shape = 0; shape <= 10; ++shape) {
-        FakePort port; port.mw = 126; port.mh = 77;
+        FakePort port; port.mw = 126; port.mh = 77; port.lanes = true;   // hud_lanes: nav_core raises this terminal
         Hud6waDisplay display(port,k6wa,false); Settings settings; settings.hud_lanes = true;
         display.setSettings(settings);
         NavView v = timed(8,"Testroad","1000",1,1000,100);
@@ -2368,7 +2391,8 @@ static void testUnifiedLanes() {
                 const Point& p = actual[i].poly.pts[j];
                 assert(p.x >= 0 && p.x <= 183 && p.y >= 0 && p.y <= 16);
             }
-        Config config; config.handles = handlesOf(k6wa); hudterm::Core terminal(config);
+        Config config; config.handles = handlesOf(k6wa); config.maxBatch = batchCap(k6wa, true);
+        hudterm::Core terminal(config);
         terminal.setLink(true,0x2077,0); terminal.setHost(0x0123,0);
         assert(terminal.submit(batch,0) == kQueued);
         largest = std::max(largest,(unsigned)batch.calls.size());
@@ -3226,8 +3250,8 @@ static void testRealWorkerNightPaint() {
 
 static void testRoundaboutDeparturePhase() {
     unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH"); unsetenv("NBT_HUD_FILL");
-    for (int mode = 0; mode < 2; ++mode) for (int cw = 0; cw < 2; ++cw) {
-        setenv("NBT_HUD_GLYPHS", mode ? "1" : "0", 1);
+    setenv("NBT_HUD_GLYPHS", "1", 1);   // the approved departure/approach art (glyphs=0 keeps main's, G3)
+    for (int cw = 0; cw < 2; ++cw) {
         FakePort port; port.mw = 126; port.mh = 77;
         Hud6waDisplay display(port,k6wa,false);
         kombinav::NavMessages messages;
@@ -3467,6 +3491,120 @@ static void testBackToHudAtJunction() {
     assert(pc.batches.size() == 4 && c.nearShown() && samePolys(pc.batches[2], onField(a, 176, 126)[0]));
 }
 
+
+// ---- Review of #318: the roundabout junction view, main's kill switch, and the per-terminal batch cap ---------------
+
+// The roundabout junction view is skipped only where #318's unified ring is the picture that draws: the measured 126x77
+// F30 HUD (canvas 0,0-125,76 with the factory arrow's glyph box 37,23-82,68). Every other profile -- 6wa/F20, the
+// 176x126 cluster field, 6wa-f15 -- keeps main's roundabout junction view, and an explicit NBT_HUD_GLYPHS=0 puts main's
+// arrow and its junction view back on the F30 too.
+static void testRoundaboutJunctionScope() {
+    unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH"); unsetenv("NBT_HUD_FILL");
+    NavView ring = timed(34, "Ring Road", "150", 1, 150, 12);
+    ring.has_exit_angle = true; ring.exit_angle = 270;
+    ring.has_exit_number = true; ring.exit_number = 3;
+    HudProfile profiles[4];
+    profiles[0] = k6wa;
+    profiles[1] = k6wa; fitMeasured(126, 77, profiles[1]);
+    profiles[2] = k6wa; fitMeasured(176, 126, profiles[2]);
+    profiles[3] = k6waF15;
+    const char* names[] = { "6wa/F20", "measured 126x77", "cluster 176x126", "6wa-f15" };
+    for (int i = 0; i < 4; ++i) {
+        bool shown[2];
+        for (int glyphs = 0; glyphs < 2; ++glyphs) {
+            if (glyphs) setenv("NBT_HUD_GLYPHS", "1", 1); else setenv("NBT_HUD_GLYPHS", "0", 1);
+            HudProfile p = profiles[i];
+            FakePort port(p); Hud6waDisplay d(port, p, false);
+            assert(d.showManeuver(ring, 0, true, true) == ClusterDisplay::kOk);
+            shown[glyphs] = d.nearShown();
+            if (d.nearShown()) {                       // the view owns the route overlay, when there is one
+                if (p.routeA) assert(port.batches.size() == 2);
+            } else {
+                assert(port.batches.size() == 1);
+            }
+            if (i == 1 && glyphs) {                    // the F30 draws the ring picture itself, no junction roads
+                Picture expect;
+                assert(ring60::picture(shapeFor(34, true, 270), p, expect, 3));
+                assert(batchPicture(port.batches[0]).size() == expect.size());
+            }
+            if (shown[glyphs] && i != 1)
+                fprintf(stderr, "roundabout junction scope: %s glyphs=%d keeps the view\n", names[i], glyphs);
+        }
+        if (i == 1) assert(shown[0] && !shown[1]);     // main's view with glyphs off, the ring with them on
+        else assert(shown[0] == shown[1]);             // everywhere else the glyph mode changes nothing
+        if (i == 0) assert(shown[0]);                  // the F20 keeps main's roundabout junction view
+    }
+    unsetenv("NBT_HUD_GLYPHS");
+    printf("  roundabout junction view: measured F30 keeps the ring, F20 keeps main's, glyphs=0 restores the view\n");
+}
+
+// main's documented kill switch: NBT_HUD_GLYPHS=0 draws main's arrow on the terminal where the unified art is on by
+// default too (unset and =1 keep the unified arrow there).
+static void testGlyphKillSwitch() {
+    unsetenv("NBT_HUD_CANVAS"); unsetenv("NBT_HUD_GLYPH"); unsetenv("NBT_HUD_FILL"); unsetenv("NBT_HUD_GLYPHS");
+    HudProfile profile = k6wa; fitMeasured(126, 77, profile);
+    unsigned checked = 0;
+    for (int mode = 0; mode < 3; ++mode) {          // 0: unset (default), 1: =1, 2: =0
+        if (mode == 1) setenv("NBT_HUD_GLYPHS", "1", 1);
+        else if (mode == 2) setenv("NBT_HUD_GLYPHS", "0", 1);
+        else unsetenv("NBT_HUD_GLYPHS");
+        FakePort port(profile); Hud6waDisplay d(port, profile, false);
+        for (int type = 0; type <= 60; ++type) {
+            ShapeSpec spec = shapeFor(type, true, 90);
+            if (spec.kind == kShapeRoundabout || spec.kind == kShapeFlag) continue;
+            Picture expected;
+            if (mode == 2) {
+                if (!mbxManeuver(spec, profile, expected)) {   // glyphs off: main's parametric arrow
+                    Shape source, fitted;
+                    drawShape(spec, source); fitShape(source, profile.glyph, fitted);
+                    for (size_t i = 0; i < fitted.size(); ++i) {
+                        Item it; it.colour = profile.fill; it.poly = fitted[i]; expected.push_back(it);
+                    }
+                }
+            } else {
+                assert(unified::far(spec.aa_type, profile, expected, false));
+            }
+            Picture got = batchPicture(d.showBatch(true, HudTexts(), spec));
+            assert(got.size() == expected.size());
+            samePictureItems(got, expected);
+            ++checked;
+        }
+    }
+    assert(checked > 100 && checked % 3 == 0);   // every non-roundabout, non-flag type in all three modes
+    // and the kill switch draws another picture, not the unified one under another name
+    ShapeSpec arrow = shapeFor(8, true, 90);
+    FakePort offPort(profile); Hud6waDisplay off(offPort, profile, false);
+    Batch offBatch = off.showBatch(true, HudTexts(), arrow);
+    setenv("NBT_HUD_GLYPHS", "1", 1);
+    FakePort onPort(profile); Hud6waDisplay on(onPort, profile, false);
+    Batch onBatch = on.showBatch(true, HudTexts(), arrow);
+    unsetenv("NBT_HUD_GLYPHS");
+    assert(offBatch.calls.back().payload != onBatch.calls.back().payload ||
+           offBatch.calls.size() != onBatch.calls.size());
+    printf("  kill switch: NBT_HUD_GLYPHS=0 draws main's arrow on the F30 HUD, unset and 1 the unified one (%u)\n", checked);
+}
+
+// #318 review: main's 32-call admission stays the default. Only the terminals that opt into a path which builds more get
+// 64, per terminal: the Mapbox glyphs with the eight hidden handles (55 calls) and the unified lane layer (53 calls).
+static void testBatchCapPerTerminal() {
+    unsetenv("NBT_HUD_GLYPHS"); unsetenv("NBT_HUD_HIDE"); unsetenv("NBT_HUD_LANES");
+    HudProfile p = k6wa; fitMeasured(126, 77, p);
+    Config plain;
+    assert(plain.maxBatch == 32);
+    assert(batchCap(p, false) == 32);
+    HudProfile f15 = k6waF15;
+    assert(batchCap(f15, false) == 32);
+    p.nHide = 8;
+    assert(batchCap(p, false) == 64);
+    p.nHide = 0;
+    setenv("NBT_HUD_GLYPHS", "1", 1);
+    assert(batchCap(p, false) == 64);
+    unsetenv("NBT_HUD_GLYPHS");
+    assert(batchCap(p, true) == 64);        // NBT_HUD_LANES / the Settings box
+    assert(batchCap(p, false) == 32);
+    printf("  batch admission: 32 calls by default, 64 only for the terminals on the opt-in paths (glyphs, hides, lanes)\n");
+}
+
 int main() {
     testRoundaboutDeparturePhase();
     testExplicitF30NearPackets();
@@ -3503,6 +3641,9 @@ int main() {
     testReadableHudArrows();
     testReadableHudCompatibility();
     testGlyphBatchBudget();
+    testBatchCapPerTerminal();
+    testRoundaboutJunctionScope();
+    testGlyphKillSwitch();
     testLanes();
     testJunctionDriver();
     testKnownInnerCircleSampling();
