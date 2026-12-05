@@ -544,7 +544,11 @@ bool appLogPath(char* out, size_t n) {
         char stick[128];
         if (nbt::usblog::enabled() && nbt::usblog::findStick(stick, sizeof(stick))) {
             if (!g_appLogRotated) {                       // size check once per HMI run
-                nbt::usblog::logPath(g_appLogPath, sizeof(g_appLogPath), stick, nbt::usblog::kAppName);
+                char keep[16];
+                nbt::usblog::logPath(g_appLogPath, sizeof(g_appLogPath), stick, nbt::usblog::kAppName,
+                                     nbt::usblog::kMaxBytes,
+                                     nbt::usblog::keepCount(envFileText("NBT_USB_LOG_KEEP", keep, sizeof(keep))
+                                                                ? keep : NULL));
                 g_appLogRotated = true;
             } else {
                 snprintf(g_appLogPath, sizeof(g_appLogPath), "%s/%s", stick, nbt::usblog::kAppName);
