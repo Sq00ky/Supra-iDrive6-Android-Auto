@@ -77,16 +77,16 @@ def sharp_elbow_width(body):
 class UnifiedTest(unittest.TestCase):
     def test_approved_native_contours_and_all_stages(self):
         baseline = {}
-        for mode in range(2):
+        for pass_ in range(2):   # #318 review: mode 0 keeps main's picture, so two passes of the unified mode
             for stage in range(5):
-                for cell in render(stage,mode)[:61]:
+                for cell in render(stage,1)[:61]:
                     t=int(cell.get('data-type'))
                     if t in (30,31,32,33,34,35,43,44,45,46): continue
                     polys=cell.findall('.//s:polygon',NS)
                     ink=[points(p) for p in polys if p.get('fill')=='#ffe4ab']
                     for p in polys: simple(points(p))
                     wire=[(p.get('fill'),points(p))for p in polys]
-                    if mode: self.assertEqual(wire,baseline[t,stage])
+                    if pass_: self.assertEqual(wire,baseline[t,stage])
                     else: baseline[t,stage]=wire
                     key=f'{t}-'+('near' if stage else 'far')
                     if key not in APPROVED['main']: continue
@@ -111,8 +111,8 @@ class UnifiedTest(unittest.TestCase):
 
     def test_approved_lane_shapes_both_colours(self):
         baseline={}
-        for mode in range(2):
-            cells=render(0,mode,'lanes'); self.assertEqual(len(cells),18)
+        for pass_ in range(2):   # #318 review: mode 0 keeps main's picture, so two passes of the unified mode
+            cells=render(0,1,'lanes'); self.assertEqual(len(cells),18)
             for cell in cells:
                 shape=cell.get('data-shape'); selected=int(cell.get('data-highlight'))
                 self.assertEqual(cell.find('s:svg',NS).get('viewBox'),'0 0 184 17')
@@ -123,12 +123,12 @@ class UnifiedTest(unittest.TestCase):
                     self.assertEqual(poly.get('fill'),'#ffe4ab'if selected else'#777')
                     self.assertTrue(all(0<=x<=183 and 0<=y<=16 for x,y in p))
                 wire=[ET.tostring(p)for p in polys]
-                if mode:self.assertEqual(wire,baseline[shape,selected])
+                if pass_:self.assertEqual(wire,baseline[shape,selected])
                 else:baseline[shape,selected]=wire
 
     def test_lane_width_symmetry_and_outside_cuts(self):
-        for mode in range(2):
-            cells=render(0,mode,'lanes')
+        for pass_ in range(2):   # #318 review: mode 0 keeps main's picture, so two passes of the unified mode
+            cells=render(0,1,'lanes')
             for selected in range(2):
                 drawings={int(c.get('data-shape')):[points(p) for p in c.findall('.//s:polygon',NS)]
                           for c in cells if int(c.get('data-highlight'))==selected}
