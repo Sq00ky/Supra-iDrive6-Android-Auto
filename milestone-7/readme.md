@@ -11,6 +11,21 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.129 / rhmiapp-104: 6WA HUD guidance like the iDrive navigation, F30 HUD artwork, HUD fixes.**
+> - **#420** (@sabifa): on the F30's HUD (default `6wa` profile, picture field measured at 126x77) the guidance follows
+>   the factory navigation: a far view the whole way, BMW's junction views and the lanes on the approach, the near
+>   view at 10 s / 100 m. Only the profile it was driven on takes it; `6wa-f15` / `6wa-f30` keep their look. A refused
+>   batch of the new handles turns the far view and lanes off for the run instead of stopping the HUD guidance.
+> - **#318 / #317** (@FreZZZeR): unified F30 artwork (arrows, 60 px roundabouts, centred exit captions, night colours)
+>   on the 126x77 field where #420's look is not active (`6wa-f30`, or after #420's fallback). `NBT_HUD_GLYPHS=0`
+>   still brings back the old arrow; other profiles keep the roundabout junction view; batches stay at 32 calls
+>   except for the opt-in lanes / hides / glyphs.
+> - **#346** (@FreZZZeR): the native speed bars are hidden on verified compact 6WA terminals, and put back when
+>   Android Auto's frame goes off, the terminal leaves or nbt-aad stops.
+> - **#422** (@LeongKY): a late ImageGetSize refusal no longer stops the HUD. **#392** (@FreZZZeR): a replaced queued
+>   text keeps its reply ordering.
+> - Host-tested; the 6WA changes were driven on F30s by their authors, not on this release build.
+>
 > **v1.9.128 / rhmiapp-104: cluster list back to J29-only, thumb wheel fixed on F-series (#431).**
 > - v1.9.127 started the now-playing cluster list on every car. On F-series the KOMBI is on MOST, the list never
 >   connects, and it still took every thumb-wheel turn and press: the wheel did nothing until `NBT_KOMBI_LIST=0`.
