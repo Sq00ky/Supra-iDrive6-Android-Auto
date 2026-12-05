@@ -349,7 +349,9 @@ inline bool applyCds(RadioState& s, const CdsTuner& c) {
     if (!s.cmSeen) {
         if (dab) ch |= radio_detail::setAudible(s, 1, kTunerDab);
         else if (c.src == "FM") ch |= radio_detail::setAudible(s, 1, kTunerFm);
-        else if (c.src.empty()) ch |= radio_detail::setAudible(s, 0, kTunerNone);
+        // Empty or anything else iDrive can play (USB, BT, CD, AUX, AM): the tuner is not the audible source. Kind
+        // kTunerNone keeps what the tuner last showed, so a paused DAB tile keeps its station name.
+        else ch |= radio_detail::setAudible(s, 0, kTunerNone);
     }
     TunerContent& d = s.dab;
     // MOST tuning also sets stationFromMost. Without SId, or with no name for the same SId, CDS keeps the station.

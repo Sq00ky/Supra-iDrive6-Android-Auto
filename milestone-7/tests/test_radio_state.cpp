@@ -544,10 +544,23 @@ static void testCdsEmptySourceStops() {
     assert(s.audible == 0 && s.tuner == kTunerNone);
 }
 
-static void testCdsUnknownSourceIgnored() {
-    RadioState s;
-    assert(!applyCds(s, cds("AM", 0, "")));
-    assert(s.audible == -1);
+// A CDS source that is neither DAB nor FM nor empty (USB, BT, CD, ...) means iDrive plays something else: the tuner is
+// not audible, so the tile stops saying "playing". Kind kTunerNone keeps the last tuner's content (a paused DAB tile
+// keeps its station name). Reproduces the review's "CDS DAB then CDS USB -> not audible".
+static void testCdsOtherSourceNotAudible() {
+    RadioState s = cdsDab();
+    assert(s.audible == 1 && s.tuner == kTunerDab);
+    assert(applyCds(s, cds("USB", 0, "")));
+    assert(s.audible == 0 && s.tuner == kTunerDab && s.dab.name == "Testfunk Radio");
+    assert(!applyCds(s, cds("BT", 0, "")));          // already silent: no visible change
+    assert(!applyCds(s, cds("USB", 0, "")));
+    assert(s.audible == 0 && s.tuner == kTunerDab);
+    RadioState fresh;                                 // never tuned: silent from the first record
+    assert(applyCds(fresh, cds("USB", 0, "")));
+    assert(fresh.audible == 0 && fresh.tuner == kTunerNone);
+    RadioState am;                                    // an unknown name counts as some other source too
+    assert(applyCds(am, cds("AM", 0, "")));
+    assert(am.audible == 0 && am.tuner == kTunerNone);
 }
 
 static void testCmAfterCdsWins() {
@@ -663,7 +676,7 @@ int main() {
     testMostDlPlusTakesTitle();
     testCdsStationChangeBeforeMost();
     testCdsEmptySourceStops();
-    testCdsUnknownSourceIgnored();
+    testCdsOtherSourceNotAudible();
     testCmAfterCdsWins();
     testCdsFmNameIgnored();
     testCdsEmptyNameNotLearned();
