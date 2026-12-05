@@ -221,6 +221,41 @@ static void testReplyBarrier() {
     assert(k.next(3, text) && text.fkt == kTextareaSetText);
 }
 
+// Replacing a queued payload keeps an existing barrier and can add one; later updates cannot remove it.
+static void testMergedReplyBarrier() {
+    for (int text = 0; text != 2; ++text)
+    for (int original = 0; original != 2; ++original)
+    for (int update = 0; update != 2; ++update) {
+        Core k = readyCore();
+        assert(k.submit(batchOf(1), 0) == kQueued);
+        const uint16_t fkt = text ? kTextareaSetText : kPotentiometerSetValue;
+        Batch waiting("waiting");
+        waiting.add(kSetVisibility, setVisibility(kFrame, true));
+        waiting.add(fkt, text ? setText(3, "Old") : setBarValue(3, 10), original != 0);
+        assert(k.submit(waiting, 0) == kQueued);
+        Batch replacement("replacement");
+        replacement.add(fkt, text ? setText(3, "New") : setBarValue(3, 20), update != 0);
+        assert(k.submit(replacement, 0) == kMerged);
+        Batch newest("newest");
+        const std::vector<uint8_t> payload = text ? setText(3, "Newest") : setBarValue(3, 30);
+        newest.add(fkt, payload);
+        assert(k.submit(newest, 0) == kMerged);
+
+        most::Msg current, frame, call;
+        assert(k.next(1, current));
+        k.onMessage(answer(current).v, 2);
+        assert(k.next(3, frame) && frame.fkt == kSetVisibility);
+        const bool barrier = original || update;
+        if (barrier) assert(!k.next(3, call));
+        else assert(k.next(3, call));
+        k.onMessage(answer(frame).v, 4);
+        if (barrier) assert(k.next(4, call));
+        assert(call.fkt == fkt && call.data == payload);
+        k.onMessage(answer(call).v, 5);
+        assert(k.stats().merged == 2 && k.status() == kReady && !k.busy());
+    }
+}
+
 static void testStatusAndOffline() {
     Core k(config());
     Status s;
@@ -1062,6 +1097,7 @@ int main() {
     testMeasure();
     testMeasureRefusedAfterTakeover();
     testReplyBarrier();
+    testMergedReplyBarrier();
     testRequestBytes();
     testRefusals();
     testBackToBackAndWindow();
