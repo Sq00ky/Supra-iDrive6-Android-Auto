@@ -11,6 +11,17 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.127 / rhmiapp-104: v1.9.126 plus the cluster list on by default, Night Vision, English Restart iDrive text.**
+> - v1.9.126 was tagged but never released; this is the release that carries it (everything below under v1.9.126).
+> - **Now-playing list on the cluster / HUD is on by default** (was `NBT_KOMBI_LIST=1` only; car-tested on the Supra
+>   as kl4). `NBT_KOMBI_LIST=0` in `nbt-aad.env` turns it off. The thumb wheel press binding (C31) and the wheel log
+>   follow the same setting; the list still only pops up when the wheel rolls (`NBT_KOMBI_LIST_SHOW_ON_TRACK=0`).
+> - **#412**: Night Vision (iDrive context 835, G31) is a camera view by default, so Android Auto steps aside for it
+>   like the reverse / Top View cameras. Default `NBT_AA_CAMERA_CTX` is now `692,1023,835`; if you added
+>   `NBT_AA_CAMERA_CTX=835` by hand, remove it (setting it replaces the whole list and drops 1023).
+> - Settings -> Restart iDrive showed the German text ("iDrive neu starten") in English and every untranslated
+>   language; it reads "Restart iDrive" again.
+>
 > **v1.9.126 / rhmiapp-103: calls over Bluetooth, Settings -> Restart iDrive.**
 > - **#385**: Android Auto never carries call audio - a call is Bluetooth HFP between the phone and the car - and the
 >   phone only sets that up when the service discovery response announces the car's Bluetooth adapter. Every session
