@@ -468,6 +468,13 @@ const char* const kNavPromptMixFlag = "nav-prompt-mix";
 const unsigned    kActBrowserEnt    = 486;
 const unsigned    kBrowserEntModel  = 487;
 const char* const kBrowserEntFlag   = "no-browser-ent";
+// "Show iDrive radio in Android Auto", off by default: <checkbox action="496" id="499" model="497" textModel="498">.
+// Ticked = the flag file exists = nbt-aad advertises car local media (channel 18) and the iDrive radio (DAB and FM)
+// shows in the Android Auto media tile (src/radio/radio_tile_config.hpp radioTileEnabled(), read once when the daemon
+// starts, so leaving Settings restarts it). NBT_RADIO_TILE in nbt-aad.env wins either way.
+const unsigned    kActRadioTile    = 496;
+const unsigned    kRadioTileModel  = 497;
+const char* const kRadioTileFlag   = "radio-tile";
 const unsigned    kActNoLog         = 173;   // "Disable logging (performance test)" checkbox
 const unsigned    kNoLogModel       = 175;   // raBoolModel
 const unsigned    kActSpeechBt      = 174;   // "Prompts on car radio (BT, beta)" checkbox
@@ -2815,6 +2822,20 @@ bool onBrowserEntToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
+// The radio tile reads its flag once, when nbt-aad starts; leaving Settings restarts it (kSettingsFlags).
+bool g_radioTileShown = false;
+bool radioTileOn() { return nbt::flagSet(kRadioTileFlag); }
+void showRadioTile(bmw::PluginApp* app) {
+    app->updateModel(kRadioTileModel, radioTileOn());
+    g_radioTileShown = true;
+}
+bool onRadioTileToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kRadioTileFlag, "Show iDrive radio in Android Auto (DAB and FM in the media tile, channel 18; read by "
+                                   "nbt-aad at start; NBT_RADIO_TILE in nbt-aad.env wins either way)");
+    if (g_runApp) showRadioTile(g_runApp);
+    return true;
+}
+
 bool onAnyDistToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     toggleFlagFile(kAnyDistFlag,
                    "Show directions at any distance (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)");
@@ -2892,6 +2913,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
+    if (!g_radioTileShown) showRadioTile(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
     if (!g_usbLogShown) showUsbLog(app);
@@ -3083,7 +3105,7 @@ const char* const kSettingsFlags[] = {
     kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kAnyDistFlag, kNoLogFlag,
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
-    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag,
+    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus three choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar.
@@ -3313,6 +3335,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
+    addAction(self, kActRadioTile, &onRadioTileToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);
