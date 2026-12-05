@@ -84,7 +84,7 @@
 #include <string>
 #endif
 
-#define NBT_AAD_APP_VERSION "rhmiapp-104 (" __DATE__ " " __TIME__ ")"
+#define NBT_AAD_APP_VERSION "rhmiapp-105 (" __DATE__ " " __TIME__ ")"
 
 extern char** environ;
 
@@ -227,6 +227,8 @@ const char* const kDaemonLog  = "/dev/null";               // the daemon opens i
 const unsigned    kEntryAction = 2;          // <entryButton action="2"> / <raAction id="2"/> in NbtAad.xml
 const char* const kGearProperty = "driving.gear";   // CDS property (libhmiremoting.so property table)
 const char* const kGearFile    = "/dev/shmem/nbt-aad-gear";
+const char* const kTunerProps[2] = { "entertainment.tuner.statusCurrentSource", "entertainment.tuner.statusMetaInfo" };
+const char* const kTunerFile       = "/dev/shmem/nbt-aad-tuner";
 // Park Distance Control / park assist state (libhmiremoting: CAN ParkingFunctions PDCStatus, published as
 // {"PDCStatus":%d}). It changes when the driver presses the park-assist button as well as in reverse.
 const char* const kPdcProperty = "sensors.PDCStatus";
@@ -469,6 +471,13 @@ const char* const kNavPromptMixFlag = "nav-prompt-mix";
 const unsigned    kActBrowserEnt    = 486;
 const unsigned    kBrowserEntModel  = 487;
 const char* const kBrowserEntFlag   = "no-browser-ent";
+// "Show iDrive radio in Android Auto", off by default: <checkbox action="496" id="499" model="497" textModel="498">.
+// Ticked = the flag file exists = nbt-aad advertises car local media (channel 18) and the iDrive radio (DAB and FM)
+// shows in the Android Auto media tile (src/radio/radio_tile_config.hpp radioTileEnabled(), read once when the daemon
+// starts, so leaving Settings restarts it). NBT_RADIO_TILE in nbt-aad.env wins either way.
+const unsigned    kActRadioTile    = 496;
+const unsigned    kRadioTileModel  = 497;
+const char* const kRadioTileFlag   = "radio-tile";
 const unsigned    kActNoLog         = 173;   // "Disable logging (performance test)" checkbox
 const unsigned    kNoLogModel       = 175;   // raBoolModel
 const unsigned    kActSpeechBt      = 174;   // "Prompts on car radio (BT, beta)" checkbox
@@ -898,6 +907,35 @@ bool onPdcChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value) 
     return true;
 }
 
+nbt::CdsTunerMerge g_tunerMerge;
+std::string g_tunerSent;
+
+void publishTuner() {
+    if (!g_tunerMerge.hasSource()) return;
+    nbt::CdsTuner t = g_tunerMerge.current();
+    std::string record = nbt::cdsTunerRecord(t);
+    if (record == g_tunerSent) return;
+    g_tunerSent = record;
+    alog("CDS tuner -> src %s play %s sid %u station '%s' title '%s' artist '%s'",
+         t.src.empty() ? "-" : t.src.c_str(), t.play.empty() ? "-" : t.play.c_str(), (unsigned)t.sid,
+         t.station.c_str(), t.title.c_str(), t.artist.c_str());
+    FILE* f = fopen(kTunerFile, "w");
+    if (f) { fputs(record.c_str(), f); fclose(f); }
+    sendToDaemon(record.c_str());
+}
+
+bool onTunerSource(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
+    nbt::cdsTunerSource(g_tunerMerge, nbt::cdsUtf8(value.raw()).c_str());
+    publishTuner();
+    return true;
+}
+
+bool onTunerMeta(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
+    nbt::cdsTunerMeta(g_tunerMerge, nbt::cdsUtf8(value.raw()).c_str());
+    publishTuner();
+    return true;
+}
+
 // Every "show" goes through here: the daemon takes it as the driver choosing Android Auto, over park assist too.
 void sendShow() {
     if (cameraOwnsScreen()) {
@@ -1098,6 +1136,14 @@ void runnableRun(void* /*self*/) {
             g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
             alog("CDS handler for %s registered", kCallProps[i]);
         }
+    }
+    for (int i = 0; i < 2; ++i) {
+        bmw::BasicString<char> prop(kTunerProps[i]);
+        bmw::CdsDelegate d;
+        d.object = g_runApp;
+        d.stub = i == 0 ? &onTunerSource : &onTunerMeta;
+        g_runApp->cdsAddPropertyChangedEventHandler(prop, 0, d);
+        alog("CDS handler for %s registered", kTunerProps[i]);
     }
 }
 
@@ -2947,6 +2993,20 @@ bool onBrowserEntToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
+// The radio tile reads its flag once, when nbt-aad starts; leaving Settings restarts it (kSettingsFlags).
+bool g_radioTileShown = false;
+bool radioTileOn() { return nbt::flagSet(kRadioTileFlag); }
+void showRadioTile(bmw::PluginApp* app) {
+    app->updateModel(kRadioTileModel, radioTileOn());
+    g_radioTileShown = true;
+}
+bool onRadioTileToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kRadioTileFlag, "Show iDrive radio in Android Auto (DAB and FM in the media tile, channel 18; read by "
+                                   "nbt-aad at start; NBT_RADIO_TILE in nbt-aad.env wins either way)");
+    if (g_runApp) showRadioTile(g_runApp);
+    return true;
+}
+
 bool onAnyDistToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     toggleFlagFile(kAnyDistFlag,
                    "Show directions at any distance (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)");
@@ -3024,6 +3084,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
+    if (!g_radioTileShown) showRadioTile(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
     if (!g_usbLogShown) showUsbLog(app);
@@ -3215,7 +3276,7 @@ const char* const kSettingsFlags[] = {
     kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kAnyDistFlag, kNoLogFlag,
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
-    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag,
+    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus three choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar.
@@ -3445,6 +3506,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
+    addAction(self, kActRadioTile, &onRadioTileToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);
