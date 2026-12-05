@@ -1166,6 +1166,9 @@ int main() {
             KombiNav::navStatusCallback(0x8007, &cp[0], cp.size(), &nav);
             KombiNav::navStatusCallback(0x8001, &s1[0], s1.size(), &nav);    // a message kombi_nav doesn't use
             waitCount(k, 97);
+            // The fake records the last frame before its ACK lets the worker create the marker.
+            double t0 = monoS();
+            while (access(shown.c_str(), F_OK) != 0 && monoS() - t0 < 5.0) usleep(10000);
             assert(k.count() == 97 && access(shown.c_str(), F_OK) == 0);   // marker while an arrow may be up
             Bytes cp2 = curPos(700, "0.4", 5);
             KombiNav::navStatusCallback(0x8007, &cp2[0], cp2.size(), &nav);
