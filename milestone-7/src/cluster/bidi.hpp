@@ -10,6 +10,7 @@
 //
 // Call it last, after any cut to the cluster's length: the cut must drop the logical end of the text.
 // A text without a right-to-left letter comes back byte for byte. NBT_KOMBI_BIDI=0 turns the reordering off.
+// fitLine() is that cut for a line the cluster would otherwise cut itself, on the wrong side of a right-to-left text.
 #ifndef CLUSTER_BIDI_HPP
 #define CLUSTER_BIDI_HPP
 
@@ -359,11 +360,65 @@ inline std::string reorder(const std::string& utf8) {
     return out;
 }
 
-// What a cluster text model is given: reorder(), unless NBT_KOMBI_BIDI=0 (a cluster that orders the text itself).
-inline std::string visualOrder(const std::string& utf8) {
+// False with NBT_KOMBI_BIDI=0 (a cluster that orders the text itself).
+inline bool enabled() {
     const char* e = getenv("NBT_KOMBI_BIDI");
-    if (e && !strcmp(e, "0")) return utf8;
-    return reorder(utf8);
+    return !(e && !strcmp(e, "0"));
+}
+
+// What a cluster text model is given: reorder(), unless NBT_KOMBI_BIDI=0.
+inline std::string visualOrder(const std::string& utf8) {
+    return enabled() ? reorder(utf8) : utf8;
+}
+
+// True when reorder() changes the text: it has a right-to-left letter or an Arabic-Indic digit.
+inline bool hasRightToLeft(const std::string& utf8) {
+    const std::vector<uint32_t> cps = decode(utf8);
+    for (size_t i = 0; i < cps.size(); ++i) {
+        const Class c = classOf(cps[i]);
+        if (c == kR || c == kAL || c == kAN) return true;
+    }
+    return false;
+}
+
+// Whether a character takes room on the display: combining marks, direction marks and controls don't (reorder() drops
+// the marks and the embedding / isolate controls).
+inline bool takesRoom(uint32_t cp) {
+    if (cp == 0x200E || cp == 0x200F || cp == 0x061C) return false;
+    if ((cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069)) return false;
+    const Class c = classOf(cp);
+    return c != kNSM && c != kBN;
+}
+
+inline size_t drawnChars(const std::string& utf8) {
+    const std::vector<uint32_t> cps = decode(utf8);
+    size_t n = 0;
+    for (size_t i = 0; i < cps.size(); ++i)
+        if (takesRoom(cps[i])) ++n;
+    return n;
+}
+
+// A right-to-left line longer than maxChars drawn characters, cut from its logical end to end in "...", maxChars in
+// all. Call it before visualOrder(). The J29 cuts off what does not fit on the right of the line it draws, which is
+// the end of a left-to-right line but the BEGINNING of a right-to-left one: a long Hebrew title showed its last words
+// and lost its first. A text with no right-to-left character, one that fits, or maxChars 0 comes back as it is.
+inline std::string fitLine(const std::string& utf8, size_t maxChars) {
+    if (maxChars == 0 || !hasRightToLeft(utf8) || drawnChars(utf8) <= maxChars) return utf8;
+    const size_t keep = maxChars > 3 ? maxChars - 3 : maxChars;
+    const std::vector<uint32_t> cps = decode(utf8);
+    std::vector<uint32_t> kept;
+    size_t n = 0;
+    for (size_t i = 0; i < cps.size(); ++i) {
+        const bool counts = takesRoom(cps[i]);
+        if (counts && n == keep) break;                   // the marks of the last letter kept stay with it
+        kept.push_back(cps[i]);
+        if (counts) ++n;
+    }
+    while (!kept.empty() && classOf(kept[kept.size() - 1]) == kWS) kept.pop_back();
+    std::string out;
+    for (size_t i = 0; i < kept.size(); ++i) append(out, kept[i]);
+    if (maxChars > 3) out += "...";
+    return out;
 }
 
 }  // namespace bidi
