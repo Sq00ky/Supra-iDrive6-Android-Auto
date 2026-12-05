@@ -82,6 +82,10 @@ public:
     // accessory mode with `id`. Blocks for the control transfers (1 s timeout each). Returns how many it switched.
     int switchPhones(const aoap::Identity& id, double min_age_s);
 
+    // Devices switchPhones() has not finished with (not switched, not given up on): a phone still to be switched. Used
+    // while a Wi-Fi session runs and USB leaves the phone alone (NBT_USB_OFFER).
+    int pendingPhones();
+
     // Claims the paths medialauncher starts devc-serusb-aoap from and refuses every open of them. true when an open
     // of the path in umass-enum.cfg is now refused (checked, logged). stop() releases it.
     bool claimAoapDriver();

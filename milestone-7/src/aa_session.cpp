@@ -94,6 +94,7 @@ AASession::AASession()
     speed_last_zero_ = false;
     last_rx_ms_ = 0;
     pending_bye_ = false;
+    pending_bye_reason_ = AA_BYE_REASON_QUIT;
     car_bearing_e6_ = 0;
     have_compass_ = false;
     compass_started_ = false;
@@ -458,6 +459,7 @@ bool AASession::start(int client_fd) {
     resetCarState(gear_);
     resetCarState(parking_brake_);
     pending_bye_ = false;
+    pending_bye_reason_ = AA_BYE_REASON_QUIT;
     compass_started_ = false;
     pending_compass_ = false;
     mic_open_ = false;
@@ -512,18 +514,19 @@ void AASession::stop() {
     pthread_mutex_unlock(&lifecycle_mutex_);
 }
 
-bool AASession::byeAndWait(uint32_t wait_ms) {
+bool AASession::byeAndWait(uint32_t wait_ms, int reason) {
     if (!isRunning()) return true;
     pthread_mutex_lock(&touch_mutex_);
     pending_bye_ = true;
+    pending_bye_reason_ = reason;
     pthread_mutex_unlock(&touch_mutex_);
     wakeSessionThread();
     for (uint32_t waited = 0; waited < wait_ms && isRunning(); waited += 10) usleep(10000);
     return !isRunning();
 }
 
-bool AASession::sendByeRequest() {
-    const std::vector<uint8_t> plain = aaByeByeRequest(AA_BYE_REASON_QUIT);
+bool AASession::sendByeRequest(int reason) {
+    const std::vector<uint8_t> plain = aaByeByeRequest(reason);
     std::vector<uint8_t> enc;
     return cryptor_.encrypt(&plain[0], plain.size(), enc) && sendFrame(0x00, 0x0B, &enc[0], enc.size());
 }
@@ -790,6 +793,7 @@ void AASession::drainTouch() {
     bool gear = takeCarStatePending(gear_);
     bool parking_brake = takeCarStatePending(parking_brake_);
     bool bye = pending_bye_;
+    const int bye_reason = pending_bye_reason_;
     pending_bye_ = false;
     bool compass = pending_compass_ && compass_started_;
     pending_compass_ = false;
@@ -797,7 +801,9 @@ void AASession::drainTouch() {
     mic.swap(mic_queue_);
     pthread_mutex_unlock(&touch_mutex_);
     if (bye) {   // nothing queued matters any more
-        printf("[AASession] >>> ByeByeRequest to the phone: %s\n", sendByeRequest() ? "sent" : "not sent");
+        printf("[AASession] >>> ByeByeRequest (reason %d%s) to the phone: %s\n", bye_reason,
+               bye_reason == AA_BYE_REASON_DEVICE_SWITCH ? " = device switch" : bye_reason == AA_BYE_REASON_QUIT ? " = quit" : "",
+               sendByeRequest(bye_reason) ? "sent" : "not sent");
         return;
     }
     for (size_t i = 0; i < mic.size(); ++i) {
