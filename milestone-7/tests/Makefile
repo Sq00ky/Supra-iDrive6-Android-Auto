@@ -151,7 +151,7 @@ TESTS := $(patsubst SRC_%,%,$(filter SRC_test_%,$(.VARIABLES)))
 .PHONY: all check tsan clean $(TESTS) $(addprefix run-,$(TESTS)) run-test_media_payload run-test_aa_proto32 run-test_schema
 all: $(TESTS)
 
-check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden tsan
+check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden tsan run-test_daemon_stop
 	@echo "[CHECK] all host tests passed"
 
 .PHONY: run-test_text_ids
@@ -201,6 +201,12 @@ $(OUT)/hud_preview: hud_preview.cpp $(addprefix $(ROOT)/,$(SRC_test_hud6wa)) \
                    $(wildcard $(ROOT)/src/*.hpp $(ROOT)/src/*/*.hpp $(ROOT)/include/*.h $(ROOT)/include/*.hpp) \
                    fake_dsi_client.hpp | $(OUT)
 	$(HOST_CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^) $(LDLIBS)
+
+.PHONY: run-test_daemon_stop
+run-test_daemon_stop:
+	@python3 test_daemon_stop.py
+	@python3 test_daemon_identity.py
+	@python3 test_video_startup_stop.py
 
 $(OUT):
 	@mkdir -p $(OUT)
