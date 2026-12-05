@@ -96,9 +96,9 @@ void addHides(Batch& b, const HudProfile& p) {
 }
 }
 
-Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
-    : port_(port), p_(p), base_(p), shadow_(shadow), look_off_(false), log_fn_(NULL), log_user_(NULL), sent_any_(false),
-      fresh_(true),
+Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow, unsigned maxBatch)
+    : port_(port), p_(p), base_(p), shadow_(shadow), limit_(maxBatch), look_off_(false), far_unfit_(false),
+      log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
       far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
       close_(false), far_shown_(false), far_lanes_(false), far_panel_(false), far_left_(false), far_visible_(p.farB),
@@ -182,8 +182,9 @@ void Hud6waDisplay::takeMeasure() {
     measured_w_ = mw;
     measured_h_ = mh;
     // The look is the profile's as well as the field's: only the car it was driven on takes it (bmwFarLook); a 6wa-f15
-    // or 6wa-f30 with a HUD's 126x77 buffer keeps the cluster's look.
+    // or 6wa-f30 with a HUD's 126x77 buffer keeps the cluster's look. The batch limit's verdict was for one size.
     far_field_ = base_.bmwFarLook ? hudFarField(mw, mh) : NULL;
+    far_unfit_ = false;
     log("HUD picture buffer measured %dx%d: canvas %d,%d-%d,%d glyph %d,%d-%d,%d", mw, mh, p_.canvas.x0, p_.canvas.y0,
         p_.canvas.x1, p_.canvas.y1, p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
     fitLayout();
@@ -268,7 +269,7 @@ Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const H
     return b;
 }
 
-Batch Hud6waDisplay::farEnterBatch(const char* label, const Picture& pic, const HudTexts& t) const {
+Batch Hud6waDisplay::farEnterBatch(const char* label, const Picture& pic, const HudTexts& t, bool compact) const {
     Batch b(label, true, kSlotMain);
     const uint16_t target = far_visible_ == p_.farA ? p_.farB : p_.farA;
     b.add(kSetVisibility, setVisibility(p_.farDistance, true));
@@ -280,6 +281,8 @@ Batch Hud6waDisplay::farEnterBatch(const char* label, const Picture& pic, const 
     b.add(kSwitchVisibility, switchVisibility(far_visible_, target));
     b.add(kRemoveAllItems, removeAllItems(far_visible_));
     b.add(kSwitchVisibility, switchVisibility(p_.frame, p_.farFrame));
+    if (compact)   // no room: the cluster's panel 1 keeps its buffers, route and texts, hidden behind 11
+        return b;
     if (!p_.singlePicture) b.add(kRemoveAllItems, removeAllItems(p_.bufA));
     b.add(kRemoveAllItems, removeAllItems(p_.bufB));
     if (routeInOverlay()) {
@@ -695,7 +698,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     bool far = farNow() && !close_;
     Picture farLanesPic;
     const bool farWithLanes = farLanesDue(v, farLanesPic);
-    const bool farPlain = far && !farWithLanes;
+    bool farPlain = far && !farWithLanes;
     bool junction = near_ && has_layout_;
     Picture pic;
     std::string what;
@@ -703,41 +706,54 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         farPicture(spec, p_, far_field_->icon, pic);
         t.street.clear();
         what = "far view, next " + describeSpec(spec) + " (panel 11)";
-        Batch b = far_panel_ ? farBatch(isNew ? "maneuver" : "redraw", pic, t)
-                             : farEnterBatch(isNew ? "maneuver" : "redraw", pic, t);
+        const char* flabel = isNew ? "maneuver" : "redraw";
+        const unsigned limit = batchLimit();
+        Batch b = far_panel_ ? farBatch(flabel, pic, t) : farEnterBatch(flabel, pic, t, false);
+        // The whole batch against the limit, not only the lanes' two calls: a symbol with a few pieces more must not be
+        // refused. First the lanes go (they follow on their own), then the entry's cleanups of panel 1.
+        if (b.calls.size() > limit && !far_panel_) b = farEnterBatch(flabel, pic, t, true);
         Picture none;                                 // the lanes of the picture left go with it
         const LanesMode lanes = lanesFree() ? lanesDue(v, true, none) : kLanesNone;
-        const bool lanesOff = lanes == kLanesOff && b.calls.size() + 2 <= Config().maxBatch;   // its two calls
+        const bool lanesOff = lanes == kLanesOff && b.calls.size() + 2 <= limit;   // its two calls
         if (lanesOff) appendLanesOff(b);
-        if (isNew) barRange_ = 0;
-        log("%s type %d -> %s | '%s' '%s' | road '%s' -> '' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
-            what.c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), (unsigned)b.calls.size(),
-            shadow_ ? " (shadow: not sent)" : "");
-        if (lanes == kLanesOff)
-            logLanes(lanes, v, lanesOff ? "in the far view's batch" : "too long for the far view's batch: after it");
-        SubmitResult sr;
-        bool ok = submit(b, &sr);
-        sent_any_ = true;
-        if (!ok) return refused(b, sr);
-        far_visible_ = far_visible_ == p_.farA ? p_.farB : p_.farA;
-        far_panel_ = true;
-        far_left_ = false;
-        redraw_ = false;
-        held_ = false;
-        claim_ = false;
-        epoch_ = e;
-        shown_ = t;
-        barLevel_ = -1;
-        near_shown_ = false;
-        bmw_rb_ = false;
-        bmw_turn_ = false;
-        far_shown_ = true;
-        far_lanes_ = false;
-        idle_ = false;
-        route_dirty_ = false;
-        stage_shown_ = 0;
-        if (lanesOff) lanesQueued(kLanesOff, v.lanes);
-        return sendLanes(v);
+        if (b.calls.size() > limit) {   // not even the short entry fits: the cluster's look from here on this field
+            far_unfit_ = true;
+            farPlain = false;
+            far = false;
+            pic.clear();                // the far picture was built into it: the arrow below starts afresh
+            log("the far view needs %u calls, more than the %u a batch may carry: the cluster's look from here",
+                (unsigned)b.calls.size(), limit);
+        } else {
+            if (isNew) barRange_ = 0;
+            log("%s type %d -> %s | '%s' '%s' | road '%s' -> '' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
+                what.c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), (unsigned)b.calls.size(),
+                shadow_ ? " (shadow: not sent)" : "");
+            if (lanes == kLanesOff)
+                logLanes(lanes, v, lanesOff ? "in the far view's batch" : "too long for the far view's batch: after it");
+            SubmitResult sr;
+            bool ok = submit(b, &sr);
+            sent_any_ = true;
+            if (!ok) return refused(b, sr);
+            far_visible_ = far_visible_ == p_.farA ? p_.farB : p_.farA;
+            far_panel_ = true;
+            far_left_ = false;
+            redraw_ = false;
+            held_ = false;
+            claim_ = false;
+            epoch_ = e;
+            shown_ = t;
+            barLevel_ = -1;
+            near_shown_ = false;
+            bmw_rb_ = false;
+            bmw_turn_ = false;
+            far_shown_ = true;
+            far_lanes_ = false;
+            idle_ = false;
+            route_dirty_ = false;
+            stage_shown_ = 0;
+            if (lanesOff) lanesQueued(kLanesOff, v.lanes);
+            return sendLanes(v);
+        }
     }
     bool bmwRb = s_.junction && close_ && hudField() && spec.kind == kShapeRoundabout;
     bool bmwRbAngle = bmwRb && v.has_exit_angle && v.exit_angle >= 1 && v.exit_angle <= 360;
@@ -799,7 +815,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     const char* label = isNew ? "maneuver" : "redraw";
     if (isNew) barRange_ = 0;
     const int level = distanceBarLevel(v);
-    const unsigned limit = Config().maxBatch;
+    const unsigned limit = batchLimit();
     bool routeAhead = false;
     Batch b = pictureWithBar(label, pic, t, emptyRoute, withRoute ? &route : NULL, false, withLanes, level);
     if (b.calls.size() > limit && withRoute) {   // too long: the route drawn hidden just before, switched here

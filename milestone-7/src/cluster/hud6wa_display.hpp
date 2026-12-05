@@ -90,7 +90,8 @@ public:
     enum { kClearWaitMs = 3000 };
     enum { kStages = 4 };    // route stages on the way into a junction
 
-    Hud6waDisplay(hudterm::Port& port, const hudterm::HudProfile& p, bool shadow);
+    // maxBatch: the transport's batch limit (0: hudterm::Config().maxBatch), so a test can drive the fallbacks.
+    Hud6waDisplay(hudterm::Port& port, const hudterm::HudProfile& p, bool shadow, unsigned maxBatch = 0);
 
     const char* name() const { return p_.name; }
     void setSettings(const Settings& s) { s_ = s; }
@@ -125,7 +126,9 @@ public:
     // The route into its hidden buffer, no switch.
     hudterm::Batch routeAheadBatch(const hudterm::Picture& pic, bool resetWidth = false) const;
     hudterm::Batch lanesAheadBatch(const hudterm::Picture& pic) const;   // the lanes into the hidden buffer, no switch
-    hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
+    // compact: without the cleanups of panel 1 (its buffers, route and texts), for an entry that would not fit a batch.
+    hudterm::Batch farEnterBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t,
+                                 bool compact = false) const;
     hudterm::Batch farBatch(const char* label, const hudterm::Picture& pic, const HudTexts& t) const;
     hudterm::Batch routeBatch(const hudterm::Picture& pic, bool resetWidth = false) const;
     hudterm::Batch lanesBatch(const hudterm::Picture& pic) const;   // an empty picture empties both lane buffers
@@ -143,7 +146,9 @@ private:
     Result health(uint32_t* epoch);
     void takeMeasure();
     bool hudField() const { return far_field_ != NULL && !look_off_; }   // BMW's look, whatever the approach rule
-    bool farNow() const { return s_.approach == kApproachIdrive && !shadow_ && hudField(); }
+    bool farNow() const {
+        return s_.approach == kApproachIdrive && !shadow_ && hudField() && !far_unfit_;
+    }
     // The far view is due for v with BMW's lanes to draw, and the far view with lanes (into pic) fits one batch.
     bool farLanesDue(const NavView& v, hudterm::Picture& pic) const;
     bool farPlainShown() const { return far_shown_ && !far_lanes_; }   // a far view without lanes is queued
@@ -154,6 +159,7 @@ private:
     bool lookHandles(const hudterm::Batch& b) const;
     // What a refused batch means: kInternal as before, or kOk with the look off and a redraw for one of the look's.
     Result refused(const hudterm::Batch& b, hudterm::SubmitResult sr);
+    unsigned batchLimit() const { return limit_ ? limit_ : hudterm::Config().maxBatch; }
     void log(const char* fmt, ...);
     // The near view (with the far view, what replaces it; with a layout, the junction view): is it due for v, and
     // which route stage is (1..kStages, kStages the longest tail).
@@ -196,7 +202,9 @@ private:
     hudterm::HudProfile p_;
     hudterm::HudProfile base_;   // as given: each measurement is fitted from it, not from the last fit
     bool shadow_;
+    const unsigned limit_;   // the transport's batch limit (0: Config().maxBatch)
     bool look_off_;          // a batch of the look's handles was refused: the cluster's look for the rest of the run
+    bool far_unfit_;         // the far view needs more calls than a batch may carry on this field: never again this size
     Settings s_;
     LogFn log_fn_;
     void* log_user_;

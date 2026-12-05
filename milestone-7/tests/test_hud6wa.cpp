@@ -3576,6 +3576,68 @@ static void testRefusedFarLook() {
     assert(core.stopped() == kombinav::Core::kRunning && !dc.farShown());
 }
 
+// No far view over the batch limit: the entry without its cleanups, then the lanes on their own, then the cluster's
+// look (and no retry every step). The entry is 22..27 calls of 32 today, so a symbol a piece or two longer must not
+// be refused (#420 review).
+static void testFarEntryLimit() {
+    HudTexts t;
+    Picture pic;
+    kombinav::farPicture(shapeFor(8, false, 0), k6wa, hudFarField(126, 77)->icon, pic);
+    FakePort p0;
+    p0.mw = 126;
+    p0.mh = 77;
+    Hud6waDisplay d0(p0, k6wa, false);
+    const size_t full = d0.farEnterBatch("maneuver", pic, t, false).calls.size();
+    const size_t compact = d0.farEnterBatch("maneuver", pic, t, true).calls.size();
+    assert(full <= Config().maxBatch && compact < full && full - compact >= 5);
+    const NavView v = timed(8, "Sample Road", "5.0", 3, 5000, 300);
+    {
+        FakePort port;                              // room for the whole entry: as before
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false, (unsigned)full);
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+        assert(port.batches.size() == 1 && port.batches[0].calls.size() == full && d.farShown() && d.farPanel());
+    }
+    {
+        FakePort port;                              // one call less: the entry without panel 1's cleanups
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false, (unsigned)(full - 1));
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+        assert(port.batches.size() == 1 && port.batches[0].calls.size() == compact && d.farShown() && d.farPanel());
+        assert(switchesTo(port.batches[0], 11));
+    }
+    {
+        g_log.clear();
+        FakePort port;                              // the lanes' two calls would break it: they follow
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false, (unsigned)full);
+        d.setLog(&logFn, NULL);
+        NavView n = timed(8, "Sample Road", "100", 1, 100, 8);
+        n.lanes = threeLanes();
+        assert(d.showManeuver(n, 0, true, true) == ClusterDisplay::kOk);   // the lanes go up with the near view
+        assert(d.showManeuver(v, 1, true, false) == ClusterDisplay::kOk);
+        assert(port.batches.size() >= 2 && port.batches[port.batches.size() - 2].calls.size() == full);
+        assert(port.batches.back().label == "lanes off" && port.batches.back().calls.size() == 2);
+        assert(logged("too long for the far view's batch: after it"));
+        assert(d.farShown() && !d.farLanes() && LaneLayer(port.batches).holds(Picture()));
+    }
+    {
+        g_log.clear();
+        FakePort port;                              // not even the short entry: the cluster's look, once
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false, (unsigned)(compact - 1));
+        d.setLog(&logFn, NULL);
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+        assert(!d.farShown() && !d.farPanel() && !switchesTo(port.batches[0], 11));
+        assert(logged("more than the") && logged("the cluster's look from here"));
+        assert(!d.sameManeuver(v, 1) && !d.farView());   // no far view any more on this field
+    }
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -3629,6 +3691,7 @@ int main() {
     testLanesClusterOrder();
     testLookByProfile();
     testRefusedFarLook();
+    testFarEntryLimit();
     testFarLanes();
     testFarLanesAfterLoss();
     testFarLanesNone();
