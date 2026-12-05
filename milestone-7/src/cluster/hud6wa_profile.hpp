@@ -78,7 +78,8 @@ const HudProfile k6wa = {
     9, 10,
     4,
     7, 3, 4,
-    8, 5,                  // lanes: the factory navigation's colours on 9/10 (3/4 there showed nothing on the F30's HUD)
+    3, 4,                  // lanes: 3/4, as on main. The HUD field's lanes are BMW's own drawing (cluster/hud_bmw.hpp), so
+                           // these are only the cluster's layer's; 8/5 measured on the F30's HUD were never seen there
     { 0, 0, 199, 129 },    // canvas: the F20's (above); a cluster that answers ImageGetSize gets its own (fitMeasured).
     { 70, 20, 170, 120 },  // glyph: the F20's; moved only where a measured buffer would cut it off (fitMeasured).
                            // Both stay the fallback for a cluster that does not answer. Pin either at the car:

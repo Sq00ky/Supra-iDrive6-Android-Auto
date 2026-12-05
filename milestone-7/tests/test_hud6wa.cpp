@@ -1374,10 +1374,10 @@ static void testJunctionLanes() {
     const Batch& l = port.batches[1];
     assert(l.label == "lanes" && l.slot == kSlotLanes && l.calls.size() == 8);
     expectCall(l.calls[0], kRemoveAllItems, 9);
-    expectCall(l.calls[1], kSetFillColor, 9);                                   // the factory's lane colours
-    assert(l.calls[1].payload[2] == 8);
+    expectCall(l.calls[1], kSetFillColor, 9);                                   // main's lane colours in the cluster
+    assert(l.calls[1].payload[2] == 3);
     expectCall(l.calls[4], kSetFillColor, 9);
-    assert(l.calls[4].payload[2] == 5);
+    assert(l.calls[4].payload[2] == 4);
     expectCall(l.calls[6], kSwitchVisibility, 10);
     assert(rdBe16(&l.calls[6].payload[2]) == 9);
     assert(logged("LANES 3 | 8 calls"));
@@ -3638,6 +3638,31 @@ static void testFarEntryLimit() {
     }
 }
 
+// NBT_HUD_LANES=1 in the cluster's field keeps main's lane colours (3/4): 8/5 were measured on the HUD's field only,
+// and the HUD's own lanes are BMW's drawing (cluster/hud_bmw.hpp) (#420 review).
+static void testClusterLaneColours() {
+    FakePort port;
+    port.mw = 176;
+    port.mh = 126;
+    Hud6waDisplay d(port, k6wa, false);
+    Settings s;
+    s.hud_lanes = kombinav::kHudLanesOn;
+    d.setSettings(s);
+    NavView v = timed(8, "Sample Road", "120", 1, 120, 10);
+    v.lanes = threeLanes();
+    Picture arrows;
+    assert(drawLanes(v.lanes, k6wa.lanes, 3, 4, arrows));      // main's colours, not the HUD's 8/5
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 2);
+    assert(port.batches[1].label == "lanes" && drawsPicture(port.batches[1], 9, arrows));
+    FakePort hud;                                              // the HUD's field: BMW's picture, unchanged
+    hud.mw = 126;
+    hud.mh = 77;
+    Hud6waDisplay dh(hud, k6wa, false);
+    dh.setSettings(s);
+    assert(dh.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(drawsPicture(hud.batches[hud.batches.size() - 2], 9, hudLanePicture(v.lanes)));
+}
+
 int main() {
     testShapesInside();
     testShapeFamilies();
@@ -3689,6 +3714,7 @@ int main() {
     testLanesPictureRefused();
     testLanesBatchLimit();
     testLanesClusterOrder();
+    testClusterLaneColours();
     testLookByProfile();
     testRefusedFarLook();
     testFarEntryLimit();
