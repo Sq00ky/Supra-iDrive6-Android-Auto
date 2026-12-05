@@ -29,7 +29,7 @@ static void manifests() {
     show(kFile, kType, "reference manifest", serializeManifest(referenceManifest(dhuIdentity())), 0);
     SdrIdentity identity;
     identity.loadEnv();
-    show(kFile, kType, "session manifest", serializeManifest(sessionManifest(identity)), 0);
+    show(kFile, kType, "session manifest", serializeManifest(sessionManifest(identity, false)), 0);
 }
 
 static void control() {

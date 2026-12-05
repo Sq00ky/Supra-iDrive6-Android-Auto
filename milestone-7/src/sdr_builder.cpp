@@ -5,7 +5,6 @@
 #include "nbt_env.hpp"
 #include "audio/config.hpp"
 #include "car_config.hpp"
-#include "radio/radio_tile_config.hpp"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -602,7 +601,7 @@ bool configureDriverPosition(ServiceDiscovery& m) {
     return m.driverPosition != was;
 }
 
-ServiceDiscovery sessionManifest(const SdrIdentity& id) {
+ServiceDiscovery sessionManifest(const SdrIdentity& id, bool radioTileUp) {
     ServiceDiscovery m = referenceManifest(id);
     configureDriverPosition(m);
     configureSensors(m);
@@ -614,7 +613,7 @@ ServiceDiscovery sessionManifest(const SdrIdentity& id) {
     addSystemAudioSink(m);
     limitGuidanceOffers(m);
     addMediaBrowserProbe(m);
-    addRadioTile(m, radioTileEnabled());
+    addRadioTile(m, radioTileUp);
     return m;
 }
 

@@ -45,7 +45,7 @@ static int countChannelId(const ServiceDiscovery& m, int id) {
 static void testRadioTileOptIn() {
     unsetenv("NBT_RADIO_TILE");
     assert(!radioTileEnabled());
-    ServiceDiscovery unset = sessionManifest(dhuIdentity());
+    ServiceDiscovery unset = sessionManifest(dhuIdentity(), false);
     assert(countChannelId(unset, 18) == 0);
     const char* on[] = { "1", "on", "yes", "true" };
     for (size_t i = 0; i < sizeof on / sizeof on[0]; ++i) {
@@ -62,20 +62,30 @@ static void testRadioTileOptIn() {
 }
 static void testRadioTileZeroOff() {
     setenv("NBT_RADIO_TILE", "0", 1);
-    ServiceDiscovery zero = sessionManifest(dhuIdentity());
+    ServiceDiscovery zero = sessionManifest(dhuIdentity(), false);
     assert(!radioTileEnabled() && countChannelId(zero, 18) == 0);
     const std::vector<uint8_t> before = serializeManifest(zero);
     assert(addRadioTile(zero, false) == 0 && serializeManifest(zero) == before);
     unsetenv("NBT_RADIO_TILE");
     printf("radio tile 0 off OK\n");
 }
+// Channel 18 follows the attach result, never the setting alone: when RadioTap::attach() failed (main.cpp does not set
+// the session's tap then) the phone must not open a car local media service that never sends (review finding 2).
+static void testRadioTileNotAdvertisedWhenAttachFailed() {
+    setenv("NBT_RADIO_TILE", "1", 1);
+    assert(radioTileEnabled());
+    ServiceDiscovery failed = sessionManifest(dhuIdentity(), false);
+    assert(countChannelId(failed, 18) == 0);
+    unsetenv("NBT_RADIO_TILE");
+    printf("radio tile attach result OK\n");
+}
 static void testRadioTileOn() {
     const uint8_t ch18[] = { 0x08, 0x12, 0x82, 0x01, 0x00 };
     setenv("NBT_RADIO_TILE", "0", 1);
-    const std::vector<uint8_t> plain = serializeManifest(sessionManifest(dhuIdentity()));
+    const std::vector<uint8_t> plain = serializeManifest(sessionManifest(dhuIdentity(), false));
     setenv("NBT_RADIO_TILE", "1", 1);
     assert(radioTileEnabled());
-    ServiceDiscovery on = sessionManifest(dhuIdentity());
+    ServiceDiscovery on = sessionManifest(dhuIdentity(), true);
     unsetenv("NBT_RADIO_TILE");
     const std::vector<uint8_t> bytes = serializeManifest(on);
     assert(countChannelId(on, 18) == 1 && containsBytes(bytes, ch18, sizeof ch18));
@@ -90,6 +100,7 @@ static void testRadioTileOn() {
 int main() {
     testRadioTileOptIn();
     testRadioTileZeroOff();
+    testRadioTileNotAdvertisedWhenAttachFailed();
     testRadioTileOn();
     // The reference manifest is byte for byte what Google's Desktop Head Unit sends.
     {
@@ -157,7 +168,7 @@ int main() {
         assert(memcmp(&bytes[sizeof(sensors)], kDhuSdpProtobuf + dhuSensorChannelLen, kDhuSdpProtobufLen - dhuSensorChannelLen) == 0);
         assert(!configureSensors(v));                                // a second run changes nothing
         // A session gets the corrected channel too.
-        const std::vector<uint8_t> session = serializeManifest(sessionManifest(dhuIdentity()));
+        const std::vector<uint8_t> session = serializeManifest(sessionManifest(dhuIdentity(), false));
         assert(memcmp(&session[0], sensors, sizeof(sensors)) == 0);
         printf("sensor channel OK (%u bytes)\n", (unsigned)bytes.size());
     }
@@ -218,7 +229,7 @@ int main() {
         assert(configureRailHide(v) && v.sessionConfiguration == 8);
         // A session gets it too.
         setenv("NBT_RAIL_HIDE", "clock", 1);
-        assert(containsBytes(serializeManifest(sessionManifest(dhuIdentity())), f13clock, 2));
+        assert(containsBytes(serializeManifest(sessionManifest(dhuIdentity(), false)), f13clock, 2));
         unsetenv("NBT_RAIL_HIDE");
         printf("rail hide OK\n");
     }

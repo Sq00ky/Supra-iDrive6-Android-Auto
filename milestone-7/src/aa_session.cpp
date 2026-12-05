@@ -952,7 +952,9 @@ bool AASession::sendServiceDiscoveryResponse() {
                "iDrive.\n",
                dataFile(kBtAddrName).c_str());
     }
-    const ServiceDiscovery manifest = sessionManifest(ident);
+    // Channel 18 only when the radio tile is really attached (main.cpp sets the tap after RadioTap::attach()): a tap
+    // that failed to attach would offer the phone a service that never sends.
+    const ServiceDiscovery manifest = sessionManifest(ident, radioTap() != NULL);
     const std::vector<uint8_t> sdr = serializeManifest(manifest);
     std::vector<uint8_t> plain_sdr;
     plain_sdr.push_back(0x00);
