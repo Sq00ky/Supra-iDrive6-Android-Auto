@@ -112,6 +112,8 @@ SRC_test_nav_prompt_policy :=
 SRC_test_speech_focus      := src/audio/speech_focus.cpp
 SRC_test_speech_format     :=
 SRC_test_route_policy      :=
+SRC_test_screenshot_png    :=
+SRC_test_screenshot_cmd    := src/screenshot.cpp
 SRC_test_sdr               := src/sdr_builder.cpp
 SRC_test_bt_addr           := src/sdr_builder.cpp
 SRC_test_sdr_drop          := src/sdr_builder.cpp
@@ -154,7 +156,7 @@ TESTS := $(patsubst SRC_%,%,$(filter SRC_test_%,$(.VARIABLES)))
 .PHONY: all check tsan clean $(TESTS) $(addprefix run-,$(TESTS)) run-test_media_payload run-test_aa_proto32 run-test_schema
 all: $(TESTS)
 
-check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden tsan run-test_daemon_stop
+check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden run-test_screenshot_png_py tsan run-test_daemon_stop
 	@echo "[CHECK] all host tests passed"
 
 .PHONY: run-test_text_ids
@@ -211,6 +213,10 @@ run-test_daemon_stop:
 	@python3 test_daemon_identity.py
 	@python3 test_video_startup_stop.py
 
+.PHONY: run-test_screenshot_png_py
+run-test_screenshot_png_py: $(OUT)/test_screenshot_png
+	@python3 test_screenshot_png.py $<
+
 $(OUT):
 	@mkdir -p $(OUT)
 
@@ -243,6 +249,9 @@ $(OUT)/test_session_rx_timeout: $(ROOT)/src/aa_session.cpp $(ROOT)/src/aa_sessio
 $(OUT)/test_session_bye: CXXFLAGS += -include stub_cryptor.hpp
 $(OUT)/test_bt_pairing: CXXFLAGS += -include stub_cryptor.hpp
 
+
+# The read guard of nbt-aad --screenshot, 1 s in its test.
+$(OUT)/test_screenshot_cmd: CXXFLAGS += -DNBT_SCREENSHOT_TIMEOUT_S=1
 
 # Not here: rhmiapp_host_test, which dlopens a host build of rhmiapp/libNbtAad.so linked against
 # rhmiapp_fake_appframework.cpp.

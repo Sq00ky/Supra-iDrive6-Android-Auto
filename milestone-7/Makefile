@@ -72,6 +72,7 @@ SRCS = src/main.cpp \
        src/volume_pill.cpp \
        src/usb_offer_osd.cpp \
        src/usb_offer_pill.cpp \
+       src/screenshot.cpp \
        src/compat_stdcxx.cpp
 
 # C sources: the vendored speexdsp resampler (third_party/speexdsp, BSD-3), built through src/audio/speex.c.
