@@ -2,6 +2,11 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_bmw.hpp"
+#include "cluster/hudterm_digits.hpp"
+#include "cluster/hudterm_ring.hpp"
+#include "cluster/hud_ring60.hpp"
+#include "cluster/hud_roundabout_exit.hpp"
+#include "cluster/hud_unified.hpp"
 #include "cluster/mapbox_hud.hpp"   // Mapbox maneuver glyphs (NBT_HUD_GLYPHS); falls back to the parametric shapes
 
 #include <stdarg.h>
@@ -223,6 +228,9 @@ Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const H
     addItems(b, target, pic, resetWidth);
     if (route && !routeAhead) {
         b.add(kRemoveAllItems, removeAllItems(routeHidden));
+        // F30 route items are filled polygons; clearing items does not initialize the native image pen (#318).
+        if (unifiedArt() && p_.routeA == 7 && p_.routeB == 8 && !route->empty())
+            b.add(kSetLineWidth, setLineWidth(routeHidden, 0));
         addItems(b, routeHidden, *route, resetWidth);
     }
     if (p_.singlePicture) {
@@ -309,11 +317,57 @@ Batch Hud6waDisplay::farBatch(const char* label, const Picture& pic, const HudTe
 }
 
 namespace {
-void arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic) {
-    if (mbxManeuver(spec, p, pic)) return;   // Mapbox glyph/roundabout (NBT_HUD_GLYPHS); else the parametric shape below
+// --- #318's unified artwork (the F30 HUD's own drawing), used wherever #420's iDrive look is not drawing ------------
+// The F30 HUD was checked at this size; other buffers and hand-tuned boxes keep their own geometry.
+bool readableHud(const HudProfile& p) {
+    return !getenv("NBT_HUD_CANVAS") && !getenv("NBT_HUD_GLYPH") && p.canvas.x0 == 0 && p.canvas.y0 == 0
+        && p.canvas.x1 == 125 && p.canvas.y1 == 76 && p.glyph.x0 == 37 && p.glyph.y0 == 23
+        && p.glyph.x1 == 82 && p.glyph.y1 == 68;
+}
+
+// #318's art replaces main's glyph drawing on that measured HUD, and it is on there without any setting. An explicit
+// NBT_HUD_GLYPHS=0 is main's documented kill switch and has to bring main's whole picture back (arrow, roads, route,
+// lanes), so the art is off when the flag says 0; unset or 1 keeps it (review of #318: the kill switch must not be
+// swallowed by the new renderer). Where #420's look draws the field, its picture wins (Hud6waDisplay::unifiedArt).
+bool unifiedHud(const HudProfile& p) {
+    return readableHud(p) && nbt::envFlag("NBT_HUD_GLYPHS") != 0;
+}
+
+bool explicitF30Near(const HudProfile& p) {
+    return readableHud(p) && !getenv("NBT_HUD_FILL") && p.bufA == 5 && p.bufB == 6 && p.routeA == 7 && p.routeB == 8;
+}
+
+HudProfile nearPaintProfile(const HudProfile& p, bool night) {
+    HudProfile paint = p;
+    // F30 swatches: 7 stays white and 5 stays orange; index4's automatic night colour is not relied on here.
+    if (explicitF30Near(p)) paint.route = night ? 5 : 7;
+    return paint;
+}
+
+void drawHudRoute(const Layout& layout, int tail, const HudProfile&, const JunctionColours& colours,
+                  Picture& picture) {
+    drawRoute(layout, tail, colours, kJunctionStyle, picture, -1, mbxEnabled());
+}
+
+// look: #420's iDrive look is drawing this field (unchanged at 4b9484d). art: #318's unified art applies (unifiedHud
+// and the look not drawing). Neither: main's picture.
+bool arrowPicture(const ShapeSpec& spec, const HudProfile& p, Picture& pic, int exitNumber, bool night,
+                  bool art, bool look) {
+    if (!look && spec.kind == kShapeRoundabout) {
+        if (isRoundaboutExit(spec)) return roundaboutExitPicture(spec, p, pic);
+        if (art) return ring60::picture(spec, p, pic, exitNumber);
+        return roundaboutPicture(spec, p, pic, exitNumber);   // #317's ring, main's fallback shapes
+    }
+    if (art) return unified::far(spec.aa_type, p, pic, night);
+    if (mbxManeuver(spec, p, pic)) return true;   // Mapbox glyph/roundabout (NBT_HUD_GLYPHS); else the parametric shape
     shapePicture(spec, p.glyph, p.fill, pic);
+    return true;
 }
 }
+
+// #318's unified art where #420's look is not drawing the picture: the 126x77 field of another profile (6wa-f30), or
+// the 6wa after the look's own fallbacks (a refused batch, a far view its batch limit cannot carry).
+bool Hud6waDisplay::unifiedArt() const { return unifiedHud(p_) && !lookOn(); }
 
 void farPicture(const ShapeSpec& next, const HudProfile& p, const Rect& icon, Picture& pic) {
     if (p.farFrame) {
@@ -334,15 +388,27 @@ bool hudLanes(const std::vector<AaLane>& lanes, const HudFarField& f, Picture& p
     return true;
 }
 
+void Hud6waDisplay::setSettings(const Settings& s) {
+    if (s_.hud_night != s.hud_night && unifiedArt() && sent_any_) {
+        redraw_ = true;
+        fresh_ = true;
+        stage_shown_ = 0;
+    }
+    s_ = s;
+}
+
 Batch Hud6waDisplay::showBatch(bool isNew, const HudTexts& t, const ShapeSpec& spec) const {
     Picture pic;
-    arrowPicture(spec, p_, pic);
+    arrowPicture(spec, p_, pic, 0, s_.hud_night, unifiedArt(), lookOn());
     return pictureBatch(isNew ? "maneuver" : "redraw", pic, t, false);
 }
 
 Batch Hud6waDisplay::routeAheadBatch(const Picture& pic, bool resetWidth) const {
     Batch b("route ahead", true, kSlotRoute);
     b.add(kRemoveAllItems, removeAllItems(hiddenRoute()));
+    // F30 route items are filled polygons; clearing items does not initialize the native image pen (#318).
+    if (unifiedArt() && p_.routeA == 7 && p_.routeB == 8 && !pic.empty())
+        b.add(kSetLineWidth, setLineWidth(hiddenRoute(), 0));
     addItems(b, hiddenRoute(), pic, resetWidth);
     return b;
 }
@@ -505,6 +571,10 @@ void Hud6waDisplay::startManeuver(const NavView& v) {
     laid_out_ = s_.junction && junctionLayout(v.aa_type, v.has_exit_angle, v.exit_angle, v.has_exit_number,
                                               v.exit_number, k6wa.glyph, k6wa.canvas.y1, layout_);
     layout_type_ = v.aa_type;
+    layout_roundabout_ = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle).kind == kShapeRoundabout;
+    // #420's field draws BMW's roundabout view with or without an exit angle (as at 4b9484d); #318's junctionLayout
+    // refuses a roundabout without one, which keeps its plain ring wherever its own art draws.
+    if (!laid_out_ && layout_roundabout_ && lookOn()) laid_out_ = true;
     close_ = false;
     near_m_ = 0;
     stage_ = 0;
@@ -520,10 +590,17 @@ void Hud6waDisplay::startManeuver(const NavView& v) {
 
 // Scaled onto each buffer (fitJunction), or the plain arrow where its way is cut off; BMW's views fit the HUD field.
 void Hud6waDisplay::fitLayout() {
-    has_layout_ = laid_out_ && (hudField() || junctionShows());
-    if (laid_out_ && !has_layout_)
-        log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
-            p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
+    // A roundabout keeps one picture through the approach, but only where #318's unified ring is what draws it. Every
+    // other profile -- 6wa/F20, 6wa-f15, an env-pinned box -- keeps main's roundabout junction view; the 6wa's HUD
+    // field keeps #420's BMW roundabout view. Checked here, not in startManeuver, so the buffer measured after the
+    // maneuver was laid out still lands on the right picture.
+    const bool ringOnly = layout_roundabout_ && unifiedArt();
+    has_layout_ = laid_out_ && (lookOn() || (junctionShows() && !ringOnly));
+    if (laid_out_ && !has_layout_) {
+        if (ringOnly) log("type %d: a roundabout keeps the unified ring picture: no junction view", layout_type_);
+        else log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
+                 p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
+    }
     near_ = close_ && has_layout_;
 }
 
@@ -534,7 +611,7 @@ void Hud6waDisplay::updateStage(const NavView& v) {
         stage_ = 0;
         return;
     }
-    if (hudField()) {
+    if (lookOn()) {
         stage_ = kStages;
         return;
     }
@@ -566,7 +643,7 @@ void Hud6waDisplay::routePicture(int tail, Picture& pic) const {
     fitJunction(pic);
 }
 
-ClusterDisplay::Result Hud6waDisplay::sendRoute() {
+ClusterDisplay::Result Hud6waDisplay::sendRoute(int type) {
     if (!near_ || !near_shown_ || !routeInOverlay() || redraw_ || held_ || stage_ == 0 || stage_ == stage_shown_)
         return kOk;
     if (bmw_rb_ && !bmw_rb_has_angle_) {
@@ -576,10 +653,19 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
     if (!shadow_ && port_.waiting(kSlotRoute)) return kOk;   // drawn on a later step, from the newest stage
     Picture pic;
     int tail = tailFor(layout_, stage_, kStages);
-    routePicture(tail, pic);
+    const bool art = unifiedArt();
+    const HudProfile paint = nearPaintProfile(p_, s_.hud_night);
+    if (art) unified::route(type, paint, stage_, pic, explicitF30Near(p_) || s_.hud_night);
+    else routePicture(tail, pic);
     Batch b = routeBatch(pic);
-    log("ROUTE stage %d/%d, tail %d%s | %u calls%s", stage_, (int)kStages, tail, (bmw_rb_ || bmw_turn_) ? " (bmw)" : "",
-        (unsigned)b.calls.size(), shadow_ ? " (shadow: not sent)" : "");
+    log("ROUTE stage %d/%d, tail %d%s | %u calls%s", stage_, (int)kStages, tail,
+        (!art && (bmw_rb_ || bmw_turn_)) ? " (bmw)" : "", (unsigned)b.calls.size(),
+        shadow_ ? " (shadow: not sent)" : "");
+    if (art)
+        log("PAINT path=near-route mode=%s renderer=%s buffer=%u ink=%u road=%u explicit=%d fill-pin=%d pen0=%d",
+            s_.hud_night ? "night" : "day", "unified", b.calls.empty() ? 0u : (unsigned)b.calls.front().handle(),
+            (unsigned)paint.route, (unsigned)paint.road, explicitF30Near(p_) ? 1 : 0, getenv("NBT_HUD_FILL") ? 1 : 0,
+            p_.routeA == 7 && p_.routeB == 8 && !pic.empty() ? 1 : 0);
     SubmitResult sr;
     bool ok = submit(b, &sr);
     sent_any_ = true;
@@ -593,9 +679,17 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute() {
 Hud6waDisplay::LanesMode Hud6waDisplay::lanesDue(const NavView& v, bool far, Picture& pic) const {
     const bool show = lanesOn() && !far && !v.lanes.empty();
     if (show && lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) return kLanesNone;   // drawn already
-    if (show && (hudField() ? hudLanes(v.lanes, *far_field_, pic)              // BMW's flat road (hud_bmw.hpp)
-                            : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic)))
-        return kLanesSwitch;
+    if (show) {
+        if (lookOn() && hudLanes(v.lanes, *far_field_, pic)) return kLanesSwitch;   // BMW's flat road (hud_bmw.hpp)
+        // #318's unified lane layer: its own box, so it only draws where that box is the measured one.
+        const bool unifiedBox = !getenv("NBT_HUD_LANES_BOX") && p_.lanes.x0 == 0 && p_.lanes.y0 == 0
+                                && p_.lanes.x1 == 183 && p_.lanes.y1 == 16;
+        if (unifiedArt() && unifiedBox) {
+            if (unified::lanes(v.lanes, p_.lanes, p_.road, p_.route, pic)) return kLanesSwitch;
+        } else if (drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic)) {
+            return kLanesSwitch;
+        }
+    }
     pic.clear();
     return lanes_dirty_ ? kLanesOff : kLanesNone;
 }
@@ -700,6 +794,8 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     const bool farWithLanes = farLanesDue(v, farLanesPic);
     bool farPlain = far && !farWithLanes;
     bool junction = near_ && has_layout_;
+    const bool art = unifiedArt();
+    const bool look = lookOn();
     Picture pic;
     std::string what;
     if (farPlain && hasFarPanel()) {
@@ -755,7 +851,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
             return sendLanes(v);
         }
     }
-    bool bmwRb = s_.junction && close_ && hudField() && spec.kind == kShapeRoundabout;
+    bool bmwRb = s_.junction && close_ && look && spec.kind == kShapeRoundabout;
     bool bmwRbAngle = bmwRb && v.has_exit_angle && v.exit_angle >= 1 && v.exit_angle <= 360;
     int bmwRbExit = (v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99) ? (int)v.exit_number : 0;
     bool bmwTurn = false;
@@ -777,14 +873,21 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
             snprintf(n, sizeof(n), " exit %d", bmwRbExit);
             what += n;
         }
-    } else if (junction && hudField() && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic)) {
+    } else if (junction && look && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic)) {
         bmwTurn = true;
         if (!routeInOverlay()) bmwNearRoute(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic);
         what = "junction view, " + describeSpec(spec) + " (bmw)";
     } else if (junction) {
-        drawRoads(layout_, colours(), kJunctionStyle, pic);
-        if (!routeInOverlay()) drawRoute(layout_, tailFor(layout_, stage_, kStages), colours(), kJunctionStyle, pic);
-        fitJunction(pic);
+        if (art) {
+            const HudProfile paint = nearPaintProfile(p_, s_.hud_night);
+            unified::roads(v.aa_type, paint, true, pic, explicitF30Near(p_) || s_.hud_night);
+            if (!routeInOverlay())
+                unified::route(v.aa_type, paint, stage_, pic, explicitF30Near(p_) || s_.hud_night);
+        } else {
+            drawRoads(layout_, colours(), kJunctionStyle, pic);
+            if (!routeInOverlay()) drawRoute(layout_, tailFor(layout_, stage_, kStages), colours(), kJunctionStyle, pic);
+            fitJunction(pic);
+        }
         what = "junction view, " + describeSpec(spec);
         if (layout_.exitNumber) {
             char n[24];
@@ -792,8 +895,15 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
             what += n;
         }
     } else {
-        arrowPicture(spec, p_, pic);
+        int number = v.has_exit_number && v.exit_number >= 1 && v.exit_number <= 99 ? (int)v.exit_number : 0;
+        if (!arrowPicture(spec, p_, pic, number, s_.hud_night, art, look))
+            log("exit number %d omitted: no room for a readable number in this canvas", number);
         what = describeSpec(spec);
+        if (art && spec.kind == kShapeRoundabout && !isRoundaboutExit(spec) && number) {
+            char n[24];
+            snprintf(n, sizeof(n), " number %d", number);
+            what += n;
+        }
     }
     bool emptyRoute = (!junction || (bmwRb && !bmwRbAngle)) && route_dirty_;
     bmw_rb_ = bmwRb;                                  // what the route below is drawn for
@@ -807,10 +917,15 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     Picture route;
     bool withRoute = junction && routeInOverlay() && stage_ > 0 && !(bmwRb && !bmwRbAngle);
     const int tail = withRoute ? tailFor(layout_, stage_, kStages) : 0;
-    if (withRoute) routePicture(tail, route);
+    if (withRoute) {
+        // #318's own route in its own artwork; the look's BMW route on its field (4b9484d).
+        if (art) unified::route(v.aa_type, nearPaintProfile(p_, s_.hud_night), stage_, route,
+                                explicitF30Near(p_) || s_.hud_night);
+        else routePicture(tail, route);
+    }
     // On the HUD's field the lanes show with the picture: drawn hidden just before, switched (or emptied) in its batch.
     Picture lanePic;
-    const LanesMode lanes = hudField() && lanesFree() ? lanesDue(v, farPlain, lanePic) : kLanesNone;
+    const LanesMode lanes = look && lanesFree() ? lanesDue(v, farPlain, lanePic) : kLanesNone;
     LanesMode withLanes = lanes;
     const char* label = isNew ? "maneuver" : "redraw";
     if (isNew) barRange_ = 0;
@@ -833,6 +948,17 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     }
     Batch lanesAhead;
     if (withLanes == kLanesSwitch) lanesAhead = lanesAheadBatch(lanePic);
+    if (art) {
+        const HudProfile paint = nearPaintProfile(p_, s_.hud_night);
+        log("PAINT path=%s mode=%s renderer=%s buffer=%u ink=%u road=%u near-eligible=%d pins=%d%d%d canvas=%d,%d-%d,%d glyph=%d,%d-%d,%d",
+            junction ? "near-roads" : isRoundaboutExit(spec) ? "roundabout-exit" : spec.kind == kShapeRoundabout ? "ring" : "far",
+            s_.hud_night ? "night" : "day", "unified",
+            b.calls.empty() ? 0u : (unsigned)b.calls.front().handle(), (unsigned)(junction ? paint.route : p_.fill),
+            (unsigned)p_.road, explicitF30Near(p_) ? 1 : 0, getenv("NBT_HUD_CANVAS") ? 1 : 0,
+            getenv("NBT_HUD_GLYPH") ? 1 : 0, getenv("NBT_HUD_FILL") ? 1 : 0,
+            p_.canvas.x0, p_.canvas.y0, p_.canvas.x1, p_.canvas.y1,
+            p_.glyph.x0, p_.glyph.y0, p_.glyph.x1, p_.glyph.y1);
+    }
     log("%s type %d -> %s | '%s' '%s' | road '%s' -> '%s' | %u calls%s", isNew ? "SHOW" : "REDRAW", v.aa_type,
         what.c_str(), t.distance.c_str(), t.unit.c_str(), v.road.c_str(), t.street.c_str(), (unsigned)b.calls.size(),
         shadow_ ? " (shadow: not sent)" : "");
@@ -884,7 +1010,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
     if (withLanes != kLanesNone) lanesQueued(withLanes, v.lanes);
     if (!junction || emptyRoute) stage_shown_ = 0;
     else if (!routeInOverlay() || withRoute) stage_shown_ = stage_;
-    r = sendRoute();
+    r = sendRoute(v.aa_type);
     if (r != kOk) return r;
     return sendLanes(v);
 }
@@ -1029,7 +1155,7 @@ ClusterDisplay::Result Hud6waDisplay::keepUp(const NavView& v, double) {
     Result r = health(NULL);
     if (r != kOk || port_.status() == kNavActive) return r;
     updateStage(v);
-    r = sendRoute();
+    r = sendRoute(v.aa_type);
     if (r != kOk) return r;
     return sendLanes(v);
 }

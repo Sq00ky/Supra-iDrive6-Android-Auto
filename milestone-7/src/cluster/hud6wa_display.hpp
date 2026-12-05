@@ -94,7 +94,7 @@ public:
     Hud6waDisplay(hudterm::Port& port, const hudterm::HudProfile& p, bool shadow, unsigned maxBatch = 0);
 
     const char* name() const { return p_.name; }
-    void setSettings(const Settings& s) { s_ = s; }
+    void setSettings(const Settings& s);
     void setLog(LogFn log, void* user) { log_fn_ = log; log_user_ = user; }
 
     bool sameManeuver(const NavView& v, double now);
@@ -146,6 +146,11 @@ private:
     Result health(uint32_t* epoch);
     void takeMeasure();
     bool hudField() const { return far_field_ != NULL && !look_off_; }   // BMW's look, whatever the approach rule
+    // The look still draws this picture: a far view given up on its batch limit ends it on that field, and #318's art
+    // takes the field from there (the merge's precedence rule).
+    bool lookOn() const { return hudField() && !far_unfit_; }
+    // #318's unified art (unifiedHud, hud6wa_display.cpp): wherever the look is not drawing it.
+    bool unifiedArt() const;
     bool farNow() const {
         return s_.approach == kApproachIdrive && !shadow_ && hudField() && !far_unfit_;
     }
@@ -170,7 +175,7 @@ private:
     bool routeInOverlay() const { return p_.routeA && p_.routeB; }
     bool laneLayer() const { return p_.laneA && p_.laneB; }
     bool lanesOn() const {
-        return laneLayer() && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && hudField()));
+        return laneLayer() && (s_.hud_lanes == kHudLanesOn || (s_.hud_lanes == kHudLanesAuto && lookOn()));
     }
     bool lanesTouched() const { return lanesOn() || lanes_dirty_; }   // or ours still up from the last field
     bool lanesFree() const { return shadow_ || !port_.waiting(hudterm::kSlotLanes); }   // no lanes batch waits
@@ -195,7 +200,8 @@ private:
     hudterm::Batch pictureWithBar(const char* label, const hudterm::Picture& pic, const HudTexts& t, bool emptyRoute,
                                   const hudterm::Picture* route, bool routeAhead, LanesMode lanes, int level) const;
     void routePicture(int tail, hudterm::Picture& pic) const;   // the junction view's route, fitted to this buffer
-    Result sendRoute();
+    // type: the maneuver's AA type, where #318's unified route palette needs it (the look's own routes ignore it).
+    Result sendRoute(int type = 0);
     Result sendLanes(const NavView& v);
 
     hudterm::Port& port_;
@@ -224,6 +230,7 @@ private:
     // the junction view of the maneuver shown
     bool laid_out_;          // layout_ is the maneuver's (the destination keeps its flag)
     int layout_type_;        // its AA type, for the log
+    bool layout_roundabout_; // the maneuver is a roundabout: no junction view where the unified ring draws
     bool has_layout_;        // laid out, and its way stays on this picture buffer (BMW's on the HUD's field always does)
     hudterm::Layout layout_;
     bool close_;             // the near view is due: from 10 s or 100 m (idrive; else the main prompt or near_m) until the next maneuver

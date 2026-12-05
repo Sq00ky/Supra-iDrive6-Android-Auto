@@ -20,6 +20,7 @@
 
 #include "cluster/hudterm.hpp"
 #include "cluster/hudterm_shapes.hpp"
+#include "nbt_env.hpp"          // envFlag (NBT_HUD_GLYPHS / _HIDE / _LANES)
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -59,6 +60,8 @@ struct HudProfile {
 };
 
 // The 6WA, as our F20 showed it:
+// F30 owner swatches (2026-11-26, main6 and route8): 4 white by day/orange by night; 3 dim orange in both;
+// 7 white in both. No grey found in0..31 at night. The F20 colour comments below are not a portable palette.
 //   - fill 4 is the factory navigation's colour for its main picture (white at night on our car; other colour schemes
 //     of a related cluster firmware make it orange: the scheme is the cluster's choice)
 //   - junction view colours from the car's colour sweep: 7 black, 3 light grey, 4 white. Whether black covers grey on
@@ -134,6 +137,13 @@ const HudProfile k6waF30 = {
     false,                  // not verified on a car either: the cluster's look even on a 126x77 buffer
 };
 
+// #346: role-based, so it matches both the 6wa/F20 profile and the F30's HUD (whose roles are the same 1..6); the
+// cluster's own 176x126 field is excluded by the measured size the terminal checks, and F15 by its role map.
+// This fixed role map is independent of manually pinned drawing rectangles.
+inline bool compactNativeBarProfile(const HudProfile& p) {
+    return p.frame == 1 && p.street == 2 && p.distance == 3 && p.unit == 4 && p.bufA == 5 && p.bufB == 6;
+}
+
 // The handles a profile lets the driver use: nothing else can be sent (cluster/hudterm.hpp buildCall).
 inline HandleSet handlesOf(const HudProfile& p) {
     HandleSet h;
@@ -161,6 +171,21 @@ inline HandleSet handlesOf(const HudProfile& p) {
     }
     for (int i = 0; i < p.nHide; i++) h.allow(p.hide[i]);   // the surfaces we SetVisibility-off (NBT_HUD_HIDE)
     return h;
+}
+
+// How many calls one batch may carry on this terminal (hudterm::Config::maxBatch). main's 32 is the admission every
+// default picture needs: the measured F30 maneuver is 12 calls, its route 7, and the parametric arrows stay in single
+// digits. Two opt-in paths build more, and only their terminals are raised:
+//   - the Mapbox glyph set (NBT_HUD_GLYPHS=1) with the eight hidden handles NBT_HUD_HIDE allows: 55 calls;
+//   - the unified lane layer (NBT_HUD_LANES=1) with a busy sign: 53 calls.
+// #318 raised the limit for everyone to satisfy those two (review of #318: an admission relaxation for F15 and every
+// other terminal), so the raise is made per terminal here instead.
+const unsigned kDefaultMaxBatch = 32;
+const unsigned kOptInMaxBatch = 64;
+inline unsigned batchCap(const HudProfile& p, bool lanes) {
+    if (lanes) return kOptInMaxBatch;                                       // NBT_HUD_LANES / the Settings box
+    if (p.nHide > 0 || nbt::envFlag("NBT_HUD_GLYPHS") == 1) return kOptInMaxBatch;   // NBT_HUD_HIDE, NBT_HUD_GLYPHS
+    return kDefaultMaxBatch;
 }
 
 // On-car tuning without a rebuild: the cluster's exact buffer and the arrow's box are hardware, found by eye on the
@@ -219,13 +244,6 @@ inline void fitMeasured(int w, int h, HudProfile& p) {
     }
 }
 
-// A HUD's own picture field, told from the cluster's by its measured size (the iDrive setting moves the guidance
-// between them): there junction views and lanes are BMW's (cluster/hud_bmw.hpp) in every approach mode, the lanes on
-// by default, and idrive has a far view, with the next maneuver's symbol in `icon`, right of the distance text,
-// which the HUD draws left of the buffer. NULL: none of that. A HUD of another size needs its entry.
-// The size alone does not switch the look on: the profile must also be the car it was driven on (bmwFarLook, k6wa). On
-// 6wa-f15/6wa-f30 a 126x77 buffer (a HUD in either) keeps the cluster's look and main's batches; one car proves one
-// profile, and a mis-guessed look would be the whole HUD guidance.
 struct HudFarField {
     int w, h;
     Rect icon;
@@ -239,6 +257,33 @@ inline const HudFarField* hudFarField(int w, int h) {
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
         if (fields[i].w == w && fields[i].h == h) return &fields[i];
     return NULL;
+}
+
+// The ring fitting box, from the measured base profile. Ordinary glyph fitting remains separate; env pins win.
+inline Rect ringGlyphBox(const HudProfile& p) {
+    Rect box = p.glyph;
+    if (!getenv("NBT_HUD_GLYPH") && p.canvas.x1 > p.canvas.x0 && p.canvas.y1 > p.canvas.y0) {
+        int cw = p.canvas.x1 - p.canvas.x0 + 1, ch = p.canvas.y1 - p.canvas.y0 + 1;
+        // Keep the car-tested ring size (53 then +25% on a 126x77 HUD) without enlarging ordinary arrows.
+        bool cut = k6wa.glyph.x0 < p.canvas.x0 || k6wa.glyph.y0 < p.canvas.y0 ||
+                   k6wa.glyph.x1 > p.canvas.x1 || k6wa.glyph.y1 > p.canvas.y1;
+        if (!(cw == 176 && ch == 126) && cut) {
+            int side = (cw < ch ? cw : ch) * 25 / 36;
+            if (side > 100) side = 100;
+            int x = p.canvas.x0 + (cw - side) / 2, y = p.canvas.y0 + (ch - side + 1) * 2 / 3;
+            box.x0 = x; box.y0 = y; box.x1 = x + side; box.y1 = y + side;
+        }
+        int w = (box.x1 - box.x0) * 5 / 4, h = (box.y1 - box.y0) * 5 / 4;
+        if (w > p.canvas.x1 - p.canvas.x0) w = p.canvas.x1 - p.canvas.x0;
+        if (h > p.canvas.y1 - p.canvas.y0) h = p.canvas.y1 - p.canvas.y0;
+        int x = (box.x0 + box.x1 - w) / 2, y = (box.y0 + box.y1 - h) / 2;
+        if (x < p.canvas.x0) x = p.canvas.x0;
+        if (y < p.canvas.y0) y = p.canvas.y0;
+        if (x + w > p.canvas.x1) x = p.canvas.x1 - w;
+        if (y + h > p.canvas.y1) y = p.canvas.y1 - h;
+        box.x0 = x; box.y0 = y; box.x1 = x + w; box.y1 = y + h;
+    }
+    return box;
 }
 
 } // namespace hudterm
