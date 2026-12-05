@@ -53,8 +53,9 @@ int launches = 0, shows = 0, quits = 0;
 bool identityUnavailable = false, diesDuringQuery = false;
 DaemonIdentity g_launchedDaemon = {0, 0}, g_stoppingDaemon = {0, 0};
 pid_t g_autostartPid = 0, g_stopPid = 0;
-time_t g_stopTime = 0, g_lastLaunch = 0, g_startTime = 0;
+time_t g_stopTime = 0, g_lastLaunch = 0, g_startTime = 0, g_stopSilentSince = 0;
 int g_stopStage = 0, g_prevOverlay = 0;
+bool g_stopSawPort = false;
 bool g_restartAfterStop = false, g_wantHome = false, g_entryStart = false, g_popupAside = false;
 struct Watch { void reset(uint32_t) {} } g_ow;
 struct App { void triggerEvent(unsigned) {} };
@@ -68,6 +69,9 @@ void alog(const char* fmt, ...) {
     logs += b; logs += '\n';
 }
 bool controlPortBusy(bool = false) { return pong; }
+bool portBound = false;
+const uint16_t kDaemonCtlPort = 52790;
+bool controlPortBound() { return portBound; }      // real one binds 52790 without SO_REUSEADDR: EADDRINUSE = taken
 bool pidAlive(int pid);
 DaemonIdentityResult queryDaemonIdentity(int pid, DaemonIdentity& out, const DaemonIdentity* captured = NULL) {
     out.pid = 0; out.started = 0;
@@ -92,13 +96,15 @@ void recoverScreenIfUnclean() {} // LayerManager recovery is outside this proces
 #define kill fakeKill
 '''
 for signature in ('bool sameDaemonIdentity(', 'bool daemonExecutablePath(', 'bool readDaemonIdentity(', 'bool launchedDaemonAlive(', 'bool pidAlive(',
-                  'DaemonState readDaemonState(', 'void startDaemonOrShow(', 'void beginStop(', 'void serviceStop('):
+                  'DaemonState readDaemonState(', 'void startDaemonOrShow(', 'void beginStop(',
+                  'void finishStopAndMaybeRestart(', 'void serviceStop('):
     stand += '\n' + block(signature) + '\n'
 stand += r'''
 void record(const char* text) { FILE* f = fopen(kStateFile, "w"); assert(f); fputs(text, f); fclose(f); }
 void reset() {
     unlink(kStateFile); processes.clear(); signals.clear(); logs.clear(); pong = false;
     launches = shows = quits = 0; clockNow = 100; g_stopPid = 0; g_stopStage = 0;
+    portBound = false; g_stopSawPort = false; g_stopSilentSince = 0;
     identityUnavailable = diesDuringQuery = false;
     g_lastLaunch = 0; g_restartAfterStop = false;
     g_launchedDaemon = g_stoppingDaemon = DaemonIdentity{0, 0};
@@ -122,12 +128,35 @@ int main(int argc, char** argv) {
     processes[42].alive = false; serviceStop(); assert(!g_stopPid && launches == 0);
 
     reset();
-    // UDP can lose its pong while the process initializes. Unknown identity must never become an exit/restart proof.
+    // UDP can lose its pong while the process initializes, and a port nobody ever saw (NBT_CTL=0, or 'quit' in the
+    // window before the daemon claims 52790) proves nothing: unknown identity must never become an exit/restart proof.
     processes[99] = Process{true, false, 300}; record("starting 99 0 0 0 0\n"); pong = true;
     beginStop(true); assert(g_stopPid == -1);
     pong = false; clockNow += 2; serviceStop(); assert(g_stopPid == -1 && launches == 0);
     clockNow += 9; serviceStop(); assert(!g_stopPid && !g_restartAfterStop && signals.empty() && launches == 0);
     assert(logs.find("has exited") == std::string::npos && logs.find("exit unconfirmed") != std::string::npos);
+
+    reset();
+    // Port still bound 10 s after 'quit': no identity, no signal, no restart - and the wait stays bounded.
+    processes[99] = Process{true, false, 300}; record("starting 99 0 0 0 0\n"); pong = true; portBound = true;
+    beginStop(true); assert(g_stopPid == -1 && quits == 1);
+    clockNow += 11; serviceStop();
+    assert(!g_stopPid && !g_restartAfterStop && launches == 0 && signals.empty());
+    assert(logs.find("exit unconfirmed") != std::string::npos);
+
+    reset();
+    // #401 review F2: the pid never verified, but the daemon did hold the control port and is gone after 'quit'.
+    // That is a proven exit, so a queued Restart must still happen - once - instead of leaving the car with no daemon.
+    processes[99] = Process{true, false, 300}; record("starting 99 0 0 0 0\n"); pong = true; portBound = true;
+    beginStop(true); assert(g_stopPid == -1 && quits == 1 && g_restartAfterStop);
+    clockNow += 2; serviceStop(); assert(g_stopPid == -1 && launches == 0);   // port still up: waiting
+    portBound = false; pong = false;                 // 'quit' handled: the process exited and 52790 is free
+    serviceStop(); assert(g_stopPid == -1 && launches == 0);                  // first free poll: not proof yet
+    clockNow += 2; serviceStop(); assert(g_stopPid == -1 && launches == 0);   // quiet since 2 s ago: still waiting
+    clockNow += 2; serviceStop();
+    assert(!g_stopPid && !g_restartAfterStop && launches == 1 && processes[43].alive && signals.empty());
+    serviceStop(); serviceStop(); assert(launches == 1);                      // exactly one replacement
+    assert(logs.find("treating it as exited") != std::string::npos);
 
     reset();
     const char* bad[] = {"idle 1\n", "idle 0\n", "idle -1\n", "idle 88\n", "garbage\n"};

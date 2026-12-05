@@ -1181,6 +1181,24 @@ bool controlPortBusy(bool wait = false) {
     return s_pongMs && (uint32_t)(nowMs() - s_pongMs) < 3000u;
 }
 
+// Is anything bound to the daemon's control port right now? Non-blocking and side-effect free: nbt-aad binds
+// 127.0.0.1:52790 (without SO_REUSEADDR) in ctlClaimOrForward() before it touches the screen, so a bind that
+// succeeds here means no daemon holds the port. The probe socket is closed immediately and never receives, so it
+// cannot take a pong away from a running daemon. Only an explicit EADDRINUSE counts as "taken"; any other error
+// says nothing about the daemon, so it must not be read as an exit (#401 review F2).
+bool controlPortBound() {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return true;                             // cannot tell: assume alive
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(kDaemonCtlPort);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bool taken = bind(fd, (struct sockaddr*)&a, sizeof(a)) != 0 && errno == EADDRINUSE;
+    close(fd);
+    return taken;
+}
+
 // pid > 0: verified daemon. pid == -1: alive/control-port busy, but identity cannot currently authorize signals.
 // fresh = true: wait up to 200 ms for the control-port answer (driver actions only; see controlPortBusy).
 DaemonState readDaemonState(bool fresh = false) {
@@ -1248,6 +1266,9 @@ pid_t g_stopPid = 0;
 time_t g_stopTime = 0;
 int g_stopStage = 0;           // 0 quit sent, 1 SIGTERM sent, 2 SIGKILL sent
 bool g_restartAfterStop = false;
+// Unverified pid (g_stopPid < 0): exit has to be proven by the control port instead of by pidAlive().
+bool g_stopSawPort = false;    // the daemon held UDP 52790 during this stop (so "port free" really means gone)
+time_t g_stopSilentSince = 0;  // first poll that saw the port free; 0 = it answered on the last poll
 
 // Where to go once connected: NBT_MENU_RETURN in nbt-aad.env = home (default) | media | off.
 unsigned menuReturnEvent() {
@@ -1808,6 +1829,8 @@ void beginStop(bool restart) {
     g_stoppingDaemon = d.identity;
     g_stopTime = time(NULL);
     g_stopStage = 0;
+    g_stopSawPort = false;
+    g_stopSilentSince = 0;
     g_wantHome = false;
     g_entryStart = false;
     sendToDaemon("quit");
@@ -1897,6 +1920,17 @@ void recoverScreenIfUnclean() {
     unlink(kStateFile);
 }
 
+// The daemon is gone: restore the screen if it could not, then run at most one queued Restart.
+void finishStopAndMaybeRestart() {
+    recoverScreenIfUnclean();                            // SIGKILL stage: the daemon could not clean up
+    if (g_restartAfterStop) {
+        g_restartAfterStop = false;
+        g_lastLaunch = 0;
+        alog("restart: starting nbt-aad again");
+        startDaemonOrShow();
+    }
+}
+
 // Stop / restart progress, called from the status poll (1 s).
 void serviceStop() {
     if (!g_stopPid) return;
@@ -1904,8 +1938,39 @@ void serviceStop() {
         DaemonState d = readDaemonState();               // a state file may have appeared: escalate by pid then
         if (d.pid > 0) { g_stopPid = (pid_t)d.pid; g_stoppingDaemon = d.identity; }
     }
-    bool gone = g_stopPid > 0 && !pidAlive((int)g_stopPid);
-    if (g_stopPid > 0 && !gone) {
+    long waited = (long)(time(NULL) - g_stopTime);
+    if (g_stopPid < 0) {                                 // no verified pid: 'quit' is all we can do
+        // A Restart must not be dropped just because the state file's pid never verified (#401 review F2:
+        // a daemon started from another path/binary, or a replaced state file). Nothing may be signalled without
+        // identity, so exit is proven by the control port instead: every nbt-aad claims UDP 52790 before it can do
+        // anything, and once this stop has seen the port live, a port that is free and silent for two polls is a
+        // real exit, not a lost pong. All checks are non-blocking (socket ops only), so this stays inside the 1 s
+        // status poll on iDrive's shared plugin thread - never a sleep or a wait here (#370).
+        bool portUp = controlPortBound() || controlPortBusy(false);
+        if (portUp) {
+            g_stopSawPort = true;
+            g_stopSilentSince = 0;
+        } else if (g_stopSawPort && waited >= 3) {       // 3 s: the daemon may still be claiming the port
+            if (!g_stopSilentSince) g_stopSilentSince = time(NULL);
+            else if (time(NULL) - g_stopSilentSince >= 2) {   // outlasts controlPortBusy()'s 3 s pong window
+                alog("nbt-aad pid unknown: control port %u free and silent %ld s after 'quit': treating it as exited",
+                     (unsigned)kDaemonCtlPort, waited);
+                g_stopPid = 0;
+                g_stopSawPort = false;
+                g_stopSilentSince = 0;
+                finishStopAndMaybeRestart();
+                return;
+            }
+        }
+        if (waited >= 10) {                              // still bound/answering (or never seen): unconfirmed
+            alog("nbt-aad pid unknown 10 s after 'quit': exit unconfirmed, no signal or restart");
+            g_stopPid = 0;
+            g_restartAfterStop = false;
+        }
+        return;
+    }
+    bool gone = !pidAlive((int)g_stopPid);
+    if (!gone) {
         DaemonIdentity current;
         DaemonIdentityResult identity = queryDaemonIdentity((int)g_stopPid, current, &g_stoppingDaemon);
         if (identity == IDENTITY_OTHER) {
@@ -1929,18 +1994,7 @@ void serviceStop() {
     if (gone) {
         alog("nbt-aad (pid %d) has exited", (int)g_stopPid);
         g_stopPid = 0;
-        recoverScreenIfUnclean();                        // SIGKILL stage: the daemon could not clean up
-        if (g_restartAfterStop) {
-            g_restartAfterStop = false;
-            g_lastLaunch = 0;
-            alog("restart: starting nbt-aad again");
-            startDaemonOrShow();
-        }
-        return;
-    }
-    long waited = (long)(time(NULL) - g_stopTime);
-    if (g_stopPid < 0) {                                 // no pid: 'quit' is all we can do
-        if (waited >= 10) { alog("nbt-aad pid unknown 10 s after 'quit': exit unconfirmed, no signal or restart"); g_stopPid = 0; g_restartAfterStop = false; }
+        finishStopAndMaybeRestart();
         return;
     }
     if (g_stopStage == 0 && waited >= 3) {
@@ -1959,6 +2013,7 @@ void serviceStop() {
         g_restartAfterStop = false;
     }
 }
+
 
 // ---- connecting animation ------------------------------------------------------------------------------------------
 GearRunnable g_spinRunnable;
