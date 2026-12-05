@@ -24,31 +24,33 @@ def render(*args):
 
 
 class PreviewTest(unittest.TestCase):
-    def test_exit_roundabout_stays_standalone_in_both_modes_and_all_stages(self):
+    def test_exit_roundabout_stays_standalone_in_all_stages(self):
+        # #318 review: the approved departure picture is the glyphs-on one; NBT_HUD_GLYPHS=0 is main's kill switch and
+        # draws main's own picture there, so the PR's "the same in both glyph modes" is the same picture at every stage
+        # of the one mode (and the mirror), which is what this test pinned.
         reference = {}
-        for mode in range(2):
-            for stage in range(5):
-                cells = render(stage, mode)
-                exits = [next(c for c in cells if c.get('data-type') == str(t)) for t in (44, 46)]
-                for cell in exits:
-                    polys = cell.findall('.//s:polygon', NS)
-                    self.assertEqual(len(polys), 3)  # departure arrow over context/route arcs; no exit number
-                    self.assertEqual([int(p.get('data-native-colour')) for p in polys], [3, 4, 4])
-                    self.assertNotIn('near', ''.join(cell.itertext()))
-                    wire = [p.attrib for p in polys]
-                    if stage == 0 and mode == 0:
-                        reference[cell.get('data-type')] = wire
-                    else:
-                        self.assertEqual(wire, reference[cell.get('data-type')])
-                for left, right in zip(exits[0].findall('.//s:polygon', NS), exits[1].findall('.//s:polygon', NS)):
-                    a = [tuple(map(int, p.split(','))) for p in left.get('points').split()]
-                    b = [tuple(map(int, p.split(','))) for p in right.get('points').split()]
-                    self.assertEqual(a, [(124-x, y) for x, y in b])
+        for stage in range(5):
+            cells = render(stage, 1)
+            exits = [next(c for c in cells if c.get('data-type') == str(t)) for t in (44, 46)]
+            for cell in exits:
+                polys = cell.findall('.//s:polygon', NS)
+                self.assertEqual(len(polys), 3)  # departure arrow over context/route arcs; no exit number
+                self.assertEqual([int(p.get('data-native-colour')) for p in polys], [3, 4, 4])
+                self.assertNotIn('near', ''.join(cell.itertext()))
+                wire = [p.attrib for p in polys]
+                if stage == 0:
+                    reference[cell.get('data-type')] = wire
+                else:
+                    self.assertEqual(wire, reference[cell.get('data-type')])
+            for left, right in zip(exits[0].findall('.//s:polygon', NS), exits[1].findall('.//s:polygon', NS)):
+                a = [tuple(map(int, p.split(','))) for p in left.get('points').split()]
+                b = [tuple(map(int, p.split(','))) for p in right.get('points').split()]
+                self.assertEqual(a, [(124-x, y) for x, y in b])
 
     def test_measured_near_indices_and_stable_geometry(self):
         samples = {}
         for scheme, active in (("day", 7), ("night", 5)):
-            cells = render(4, 0, scheme)
+            cells = render(4, 1, scheme)  # the unified near picture (mode 0 is main's kill-switch picture)
             turn = next(c for c in cells if c.get("data-type") == "6")
             polys = turn.findall(".//s:polygon", NS)
             indices = [int(p.get("data-native-colour")) for p in polys]
