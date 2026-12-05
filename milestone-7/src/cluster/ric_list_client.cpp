@@ -149,7 +149,7 @@ KombiListClient::~KombiListClient() {
     pthread_mutex_destroy(&mu_);
 }
 
-bool KombiListClient::enabled() { return nbt::envFlag("NBT_KOMBI_LIST") == 1; }
+bool KombiListClient::enabled() { return nbt::kombiListEnabled(); }
 
 std::string KombiListClient::hostFromEnv() {
     const char* e = getenv("NBT_KOMBI_LIST_HOST");

@@ -165,7 +165,7 @@ static nbt::AASession g_session;
 static nbt::kombinav::KombiNav g_kombiNav;   // Android Auto turn arrows on the J29 cluster / HUD (opt-in)
 static nbt::gesture::Sniffer g_gestureSniff;     // two-finger gesture -> next track in native audio (gesture_sniff.hpp)
 static nbt::riclist::KombiMedia g_kombiMedia;
-static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (NBT_KOMBI_LIST=1)
+static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (on unless NBT_KOMBI_LIST=0)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
@@ -2681,7 +2681,7 @@ int main(int argc, char* argv[]) {
         g_kombiList.start(nbt::ricown::KombiListClient::hostFromEnv(), nbt::ricown::KombiListClient::portFromEnv());
     }
     else
-        printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=1 turns it on)\n");
+        printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=0 in nbt-aad.env)\n");
     if (audio_mode == nbt::AUDIO_MODE_BT)
         printf("[Gesture] two-finger gesture capture off: audio mode is Bluetooth (iDrive skips the phone itself)\n");
     else if (nbt::envFlag("NBT_GESTURE_SNIFF") == 0)

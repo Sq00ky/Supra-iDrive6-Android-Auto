@@ -184,6 +184,9 @@ inline bool lciMediaKeysEnabled() {
 static const char* const kGestureMuteFlagName = "gesture-mute";
 inline bool gestureSkipEnabled() { return usbSettingOn(getenv("NBT_GESTURE_SKIP"), !flagSet(kGestureMuteFlagName)); }
 inline bool kombiTracksEnabled() { return usbSettingOn(getenv("NBT_KOMBI_TRACKS"), lciMediaKeysEnabled()); }
+// Now-playing list on the J29 cluster (cluster/ric_list_client.hpp, the HUD mirrors it). On by default since
+// v1.9.126 (car-tested as kl4); NBT_KOMBI_LIST=0 in nbt-aad.env turns it off, 1 keeps it on.
+inline bool kombiListEnabled() { return envFlag("NBT_KOMBI_LIST") != 0; }
 
 inline const char* clusterProfile(char* flag, size_t size) {
     const char* profile = getenv("NBT_CLUSTER");

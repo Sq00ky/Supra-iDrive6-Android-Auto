@@ -32,7 +32,7 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
 } // namespace
 
 CcsInput::CcsInput()
-    : pttAssistant_(false), lastRotary_(-1), wheelLog_(envFlag("NBT_KOMBI_LIST") == 1), cb_(NULL), user_(NULL),
+    : pttAssistant_(false), lastRotary_(-1), wheelLog_(kombiListEnabled()), cb_(NULL), user_(NULL),
       statusLogged_(0), ccsLogged_(0) {}
 
 bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {

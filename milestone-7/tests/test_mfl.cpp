@@ -18,6 +18,9 @@ int main() {
     const uint8_t zero[1] = { 0x00 };
     const uint8_t one[1] = { 0x01 };
     const uint8_t two[1] = { 0x02 };
+    // The cluster list is on by default (v1.9.126) and brings the thumb-wheel press with it; the sections below
+    // check the key bindings without it, the last one checks the default.
+    setenv("NBT_KOMBI_LIST", "0", 1);
 
     // ---- defaults: the wheel's skip buttons (511) and the head unit's buttons (C07): 02 = next, 01 = previous
     {
@@ -191,6 +194,19 @@ int main() {
         CHECK(readMflConfig().n == 4);
         unsetenv("NBT_KOMBI_TRACKS");
         CHECK(readMflConfig().n == 4);
+    }
+
+    // ---- NBT_KOMBI_LIST unset: the cluster list is on by default, so the thumb-wheel press is bound; =0 drops it
+    {
+        unsetenv("NBT_KOMBI_TRACKS"); unsetenv("NBT_KOMBI_TRACKS_PRESS"); unsetenv("NBT_KOMBI_LIST");
+        CHECK(kombiListEnabled());
+        MflConfig c = readMflConfig();
+        CHECK(c.n == 5 && c.b[4].fkt == 0xC31 && c.b[4].key == kMflWheelKey);
+        setenv("NBT_KOMBI_LIST", "1", 1);
+        CHECK(kombiListEnabled() && readMflConfig().n == 5);
+        setenv("NBT_KOMBI_LIST", "0", 1);
+        CHECK(!kombiListEnabled() && readMflConfig().n == 4);
+        unsetenv("NBT_KOMBI_LIST");
     }
 
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
