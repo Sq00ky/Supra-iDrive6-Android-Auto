@@ -150,6 +150,7 @@ private:
     // the junction view of the maneuver shown
     bool laid_out_;          // layout_ is the maneuver's (the destination keeps its flag)
     int layout_type_;        // its AA type, for the log
+    bool layout_roundabout_; // the maneuver is a roundabout: no junction view where the unified ring draws
     bool has_layout_;        // laid out, and its way stays on this picture buffer
     hudterm::Layout layout_;
     bool near_;              // due: from the main prompt (or near_m) until the next maneuver

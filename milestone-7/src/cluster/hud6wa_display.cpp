@@ -102,7 +102,7 @@ void addHides(Batch& b, const HudProfile& p) {
 Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow)
     : port_(port), p_(p), base_(p), shadow_(shadow), log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0), barRange_(0), barLevel_(-1),
-      laid_out_(false), layout_type_(0), has_layout_(false),
+      laid_out_(false), layout_type_(0), layout_roundabout_(false), has_layout_(false),
       near_(false), near_shown_(false), near_m_(0), stage_(0), stage_shown_(0), route_visible_(p.routeB),
       route_dirty_(false), lane_visible_(p.laneB), lanes_dirty_(false), idle_(false), idle_t_(0),
       scripts_(hudTextScripts()), refusals_seen_(0) {}
@@ -383,10 +383,10 @@ bool Hud6waDisplay::nearDue(const NavView& v, double* m) const {
 }
 
 void Hud6waDisplay::startManeuver(const NavView& v) {
-    laid_out_ = s_.junction && shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle).kind != kShapeRoundabout &&
-                junctionLayout(v.aa_type, v.has_exit_angle, v.exit_angle, v.has_exit_number,
-                               v.exit_number, k6wa.glyph, k6wa.canvas.y1, layout_);
+    laid_out_ = s_.junction && junctionLayout(v.aa_type, v.has_exit_angle, v.exit_angle, v.has_exit_number,
+                                             v.exit_number, k6wa.glyph, k6wa.canvas.y1, layout_);
     layout_type_ = v.aa_type;
+    layout_roundabout_ = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle).kind == kShapeRoundabout;
     fitLayout();
     near_ = false;
     near_m_ = 0;
@@ -403,10 +403,18 @@ void Hud6waDisplay::startManeuver(const NavView& v) {
 // On each buffer the layout is drawn scaled (fitJunction); where its way would still be cut off, the plain arrow.
 // Once it fits again, the time rule finds the junction view due on the next step.
 void Hud6waDisplay::fitLayout() {
-    has_layout_ = laid_out_ && junctionShows();
-    if (laid_out_ && !has_layout_)
-        log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
-            p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
+    // A roundabout keeps one picture through the approach, but only where #318's unified ring is what draws it: the
+    // measured F30 HUD (the 126x77 field with the factory arrow's glyph box). Every other profile -- 6wa/F20, 6wa-f15,
+    // the 176x126 cluster field, an env-pinned box -- keeps main's roundabout junction view, which is what those cars
+    // were built around and never had driven with the ring (review of #318). Checked here, not in startManeuver, so the
+    // buffer measured after the maneuver was laid out still lands on the right picture.
+    const bool ringOnly = layout_roundabout_ && unifiedHud(p_);
+    has_layout_ = laid_out_ && junctionShows() && !ringOnly;
+    if (laid_out_ && !has_layout_) {
+        if (ringOnly) log("type %d: a roundabout keeps the unified ring picture: no junction view", layout_type_);
+        else log("type %d: junction view would leave the %dx%d picture buffer: the plain arrow", layout_type_,
+                 p_.canvas.x1 - p_.canvas.x0 + 1, p_.canvas.y1 - p_.canvas.y0 + 1);
+    }
     if (!has_layout_) near_ = false;
 }
 
