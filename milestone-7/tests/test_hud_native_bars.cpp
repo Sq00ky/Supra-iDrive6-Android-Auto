@@ -46,6 +46,7 @@ static int draw(Core& c,uint32_t now=20,bool distance=false,int count=1) {
     }
     assert(normal==count);return n;
 }
+static int drainRestore(Core& c,uint32_t now);
 static void testProof() {
     for(int form=0;form<14;++form) {
         Core c(config());ready(c);ask(c);
@@ -91,7 +92,9 @@ static void testResetAndWhitelist() {
     most::Msg stale=incoming(kSetVisibility,most::kOpStartResultAck,setVisibility(21,false),host);stale.src=self;
     assert(!c.nativeSendAllowed(stale,generation,30));feed(c,size(),31);ask(c,32);assert(draw(c,33)==0);
     feed(c,size(),34);assert(draw(c,35)==2); // one new probe per registration identity
-    c.setLink(false,0,40);c.setLink(true,self,41);ask(c,42);assert(draw(c,43)==0);feed(c,size(),44);assert(draw(c,45)==2);
+    c.setLink(false,0,40);c.setLink(true,self,41);ask(c,42);
+    assert(drainRestore(c,43)==2); // the link drop gave the strips back to the cluster, so they are put back once
+    assert(draw(c,44)==0);feed(c,size(),44);assert(draw(c,45)==2);
     c.setHost(0x0140,50);assert(!c.measuredSize(w,h));c.setHost(host,51);ask(c,52);assert(draw(c,53)==0);
     feed(c,size(),54);assert(draw(c,55,true)==2); // distance redraw
     most::Msg moved=incoming(kGuidanceMovedFkt,most::kOpStatus,std::vector<uint8_t>(1,1));moved.fblock=kGuidanceFBlock;
@@ -154,6 +157,20 @@ static int drain(Core& c,uint32_t now,bool allowSize=false) {
         feed(c,incoming(m.fkt,most::kOpResultAck,m.data),now);
     }return hides;
 }
+// The pair in the other direction: SetVisibility(21,true) then (22,true), the same guarded calls as the hides.
+static int drainRestore(Core& c,uint32_t now) {
+    int n=0;most::Msg m;bool native;
+    while(c.next(now,m,&native)) {
+        if(native) {
+            assert(++n<=2);
+            assert(m.fkt==kSetVisibility&&m.data==setVisibility(20+n,true));
+            m.src=self;
+            assert(c.nativeSendAllowed(m,c.nativeGeneration(),now));
+        }
+        feed(c,incoming(m.fkt,most::kOpResultAck,m.data),now);
+    }
+    return n;
+}
 static void testReplyBarrierWithNativeBars() {
     Core c(config());ready(c);ask(c);feed(c,size(),1);
     Batch b("frame before text");b.add(kSetVisibility,setVisibility(1,true));
@@ -174,14 +191,47 @@ static void testF15DoesNotEnableNativeBars() {
     assert(draw(c)==0); // even a compact measured buffer does not grant the F30 hide capability to F15
     puts("  F15: compact measurement never enables the F30 native-bar hides");
 }
-static void testClearDoesNotHide() {
+static void testClearRestoresBars() {
     Core c(config());ready(c);ask(c);feed(c,size(),1);assert(draw(c)==2);
     Batch b("clear");b.add(kSetVisibility,setVisibility(1,false));
     b.add(kTextareaSetText,setText(3,""));b.add(kTextareaSetText,setText(4,""));
-    assert(c.submit(b,30)==kQueued);assert(drain(c,30)==0);
-    assert(draw(c,40,true)==0); // a distance alone must not hide native bars after our panel ended
+    assert(c.submit(b,30)==kQueued);
+    assert(drainRestore(c,30)==2);   // #346 review: our panel ended, so the strips are the cluster's again
+    assert(draw(c,40,true)==0);      // a distance alone must not hide native bars after our panel ended
     assert(draw(c,50)==2);
-    puts("  clear: panel-off never causes automatic hides, nor a later distance without a new panel-on");
+    puts("  clear: panel-off puts the hidden strips back, and a later distance without a new panel-on hides nothing");
+}
+// #346 review: the bars we hid come back when our own frame goes off, exactly once, and nothing hides them again while
+// the frame stays off.
+static void testFrameOffRestoresBars() {
+    Core c(config());ready(c);ask(c);feed(c,size(),1);assert(draw(c)==2);
+    Batch end("end");end.add(kSetVisibility,setVisibility(1,false));
+    assert(c.submit(end,40)==kQueued);assert(drainRestore(c,40)==2);
+    assert(draw(c,44,true)==0); // the frame is off: a distance is not a new frame-on
+    end.calls.clear();end.add(kSetVisibility,setVisibility(1,false));
+    assert(c.submit(end,50)==kQueued);
+    most::Msg m;bool native;while(c.next(50,m,&native)){assert(!native);feed(c,incoming(m.fkt,most::kOpResultAck,m.data),50);}
+    assert(draw(c,60)==2); // a new frame-on hides them again
+    puts("  frame off: the hidden native strips are put back once, a later frame-on hides them again");
+}
+// The terminal leaving ready (a factory navigation drawing again) gives the strips back too, and a restore the client
+// refuses is not a failure.
+static void testLeaveReadyRestoresBars() {
+    Core c(config());ready(c);ask(c);feed(c,size(),1);assert(draw(c)==2);
+    feed(c,incoming(kSetVisibility,most::kOpStartResultAck,setVisibility(5,true),nav),40);
+    assert(c.status()==kNavActive);
+    most::Msg m;bool native;
+    int n=0;
+    while(c.next(40,m,&native)) {
+        if(native) {assert(++n<=2);assert(m.data==setVisibility(20+n,true));m.src=self;
+                    assert(c.nativeSendAllowed(m,c.nativeGeneration(),40));}
+        break;   // one call at a time: the rest of this test drives the refusal
+    }
+    assert(n==1);
+    assert(c.wasRestore(m));
+    c.nativeNotSent(m,41,41);   // the client refused the send: run() skips sendFailed for a restore, nothing fails
+    assert(c.status()==kNavActive&&!c.busy());
+    puts("  leaving ready: the strips go back, and a refused restore is dropped instead of failing the terminal");
 }
 static void testPinnedRedraw() {
     for(int pinned=0;pinned<2;++pinned)for(int media=0;media<2;++media) {
@@ -297,4 +347,24 @@ static void testRegistrationProof() {
     }
     puts("  identity: same/new-address re-registration and registry removal/reappearance re-probe before hides");
 }
-int main(){testProof();testResetAndWhitelist();testNewIdentityNeedsFrame();testSendWaitClock();testLateNativeCopies();testReplyBarrierWithNativeBars();testF15DoesNotEnableNativeBars();testPinnedRedraw();testClearDoesNotHide();testLockedSend();testRegistrationProof();puts("native HUD bars: PASS");}
+// The pair in the other direction, as the fake DSI client saw it.
+static int sentShow(int h) {
+    int n=0;std::vector<fake_dsi::Call> calls=fake_dsi::snapshot();
+    for(size_t i=0;i<calls.size();++i)if(calls[i].id==most::kReqProcessMessage){most::View v;
+        assert(most::parseView(&calls[i].payload[4],calls[i].payload.size()-4,v));
+        if(v.fkt==kSetVisibility&&v.len==3&&v.data[1]==h&&v.data[2])++n;}
+    return n;
+}
+// #346 review: stopping the terminal puts the strips back too, so a stopped daemon does not leave the compact F30 HUD
+// without its own speed bars.
+static void testStopRestoresBars() {
+    most::Client client;State s;HudTerminal t(config());setup(client,t,s);
+    Batch b("frame");b.add(kSetVisibility,setVisibility(1,true));assert(t.submit(b)==kQueued);waitFlag(s,&State::frame);
+    deliverTerminal(t,incoming(kSetVisibility,most::kOpResultAck,setVisibility(1,true)));
+    assert(t.waitIdle(1000)&&sentHide(21)==1&&sentHide(22)==1);
+    t.stop();
+    assert(sentShow(21)==1&&sentShow(22)==1);
+    fake_dsi::setRequestHook(0,0);
+    puts("  stop: the hidden native strips are put back before the send thread goes");
+}
+int main(){testProof();testResetAndWhitelist();testNewIdentityNeedsFrame();testSendWaitClock();testLateNativeCopies();testReplyBarrierWithNativeBars();testF15DoesNotEnableNativeBars();testPinnedRedraw();testClearRestoresBars();testFrameOffRestoresBars();testLeaveReadyRestoresBars();testStopRestoresBars();testLockedSend();testRegistrationProof();puts("native HUD bars: PASS");}

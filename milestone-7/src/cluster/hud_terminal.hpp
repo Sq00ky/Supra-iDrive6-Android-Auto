@@ -136,6 +136,12 @@ public:
     void identityChanged(); // discard native-bar proof, retain legacy geometry and re-arm its one-shot probe
     uint32_t nativeGeneration() const { return nativeGeneration_; }
     bool nativeSendAllowed(const most::Msg& actual, uint32_t generation, uint32_t now);
+    void requestNativeRestore(uint32_t now);   // stop()/detach: put the hidden native bars back, best effort
+    bool nativeRestorePending() const { return restoreDue_ || sendingRestore_; }
+    // The calls that put the native strips back (21/22, true): a send of one that fails is never a terminal failure.
+    bool wasRestore(const most::Msg& m) const {
+        return m.fkt == kSetVisibility && (m.data == setVisibility(21,true) || m.data == setVisibility(22,true));
+    }
     void nativeNotSent(const most::Msg& m, uint32_t stamp, uint32_t now);
     void sendFailed(uint32_t now);
 
@@ -168,6 +174,8 @@ private:
     bool merge(Batch& into, const Batch& b);
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
+    bool installNativeRestore();
+    bool nativeBarsHeld() const { return barsHidden_; }
     void dropWork(uint32_t now);
     void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
@@ -206,6 +214,13 @@ private:
     std::vector<uint8_t> movedTo_;   // the last place the cluster named in kGuidanceMovedFkt
     bool haveMovedTo_;
     bool compactSize_, proofPending_, currentNative_, ownFrameOn_;
+    // #346 review: the bars we hid are put back when our frame goes off, when the terminal leaves ready or detaches, and
+    // on stop -- a best-effort SetVisibility(21/22, true) that is never waited for and never fails the terminal.
+    bool barsHidden_;        // SetVisibility-off sent on 21/22 and not put back yet
+    bool sendingRestore_;    // the batch in flight is that restore (sends with or without kReady)
+    bool frameOffSeen_;      // the batch that just finished switched our own panel off
+    bool sendingHide_;       // the batch in flight is the hides, so barsHidden_ is only set once they went out
+    bool restoreDue_;        // a restore is owed, but a batch or the link keeps it waiting
     uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
