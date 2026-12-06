@@ -65,6 +65,7 @@ SRCS = src/main.cpp \
        src/cluster/j29_display.cpp \
        src/cluster/nav_core.cpp \
        src/cluster/hud_terminal.cpp \
+       src/cluster/6wb_display.cpp \
        src/cluster/hud6wa_display.cpp \
        src/cluster/ric_media.cpp \
        src/cluster/ric_list_client.cpp \
@@ -120,7 +121,8 @@ RHMI_LIBS = $(wildcard $(RHMI_LIBDIR)/libAppFramework.A.so $(RHMI_LIBDIR)/libCor
 .PHONY: rhmiapp
 rhmiapp: rhmiapp/libNbtAad.so
 
-rhmiapp/libNbtAad.so: rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp rhmiapp/cds_parse.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+rhmiapp/libNbtAad.so: rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp rhmiapp/cds_parse.hpp src/radio/cds_tuner.hpp \
+                      src/favourite_colour.hpp src/favourite_picker.hpp src/cluster/6wb_settings.hpp
 	@echo [BUILD] PluginApp $@
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
 	@echo [DONE] Built $@ - install with NbtAad.manifest, NbtAad.xml, NbtAad_ALL_*.zip into Plugins/NbtAad

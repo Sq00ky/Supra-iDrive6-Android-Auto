@@ -33,6 +33,10 @@ auto = next(c for c in vehicle.iter('radiobutton') if c.get('text') == 'Auto')
 assert cyrillic.get('action') != auto.get('action'), 'Cyrillic and manufacturer Auto share an action'
 assert handlers[cyrillic.get('action')] == 'onHudCyrillicToggle'
 assert handlers[auto.get('action')] == 'onVehiclePick<0>'
+profiles = next(s for s in main.find('hmiStates') if s.get('id') == '54')
+street_scroll = next(c for c in profiles.iter('checkbox') if c.get('text') == 'Scroll long street names')
+assert street_scroll.find("properties/property[@id='3']").get('value') == 'false'
+assert handlers[street_scroll.get('action')] == 'on6wbStreetScrollToggle'
 # The radio tile checkbox is opt-in: it must exist on the Settings page, be wired to its own handler and restart
 # nbt-aad on the way out like every other Settings control.
 radio = next(c for c in main.iter('checkbox') if c.get('text') == 'Show iDrive radio in Android Auto')

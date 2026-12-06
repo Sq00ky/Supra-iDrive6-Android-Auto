@@ -102,6 +102,16 @@ struct LaneDirection {
 };
 typedef std::vector<LaneDirection> AaLane;
 
+inline bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].size() != b[i].size()) return false;
+        for (size_t k = 0; k < a[i].size(); ++k)
+            if (a[i][k].shape != b[i][k].shape || a[i][k].highlighted != b[i][k].highlighted) return false;
+    }
+    return true;
+}
+
 struct NavView {
     int aa_type;             // Maneuver TYPE_*
     std::string road;

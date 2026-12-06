@@ -20,9 +20,9 @@ LDLIBS   := -lpthread -lssl -lcrypto -lm
 # The vendored speexdsp resampler, built as C the way the daemon builds it.
 SPEEX := $(ROOT)/src/audio/speex.c
 
-# The guidance runtime with both cluster drivers (KombiNav creates either).
+# The guidance runtime (KombiNav selects the cluster driver).
 SRC_KOMBI_NAV := src/cluster/j29_client.cpp src/cluster/j29_display.cpp src/cluster/nav_core.cpp \
-                 src/cluster/hud6wa_display.cpp src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
+                 src/cluster/6wb_display.cpp src/cluster/hud6wa_display.cpp src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 
 # Each test and the daemon sources it links (beyond its own .cpp).
 SRC_test_aa_frames         :=
@@ -71,6 +71,7 @@ SRC_test_cds_parse         :=
 SRC_test_cds_tuner         :=
 SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
+SRC_test_6wb               := $(SRC_KOMBI_NAV)
 SRC_test_hud_bmw           :=
 SRC_test_hud_native_bars   := $(SRC_KOMBI_NAV)
 SRC_test_hud_terminal      := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
@@ -246,7 +247,7 @@ endef
 $(foreach t,$(TESTS),$(eval $(call TEST_RULES,$(t))))
 
 # With multiple source files, -MF records only the last one's headers. Rebuild the HUD integrations for glyph changes.
-$(OUT)/test_hud6wa $(OUT)/test_kombi_nav $(OUT)/test_j29_golden: $(wildcard $(ROOT)/src/cluster/*.hpp)
+$(OUT)/test_6wb $(OUT)/test_hud6wa $(OUT)/test_kombi_nav $(OUT)/test_j29_golden: $(wildcard $(ROOT)/src/cluster/*.hpp)
 
 # This one #includes aa_session.cpp, so it is not in its SRC list, and with several sources -MF keeps only the last one's
 # dependencies: without this line, a change to the session would not rebuild it.

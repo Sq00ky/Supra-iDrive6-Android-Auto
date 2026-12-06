@@ -105,7 +105,7 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 >     no arrow and no distance (direction 0, car-verified on the J29). It also shows in the HUD. A real Android Auto
 >     turn replaces it; it is cancelled when playback stops. Tuning: `NBT_KOMBI_MEDIA_DIR`, `_DIST`, `_UNIT`,
 >     `_CHARS`, and the search mode `NBT_KOMBI_MEDIA_CYCLE=dir|unit`.
->   - `6wb`: no driver yet, nothing is shown.
+>   - `6wb`: maneuver, street, distance, approach bar and lane guidance on the instrument cluster.
 >   `NBT_KOMBI_MEDIA` belongs to this feature.
 > - **Native Functionality Media Controls Restore (beta)** (the old "Media Controls for LCI Steering Wheels") now also
 >   turns on, in native audio mode, the Android Auto track title in the J29 cluster's track list and the thumb-wheel
