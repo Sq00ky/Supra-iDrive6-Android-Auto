@@ -11,6 +11,16 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.131 / rhmiapp-106: the Android Auto map in the instrument cluster (and HUD).**
+> - **#232** (@ryseek): Google Maps' second map (the phone's cluster display) is decoded in hardware and shown in the
+>   cluster's navigation area over the factory picture-in-picture link. Settings **Cluster map profile**: Off,
+>   Automatic, Toyota Supra (J29), BMW G30, Rolls-Royce IC High HUD, BMW F-series 6WB HUD (two layouts). Details in
+>   [src/cluster/video/README.md](src/cluster/video/README.md).
+> - Car-tested on a J29 (NBTevo_T21424I): the map shows at 460x237 in the cluster with the **ignition fully on**. In
+>   diagnostic mode (ignition without READY) the cluster accepts the session and asks for the picture but keeps its
+>   video input off, so it stays blank there. Also checked against the J29 cluster firmware 006_001_002 in HMIEmu.
+> - The Makefile creates its object folders with cmd.exe too (the Windows SDP host has no `mkdir -p`).
+>
 > **v1.9.130 / rhmiapp-105: iDrive radio in the Android Auto media tile (opt-in), USB offer popup (opt-in),
 > `--screenshot`, Stop/Restart during start-up, radio and Bluetooth pages no longer pull Android Auto off the screen.**
 > - **#366** (@sabifa): the iDrive radio (DAB and FM, station, text and art) as a source in Android Auto's media tile.
