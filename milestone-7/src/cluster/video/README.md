@@ -138,7 +138,7 @@ test.
 
 ## Runtime integration
 
-Install `nbt-aad` and `kombi-player` in `/opt/aa/`, plus the matching five RHMI
+Install `nbt-aad` and `kombi-player` side by side in `/opt/aa/` (an NBTApps install puts both in its app folder; the daemon starts the player from its own folder), plus the matching five RHMI
 plugin files in `/opt/hmi/ID5/data/ro/Plugins/NbtAad/`. The release consists of
 `nbt-aad`, `kombi-player` and `Releases.zip`. See the
 [installation guide](../../../../install.md#g30-cluster-map-build).

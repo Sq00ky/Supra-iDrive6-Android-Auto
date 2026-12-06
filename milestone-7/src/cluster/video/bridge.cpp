@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "native/qnx_abi.hpp"
+#include "nbt_paths.hpp"
 #include <pthread.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -166,9 +167,11 @@ static void* worker(void*) {
     uint32_t retry = 0;
     const char* path = video_environment("NBT_CLUSTER_SERVICE", "NBT_G30_CLUSTER_SERVICE");
     bool legacy = path && *path;
+    // The player sits next to the daemon: /opt/aa on a hand install, the app folder on an NBTApps install.
+    const nbt::FilePath default_player = nbt::appFile("kombi-player");
     if (!legacy) {
         path = video_environment("NBT_CLUSTER_PLAYER", "NBT_G30_CLUSTER_PLAYER");
-        if (!path || !*path) path = "/opt/aa/kombi-player";
+        if (!path || !*path) path = default_player.c_str();
     }
     const char* external = video_environment("NBT_CLUSTER_EXTERNAL_PLAYER", "NBT_G30_CLUSTER_EXTERNAL_PLAYER");
     PlayerService service(path, legacy, external && !strcmp(external, "1"));
