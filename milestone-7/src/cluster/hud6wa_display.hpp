@@ -75,7 +75,6 @@ HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p, int scripts); 
 int hudTextScripts();   // kTextAll; kTextLatin (or kTextCyrillic) when the extended set is off (hud-ascii / NBT_HUD_UNICODE=0)
 const char* hudUnitText(int aa_unit);   // "m", "km", "mi", "ft", "yd"; "" when unknown
 
-bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b);
 
 // The far view: the straight arrow in p's glyph box, where the near view's arrow goes, and the next maneuver's
 // symbol, small, in icon.

@@ -78,6 +78,7 @@
 #include "../src/cluster/video_settings.hpp"
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
 #include "idrive_reboot.hpp"    // "Restart iDrive" row: confirmation + guard logic (host-tested)
+#include "../src/cluster/6wb_settings.hpp"
 #include "../src/favourite_colour.hpp"
 #include "../src/status_hint.hpp"
 #include <vector>
@@ -351,8 +352,8 @@ const long        kAutostartDelayS = 15;
 // updateModel(274, table); state property 24 = 3). Plain labels / Richtext labels are one row, cut at ~34 characters.
 const unsigned    kAboutModel      = 37;
 // HUD profile (rhmiapp-82): radio buttons, BMW's own pattern (SecurityMenu.xml:1159). The
-// choice is one word in /var/opt/aa/cluster; nbt-aad reads it when NBT_CLUSTER is unset. 6WB has no display
-// driver yet, so it is offered with that stated and the daemon says so rather than quietly doing 6WA's job.
+// choice is one word in /var/opt/aa/cluster; nbt-aad reads it when NBT_CLUSTER is unset.
+// Выбор сохраняется в /var/opt/aa/cluster и используется, если NBT_CLUSTER не задан.
 const char* const kClusterFlag       = "cluster";
 const unsigned    kClusterState      = 54;
 // Car manufacturer choice (rhmiapp-96): /var/opt/aa/vehicle -> the daemon exports NBT_VEHICLE at start, and
@@ -369,6 +370,10 @@ std::string g_vehicleAtEntry;
 const unsigned    kClusterModels[]  = { 401, 402, 403, 455, 483 };
 const char* const kClusterValues[]  = { "j29", "6wa", "6wb", "6wa-f15", "6wa-f30" };
 const int kClusterCount = sizeof(kClusterValues) / sizeof(kClusterValues[0]);
+const int k6wbChoice = 2;
+const unsigned kAct6wbStreetScroll = 508;
+const unsigned k6wbStreetScrollModel = 509;
+const unsigned k6wbStreetScrollCheckbox = 511;
 const unsigned    kAboutText       = 17;
 // "Save logs to USB" checkbox (rhmiapp-10): <checkbox action="26" model="38"> in hmiState 14, flag
 // usblog (nbt::usblog). Off = no log files at all; on = both logs on the first /mnt/umass* stick.
@@ -2293,9 +2298,31 @@ int clusterChoice() {
     return -1;
 }
 
+bool show6wbStreetScrollFor(int choice) {
+    char profile[24];
+    if (envFileText("NBT_CLUSTER", profile, sizeof(profile)) && profile[0])
+        return strcmp(profile, kClusterValues[k6wbChoice]) == 0;
+    return choice == k6wbChoice;
+}
+
+void show6wbStreetScroll(bmw::PluginApp* app, int choice) {
+    app->updateModel(k6wbStreetScrollModel, nbt::streetScroll6wbEnabled());
+    bmw::Parcel visible(show6wbStreetScrollFor(choice));
+    app->setProperty(k6wbStreetScrollCheckbox, kPropVisible, visible);
+}
+
+bool on6wbStreetScrollToggle(void*, const bmw::Parcel&) {
+    const int choice = clusterChoice();
+    if (show6wbStreetScrollFor(choice))
+        flipFlag(nbt::k6wbStreetScrollOffFlag, "6WB street scrolling", false);
+    if (g_app) show6wbStreetScroll(g_app, choice);
+    return true;
+}
+
 void showClusterType(bmw::PluginApp* app) {
     const int sel = clusterChoice();
     for (int i = 0; i < kClusterCount; ++i) app->updateModel(kClusterModels[i], i == sel);
+    show6wbStreetScroll(app, sel);
     alog("settings: HUD profile %s", sel < 0 ? "(unset: NBT_CLUSTER or j29)" : kClusterValues[sel]);
 }
 
@@ -2306,7 +2333,7 @@ bool onClusterPick(int which) {
 }
 bool onClusterJ29(void*, const bmw::Parcel&) { return onClusterPick(0); }
 bool onCluster6wa(void*, const bmw::Parcel&) { return onClusterPick(1); }
-bool onCluster6wb(void*, const bmw::Parcel&) { return onClusterPick(2); }
+bool onCluster6wb(void*, const bmw::Parcel&) { return onClusterPick(k6wbChoice); }
 const int kF15Choice = 3;
 bool onCluster6waF15(void*, const bmw::Parcel&) { return onClusterPick(kF15Choice); }
 bool onCluster6waF30(void*, const bmw::Parcel&) { return onClusterPick(4); }
@@ -3795,6 +3822,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 413, &onCluster6wb);
     addAction(self, 415, &onCluster6waF15);
     addAction(self, 482, &onCluster6waF30);
+    addAction(self, kAct6wbStreetScroll, &on6wbStreetScrollToggle);
     addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
     addAction(self, 423, &onVehiclePick<2>); addAction(self, 424, &onVehiclePick<3>);
     addAction(self, 425, &onVehiclePick<4>);

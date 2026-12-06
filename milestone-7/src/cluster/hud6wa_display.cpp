@@ -67,16 +67,6 @@ HudTexts hudTexts(const NavView& v, const HudProfile& p, int scripts) {
     return t;
 }
 
-bool sameLanes(const std::vector<AaLane>& a, const std::vector<AaLane>& b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (a[i].size() != b[i].size()) return false;
-        for (size_t k = 0; k < a[i].size(); ++k)
-            if (a[i][k].shape != b[i][k].shape || a[i][k].highlighted != b[i][k].highlighted) return false;
-    }
-    return true;
-}
-
 namespace {
 // A picture's items into handle h: fill colour and line width sent whenever they change.
 void addItems(Batch& b, uint16_t h, const Picture& pic, bool resetWidth = false) {

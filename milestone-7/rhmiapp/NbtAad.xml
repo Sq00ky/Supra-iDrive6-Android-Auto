@@ -44,6 +44,7 @@
       <raAction id="413"/>
       <raAction id="415"/>
       <raAction id="482"/>
+      <raAction id="508"/>
       <raAction id="83"/>
       <raAction id="87"/>
       <raAction id="91"/>
@@ -114,6 +115,8 @@
       </textIdModel>
       <raBoolModel id="483"/>
       <textIdModel id="484" textId="409"><synonyms/></textIdModel>
+      <raBoolModel id="509"/>
+      <textIdModel id="510" textId="410"><synonyms/></textIdModel>
       <raBoolModel id="455"/>
       <textIdModel id="417" textId="408">
         <synonyms/>
@@ -412,6 +415,9 @@
           <radiobutton action="415" id="416" model="455" text="F-Series (6WA-F15)" textModel="417"/>
           <radiobutton action="482" id="485" model="483" text="F-Series (6WA-F30)" textModel="484"/>
           <radiobutton action="413" id="410" model="403" text="..." textModel="406"/>
+          <checkbox action="508" id="511" model="509" text="Scroll long street names" textModel="510">
+            <properties><property id="3" value="false"/></properties>
+          </checkbox>
         </components>
       </hmiState>
 
