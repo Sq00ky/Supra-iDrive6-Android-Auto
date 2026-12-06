@@ -11,6 +11,23 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.130 / rhmiapp-105: iDrive radio in the Android Auto media tile (opt-in), USB offer popup (opt-in),
+> `--screenshot`, Stop/Restart during start-up, radio and Bluetooth pages no longer pull Android Auto off the screen.**
+> - **#366** (@sabifa): the iDrive radio (DAB and FM, station, text and art) as a source in Android Auto's media tile.
+>   Opt-in: Settings **Show iDrive radio in Android Auto** or `NBT_RADIO_TILE=1`. Review fixes: the tile is not
+>   "playing" while USB / Bluetooth plays; channel 18 is advertised only when the tile attached.
+> - **#331** (@Pitros, #234): the FM page iDrive raises when the tuner follows a station (523, 1325) no longer makes
+>   Android Auto step aside; iDrive goes straight back to it. **#426**: the same for the `Bluetooth: <phone>` notice
+>   (context 1013) NBTevo_K shows after the phone's SPP request; `NBT_AA_CAR_KEEP` lists such contexts.
+> - **#419** (@supermegamau): `NBT_USB_OFFER=1` offers a switch to USB with a knob push while on Wi-Fi (opt-in).
+> - **#401** (@FreZZZeR): Stop and Restart work while nbt-aad is still starting; Restart restarts even when the
+>   daemon's pid cannot be verified.
+> - **#379** (@sabifa): `nbt-aad --screenshot > shot.png` captures the head unit display.
+> - **#427** (@adziusmaster): the phone closing Bluetooth after accepting Wi-Fi counts as joining in handshake mode 0.
+>   **#374** (@sabifa): `NBT_USB_LOG_KEEP` keeps more than one old USB log. **#435** (@ashefi): long right-to-left
+>   titles in the J29 cluster list are cut at their end.
+> - Host-tested (132) and built; the radio tile was driven on an F30 with DAB, the rest by the PR authors.
+>
 > **v1.9.129 / rhmiapp-104: 6WA HUD guidance like the iDrive navigation, F30 HUD artwork, HUD fixes.**
 > - **#420** (@sabifa): on the F30's HUD (default `6wa` profile, picture field measured at 126x77) the guidance follows
 >   the factory navigation: a far view the whole way, BMW's junction views and the lanes on the approach, the near
