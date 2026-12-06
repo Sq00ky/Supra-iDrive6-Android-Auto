@@ -21,6 +21,8 @@
       <raAction id="470"/>
       <raAction id="173"/>
       <hmiAction id="1490" target="19"/>
+      <hmiAction id="1530" target="20"/>
+      <raAction id="1533"/>
       <raAction id="1494"/>
       <raAction id="1495"/>
       <raAction id="1496"/>
@@ -144,6 +146,10 @@
         <synonyms/>
       </textIdModel>
       <textIdModel id="1493" textId="100004"><synonyms/></textIdModel>
+      <!-- Cluster panel page (state 20): what the cluster's guidance panel shows while no turn is up. -->
+      <textIdModel id="1532" textId="100009"><synonyms/></textIdModel>
+      <raBoolModel id="1534"/>
+      <textIdModel id="1535" textId="100010"><synonyms/></textIdModel>
       <raBoolModel id="1500"/>
       <textIdModel id="1504" textId="100005"><synonyms/></textIdModel>
       <raBoolModel id="1501"/>
@@ -357,7 +363,7 @@
           <button action="1490" id="1491" model="1493" text="Cluster map profile"/>
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
           <checkbox action="167" id="169" model="170" text="Show directions at any distance" textModel="168"/>
-          <checkbox action="470" id="473" model="471" text="Song title in gauge cluster" textModel="472"/>
+          <button action="1530" id="1531" model="1532" text="Cluster panel"/>
           <checkbox action="173" id="174" model="175" text="Disable logging (performance test)" textModel="176"/>
           <checkbox action="174" id="180" model="177" text="Prompts on car radio (BT, beta)" textModel="178"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
@@ -429,6 +435,16 @@
           <radiobutton action="1514" id="1517" model="1515" text="Rolls-Royce IC High HUD" textModel="1516"/>
           <radiobutton action="1518" id="1521" model="1519" text="BMW F-series 6WB HUD" textModel="1520"/>
           <radiobutton action="1522" id="1525" model="1523" text="BMW F-series 6WB HUD (NBT layout)" textModel="1524"/>
+        </components>
+      </hmiState>
+      <!-- Appended last: plugin state ids are 50000 + XML order, and state 13 must stay 50002. -->
+      <hmiState id="20" parentId="14" text="Cluster panel" textModel="1532">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <checkbox action="470" id="473" model="471" text="Song title in gauge cluster" textModel="472"/>
+          <checkbox action="1533" id="1536" model="1534" text="Day and time when no song plays" textModel="1535"/>
         </components>
       </hmiState>
       </hmiStates>

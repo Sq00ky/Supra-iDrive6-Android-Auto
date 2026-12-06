@@ -201,6 +201,12 @@ public:
     static bool mediaSettingOn();
     static const char* kMediaFlagFile;    // <data dir>/kombi-media
     static const char* kMediaManualFile;  // /opt/aa/kombi-media
+    // "Day and time when no song plays" (iDrive: Settings > Cluster panel): the idle text is the local day and time
+    // ("Sun 6:42 PM") whenever the song title has nothing to show. NBT_KOMBI_CLOCK if set, else these flag files;
+    // NBT_KOMBI_CLOCK_24H=1 = "Sun 18:42".
+    static bool clockSettingOn();
+    static const char* kClockFlagFile;    // <data dir>/kombi-clock
+    static const char* kClockManualFile;  // /opt/aa/kombi-clock
     static const char* kShownFile;    // /dev/shmem/nbt-aad-kombi-nav.shown: an arrow may be up (survives a SIGKILL)
     // How `sloginfo -w` is started, tried in this order until one works (the HU's posix_spawn refused all paths on
     // the car, 2026-11-01): posix_spawn with file actions, QNX spawn() with an fd map (QNX only), popen.
@@ -222,6 +228,8 @@ private:
     static bool quitting(void* self);
     bool enabledNow() const;
     bool mediaEnabledNow() const;
+    bool clockEnabledNow() const;
+    std::string clockText() const;
     void markShown(bool on, bool force = false);
 
     pthread_mutex_t mu_;
@@ -241,10 +249,13 @@ private:
     bool yield_enabled_;
     int forced_;                 // NBT_KOMBI_NAV: -1 unset, 0 off, 1 on
     int media_forced_;           // NBT_KOMBI_MEDIA: -1 unset, 0 off, 1 on
+    int clock_forced_;           // NBT_KOMBI_CLOCK: -1 unset, 0 off, 1 on
+    bool clock_24h_;             // NBT_KOMBI_CLOCK_24H=1
 
     // worker-thread state
     bool enabled_;
     bool media_enabled_;
+    bool clock_enabled_;
     double t_setting_;
     bool prev_guidance_;
     bool disabled_session_;      // KOMBI rejected a frame: off until the next session

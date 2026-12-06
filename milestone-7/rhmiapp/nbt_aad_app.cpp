@@ -451,6 +451,13 @@ const char* const kAnyDistFlag      = "kombi-nav-anydist";
 const unsigned    kActKombiMedia    = 470;
 const unsigned    kKombiMediaModel  = 471;
 const char* const kKombiMediaFlag   = "kombi-media";
+// "Day and time when no song plays" on the Cluster panel page (state 20, opened from Settings by hmiAction 1530):
+// <checkbox action="1533" id="1536" model="1534" textModel="1535">. Flag file kombi-clock, read by nbt-aad every
+// second (cluster/nav_core.cpp); NBT_KOMBI_CLOCK in nbt-aad.env wins. The song title box moved to that page too.
+const unsigned    kClusterPanelState = 20;
+const unsigned    kActKombiClock    = 1533;
+const unsigned    kKombiClockModel  = 1534;
+const char* const kKombiClockFlag   = "kombi-clock";
 // "Switch 2 Finger Gesture to Mute", off by default: <checkbox action="474" id="477" model="475" textModel="476">.
 // Off: in native audio nbt-aad turns the two-finger gesture into next track. On: it sends nothing (two fingers is set
 // to mute in iDrive, which mutes by itself). Flag read by nbt-aad at every gesture (src/nbt_env.hpp
@@ -3100,6 +3107,29 @@ bool onKombiMediaToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     if (g_runApp) showKombiMedia(g_runApp);
     return true;
 }
+bool g_kombiClockShown = false;
+bool kombiClockOn() { return nbt::flagSet(kKombiClockFlag); }
+void showKombiClock(bmw::PluginApp* app) {
+    app->updateModel(kKombiClockModel, kombiClockOn());
+    g_kombiClockShown = true;
+}
+bool onKombiClockToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kKombiClockFlag,
+                   "Day and time in gauge cluster when no song plays (NBT_KOMBI_CLOCK in nbt-aad.env wins; nbt-aad "
+                   "reads it every second)");
+    if (g_runApp) showKombiClock(g_runApp);
+    return true;
+}
+// The Cluster panel page: both boxes re-read their flag files whenever it is entered.
+bool onClusterPanelFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) {
+        showKombiMedia(g_app);
+        showKombiClock(g_app);
+    }
+    return true;
+}
 
 bool g_gestureMuteShown = false;
 bool gestureMuteOn() { return nbt::flagSet(kGestureMuteFlag); }
@@ -3228,6 +3258,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_anyDistShown) showAnyDist(app);
     if (!g_kombiVideoShown) showKombiVideo(app);
     if (!g_kombiMediaShown) showKombiMedia(app);
+    if (!g_kombiClockShown) showKombiClock(app);
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
@@ -3653,6 +3684,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActCpCompat, &onCpCompatToggle);
     addAction(self, kActAnyDist, &onAnyDistToggle);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
+    addAction(self, kActKombiClock, &onKombiClockToggle);
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
@@ -3691,6 +3723,10 @@ bool appOnInit(bmw::PluginApp* self) {
         map.object = self;
         map.stub = &onMapProfileFocus;
         self->addHandler(kMapProfileState, kHandlerFocus, map);
+        bmw::ActionDelegate panel;
+        panel.object = self;
+        panel.stub = &onClusterPanelFocus;
+        self->addHandler(kClusterPanelState, kHandlerFocus, panel);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;
