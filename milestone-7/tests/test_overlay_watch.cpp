@@ -321,6 +321,39 @@ int main() {
         assert(w2.allow(0x00000200u) && w2.allow(0x00000300u) && !w2.allow(0x00000400u));
         printf("radio re-hold guard OK\n");
     }
+    // Kept notices (#426): 1013 'Bluetooth: <phone>' by default; NBT_AA_CAR_KEEP replaces the list.
+    {
+        nbt::KeepList k;
+        assert(k.has(1013) && k.size() == 1 && !k.has(523) && !k.has(681));
+        nbt::KeepList unset;
+        unset.parse(NULL);                                                   // not in nbt-aad.env: defaults stay
+        assert(unset.has(1013) && unset.size() == 1);
+        nbt::KeepList mine;
+        mine.parse("1013,2044 77");                                          // any separators
+        assert(mine.has(1013) && mine.has(2044) && mine.has(77) && mine.size() == 3);
+        nbt::KeepList other;
+        other.parse("2044");                                                 // replaces, does not add
+        assert(other.has(2044) && !other.has(1013) && other.size() == 1);
+        nbt::KeepList none;
+        none.parse("none");
+        assert(none.size() == 0 && !none.has(1013));
+        nbt::KeepList zero;
+        zero.parse("0");
+        assert(zero.size() == 0);
+        nbt::KeepList bad;
+        bad.parse("50002,-5,1013,1013");                                     // own states / junk / duplicates
+        assert(bad.size() == 1 && bad.has(1013));
+        nbt::KeepList big;
+        big.parse("1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18");
+        assert(big.size() == nbt::KeepList::kMax && big.has(16) && !big.has(17));
+        // With Show iDrive warnings on, a kept notice goes on the ignore list like a radio page: no step-aside.
+        OverlayWatch w;
+        assert(w.addIgnore(1013));
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.onContext(1013, false, false, AA, 5000);
+        assert(w.poll(5400, AA, false, false) == OverlayWatch::NONE && !w.takeAside(6000) && !w.isAside());
+        printf("kept notices OK\n");
+    }
     printf("test_overlay_watch: all passed\n");
     return 0;
 }

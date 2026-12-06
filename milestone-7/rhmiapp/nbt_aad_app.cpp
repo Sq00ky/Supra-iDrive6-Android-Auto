@@ -1402,40 +1402,77 @@ void owInit() {
          "never for the radio pages 523,1325%s%s", list[0] ? " or contexts " : "", list);
 }
 
-// ---- radio page raised by an AF switch (#234) -------------------------------------------------------------------
+// ---- radio page raised by an AF switch (#234), iDrive notices that come and go (#426) ----------------------------
 // Put iDrive straight back on state 13. CDS reports the page just before state 13 loses the focus, so if it still has
 // it, onAaFocus() does the re-hold.
 void fireHold(bmw::PluginApp* app, const char* why);
 nbt::RadioRehold g_radioRehold;
 uint32_t g_radioPendingMs = 0;
 int g_radioPendingVc = 0;
+uint32_t g_keepSeenMs = 0;     // the last hmi.graphicalContext was a radio page / kept notice, at this time (0 = not)
+int g_keepSeenVc = 0;
+
+// NBT_AA_CAR_KEEP (see nbt::KeepList): read once from nbt-aad.env.
+const nbt::KeepList& carKeep() {
+    static nbt::KeepList s_keep;
+    static bool s_done = false;
+    if (!s_done) {
+        s_done = true;
+        FILE* f = openDaemonEnv();
+        char line[160];
+        bool set = false;
+        char list[160] = "";
+        while (f && fgets(line, sizeof(line), f)) {
+            if (strncmp(line, "NBT_AA_CAR_KEEP=", 16) == 0) { set = true; snprintf(list, sizeof(list), "%s", line + 16); }
+        }
+        if (f) fclose(f);
+        list[strcspn(list, "\r\n")] = 0;
+        if (set) s_keep.parse(list);
+        char ids[96] = "";
+        for (int i = 0; i < s_keep.size(); ++i) {
+            size_t k = strlen(ids);
+            snprintf(ids + k, sizeof(ids) - k, "%s%d", i ? "," : "", s_keep.at(i));
+        }
+        alog("car screen: iDrive notices that come and go by themselves keep Android Auto on screen: %s%s",
+             ids[0] ? ids : "none", set ? " (NBT_AA_CAR_KEEP)" : "");
+    }
+    return s_keep;
+}
+
+const char* keepKind(int vc) { return nbt::radioFollowPage(vc, "") ? "radio page" : "notice"; }
 
 bool radioReholdOk(const DaemonState& d) {
     return g_runApp && g_holding && !g_popupAside && !callActive() && g_lastGear != kReverseGear && !pdcOwnsScreen() &&
            d.pid > 0 && d.overlay && !d.favouritePeek && !strcmp(d.state, "connected");
 }
 
-void reholdOverRadio(int vc) {
+// False when the guard refused (more than kMax in kWindowMs): the status poll's usual rules decide then.
+bool reholdOverRadio(int vc) {
     if (!g_radioRehold.allow(nowMs())) {
         static uint32_t s_logged = 0;
         if (!s_logged || (uint32_t)(nowMs() - s_logged) > 30000u) {
             s_logged = nowMs();
-            alog("hold: iDrive raised radio page %d more than %d times in %u s: leaving it to the status poll", vc,
+            alog("hold: iDrive raised %s %d more than %d times in %u s: leaving it to the status poll", keepKind(vc), vc,
                  nbt::RadioRehold::kMax, (unsigned)(nbt::RadioRehold::kWindowMs / 1000));
         }
-        return;
+        return false;
     }
     char why[112];
-    snprintf(why, sizeof(why), "iDrive raised its radio page %d by itself (station follow): Android Auto keeps the screen",
-             vc);
+    if (nbt::radioFollowPage(vc, ""))
+        snprintf(why, sizeof(why), "iDrive raised its radio page %d by itself (station follow): Android Auto keeps the "
+                 "screen", vc);
+    else
+        snprintf(why, sizeof(why), "iDrive raised its notice %d by itself: Android Auto keeps the screen", vc);
     g_holdTries = 0;
     fireHold(g_runApp, why);
+    return true;
 }
 
 void onRadioPage(int vc, const char* widget, const DaemonState& d, bool input) {
     g_radioPendingMs = 0;
     if (g_ow.addIgnore(vc))
-        alog("warnings: iDrive radio page %d ('%s') never makes Android Auto step aside (station follow)", vc, widget);
+        alog("warnings: iDrive %s %d ('%s') never makes Android Auto step aside (%s)", keepKind(vc), vc, widget,
+             nbt::radioFollowPage(vc, "") ? "station follow" : "NBT_AA_CAR_KEEP");
     if (input || !radioReholdOk(d)) return;
     if (g_aaFocused) {
         g_radioPendingMs = nowMs();
@@ -1530,7 +1567,9 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     // 2026-11-05 - so the old "popup widget while state 13 is visible" rule waited ~25 s for another path). The step-aside
     // itself is decided on the next status poll (>= 300 ms later), once a hard key's input has reached the state file.
     if (!holdEnabled()) return true;
-    const bool radio = nbt::radioFollowPage(vc, widget);
+    const bool radio = nbt::radioFollowPage(vc, widget) || carKeep().has(vc);   // radio page or kept notice (#426)
+    if (radio) { g_keepSeenMs = nowMs() ? nowMs() : 1; g_keepSeenVc = vc; }
+    else if (vc > 0 && vc < 50000) g_keepSeenMs = 0;     // another iDrive screen came after it
     if (!warningsOn() && !radio) return true;
     owInit();
     DaemonState d = readDaemonState();
@@ -1664,6 +1703,13 @@ bool knobInputNow(const DaemonState& d) { return d.overlay == 5; }
 bool driveModeOrDscWithin(int s) {
     time_t now = time(NULL);
     return (g_driveModeChange && now - g_driveModeChange < s) || (g_dscChange && now - g_dscChange < s);
+}
+
+// The status poll's car-screen rules: iDrive is off state 13 (or lost its focus) right after a radio page / kept notice
+// with no driver input: put it back instead of stepping aside. False: not that case, or the re-hold guard refused.
+bool reholdOverKeptPage() {
+    if (!g_keepSeenMs || (uint32_t)(nowMs() - g_keepSeenMs) > 4000u) return false;
+    return reholdOverRadio(g_keepSeenVc);
 }
 
 void stepAsideForCar(const char* what) {
@@ -1804,6 +1850,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             s_unfocusedInput = false;
             bool blocked = g_lastGear == kReverseGear || pdcOwnsScreen();
             if (carAsideEnabled() && !warningsOn() && !input && !blocked) {
+                if (reholdOverKeptPage()) return;
                 stepAsideForCar("took the focus");
                 return;
             }
@@ -1881,7 +1928,11 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             bool input = s_carLeftInput || inputNow;
             s_carLeft = 0;
             s_carLeftInput = false;
-            if (!input) { stepAsideForCar("left state 13 for its own screen"); return; }
+            if (!input) {
+                if (reholdOverKeptPage()) return;
+                stepAsideForCar("left state 13 for its own screen");
+                return;
+            }
         }
         if (!hideOnHardKey()) {
             // Android Auto keeps the screen: the key already went to the phone, so put iDrive back on state 13 instead of

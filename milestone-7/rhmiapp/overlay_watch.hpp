@@ -234,6 +234,42 @@ inline bool radioFollowPage(int vc, const char* widget) {
     return widget && strncmp(widget, "LT_Button_Ent_", 14) == 0;
 }
 
+// iDrive notices that come up by themselves and close again, #426 (F06, NBTevo_K17052I, 2026-12-03): context 1013,
+// 'Bluetooth: <phone>', each time the phone's Bluetooth SPP service request completes. With no driver input Android Auto
+// keeps the screen, as for the radio pages. NBT_AA_CAR_KEEP=<ctx>,<ctx> in nbt-aad.env replaces this default list;
+// a value with no number in it (none, 0) empties it.
+static const int kSelfRaisedNoticeCtx[] = {1013};
+class KeepList {
+public:
+    KeepList() : n_(0) {
+        for (unsigned i = 0; i < sizeof(kSelfRaisedNoticeCtx) / sizeof(kSelfRaisedNoticeCtx[0]); ++i)
+            add(kSelfRaisedNoticeCtx[i]);
+    }
+    // The value of NBT_AA_CAR_KEEP (NULL = not set: the defaults stay).
+    void parse(const char* s) {
+        if (!s) return;
+        n_ = 0;
+        for (const char* p = s; *p;) {
+            char* e = 0;
+            long v = strtol(p, &e, 10);
+            if (e == p) { ++p; continue; }
+            if (v > 0 && v < 50000) add((int)v);          // 50000+ are our own states
+            p = e;
+        }
+    }
+    bool has(int vc) const {
+        for (int i = 0; i < n_; ++i) if (v_[i] == vc) return true;
+        return false;
+    }
+    int size() const { return n_; }
+    int at(int i) const { return v_[i]; }
+    static const int kMax = 16;
+private:
+    void add(int vc) { if (!has(vc) && n_ < kMax) v_[n_++] = vc; }
+    int v_[kMax];
+    int n_;
+};
+
 // At most kMax immediate re-holds per kWindowMs; past that the status poll's hold logic takes over.
 class RadioRehold {
 public:
