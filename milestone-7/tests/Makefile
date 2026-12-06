@@ -55,6 +55,9 @@ SRC_test_most_tuner        :=
 SRC_test_radio_state       :=
 SRC_test_radio_text_log    :=
 SRC_test_radio_tile        :=
+SRC_test_screen_gate       :=
+SRC_test_hold_ladder       :=
+SRC_test_hold_gate_sim     :=
 SRC_test_pf_aa             :=
 SRC_test_bt_play           := src/audio/bt_play.cpp
 SRC_test_car_config        := src/sdr_builder.cpp
@@ -264,6 +267,10 @@ $(OUT)/test_session_radio_tile: $(SESSION_DEPS) stub_cryptor.hpp radio_fixtures.
 $(OUT)/test_session_bye: $(SESSION_DEPS) stub_cryptor.hpp
 $(OUT)/test_session_control $(OUT)/test_session_fragments $(OUT)/test_session_lifecycle: $(SESSION_DEPS)
 $(OUT)/test_session_lifecycle.tsan: $(SESSION_DEPS)
+
+# This one #includes the iDrive app itself (rhmiapp/nbt_aad_app.cpp) and runs it against a model of iDrive and of the
+# daemon's screen gate.
+$(OUT)/test_hold_gate_sim: $(ROOT)/rhmiapp/nbt_aad_app.cpp $(ROOT)/rhmiapp/hold_ladder.hpp $(ROOT)/rhmiapp/overlay_watch.hpp $(ROOT)/src/screen_gate.hpp
 
 # Frames are not really encrypted in this one, so it can script the phone without a TLS handshake.
 $(OUT)/test_session_bye: CXXFLAGS += -include stub_cryptor.hpp

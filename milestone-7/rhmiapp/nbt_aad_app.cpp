@@ -75,6 +75,7 @@
 #include "../src/favourite_colour.hpp"
 #include "../src/status_hint.hpp"
 #include <vector>
+#include "hold_ladder.hpp"
 #ifdef __QNX__
 #include <sys/procfs.h>
 #include <devctl.h>
@@ -205,6 +206,7 @@ public:
     void updateModel(unsigned modelId, const TextID& text);   // _ZN3bmw9PluginApp11updateModelEjRKNS_6TextIDE
     void updateModel(unsigned modelId, const ImageID& image); // _ZN3bmw9PluginApp11updateModelEjRKNS_7ImageIDE
     void updateModel(unsigned modelId, bool value);           // _ZN3bmw9PluginApp11updateModelEjb (raBoolModel: checkbox)
+    void updateModel(unsigned modelId, int value);            // _ZN3bmw9PluginApp11updateModelEji (raIntModel)
     void updateModel(unsigned modelId, const DataTableBase& table); // _ZN3bmw9PluginApp11updateModelEjRKNS_13DataTableBaseE
     // Dynamic plain text (the Version labels): SecurityMenu fills its own VersionInfo label this way.
     void updateModel(unsigned modelId, const BasicString<char>& text); // _ZN3bmw9PluginApp11updateModelEjRKNS_11BasicStringIcEE
@@ -302,6 +304,13 @@ const int         kHomeWindowS    = 180;     // after Start, go home on "connect
 // NBT_MENU_RETURN).
 const unsigned    kAaState        = 13;      // <hmiState id="13">
 const unsigned    kEvHoldAa       = 52;      // <focusEvent id="52" target="13"/>
+// State 13 by its HMI state id, the way BMW's ActiveSeating jumps to a native state (focusEvent with a
+// NativeStateID targetModel). Plugin states are numbered 50000 + their order in NbtAad.xml (hmi.graphicalContext reports
+// state 13 as 50002 on the Supra and on the F30); the id actually seen is learned and kept in kState13IdName.
+const unsigned    kEvHoldNative   = 900;     // <focusEvent id="900" targetModel="901"/>
+const unsigned    kHoldNativeModel = 901;    // <raIntModel id="901" modelType="NativeStateID" value="50002"/>
+const int         kState13DefaultId = 50002;
+const char* const kState13IdName  = "state13-id";   // in the data dir (nbt_paths.hpp)
 const unsigned    kHandlerFocus   = 1;       // addHandler(stateId, kind): FOCUS (Parcel bool)
 const unsigned    kHandlerVisible = 11;      // VISIBLE (Parcel bool), as ActiveSeating registers it
 const int         kReverseGear    = 2;       // CDS driving.gear value for R (daemon default NBT_GEAR_REVERSE)
@@ -707,6 +716,10 @@ DaemonIdentityResult queryDaemonIdentity(int pid, DaemonIdentity& out, const Dae
         stat(nbt::daemonPath(), &expected) != 0 || stat(executable, &actual) != 0) return IDENTITY_UNAVAILABLE;
     if (expected.st_dev != actual.st_dev || expected.st_ino != actual.st_ino) return IDENTITY_OTHER;
     return IDENTITY_VERIFIED;
+#elif defined(NBT_HOST_DAEMON_IDENTITY)
+    // Host tests that compile this file (tests/test_hold_gate_sim.cpp): the simulated daemon's identity.
+    (void)captured;
+    return NBT_HOST_DAEMON_IDENTITY(pid, out) ? IDENTITY_VERIFIED : IDENTITY_UNAVAILABLE;
 #else
     (void)captured;
     return IDENTITY_UNAVAILABLE;
@@ -1178,6 +1191,9 @@ struct DaemonState {
     bool favouritePeek; // optional fourth field: temporarily reveal the native favourite preview
     uint32_t srcBuildMs; // optional sixth field (v1.9.124+): nbt-aad's last audio source build, nowMs() clock; 0 = none
     DaemonIdentity identity; // verified executable + kernel start time, never inferred from the UDP port
+    int want;           // optional seventh field (screen gate): 1 = Android Auto wants the screen - on it
+                        // (overlay), or held back until iDrive is on our blank state (overlay 0); 0 = it
+                        // does not; -1 = a daemon without the gate
 };
 
 bool pidAlive(int pid) {
@@ -1258,6 +1274,7 @@ DaemonState readDaemonState(bool fresh = false) {
     d.overlay = 0;
     d.favouritePeek = false;
     d.srcBuildMs = 0;
+    d.want = -1;
     d.identity.pid = 0;
     d.identity.started = 0;
     FILE* f = fopen(kStateFile, "r");
@@ -1265,7 +1282,8 @@ DaemonState readDaemonState(bool fresh = false) {
         char st[24] = "";
         int pid = 0, ov = 0, favourite = 0;
         unsigned mask = 0, srcBuild = 0;
-        int n = fscanf(f, "%23s %d %d %d %u %u", st, &pid, &ov, &favourite, &mask, &srcBuild);
+        int want = 0;
+        int n = fscanf(f, "%23s %d %d %d %u %u %d", st, &pid, &ov, &favourite, &mask, &srcBuild, &want);
         fclose(f);
         if (n >= 2 && readDaemonIdentity(pid, d.identity)) {
             strcpy(d.state, st);
@@ -1273,6 +1291,7 @@ DaemonState readDaemonState(bool fresh = false) {
             d.overlay = (n >= 3) ? ov : 0;
             d.favouritePeek = n >= 4 && favourite == 1;
             d.srcBuildMs = n >= 6 ? (uint32_t)srcBuild : 0u;
+            d.want = n >= 7 ? (want ? 1 : 0) : -1;
             return d;
         }
     }
@@ -1307,8 +1326,6 @@ bool g_colourFocused = false;
 bool inOurMenu() { return g_menuFocused || g_settingsFocused || g_colourFocused; }
 bool g_wantHome = false;       // Start was pressed: return to the main menu once the phone is connected
 bool g_entryStart = false;     // the Open Android Auto entry started nbt-aad: show it on connect if our menu is on top
-pid_t g_autostartPid = 0;     // automatic launch waiting for its first projection handoff
-unsigned g_autostartMenuTries = 0;
 time_t g_startTime = 0;
 char g_prevState[24] = "idle";
 // Stop / restart in progress.
@@ -1362,6 +1379,7 @@ bool g_hideSent = false;       // we asked the daemon to step aside (a hard key 
 int  g_prevOverlay = 0;
 time_t g_holdTime = 0;         // when event 52 was last fired
 int  g_holdTries = 0;          // fired without iDrive showing the state yet (it refuses > 10 while we are not active)
+const int kMaxHoldTries = 16;  // event 52 per episode; the ladder (hold_ladder.hpp) paces them
 bool g_aaSeen = false;         // state 13 was shown since we last fired event 52
 bool g_holdGaveUp = false;
 bool g_popupAside = false;     // stepped aside for an iDrive context (warning/camera/...): stays aside, no re-hold
@@ -1373,6 +1391,211 @@ uint32_t nowMs() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000);
+}
+
+// ---- screen gate (with the daemon's src/screen_gate.hpp, issue #40) --------------------------------------------------
+// The controller's messages are copies: iDrive acts on every turn, push and key the phone gets, on whatever it shows
+// under the picture. Only our blank state 13 makes it inert, and iDrive takes the request for that state from our own
+// screens but can refuse it from its own (F30 NBTevo_Y24073J, 2026-11-05: refused 8 times after "Start automatically",
+// taken at once from our menu). Three things follow:
+//   1. The daemon is told whether iDrive sits on the state ("hold 1" / "hold 0", reportHold()), and its picture waits
+//      for it. The fourth field of its state file says that Android Auto wants the screen, so we ask iDrive for the
+//      state before anything is shown; what used to run on "overlay" below runs on that (aaWanted()).
+//   2. The request is a ladder (hold_ladder.hpp): the state, our menu and then the state, a few times. What PR #127
+//      did for the first picture after "Start automatically" is done for every one. The Android Auto entry, its Start
+//      row and the favourite key always work, because the request then follows the driver's own press.
+//   3. When the phone's link ends with iDrive on the state, iDrive stays there for NBT_AA_RECONNECT_HOLD_S (default 30),
+//      so a phone that reconnects finds the knob held already and the picture comes straight back.
+DaemonState g_lastDaemon;      // the last status poll's reading, for the focus notifications (pid 0 until the first)
+nbt::holdladder::Ladder g_ladder;                  // the current attempt to get state 13
+uint32_t g_holdMs = 0;          // nowMs() | 1 of the last event 52 (0 = none yet)
+uint32_t g_menuAskMs = 0;       // nowMs() | 1 of the last event 53 fired to get the hold (0 = none yet)
+// Focus events fired since one of our states last had iDrive's focus. The ladder bounds one attempt; this bounds them
+// all, so a car that refuses every one is not asked again at each reconnect.
+int  g_bgEvents = 0;
+const int kBgEventBudget = 40;   // one episode of the ladder is at most 16 + 3 x 3 requests
+bool g_bgRefusedLogged = false;
+bool g_holdForce = false;       // "hold 2": the driver asked for Android Auto and iDrive refuses the state - show it anyway
+uint32_t g_userAskedMs = 0;     // nowMs() | 1 when the driver asked for Android Auto from our menu / entry (0 = not pending)
+uint32_t g_reconnectUntilMs = 0; // the phone's link ended with iDrive on state 13: it stays there until then (0 = not waiting)
+int  g_holdSent = -1;           // the last "hold <n>" sent to nbt-aad, the daemon it went to, and when
+int  g_holdSentPid = 0;
+uint32_t g_holdSentMs = 0;
+const uint32_t kHoldResendMs = 2000;   // repeated, so a daemon that missed one datagram still learns it
+const uint32_t kForceAfterMs = 6000;   // the driver asked and iDrive still refuses the state: show Android Auto anyway
+
+// The picture is up: the knob goes to the phone.
+bool aaShown(const DaemonState& d) { return d.pid > 0 && d.overlay != 0; }
+// Android Auto owns the screen as far as iDrive is concerned: the picture is up, or it waits for the blank state.
+bool aaWanted(const DaemonState& d) { return d.pid > 0 && (d.overlay != 0 || d.want > 0); }
+// The daemon gates its picture on our report (it writes the fourth field).
+bool daemonGates(const DaemonState& d) { return d.pid > 0 && d.want >= 0; }
+// One of our own states has iDrive's focus: a focus event from here is taken.
+bool ourStateFocused() { return g_aaFocused || g_menuFocused || g_settingsFocused; }
+
+// ---- iDrive's visible screen -----------------------------------------------------------------------------------------
+// From hmi.graphicalContext: which screen iDrive shows, and when anything in it last changed. Used to recognise iDrive's
+// media player, to start a new attempt for state 13 when the screen changes by itself or by the driver, to wait with the
+// slow requests until the screen stands still, and to log what each request did.
+int  g_curVc = -1;
+char g_curWidget[48] = "";
+uint32_t g_ctxChangeMs = 0;     // nowMs() | 1 of the last change of anything in the context (screen, focus, list position)
+uint32_t g_nativeMoveMs = 0;    // nowMs() | 1 of our last event 50 / 51: an iDrive screen change in the next 2.5 s is ours
+int  g_lastPluginVc = -1;       // the last context >= 50000 (one of our states) and when it came
+uint32_t g_lastPluginVcMs = 0;
+bool g_lastPluginInvalid = false;   // ... and whether it came as GFXIDENTIFIER_INVALID (state 13 never reports a widget)
+int  g_menuVc = -1;             // our menu's context id, once seen
+int  g_state13Vc = kState13DefaultId;   // state 13's context id: the target of the NativeStateID request (event 900)
+bool g_state13VcApplied = false;        // a learned id other than the XML's 50002 was put into model 901
+
+// How long iDrive's screen has stood still; "forever" until hmi.graphicalContext has reported anything.
+uint32_t screenStableMs() { return g_ctxChangeMs ? nbt::holdladder::since(nowMs(), g_ctxChangeMs) : 0xFFFFFFFFu; }
+
+// NBT_AA_REHOLD_CTX=<ctx>,<ctx> in nbt-aad.env: more iDrive contexts that count as the media player below. Read once.
+bool reholdListed(int vc) {
+    static int s_list[16];
+    static int s_n = -1;
+    if (s_n < 0) {
+        s_n = 0;
+        FILE* f = openDaemonEnv();
+        char line[160];
+        char list[160] = "";
+        while (f && fgets(line, sizeof(line), f)) {
+            if (strncmp(line, "NBT_AA_REHOLD_CTX=", 18) == 0) snprintf(list, sizeof(list), "%s", line + 18);
+        }
+        if (f) fclose(f);
+        for (char* q = list; *q && s_n < 16;) {
+            char* e = 0;
+            long v = strtol(q, &e, 10);
+            if (e == q) { ++q; continue; }
+            if (v > 0) s_list[s_n++] = (int)v;
+            q = e;
+        }
+    }
+    for (int i = 0; i < s_n; ++i) if (s_list[i] == vc) return true;
+    return false;
+}
+
+// iDrive's media player: now playing, with the control bar at the bottom (1246 'LT_Button_Controlbar' on the F30 with
+// Bluetooth audio). iDrive often starts on it, and goes back to it by itself when the audio source changes - which the
+// daemon asks for as each session starts. It is never a warning: Android Auto does not step aside for it as for a screen
+// the car opened, state 13 is asked for again instead.
+bool playerScreen(int vc, const char* widget) {
+    if (widget && !strcmp(widget, "LT_Button_Controlbar")) return true;
+    return vc > 0 && reholdListed(vc);
+}
+bool playerOnTop() { return playerScreen(g_curVc, g_curWidget); }
+// A Check Control message: never pulled away from by a slow request (it is up until the driver has read it).
+bool warningOnTop() { return strstr(g_curWidget, "CCM") != NULL; }
+
+// Learns state 13's context id (seen right before its focus notification) and puts it into model 901, so event 900 asks
+// for the right state even if the numbering differs on another car. Kept across boots in kState13IdName.
+void applyState13Vc(bmw::PluginApp* app) {
+    if (!app || g_state13VcApplied || g_state13Vc == kState13DefaultId) return;
+    app->updateModel(kHoldNativeModel, g_state13Vc);
+    g_state13VcApplied = true;
+    alog("hold: event %u now asks for context %d (learned; NbtAad.xml has %d)", kEvHoldNative, g_state13Vc,
+         kState13DefaultId);
+}
+void loadState13Vc() {
+    FILE* f = fopen(nbt::dataFile(kState13IdName).c_str(), "r");
+    int v = 0;
+    if (f) {
+        if (fscanf(f, "%d", &v) != 1) v = 0;
+        fclose(f);
+    }
+    if (v >= 50000 && v < 60000) g_state13Vc = v;
+}
+void learnState13Vc(int vc) {
+    if (vc < 50000 || vc >= 60000 || vc == g_menuVc) return;
+    if (vc == g_state13Vc) return;
+    alog("hold: state %u is context %d on this unit (was %d)", kAaState, vc, g_state13Vc);
+    g_state13Vc = vc;
+    g_state13VcApplied = false;
+    nbt::makeDataDir();
+    FILE* f = fopen(nbt::dataFile(kState13IdName).c_str(), "w");
+    if (f) { fprintf(f, "%d\n", vc); fclose(f); }
+    applyState13Vc(g_runApp);
+}
+
+// What each request from one of iDrive's own screens did, for the log: the screen it was sent from, and whether iDrive
+// left that screen within 2.5 s (taken) or not (refused, or no effect).
+struct HoldProbe {
+    unsigned ev;
+    uint32_t ms;
+    int vcBefore;
+    bool open;
+};
+HoldProbe g_probe;   // zero-initialised: no probe open
+
+void probeStart(unsigned ev) {
+    g_probe.ev = ev;
+    g_probe.ms = nowMs() | 1u;
+    g_probe.vcBefore = g_curVc;
+    g_probe.open = true;
+}
+void probeTaken(int vcNow) {
+    if (!g_probe.open || vcNow == g_probe.vcBefore) return;
+    g_probe.open = false;
+    alog("hold: event %u taken: iDrive screen %d -> %d after %u ms", g_probe.ev, g_probe.vcBefore, vcNow,
+         (unsigned)nbt::holdladder::since(nowMs(), g_probe.ms));
+}
+void probeTimeout() {
+    if (!g_probe.open || nbt::holdladder::since(nowMs(), g_probe.ms) < 2500u) return;
+    g_probe.open = false;
+    alog("hold: event %u: iDrive stayed on screen %d '%s' (refused or no effect)", g_probe.ev, g_probe.vcBefore,
+         g_curWidget);
+}
+
+// What the daemon is told: 1 = iDrive sits on the blank state. A call that came while the picture was up also counts,
+// as before: iDrive shows its own call screen, Android Auto the call, and the state is taken back when it ends. A call
+// never brings the picture up. 2 = show anyway (g_holdForce).
+int holdValue() {
+    if (g_aaVisible && g_aaFocused) return 1;
+    if (callActive() && aaShown(g_lastDaemon)) return 1;
+    return g_holdForce ? 2 : 0;
+}
+
+void reportHold(const DaemonState& d) {
+    if (!holdEnabled() || !daemonGates(d)) return;       // NBT_AA_HOLD=0 or an older daemon: nothing is gated
+    const int v = holdValue();
+    const uint32_t now = nowMs();
+    const bool changed = v != g_holdSent || d.pid != g_holdSentPid;
+    if (!changed && nbt::holdladder::since(now, g_holdSentMs) < kHoldResendMs) return;
+    if (changed)
+        alog("hold: telling nbt-aad: iDrive %s (hold %d)",
+             v == 1 ? (g_aaVisible && g_aaFocused ? "is on the blank state: the knob does nothing in iDrive"
+                                                  : "is on its call screen, Android Auto shows the call")
+             : v == 2 ? "refuses the blank state, but the driver asked for Android Auto"
+                      : "is not on the blank state", v);
+    g_holdSent = v;
+    g_holdSentPid = d.pid;
+    g_holdSentMs = now;
+    char msg[16];
+    snprintf(msg, sizeof(msg), "hold %d", v);
+    sendToDaemon(msg);
+}
+// From a focus notification: with the daemon the last status poll saw (at most a second old).
+void reportHoldNow() { reportHold(g_lastDaemon); }
+
+// NBT_AA_RECONNECT_HOLD_S in nbt-aad.env: how long iDrive stays on the blank state after the phone's link ended (0 = it
+// goes to its main menu at once, as before). Read once.
+int reconnectHoldS() {
+    static int v = -1;
+    if (v < 0) {
+        v = 30;
+        FILE* f = openDaemonEnv();
+        char line[160];
+        while (f && fgets(line, sizeof(line), f)) {
+            if (strncmp(line, "NBT_AA_RECONNECT_HOLD_S=", 24) == 0) v = atoi(line + 24);
+        }
+        if (f) fclose(f);
+        if (v < 0) v = 0;
+        if (v > 86400) v = 86400;                        // a day: "until the driver leaves the state"
+        alog("hold: after the phone's link ends iDrive %s (NBT_AA_RECONNECT_HOLD_S=%d)",
+             v ? "stays on the blank state for a reconnect" : "goes to its main menu at once", v);
+    }
+    return v;
 }
 
 // NBT_AA_WARN_IGNORE=20,1856 in nbt-aad.env: iDrive contexts that never make Android Auto step aside (screens Android
@@ -1553,6 +1776,37 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     char widget[48], title[80];
     jsonStr(text, "widgetType", widget, sizeof(widget));
     jsonStr(text, "menuTitle", title, sizeof(title));
+    // iDrive's screen, before the logging de-duplication below (a focus or list move is a change too).
+    {
+        static char s_lastText[300] = "";
+        const uint32_t now = nowMs();
+        if (strcmp(text, s_lastText) != 0) {
+            snprintf(s_lastText, sizeof(s_lastText), "%s", text);
+            g_ctxChangeMs = now | 1u;
+        }
+        const int was = g_curVc;
+        if (vc >= 50000) {
+            g_lastPluginVc = vc;
+            g_lastPluginVcMs = now | 1u;
+            g_lastPluginInvalid = !strcmp(widget, "GFXIDENTIFIER_INVALID");
+        }
+        if (vc > 0) {
+            g_curVc = vc;
+            snprintf(g_curWidget, sizeof(g_curWidget), "%s", widget);
+        }
+        if (vc > 0) probeTaken(vc);
+        // A screen change that is not ours (the driver, a popup closing, the audio source switching) while Android Auto
+        // waits behind iDrive: once the new screen stands still, the ladder asks for state 13 again (hold_ladder.hpp).
+        if (vc > 0 && vc != was && vc < 50000 && !nbt::betweenScreens(vc, widget, title) && holdEnabled() &&
+            (!g_nativeMoveMs || nbt::holdladder::since(now, g_nativeMoveMs) > 2500u) && aaWanted(g_lastDaemon) &&
+            !aaShown(g_lastDaemon) && !callActive()) {
+            const bool armed = !g_ladder.inShortAttempt();
+            g_ladder.screenChanged();
+            if (armed && g_ladder.inShortAttempt())
+                alog("hold: iDrive moved to screen %d '%s' while Android Auto waits: asking for state %u again once it "
+                     "stands still (%d of 3)", vc, widget, kAaState, g_ladder.rearms());
+        }
+    }
     static int s_lastVc = -1000;
     static char s_lastWidget[48] = "";
     if (vc == s_lastVc && !strcmp(widget, s_lastWidget)) return true;
@@ -1582,7 +1836,9 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     bool input = aa && (driverInputNow(d) || (knobCounts && knobInputNow(d)));
     if (radio) onRadioPage(vc, widget, d, input);       // before onContext(): it adds the page to the ignore list
     if (!warningsOn()) return true;
-    g_ow.onContext(vc, nbt::betweenScreens(vc, widget, title), input, aa, now, knobCounts);   // titled = real screen (rhmiapp-51)
+    // titled = real screen (rhmiapp-51). iDrive's media player is never a warning: skipped like a transition,
+    // so going back to it by itself (an audio source switch) does not make Android Auto step aside.
+    g_ow.onContext(vc, nbt::betweenScreens(vc, widget, title) || playerScreen(vc, widget), input, aa, now, knobCounts);
     return true;
 }
 
@@ -1628,12 +1884,32 @@ bool onAaFocus(void*, const bmw::Parcel& p) {
             if (radioReholdOk(d) && !driverInputNow(d)) { reholdOverRadio(g_radioPendingVc); return true; }
         }
     }
+    if (f) {                                             // held for real: the background budget and "show anyway" are over
+        g_bgEvents = 0;
+        g_bgRefusedLogged = false;
+        g_holdForce = false;
+        g_userAskedMs = 0;
+        // hmi.graphicalContext reports state 13 a moment before this notification (F30: ~1 s), with no widget.
+        if (g_lastPluginVc >= 50000 && g_lastPluginInvalid && nbt::holdladder::since(nowMs(), g_lastPluginVcMs) <= 2500u)
+            learnState13Vc(g_lastPluginVc);
+    }
     // MENU went to Android Auto (daemon overlay 3) but iDrive also left for its main menu: come straight back, so the
     // knob does not drive iDrive's main menu under the picture until the next poll.
     if (!f && g_runApp && holdEnabled() && g_holding && !callActive()) {
         DaemonState d = readDaemonState();
         if (d.pid > 0 && d.overlay == 3 && !d.favouritePeek) fireHold(g_runApp, "a hard key went to Android Auto (immediate)");
+        // iDrive's media player took the screen back by itself (an audio source switch; hmi.graphicalContext reports it
+        // just before this notification): ask for state 13 at once, so the knob does not reach the player under the
+        // picture until the next poll. Overlay 1 or 5 only: a knob turn or push does nothing on state 13.
+        else if (d.pid > 0 && (d.overlay == 1 || d.overlay == 5) && !d.favouritePeek && playerOnTop()) {
+            static uint32_t s_last = 0;
+            if (!s_last || nbt::holdladder::since(nowMs(), s_last) >= 1000u) {
+                s_last = nowMs() | 1u;
+                fireHold(g_runApp, "iDrive's media player took the screen back (immediate)");
+            }
+        }
     }
+    reportHoldNow();                                     // the daemon's picture follows this state (screen gate)
     return true;
 }
 
@@ -1641,7 +1917,7 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
     bool v = false;
     p.readBool(v);
     g_aaVisible = v;
-    if (v) { g_aaSeen = true; g_holdTries = 0; g_popupAside = false; }
+    if (v) { g_aaSeen = true; g_holdTries = 0; g_popupAside = false; g_ladder.reset(); g_holdGaveUp = false; }
     alog("hold: state %u visible -> %d", kAaState, (int)v);
     // iDrive came back to our blank state by itself while Android Auto is minimized (BACK in iDrive walks its history
     // back to the Android Auto screen; car 2026-10-29: blank screen for 3 s). That is the driver going back to Android
@@ -1655,17 +1931,124 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
             g_prevOverlay = 0;                           // serviceHold() takes the coming overlay as new (holding)
         }
     }
+    reportHoldNow();
     return true;
 }
 
+// A focus event from one of iDrive's own screens. False: the budget since our states last had the focus is used up
+// (a car that refuses them all), so nothing is fired until the driver opens the Android Auto entry.
+bool backgroundEventAllowed(const char* why) {
+    if (ourStateFocused()) return true;
+    if (g_bgEvents < kBgEventBudget) { ++g_bgEvents; return true; }
+    if (!g_bgRefusedLogged) {
+        g_bgRefusedLogged = true;
+        alog("hold: %d focus events since our states last had iDrive's focus and state %u never came (%s): not asking "
+             "again until the Android Auto entry is used", g_bgEvents, kAaState, why);
+    }
+    return false;
+}
+
 void fireHold(bmw::PluginApp* app, const char* why) {
-    if (g_holdTries >= 8) { alog("hold: not entering state %u (%s): already tried %d times", kAaState, why, g_holdTries); return; }
+    if (g_holdTries >= kMaxHoldTries) { alog("hold: not entering state %u (%s): already tried %d times", kAaState, why, g_holdTries); return; }
+    const bool own = ourStateFocused();
+    if (!backgroundEventAllowed(why)) return;
     ++g_holdTries;
     g_aaSeen = false;
     g_holdTime = time(NULL);
+    g_holdMs = nowMs() | 1u;
+    g_ladder.fired(nowMs());
+    if (!own) probeStart(kEvHoldAa);
     app->triggerEvent(kEvHoldAa);
     g_ow.own(nowMs());
-    alog("hold: event %u -> state %u (%s, try %d)", kEvHoldAa, kAaState, why, g_holdTries);
+    if (own) alog("hold: event %u -> state %u (%s, try %d)", kEvHoldAa, kAaState, why, g_holdTries);
+    else alog("hold: event %u -> state %u (%s, try %d, from iDrive screen %d '%s')", kEvHoldAa, kAaState, why,
+              g_holdTries, g_curVc, g_curWidget);
+}
+
+// Our menu (state 10) is the state the Android Auto entry opens. iDrive takes the request for the blank state from it
+// (F30 NBTevo_Y24073J, 2026-11-05), so when the state does not come from iDrive's own screens, the menu is asked for
+// first; onMenuFocus() then asks for the state at once. PR #127 did this for the first picture after "Start
+// automatically" only.
+void openMenuForHold(bmw::PluginApp* app, const char* why) {
+    if (!backgroundEventAllowed(why)) return;
+    g_ladder.fired(nowMs());
+    g_menuAskMs = nowMs() | 1u;
+    probeStart(kEvOpenMenu);
+    app->triggerEvent(kEvOpenMenu);
+    g_ow.own(nowMs());
+    alog("hold: event %u -> our menu (%s, from iDrive screen %d '%s'): iDrive takes the request for state %u from there",
+         kEvOpenMenu, why, g_curVc, g_curWidget, kAaState);
+}
+
+// State 13 by its HMI state id (event 900, a NativeStateID focus like BMW's ActiveSeating uses), or one of
+// iDrive's own lists - the Media/Radio list (event 51, where our entry sits) or the main menu (event 50) - from where our
+// menu is asked for next. For when iDrive refuses the plugin-state requests from the screen it shows (its media player).
+void fireNativeForHold(bmw::PluginApp* app, unsigned ev, const char* what, const char* why) {
+    if (!backgroundEventAllowed(why)) return;
+    g_ladder.fired(nowMs());
+    if (ev != kEvHoldNative) g_nativeMoveMs = nowMs() | 1u;
+    probeStart(ev);
+    app->triggerEvent(ev);
+    g_ow.own(nowMs());
+    if (ev == kEvHoldNative)
+        alog("hold: event %u -> state %u by its HMI id %d (%s, from iDrive screen %d '%s')", ev, kAaState, g_state13Vc,
+             why, g_curVc, g_curWidget);
+    else
+        alog("hold: event %u -> iDrive %s (%s, from iDrive screen %d '%s'): our menu is asked for next", ev, what, why,
+             g_curVc, g_curWidget);
+}
+
+// The driver asked for Android Auto (the Start row, the Open Android Auto entry or its favourite key): get iDrive onto
+// the blank state now, not at the next poll. From our menu the request is taken; from any other screen our menu is
+// opened first, a request that follows the driver's own press.
+void holdForDriver(bmw::PluginApp* app, const char* why) {
+    if (!app || !holdEnabled()) return;
+    g_userAskedMs = nowMs() | 1u;
+    g_holdGaveUp = false;
+    g_hideSent = false;
+    g_holding = true;
+    g_holdTries = 0;
+    g_ladder.reset();
+    if (g_aaVisible && g_aaFocused) return;              // already there
+    if (inOurMenu()) fireHold(app, why);
+    else openMenuForHold(app, why);
+}
+
+// One step of the attempt to get state 13 (hold_ladder.hpp), from the status poll while it has not come.
+void holdLadderStep(bmw::PluginApp* app, const DaemonState& d) {
+    // A Check Control message on screen: no request now, it is up until the driver has read it.
+    if (warningOnTop() && !inOurMenu()) return;
+    switch (g_ladder.next(nowMs(), inOurMenu(), ourStateFocused() ? 1 : kBgEventBudget - g_bgEvents, screenStableMs())) {
+    case nbt::holdladder::kAskState:
+        fireHold(app, "retry: state not shown yet");
+        break;
+    case nbt::holdladder::kOpenMenu:
+        openMenuForHold(app, "state not shown yet");
+        break;
+    case nbt::holdladder::kAskNative:
+        fireNativeForHold(app, kEvHoldNative, "state 13", "state not shown yet");
+        break;
+    case nbt::holdladder::kMediaList:
+        fireNativeForHold(app, kEvGoMediaList, "Media/Radio list", "state not shown yet");
+        break;
+    case nbt::holdladder::kGoHome:
+        fireNativeForHold(app, kEvGoHome, "main menu", "state not shown yet");
+        break;
+    case nbt::holdladder::kGiveUp:
+        if (!g_holdGaveUp) {
+            g_holdGaveUp = true;
+            if (daemonGates(d))
+                alog("hold: iDrive did not take state %u (%d requests, iDrive on screen %d '%s'): Android Auto %s until "
+                     "iDrive is on it; a screen change asks again. The Android Auto entry, its Start row or the favourite "
+                     "key gets it", kAaState, g_ladder.count(), g_curVc, g_curWidget,
+                     aaShown(d) ? "steps aside" : "stays behind iDrive");
+            else
+                alog("hold: iDrive did not show state %u: knob/touch may reach iDrive this time", kAaState);
+        }
+        break;
+    default:
+        break;
+    }
 }
 
 // From the status poll (1 s). d.overlay = Android Auto is on screen.
@@ -1743,7 +2126,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
     if (d.pid > 0 && d.favouritePeek && !strcmp(d.state, "connected")) {
         // Suspend focus enforcement while the native strip is shown. v2 keeps AA visible;
         // remember its actual logical visibility so a genuine exit/camera transition is still handled.
-        g_prevOverlay = d.overlay ? 1 : 0;
+        g_prevOverlay = aaWanted(d) ? 1 : 0;
         favouriteAside = true;
         return;
     }
@@ -1751,14 +2134,32 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         favouriteAside = false;
         // Driver navigation or another owner cancelled the peek: remain native, but let BACK/history
         // re-enter AA through the normal onAaVisible path later. Do not issue a spurious Go Home event.
-        if (!d.overlay) g_holding = false;
+        if (!aaWanted(d)) g_holding = false;
     }
-    bool overlay = d.pid > 0 && d.overlay;
+    // overlay: Android Auto owns the screen as far as iDrive goes - the picture is up, or (screen gate) it waits
+    // for iDrive to sit on state 13 first. shown: the picture really is up; only then is an iDrive screen "over"
+    // Android Auto and a step-aside something to do.
+    bool overlay = aaWanted(d);
+    bool shown = aaShown(d);
     bool rose = overlay && !g_prevOverlay, fell = !overlay && g_prevOverlay;
     g_prevOverlay = overlay ? 1 : 0;
+    // The phone's link ended with iDrive on state 13 and it was left there for a reconnect (see `fell` below). Over when
+    // the driver has left the state, when no phone came in time, or when nbt-aad stopped.
+    if (g_reconnectUntilMs && !overlay) {
+        if (!g_aaVisible) {
+            g_reconnectUntilMs = 0;
+        } else if (d.pid <= 0 || (int32_t)(nowMs() - g_reconnectUntilMs) >= 0) {
+            g_reconnectUntilMs = 0;
+            if (g_lastGear != kReverseGear && !pdcOwnsScreen()) {
+                app->triggerEvent(kEvGoHome);
+                alog("hold: %s: event %u -> iDrive main menu", d.pid <= 0 ? "nbt-aad stopped" : "no phone came back in time",
+                     kEvGoHome);
+            }
+        }
+    }
     if (warningsOn()) {
         owInit();
-        bool aa = overlay && !strcmp(d.state, "connected");
+        bool aa = shown && !strcmp(d.state, "connected");
         bool reverse = g_lastGear == kReverseGear, pdc = pdcOwnsScreen(), call = callActive();
         int ctx = g_ow.current();
         g_ow.ownSource(d.pid > 0 ? d.srcBuildMs : 0u);
@@ -1800,7 +2201,18 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         g_holdGaveUp = false;
         g_popupAside = false;                            // Android Auto is on screen again: normal holding resumes
         g_holding = true;
-        if (!g_aaVisible) fireHold(app, "Android Auto came on screen");
+        g_reconnectUntilMs = 0;                          // the phone is back (iDrive may still be on state 13: no event needed)
+        g_ladder.reset();
+        // The driver is waiting for it: they asked from our entry / Start row (holdForDriver), or our menu is on top
+        // (Start pressed before the phone connected). The request counts from now, when Android Auto wants the screen.
+        // Stamps are "now | 1u", so they can be 1 ms ahead: nbt::holdladder::since() never goes below 0.
+        const uint32_t rnow = nowMs();
+        if (g_userAskedMs || inOurMenu()) g_userAskedMs = rnow | 1u;
+        // Not when the driver's own request asked for the state or our menu a moment ago: one event, not two.
+        const bool justAsked = (g_holdMs && nbt::holdladder::since(rnow, g_holdMs) <= 1500u) ||
+                               (g_menuAskMs && nbt::holdladder::since(rnow, g_menuAskMs) <= 1500u);
+        if (!g_aaVisible && !justAsked)
+            fireHold(app, shown ? "Android Auto came on screen" : "Android Auto wants the screen");
         return;
     }
     if (fell) {
@@ -1812,8 +2224,16 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         // iDrive's display and comes back by itself, so stay on the blank state (like reverse). Before rhmiapp-37 a DSC
         // change sent iDrive to its main menu here (car 2026-11-05, twice in one drive).
         bool drivemode = driveModeOn() && driveModeOrDscWithin(15);
+        // The phone's link ended (not the driver's exit: the session is gone but nbt-aad runs on). iDrive takes the blank
+        // state from our own screens and can refuse it from its main menu, so going there now would leave the phone's
+        // reconnect without the hold: stay on the state for a while instead.
+        bool lost = d.pid > 0 && strcmp(d.state, "connected") != 0;
         if (drivemode) {
             alog("hold: Android Auto stepped aside for the driving-mode / DSC display: staying on state %u", kAaState);
+        } else if (g_aaVisible && !g_hideSent && !reverse && !pdc && lost && reconnectHoldS() > 0) {
+            g_reconnectUntilMs = (nowMs() + (uint32_t)reconnectHoldS() * 1000u) | 1u;
+            alog("hold: the phone's link ended: iDrive stays on state %u for up to %d s, so a reconnect finds the knob "
+                 "held (MENU or BACK leaves it)", kAaState, reconnectHoldS());
         } else if (g_aaVisible && !g_hideSent && !reverse && !pdc) {
             app->triggerEvent(kEvGoHome);
             alog("hold: Android Auto stepped aside: event %u -> iDrive main menu", kEvGoHome);
@@ -1822,6 +2242,8 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
                  (int)g_aaVisible, (int)g_hideSent, (int)reverse, (int)pdc);
         }
         g_holding = false;
+        g_holdForce = false;
+        g_userAskedMs = 0;
         return;
     }
     if (g_aaVisible) g_callEnd = 0;                      // back on our state after a call: nothing to restore
@@ -1849,7 +2271,11 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             bool input = s_unfocusedInput;
             s_unfocusedInput = false;
             bool blocked = g_lastGear == kReverseGear || pdcOwnsScreen();
-            if (carAsideEnabled() && !warningsOn() && !input && !blocked) {
+            // Stepping aside only means something while the picture is up (shown); while it still waits for the state
+            // there is nothing to take down, only the focus to ask for again.
+            // iDrive's media player taking the focus back (an audio source switch) is not a car screen.
+            const bool player = playerOnTop();
+            if (shown && carAsideEnabled() && !warningsOn() && !input && !blocked && !player) {
                 if (reholdOverKeptPage()) return;
                 stepAsideForCar("took the focus");
                 return;
@@ -1859,7 +2285,8 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             // event 52, or just after a key). Event 52 does not close it - the safety menu refused it for 34 s under the
             // picture while the knob drove it unseen (car 2026-11-05) - so step aside until it closes. Not within 15 s
             // of a driving-mode / DSC change: that display (2.6-8 s in the car logs) closes by itself, checkbox on or off.
-            if (warningsOn() && !input && !blocked && !driveModeOrDscWithin(15) && g_ow.takeAside(nowMs())) {
+            if (shown && warningsOn() && !input && !blocked && !player && !driveModeOrDscWithin(15) &&
+                g_ow.takeAside(nowMs())) {
                 stepAsideForOverlay();
                 alog("warnings: iDrive context %d holds the focus over Android Auto with no driver input: Android Auto "
                      "steps aside until it closes", g_ow.aside());
@@ -1896,16 +2323,13 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         return;
     }
     if (!g_aaSeen) {
-        // Event 52 not (yet) honoured: iDrive refuses focus events while a popup is open, and more than 10 while our
-        // app is not the active one. Retry a few times, then leave things as before (overlay up, iDrive underneath).
-        // A burst of hard keys (COM, MAP...) can keep iDrive refusing event 52 for several seconds (car 2026-10-29: gave
-        // up after 3 tries during a COM burst, iDrive's COM screen stayed under Android Auto): keep trying up to the
-        // fireHold() cap while keys keep going to the phone, and for 6 s after the last one.
-        static time_t s_keyTime = 0;
-        if (d.overlay == 3) s_keyTime = time(NULL);
-        int maxTries = (s_keyTime && time(NULL) - s_keyTime < 6) ? 8 : 3;
-        if (g_holdTries < maxTries) fireHold(app, "retry: state not shown yet");
-        else if (!g_holdGaveUp) { g_holdGaveUp = true; alog("hold: iDrive did not show state %u: knob/touch may reach iDrive this time", kAaState); }
+        // Event 52 not (yet) honoured: iDrive refuses focus events while a popup is open, during a burst of hard keys
+        // (car 2026-10-29: for several seconds), and from its own screens when our app is not the active one (F30
+        // 2026-11-05: eight in a row after "Start automatically"). The ladder (hold_ladder.hpp) asks again a few times,
+        // for the state and for our menu in turn, quickly at first and then every few seconds. Until rhmiapp-54 this was
+        // 3 tries of event 52 (8 during a key burst), and after them the picture stayed up over an iDrive that kept the
+        // knob; with the screen gate the picture waits (or steps aside) until iDrive is on the state.
+        holdLadderStep(app, d);
         return;
     }
     if (inOurMenu()) {
@@ -1917,6 +2341,23 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         // Except MENU by default (daemon overlay 3): it opened Android Auto's own menu, so iDrive goes back to state 13.
         if (d.overlay == 3) { fireHold(app, "a hard key went to Android Auto"); return; }
         if (g_lastGear == kReverseGear || pdcOwnsScreen()) return;   // camera / PDC view: the daemon steps aside itself
+        // The picture is not up (the screen gate holds it back, or took it down because iDrive stayed off the state):
+        // nothing to step aside from. Keep asking for the state within the ladder; the picture follows it.
+        if (!shown) { holdLadderStep(app, d); return; }
+        // iDrive went back to its media player by itself, typically as the car switches to the Bluetooth source at a
+        // session start: not a screen the car opened for the driver to see, so ask for state 13 again (the ladder) instead
+        // of stepping aside until the entry is chosen, which kept Android Auto behind the player (F30). With driver
+        // input it is the driver going to the player (MEDIA): the hard-key rules below apply.
+        if (playerOnTop() && !driverInputNow(d) && !knobInputNow(d)) {
+            static uint32_t s_playerLogged = 0;
+            if (!s_playerLogged || nbt::holdladder::since(nowMs(), s_playerLogged) > 30000u) {
+                s_playerLogged = nowMs() | 1u;
+                alog("hold: iDrive went back to its media player (screen %d) by itself: not a car warning, asking for "
+                     "state %u again", g_curVc, kAaState);
+            }
+            holdLadderStep(app, d);
+            return;
+        }
         // Confirmed over two polls, and only if neither saw driver input (the 3 s input window can run out while iDrive
         // is still on the screen the driver opened).
         static time_t s_carLeft = 0;
@@ -1939,6 +2380,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             // letting its own screen take the knob. Each key press gets a fresh budget, so a burst of keys cannot use up
             // fireHold()'s 8 tries and leave iDrive on its own screen.
             g_holdTries = 0;
+            g_ladder.reset();
             fireHold(app, "iDrive left state 13 on a forwarded hard key: Android Auto keeps the screen");
             return;
         }
@@ -1953,7 +2395,6 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
 }
 
 void startDaemonOrShow() {
-    g_autostartPid = 0;                               // the driver is taking over the automatic handoff
     g_popupAside = false;                            // the driver asked for Android Auto: clear a warning step-aside
     g_ow.reset(nowMs());
     DaemonState d = readDaemonState(true);               // the driver pressed Start: never launch a second daemon
@@ -1965,6 +2406,9 @@ void startDaemonOrShow() {
         if (!strcmp(d.state, "connected") && holdEnabled()) {
             g_wantHome = false;                          // serviceHold() puts iDrive on state 13 once the overlay is up
             g_prevOverlay = 0;                           // treat the coming overlay as new (also when it never went down)
+            // Ask iDrive for the blank state now: the daemon's picture waits for it (screen gate), and from the
+            // driver's own press the request is taken (from our menu directly, from elsewhere through our menu).
+            holdForDriver(g_runApp, "the driver asked for Android Auto");
         } else if (!strcmp(d.state, "connected")) {      // already projecting: leave our menu right away
             g_wantHome = false;
             unsigned ev = menuReturnEvent();
@@ -1976,7 +2420,6 @@ void startDaemonOrShow() {
 }
 
 void beginStop(bool restart) {
-    g_autostartPid = 0;
     DaemonState d = readDaemonState(true);               // driver action
     g_restartAfterStop = restart;
     if (d.pid == 0) {
@@ -2989,38 +3432,25 @@ void serviceAutostart() {
     if (!bootGuardAllows()) return;
     const nbt::FilePath flag = nbt::dataFile(kAutostartFlag), manual = nbt::appFile(kAutostartFlag);
     alog("start with the car: launching nbt-aad (%s)", fileExists(flag.c_str()) ? flag.c_str() : manual.c_str());
-    pid_t pid = launchDaemon();
-    if (pid > 0) {
-        g_autostartPid = pid;                             // wait for this daemon's first projection
-        g_autostartMenuTries = 0;
-    }
+    // No "show", no menu navigation here: it waits for the phone. The hand-over PR #127 did for this daemon's first
+    // picture (our menu first, then state 13) is a step of every attempt to get the state now: holdLadderStep().
+    launchDaemon();
     g_autostartMono = monoSec();
     if (!g_autostartMono) g_autostartMono = 1;
 }
 
-// Return true while the automatic launch is waiting to hand focus to the regular state-13 hold.
-bool serviceAutostartHandoff(bmw::PluginApp* app, const DaemonState& d, bool connected) {
-    if (!g_autostartPid) return false;
-    if (!holdEnabled() || (d.pid > 0 && d.pid != g_autostartPid) || !pidAlive(g_autostartPid)) {
-        g_autostartPid = 0;
-        return false;
-    }
-    if (d.pid != g_autostartPid || !connected || !d.overlay ||
-        g_lastGear == kReverseGear || pdcOwnsScreen() || callActive()) return true;
-
-    if (!inOurMenu() && !g_aaFocused) {
-        // Event 53 opens our app. Give iDrive a poll to report menu focus before asking for state 13.
-        if (g_autostartMenuTries < 3) {
-            ++g_autostartMenuTries;
-            app->triggerEvent(kEvOpenMenu);
-            alog("autostart: connected, event %u -> our menu (try %u)", kEvOpenMenu, g_autostartMenuTries);
-            return true;
-        }
-        alog("autostart: menu focus unconfirmed, trying state %u directly", kAaState);
-    }
-    g_autostartPid = 0;
-    g_prevOverlay = 0;                                   // run the normal initial hold and its retries
-    return false;
+// The driver asked for Android Auto from our menu or entry and iDrive still does not take the blank state (a unit
+// that never does: F31 bench, 2026-11-05): show Android Auto anyway ("hold 2"), as it was shown before the screen
+// gate. Never for a picture that comes up by itself.
+void serviceHoldForce(const DaemonState& d) {
+    if (!g_userAskedMs || !holdEnabled()) return;
+    if (aaShown(d)) { g_userAskedMs = 0; return; }       // it is up: nothing to force
+    if (!aaWanted(d) || holdValue() != 0) return;
+    if (nbt::holdladder::since(nowMs(), g_userAskedMs) < kForceAfterMs) return;
+    g_userAskedMs = 0;
+    g_holdForce = true;
+    alog("hold: iDrive did not take state %u %u s after the driver asked for Android Auto: showing it anyway (the knob "
+         "may reach iDrive; NBT_AA_HOLD=0 turns the hold off)", kAaState, (unsigned)(kForceAfterMs / 1000u));
 }
 
 // ---- Version page + "Show directions at any distance" (rhmiapp-55-navset) -------------------------------------
@@ -3216,6 +3646,9 @@ void statusRunBody(bmw::PluginApp* app) {
     serviceAutostart();
     serviceBootGuardSettle();
     DaemonState d = readDaemonState();
+    g_lastDaemon = d;                                    // for the focus notifications until the next poll
+    probeTimeout();                                      // a request iDrive did not act on: logged once
+    applyState13Vc(app);                                 // a state 13 id learned on an earlier boot
     bool connecting = !strcmp(d.state, "connecting"), connected = !strcmp(d.state, "connected");
 
     // "state|carplay|wfd|usb|transport", written by the daemon from measured facts. The chain is
@@ -3260,7 +3693,9 @@ void statusRunBody(bmw::PluginApp* app) {
         alog("start row text -> %u (%s)", row, d.state);
         g_shownRow = row;
     }
-    if (!serviceAutostartHandoff(app, d, connected)) serviceHold(app, d);
+    serviceHold(app, d);
+    serviceHoldForce(d);
+    reportHold(d);                                       // the daemon's picture waits for this (screen gate)
     if (connected && strcmp(g_prevState, "connected") != 0 && g_entryStart) {
         g_entryStart = false;                            // one shot, before the return-to-menu step below moves iDrive
         if (time(NULL) - g_startTime <= kHomeWindowS &&
@@ -3323,6 +3758,14 @@ bool onEntryAction(void* self, const bmw::Parcel& /*args*/) {
          d.overlay, g_stopPid ? ", stop/restart in progress" : "");
     switch (a) {
     case nbt::entrykey::kNothing:
+        // On screen with iDrive off the blank state (an older daemon or NBT_AA_HOLD_GATE=0 shows it without the hold):
+        // the driver's press is the one request iDrive always takes, so use it to get the state. Not where it is
+        // shown anyway because this unit refuses the state (g_holdForce).
+        if (holdEnabled() && !(g_aaVisible && g_aaFocused) && !callActive() && !g_holdForce) {
+            alog("entry: Android Auto is on screen but iDrive is not on state %u: asking for it now", kAaState);
+            holdForDriver(app, "the Android Auto entry while iDrive is off the blank state");
+            return true;
+        }
         alog("entry: Android Auto is already on screen");
         return true;
     case nbt::entrykey::kShow:
@@ -3466,16 +3909,28 @@ bool onMenuFocus(void*, const bmw::Parcel& p) {
     // BACK and tilt-left also reach iDrive and pop it from the blank state 13 to its parent, our menu. Until the 1 s
     // status poll put it back, knob turns / pushes drove our menu rows under the Android Auto picture (car
     // 2026-10-28, nbt-aad-app-11: ten pops in 10 s). Put iDrive back on state 13 right here instead.
-    if (f && g_app && holdEnabled() && g_holding && g_aaSeen && !callActive()) {
+    if (f) {                                             // our app is the active one: focus events from here are taken
+        g_bgEvents = 0;
+        g_bgRefusedLogged = false;
+        if (g_lastPluginVc >= 50000 && nbt::holdladder::since(nowMs(), g_lastPluginVcMs) <= 2500u) g_menuVc = g_lastPluginVc;
+    }
+    if (f && g_app && holdEnabled() && g_holding && !callActive()) {
         DaemonState d = readDaemonState();
-        if (d.pid > 0 && d.overlay == 1) {               // 2 = BACK held: the hold may be about to minimize
+        // popped: the picture is up and BACK / tilt took iDrive here (2 = BACK held: the hold may be about to minimize).
+        // waiting: the picture waits for state 13 (screen gate) and our menu came on top - by our own
+        // event 53, or because the driver opened the Android Auto entry. From here iDrive takes the request (F30
+        // 2026-11-05), so ask now instead of at the next poll: the entry then opens Android Auto in one press.
+        const bool popped = d.pid > 0 && d.overlay == 1 && g_aaSeen;
+        const bool waiting = d.pid > 0 && d.overlay == 0 && d.want > 0;
+        if (popped || waiting) {
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
             long long now = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
             static long long s_last = 0;
             if (now - s_last >= 300) {
                 s_last = now;
-                fireHold(g_app, "BACK/tilt popped to our menu (immediate)");
+                fireHold(g_app, popped ? "BACK/tilt popped to our menu (immediate)"
+                                       : "our menu is on top: iDrive takes the blank state from here");
             }
         }
     }
@@ -3538,6 +3993,8 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         sendToDaemon("hide settings");
         alog("settings: moved Android Auto to the background");
     }
+    g_bgEvents = 0;                                      // our app is the active one: focus events from here are taken
+    g_bgRefusedLogged = false;
     g_ow.onOwnState(nbt::OverlayWatch::kSettingsState, nowMs());   // iDrive is in our menu, not on a car screen
     settingsPageEntered();                               // checkbox snapshot for the restart on leaving
     if (g_app && !f15) {
@@ -3657,6 +4114,7 @@ bool appOnInit(bmw::PluginApp* self) {
          "save logs to USB %s, MENU opens iDrive %s", kEntryAction, kActStart, kActStop, kActRestart, kActAutostart,
          kActUsbLog, kActMenuIdrive, (int)ok, autostartOn() ? "on" : "off", nbt::usblog::enabled() ? "on" : "off",
          menuIdriveOn() ? "on" : "off");
+    loadState13Vc();                                     // state 13's context id seen on an earlier boot
     subscribeGear(self);                                 // gear (unless gear.disable) + call status (Fork F hold)
     startStatusPolling(self);
     return ok;
