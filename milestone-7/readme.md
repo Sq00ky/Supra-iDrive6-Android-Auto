@@ -2022,3 +2022,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Experimental G30 cluster map
+
+See [G30 independent Android Auto map](src/cluster/video/README.md) for the native PiP implementation, source build and runtime integration contract. The player includes native process supervision. Both receivers use the same release. See the [cluster code map](src/cluster/README.md).

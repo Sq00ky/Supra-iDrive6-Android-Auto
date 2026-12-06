@@ -20,6 +20,14 @@
       <raAction id="167"/>
       <raAction id="470"/>
       <raAction id="173"/>
+      <hmiAction id="1490" target="19"/>
+      <raAction id="1494"/>
+      <raAction id="1495"/>
+      <raAction id="1496"/>
+      <raAction id="1497"/>
+      <raAction id="1522"/>
+      <raAction id="1518"/>
+      <raAction id="1514"/>
       <raAction id="174"/>
       <hmiAction id="25" target="12"/>
       <hmiAction id="81" target="15"/>
@@ -135,6 +143,21 @@
       <textIdModel id="168" textId="46">
         <synonyms/>
       </textIdModel>
+      <textIdModel id="1493" textId="100004"><synonyms/></textIdModel>
+      <raBoolModel id="1500"/>
+      <textIdModel id="1504" textId="100005"><synonyms/></textIdModel>
+      <raBoolModel id="1501"/>
+      <textIdModel id="1505" textId="100006"><synonyms/></textIdModel>
+      <raBoolModel id="1502"/>
+      <textIdModel id="1506" textId="100007"><synonyms/></textIdModel>
+      <raBoolModel id="1503"/>
+      <raBoolModel id="1523"/>
+      <textIdModel id="1524" textId="100003"><synonyms/></textIdModel>
+      <raBoolModel id="1519"/>
+      <textIdModel id="1520" textId="100002"><synonyms/></textIdModel>
+      <raBoolModel id="1515"/>
+      <textIdModel id="1516" textId="100001"><synonyms/></textIdModel>
+      <textIdModel id="1507" textId="100008"><synonyms/></textIdModel>
       <raBoolModel id="471"/>
       <textIdModel id="472" textId="49">
         <synonyms/>
@@ -331,6 +354,7 @@
           <checkbox action="27" id="68" model="42" text="MENU key opens iDrive" textModel="43"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="29" id="72" model="46" text="Show navigation in HUD/gauge cluster" textModel="47"/>
+          <button action="1490" id="1491" model="1493" text="Cluster map profile"/>
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
           <checkbox action="167" id="169" model="170" text="Show directions at any distance" textModel="168"/>
           <checkbox action="470" id="473" model="471" text="Song title in gauge cluster" textModel="472"/>
@@ -394,6 +418,17 @@
           <radiobutton action="423" id="464" model="452" text="Toyota"/>
           <radiobutton action="424" id="465" model="453" text="MINI"/>
           <radiobutton action="425" id="466" model="454" text="Rolls-Royce"/>
+        </components>
+      </hmiState>
+      <hmiState id="19" parentId="14" text="Cluster map profile" textModel="1493">
+        <components>
+          <radiobutton action="1494" id="1510" model="1500" text="Off" textModel="1504"/>
+          <radiobutton action="1495" id="1511" model="1501" text="Automatic" textModel="1505"/>
+          <radiobutton action="1496" id="1512" model="1502" text="Toyota Supra (J29)" textModel="1506"/>
+          <radiobutton action="1497" id="1513" model="1503" text="BMW G30" textModel="1507"/>
+          <radiobutton action="1514" id="1517" model="1515" text="Rolls-Royce IC High HUD" textModel="1516"/>
+          <radiobutton action="1518" id="1521" model="1519" text="BMW F-series 6WB HUD" textModel="1520"/>
+          <radiobutton action="1522" id="1525" model="1523" text="BMW F-series 6WB HUD (NBT layout)" textModel="1524"/>
         </components>
       </hmiState>
       </hmiStates>

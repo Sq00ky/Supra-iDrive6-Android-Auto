@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+#pragma once
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+
+#include "profiles/video.hpp"
+
+namespace aa_cluster {
+// Generic names take precedence; legacy names keep existing installations and
+// private benches working through the source-layout migration.
+inline const char* video_environment(const char* name, const char* legacy) {
+    const char* value = getenv(name);
+    return value ? value : getenv(legacy);
+}
+
+static const char* const ActiveMarker = "/dev/shmem/nbt-aad-kombi-video.active";
+// The saved map choice takes precedence over legacy on/off environment defaults.
+inline const char* setting_path() {
+    const char* override_value =
+        video_environment("NBT_CLUSTER_SETTING", "NBT_G30_CLUSTER_SETTING");
+    return override_value && *override_value ? override_value : "/var/opt/aa/kombi-video";
+}
+using nbt::cluster::MapProfile;
+using nbt::cluster::MapOff;
+using nbt::cluster::MapAutomatic;
+using nbt::cluster::MapJ29;
+using nbt::cluster::MapG30;
+using nbt::cluster::MapRollsHud;
+using nbt::cluster::MapSixwb;
+using nbt::cluster::MapSixwbNbt;
+inline MapProfile map_setting() {
+    FILE* preference = fopen(setting_path(), "rb");
+    if (preference) {
+        char value[16];
+        const size_t size = fread(value, 1, sizeof(value), preference);
+        const bool complete = feof(preference) && !ferror(preference);
+        fclose(preference);
+        if (!complete || size == sizeof(value) || memchr(value, 0, size)) return MapOff;
+        size_t end = size;
+        while (end && (value[end - 1] == '\n' || value[end - 1] == '\r')) --end;
+        value[end] = 0;
+        if (!strcmp(value, "1") || !strcmp(value, "auto")) return MapAutomatic;
+        if (!strcmp(value, "j29")) return MapJ29;
+        if (!strcmp(value, "g30")) return MapG30;
+        if (!strcmp(value, "rr-hud")) return MapRollsHud;
+        if (!strcmp(value, "6wb-hud")) return MapSixwb;
+        if (!strcmp(value, "6wb-nbt-hud")) return MapSixwbNbt;
+        return MapOff;
+    }
+    const char* value = video_environment("NBT_CLUSTER_VIDEO", "NBT_G30_CLUSTER_VIDEO");
+    return value && !strcmp(value, "1") ? MapAutomatic : MapOff;
+}
+inline bool setting_enabled() { return map_setting() != MapOff; }
+
+inline bool setting_write(MapProfile profile) {
+    const char* value;
+    switch (profile) {
+    case MapOff: value = "0\n"; break;
+    case MapAutomatic: value = "1\n"; break; // Readable by previous releases.
+    case MapJ29: value = "j29\n"; break;
+    case MapG30: value = "g30\n"; break;
+    case MapRollsHud: value = "rr-hud\n"; break;
+    case MapSixwb: value = "6wb-hud\n"; break;
+    case MapSixwbNbt: value = "6wb-nbt-hud\n"; break;
+    default: return false;
+    }
+    const char* path = setting_path();
+    if (!video_environment("NBT_CLUSTER_SETTING", "NBT_G30_CLUSTER_SETTING")) {
+        mkdir("/var/opt/aa", 0755);
+    }
+    // Publish by rename so a reader sees either the old or new preference,
+    // never a partially written file. The temporary name is exclusive per PID.
+    char temporary_path[512];
+    int path_length =
+        snprintf(temporary_path, sizeof(temporary_path), "%s.new.%ld", path, (long)getpid());
+    if (path_length <= 0 || unsigned(path_length) >= sizeof(temporary_path)) {
+        return false;
+    }
+    int temporary_fd = open(temporary_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (temporary_fd < 0) {
+        return false;
+    }
+    const size_t length = strlen(value);
+    bool saved = write(temporary_fd, value, length) == ssize_t(length);
+    if (close(temporary_fd)) {
+        saved = false;
+    }
+    if (saved) {
+        saved = rename(temporary_path, path) == 0;
+    }
+    if (!saved) {
+        unlink(temporary_path);
+    }
+    return saved;
+}
+} // namespace aa_cluster

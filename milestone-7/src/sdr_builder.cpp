@@ -609,6 +609,17 @@ ServiceDiscovery sessionManifest(const SdrIdentity& id, bool radioTileUp) {
     configureRailHide(m);
     configureTouchScreen(m);
     dropSdrChannels(m);
+#ifdef NBT_CLUSTER_VIDEO
+    // Both G30 PiP destinations show the same phone-rendered secondary display.
+    // Request larger map labels before encoding so the full frame still fits.
+    AaChannel* cluster = findChannel(m, AA_CH_CLUSTER_VIDEO);
+    if (cluster) {
+        const int dpi = int(envRange("NBT_PIP_MAP_DPI", 200, 120, 320));
+        cluster->videoSink.config.dpi = dpi;
+        cluster->videoSink.config.realDensity = dpi;
+        printf("[SDR] secondary map display_id=%d dpi=%d\n", cluster->videoSink.displayId, dpi);
+    }
+#endif
     retypeGuidanceSink(m);
     addSystemAudioSink(m);
     limitGuidanceOffers(m);

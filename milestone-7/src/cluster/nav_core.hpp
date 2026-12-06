@@ -157,7 +157,7 @@ private:
 // The daemon-side runtime: worker thread, setting, system-log watch, session hooks. One instance (g_kombiNav).
 //
 // The cluster driver (cluster/display.hpp) is chosen once at start() by NBT_CLUSTER:
-//   j29 (default)  the J29's SOME/IP KOMBI graph
+//   j29 / g30      the shared SOME/IP Guidance driver; default selected by CLUSTER_PROFILE
 //   6wa            an F-series 6WA's MOST HUDTerminal (cluster/hud6wa_display.hpp), through the MOST client passed to
 //                  start(); NBT_HUDTERM=log runs it in shadow mode: worked out and logged, nothing sent
 // The 6WA's own transport also sees the factory navigation drawing, and the worker yields to that as it does to an
@@ -270,8 +270,8 @@ private:
     std::string approachText() const;                         // for the start-up line
     std::string junctionText() const;                         // and the 6WA's junction view, for it too
 
-    Graph* graph_;                   // j29
-    KombiClient* client_;            // j29
+    Graph* graph_;                   // shared Guidance
+    KombiClient* client_;            // shared Guidance
     hudterm::HudTerminal* terminal_; // 6wa
     bool shadow_;                    // 6wa: NBT_HUDTERM=log
     std::string target_;             // for the log: what the driver talks to

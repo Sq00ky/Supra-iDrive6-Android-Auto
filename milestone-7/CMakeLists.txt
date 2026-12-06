@@ -3,6 +3,9 @@
 cmake_minimum_required(VERSION 3.10)
 project(nbt_aad C CXX)
 
+add_library(cluster-profile INTERFACE)
+target_compile_definitions(cluster-profile INTERFACE NBT_CLUSTER_VIDEO)
+
 # The QNX Makefile passes -Wc,-std=gnu++0x. C++11 matches that. -fPIC is omitted: it
 # produces a shared object the head unit will not exec.
 set(CMAKE_CXX_STANDARD 11)
@@ -38,6 +41,8 @@ set(SOURCES
     src/video_manager.cpp
     src/mmr_launch.cpp
     src/tcp_server.cpp
+    src/usb_accessory.cpp
+    src/usb_direct.cpp
     src/aa_session.cpp
     src/audio/audio_acks.cpp
     src/aa_cryptor.cpp
@@ -68,8 +73,10 @@ set(SOURCES
     src/cluster/ric_media.cpp
     src/cluster/ric_list_client.cpp
     src/gesture_sniff.cpp
+    src/volume_osd.cpp
     src/audio/speex.c
 )
+list(APPEND SOURCES src/cluster/video/bridge.cpp)
 
 add_executable(nbt-aad ${SOURCES})
 
@@ -89,9 +96,32 @@ target_compile_options(nbt-aad PRIVATE
 # -lsys_dsi_servicebroker.cpp-ne (DSI Input)
 # -lssl -lcrypto (OpenSSL)
 target_link_libraries(nbt-aad PRIVATE
+    cluster-profile
     a2i_client
     socket
     ssl
     crypto
     screen
+    usbdi
+    m
 )
+
+set(VIDEO_SOURCE src/cluster/video)
+add_executable(kombi-player
+    ${VIDEO_SOURCE}/player.cpp
+    ${VIDEO_SOURCE}/supervisor.cpp
+    ${VIDEO_SOURCE}/hardware_decoder.cpp
+    ${VIDEO_SOURCE}/sixwb_bus.cpp src/most/client.cpp src/dsi_client.cpp)
+target_compile_options(kombi-player PRIVATE -O2 -Wall -D_QNX_SOURCE -fno-rtti)
+target_link_libraries(kombi-player PRIVATE cluster-profile screen socket m)
+
+add_executable(cluster-inspect ${VIDEO_SOURCE}/inspect.cpp)
+target_compile_options(cluster-inspect PRIVATE -O2 -Wall -D_QNX_SOURCE)
+target_link_libraries(cluster-inspect PRIVATE cluster-profile screen)
+set_target_properties(kombi-player cluster-inspect PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cluster/unified"
+    BUILD_WITH_INSTALL_RPATH TRUE
+    INSTALL_RPATH "/lib;/usr/lib")
+set_target_properties(cluster-inspect PROPERTIES OUTPUT_NAME inspect)
+add_custom_target(g30-player DEPENDS kombi-player)
+add_custom_target(g30-inspect DEPENDS cluster-inspect)
