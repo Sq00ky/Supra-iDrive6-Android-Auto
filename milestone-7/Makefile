@@ -10,6 +10,14 @@ CXX = $(QCC) $(TARGET_ARCH)
 CC  = $(QCC) -Vgcc_ntoarmv7le
 
 # Both receivers use the same release binaries. DisplaySink selects the inset at runtime.
+# Object folders: cmd.exe (the Windows QNX SDP build host) has no mkdir -p and wants backslashes; its mkdir makes
+# the parents itself. Everything else gets mkdir -p.
+ifeq ($(OS),Windows_NT)
+mkdirp = if not exist $(subst /,\,$(1)) mkdir $(subst /,\,$(1))
+else
+mkdirp = mkdir -p $(1)
+endif
+
 CLUSTER_DEFINES = -DNBT_CLUSTER_VIDEO
 CLUSTER_OUT = build/cluster/unified
 CLUSTER_OBJECTS = $(CLUSTER_OUT)/daemon
@@ -111,7 +119,7 @@ $(TARGET): $(CLUSTER_OUT)/$(TARGET)
 	@echo [DONE] Built unified $(TARGET) for QNX armv7le
 
 $(CLUSTER_OUT)/$(TARGET): $(OBJS)
-	@mkdir -p $(@D)
+	@$(call mkdirp,$(@D))
 	@echo [LINK] $@
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJS) $(LDFLAGS)
 
@@ -144,7 +152,7 @@ rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
 
 $(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
 	@echo [BUILD] PluginApp $@
-	@mkdir -p $(@D)
+	@$(call mkdirp,$(@D))
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
 	@echo [DONE] Built $@ - install with NbtAad.manifest, NbtAad.xml, NbtAad_ALL_*.zip into Plugins/NbtAad
 
@@ -166,12 +174,12 @@ plugin/plugin_check: plugin/plugin_check.cpp plugin/plugin_abi.hpp
 # -Wp,-MMD: a .d file per object lists the headers it includes, so changing a header rebuilds every object that
 # uses it (a class that grew in aa_session.hpp once left main.o allocating the old, smaller AASession).
 $(CLUSTER_OBJECTS)/%.o: %.cpp $(CLUSTER_PROFILE_HEADERS)
-	@mkdir -p $(@D)
+	@$(call mkdirp,$(@D))
 	@echo [CXX] $<
 	$(CXX) $(CXXFLAGS) -Wp,-MMD,$(@:.o=.d) -Wp,-MP -Wp,-MT,$@ -c $< -o $@
 
 $(CLUSTER_OBJECTS)/%.o: %.c $(CLUSTER_PROFILE_HEADERS)
-	@mkdir -p $(@D)
+	@$(call mkdirp,$(@D))
 	@echo [CC] $<
 	$(CC) $(CFLAGS) -Wp,-MMD,$(@:.o=.d) -Wp,-MP -Wp,-MT,$@ -c $< -o $@
 
@@ -262,7 +270,7 @@ CLUSTER_PLAYER_SRCS = $(CLUSTER_VIDEO_SRC)/player.cpp $(CLUSTER_VIDEO_SRC)/super
                       $(CLUSTER_VIDEO_SRC)/sixwb_bus.cpp src/most/client.cpp src/dsi_client.cpp
 
 $(CLUSTER_OUT)/kombi-player: Makefile $(CLUSTER_PLAYER_SRCS) $(CLUSTER_VIDEO_HEADERS)
-	@mkdir -p $(@D)
+	@$(call mkdirp,$(@D))
 	$(CXX) $(CLUSTER_VIDEO_FLAGS) -fno-rtti $(CLUSTER_PLAYER_SRCS) -L./lib -lscreen -lsocket -lm -lang-c++ -Wl,-rpath,/lib:/usr/lib -o $@
 
 # Older bench scripts use this output name.
@@ -270,5 +278,5 @@ $(CLUSTER_OUT)/kombi-player-hardware: $(CLUSTER_OUT)/kombi-player
 	cp $< $@
 
 $(CLUSTER_OUT)/inspect: $(CLUSTER_VIDEO_SRC)/inspect.cpp $(CLUSTER_VIDEO_HEADERS)
-	@mkdir -p $(@D)
+	@$(call mkdirp,$(@D))
 	$(CXX) $(CLUSTER_VIDEO_FLAGS) $< -L./lib -lscreen -lang-c++ -Wl,-rpath,/lib:/usr/lib -o $@
