@@ -7,7 +7,7 @@ This guide assumes you followed the [Installation Guide](install.md) before, so 
 
 ### What are we doing?
 We're swapping out two things for their newer versions:
-1. The Android Auto Daemon (`nbt-aad`)
+1. The Android Auto Daemon (`nbt-aad`) and the cluster map player (`kombi-player`, new in v1.9.131)
 2. The iDrive6 plugin (the "Android Auto" entry in Media/Radio)
 
 Your settings stay where they are. The settings file (`/opt/aa/nbt-aad.env`, if you have one) and the "Start automatically" checkbox are not touched by the update.
@@ -17,6 +17,7 @@ Your settings stay where they are. The settings file (`/opt/aa/nbt-aad.env`, if 
 ### What you need
 1. Flash drive formatted in FAT32/exFAT, with the new release on it:
    - `nbt-aad` in the root of the drive
+   - `kombi-player` in the root of the drive
    - the plugin files in a folder called `release` (`libNbtAad.so`, `NbtAad.manifest`, `NbtAad.xml`, `NbtAad_ALL_Texts.zip`, `NbtAad_ALL_Images.zip`)
 2. The same SSH access you used during the install (OBD to ENET cable + laptop)
 
@@ -59,6 +60,16 @@ ls -l /opt/aa/
 ```
 You should see both `nbt-aad` (the new one) and `nbt-aad.old` (the previous one) in the list.
 
+Then the cluster map player, the same way:
+```bash
+rm -r /opt/aa/kombi-player.old
+mv /opt/aa/kombi-player /opt/aa/kombi-player.old
+cp /mnt/umassXXXXX/kombi-player /opt/aa/kombi-player
+chmod +x /opt/aa/kombi-player
+ls -l /opt/aa/
+```
+Coming from a version before v1.9.131? You don't have a `kombi-player` yet, so the `rm` and `mv` lines say "No such file or directory". That's fine: just carry on with the `cp`.
+
 ## Step 4: Update the iDrive plugin
 The plugin is loaded by iDrive itself, so it's *always* in use while the car is on. Instead of overwriting it, we move the whole old plugin folder out of the way and create a fresh one.
 
@@ -99,6 +110,8 @@ The `.old` copies are exactly what you had before the update. To put them back, 
 ```bash
 mv /opt/aa/nbt-aad /opt/aa/nbt-aad.new
 mv /opt/aa/nbt-aad.old /opt/aa/nbt-aad
+mv /opt/aa/kombi-player /opt/aa/kombi-player.new
+mv /opt/aa/kombi-player.old /opt/aa/kombi-player
 mv /opt/hmi/ID5/data/ro/Plugins/NbtAad /opt/aa/NbtAad.new
 mv /opt/aa/NbtAad.old /opt/hmi/ID5/data/ro/Plugins/NbtAad
 ```

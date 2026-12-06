@@ -843,7 +843,12 @@ remount the target writable first, the same way you got the shell.
 mkdir -p /opt/aa
 cp /mnt/umass01200t7/nbt-aad /opt/aa/nbt-aad
 chmod 755 /opt/aa/nbt-aad
+cp /mnt/umass01200t7/kombi-player /opt/aa/kombi-player
+chmod 755 /opt/aa/kombi-player
 ```
+
+`kombi-player` draws the Android Auto map in the instrument cluster and HUD (v1.9.131 and later). It must sit next to
+`nbt-aad`; without it everything else works, but there is no cluster map.
 
 ### 2. iDrive app (menu entry)
 
@@ -881,9 +886,12 @@ new one, then reboot:
 ```
 mv /opt/aa/nbt-aad /opt/aa/nbt-aad.old
 cp /mnt/umass01200t7/nbt-aad /opt/aa/nbt-aad
+mv /opt/aa/kombi-player /opt/aa/kombi-player.old
+cp /mnt/umass01200t7/kombi-player /opt/aa/kombi-player
+chmod 755 /opt/aa/kombi-player
 ```
 
-Do the same for `libNbtAad.so` (`mv` it to `libNbtAad.so.old` in the plugin folder). Then hold power for 30 s.
+(Updating from before v1.9.131, there is no `kombi-player` to move yet; skip that `mv`.) Do the same for `libNbtAad.so` (`mv` it to `libNbtAad.so.old` in the plugin folder). Then hold power for 30 s.
 
 ### Turning things off / uninstalling
 

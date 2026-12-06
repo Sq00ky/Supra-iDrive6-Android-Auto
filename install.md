@@ -64,11 +64,11 @@ The flash drive must be formatted in FAT32 or exFAT. You can do this by right cl
 
 <img width="361" height="488" alt="image" src="https://github.com/user-attachments/assets/d12c189c-12c1-4dae-ae5a-2901bfd109fa" />
 
-Once formatted, head over to the [Releases page](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases/) and download the latest nbt-aad, pf_aa, and release.zip
+Once formatted, head over to the [Releases page](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases/) and download the latest nbt-aad, kombi-player, pf_aa, and release.zip
 
 <img width="880" height="413" alt="image" src="https://github.com/user-attachments/assets/a67a3675-966a-4ddb-898f-9fb2151cdcd4" />
 
-Please **extract** releases.zip into a folder on your flash drive, and copy nbt-aad and pf_aa into the root of your flash drive. If done correctly, it shoud look like this:
+Please **extract** releases.zip into a folder on your flash drive, and copy nbt-aad, kombi-player and pf_aa into the root of your flash drive. (kombi-player shows the Android Auto map in the instrument cluster and HUD; it is part of every release since v1.9.131.) If done correctly, it shoud look like this:
 
 <img width="999" height="241" alt="image" src="https://github.com/user-attachments/assets/446cd97a-104d-47e4-ac64-8ca97d713ada" />
 
@@ -102,7 +102,9 @@ cd /fs/sda0/opt/
 mkdir aa
 cd /opt/aa/
 cp /mnt/umassXXXXX/nbt-aad ./
+cp /mnt/umassXXXXX/kombi-player ./
 chmod +x /opt/aa/nbt-aad
+chmod +x /opt/aa/kombi-player
 ```
 
 We're then install the plugins, which is done with these commands:
