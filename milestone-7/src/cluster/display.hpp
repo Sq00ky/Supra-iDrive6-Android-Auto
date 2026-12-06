@@ -30,8 +30,18 @@ namespace kombinav {
 //                      seconds (and no motorway distance) falls back to kApproachDistance.
 //   kApproachDistance  shown within approach_mi miles, hidden again past approach_mi * hysteresis
 //   kApproachOff       shown at once
-enum Approach { kApproachOff = 0, kApproachDistance, kApproachTime };
+//   kApproachIdrive    the default: kApproachTime on a display without a far view
+enum Approach { kApproachOff = 0, kApproachDistance, kApproachTime, kApproachIdrive };
 const char* approachName(Approach a);
+inline bool timedApproach(Approach a) { return a == kApproachTime || a == kApproachIdrive; }
+
+// The near view under the far view comes at this many seconds or metres before the maneuver.
+const int kJunctionS = 10;
+const int kJunctionM = 100;
+
+// 6WA lanes (Settings::hud_lanes, NBT_HUD_LANES as envFlag reads it): auto = on the HUD's own field only
+// (hud6wa_profile.hpp hudFarField).
+enum HudLanes { kHudLanesAuto = -1, kHudLanesOff = 0, kHudLanesOn = 1 };
 
 struct Settings {
     Approach approach;
@@ -57,15 +67,16 @@ struct Settings {
                            // 2 = the same without the 0x07 guiding model, 0 = full graph (NBT_KOMBI_NAV_INPLACE)
     bool junction;         // 6WA: a junction view (roads and route) in place of the arrow near a maneuver
                            // (NBT_HUD_JUNCTION=0 turns it off)
-    double near_m;         // 6WA: the junction view comes in at the main prompt (kApproachTime), or this close
-    bool hud_lanes;        // 6WA: the phone's lanes in their own layer (NBT_HUD_LANES=1; off until their place is known)
+    double near_m;         // 6WA: the junction view comes in at the main prompt (kApproachTime), or this close; with idrive in the HUD: roundabouts only
+    bool hud_night;        // known car night mode: suppress uncalibrated F30 outline layers
+    int hud_lanes;         // 6WA: the phone's lanes in their own layer, a HudLanes
     double media_refresh_s; // the idle text's panel is switched on again this often (0 = only when the text changes)
     double media_show_s;    // the idle text is cleared again this long after it changed (0 = it stays while it plays)
-    Settings() : approach(kApproachTime), warn_s(50), main_s(20), mway_warn_m(2000), mway_main_m(1000),
-                 approach_mi(1.0), hysteresis(1.15), dist_chars(3), hide_bar(true), hud_bar(false), show_departure(false), clear_route_end(false),
-                 grace_s(8.0), first_dist_s(3.0),
-                 min_update_s(0.5), nav_stale_s(300.0), lanes(true), lane_resend_s(3.0), lane_feed_s(1.0), inplace(1),
-                 junction(true), near_m(300), hud_lanes(false), media_refresh_s(0), media_show_s(0) {}
+    Settings() : approach(kApproachIdrive), warn_s(50), main_s(20), mway_warn_m(2000), mway_main_m(1000),
+                 approach_mi(1.0), hysteresis(1.15), dist_chars(3), hide_bar(true), hud_bar(false),
+                 show_departure(false), clear_route_end(false), grace_s(8.0), first_dist_s(3.0), min_update_s(0.5),
+                 nav_stale_s(300.0), lanes(true), lane_resend_s(3.0), lane_feed_s(1.0), inplace(1), junction(true),
+                 near_m(300), hud_night(false), hud_lanes(kHudLanesAuto), media_refresh_s(0), media_show_s(0) {}
 };
 
 typedef void (*LogFn)(const char* line, void* user);
@@ -116,6 +127,9 @@ public:
     virtual bool factoryActive() { return false; }
     // The transport could take a clear now: the clear for a picture a killed daemon left waits for this.
     virtual bool ready() { return true; }
+    // kApproachIdrive: this display shows the guidance the whole route (a far view) and the maneuver itself only near
+    // it, so the state machine holds nothing back. False: the approach rule decides.
+    virtual bool farView() { return false; }
 };
 
 } // namespace kombinav

@@ -32,7 +32,7 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
 } // namespace
 
 CcsInput::CcsInput()
-    : pttAssistant_(false), lastRotary_(-1), wheelLog_(envFlag("NBT_KOMBI_LIST") == 1), cb_(NULL), user_(NULL),
+    : pttAssistant_(false), lastRotary_(-1), wheelLog_(false), cb_(NULL), user_(NULL),
       statusLogged_(0), ccsLogged_(0) {}
 
 bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {
@@ -40,6 +40,7 @@ bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb,
     user_ = user;
     applyCcsConfig(cfg, dec_);
     pttAssistant_ = cfg.pttAssistant;
+    wheelLog_ = kombiListEnabled();      // here, not in the (static) constructor: main() sets the default first
     printf("[Knob] iDrive controller input: instance %02X (CCS35up C46/C47) or %02X (CCS C10/C20), rotary%s, keys:",
            cfg.inst, cfg.ccsInst, cfg.invert ? " inverted" : "");
     for (int s = 0; s < CCS_SLOTS; ++s) printf(" %s=%u", CcsDecoder::slotName(s), dec_.slotKey(s));

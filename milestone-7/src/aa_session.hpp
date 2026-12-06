@@ -11,10 +11,13 @@
 #include "aa_cryptor.hpp"
 #include "aa_sensor_msg.hpp"
 #include "audio/audio_acks.hpp"
+#include "radio/radio_tile.hpp"
 #include "sdr_builder.hpp"
 #include "touch_types.hpp"
 
 namespace nbt {
+
+class RadioTap;
 
 typedef void (*SessionEndedCallback)(void* user_data);
 typedef void (*VideoFrameCallback)(uint32_t frame_index, std::vector<uint8_t>& frame_data, size_t data_offset,
@@ -67,7 +70,8 @@ public:
     // The daemon is stopping: asks the phone to end the session (ByeByeRequest, sent by the session thread) and waits
     // up to wait_ms for its answer, which ends the session. true: the session has ended. Thread-safe. Call it while
     // the connection is still up. Before the TLS handshake has finished nothing can be sent, and it just waits.
-    bool byeAndWait(uint32_t wait_ms);
+    // reason: the ByeByeReason sent (aa_control_msgs.hpp), QUIT unless the caller says otherwise.
+    bool byeAndWait(uint32_t wait_ms, int reason = 1 /* AA_BYE_REASON_QUIT */);
     // Touch forwarding (default on, NBT_TOUCH_FWD=0 disables): thread-safe, called from the touch thread.
     // Events are queued and sent by the session thread.
     void postTouchEvent(const TouchEventOut& ev);
@@ -120,6 +124,12 @@ public:
     void setUnderflowReports(bool on);
     void postAudioUnderflow(uint8_t channel);
 
+    // Radio tile (ch 18, car local media): the tap's radio in the phone's media tile. Any time; a running session uses
+    // it from the phone's next opening of ch 18. NULL = off.
+    void setRadioTile(RadioTap* tap);
+    // The tap saw a change. Any thread; the session thread sends while the phone has ch 18 open.
+    void postRadioUpdate();
+
 private:
 #ifdef NBT_CLUSTER_VIDEO
     static void clusterSetup(void*, unsigned);
@@ -143,8 +153,9 @@ private:
     // sinks send it; 0 = none (video).
     bool sendAvMediaAck(uint8_t channel, uint64_t rx_wall_ns = 0);
     bool sendAudioFocusResponse(uint8_t focus_state);
-    bool sendByeRequest();
+    bool sendByeRequest(int reason);
     bool pending_bye_;                             // guarded by touch_mutex_: send a ByeByeRequest on next drain
+    int pending_bye_reason_;                       // guarded by touch_mutex_: its ByeByeReason
     bool readExact(uint8_t* buffer, size_t length);
     static uint32_t rxTimeoutMs();
     bool isRunning() const;
@@ -223,9 +234,13 @@ private:
     uint32_t mic_sent_;                            // session thread
     bool sendMicFrame(const std::vector<uint8_t>& pcm);   // session thread only
     bool sendMicOpenResponse(uint8_t channel);            // session thread only
+    bool sendChannelMessage(uint8_t channel, const std::vector<uint8_t>& plain);   // session thread only
     bool sendBindingResponse(uint8_t channel);
     // Sensor channel (ch 1): answer SensorStartRequest and publish night mode / driving status / location / satellites.
     bool sendSensorStartResponse(uint8_t channel, bool ok);
+    // Bluetooth channel (ch 15): answer the phone's BluetoothPairingRequest. already_paired=true makes the phone skip
+    // the pairing exchange and connect HFP to the address advertised in service discovery - that link carries calls.
+    bool sendBluetoothPairingResponse(uint8_t channel, bool alreadyPaired);
     bool sendSensorEvent(uint32_t sensor_type);
     std::vector<TouchEventOut> touch_queue_;
     pthread_mutex_t touch_mutex_;
@@ -267,6 +282,21 @@ private:
     uint32_t av_session_[32];    // AV session id per channel from START_INDICATION; echoed in media acks (session thread)
     // AudioConfigs our ServiceDiscoveryResponse offered per audio sink channel, in order (session thread).
     std::vector<AaAudioConfig> offered_audio_[32];
+
+    // Radio tile: the session thread's unless marked.
+    RadioTap* radio_tap_;                          // guarded by touch_mutex_: NULL = tile off
+    bool radio_open_;                              // the phone opened ch 18 this session with the tile on
+    bool radio_armed_;                             // guarded by touch_mutex_: ch 18 is open, tap changes wake the thread
+    bool radio_pending_;                           // guarded by touch_mutex_: the tap saw a change
+    RadioTilePacer radio_pacer_;
+    RadioTileSent radio_sent_;                     // the last tile sent this session
+    bool radio_holding_;                           // the holding line is out for radio_hold_until_
+    uint32_t radio_hold_until_;
+    uint32_t phone_media_state_;                   // ch 12 media status state this session, 0xFFFFFFFF none yet
+    RadioTap* radioTap();                          // radio_tap_, read under touch_mutex_
+    void radioTileOpened();                        // after the ChannelOpenResponse on ch 18
+    void drainRadioTile();                         // collect the tap's changes, send the tile when due
+    void pushRadioTile(RadioTap* tap);             // due or just opened: hold, or send the tile if it changed
 
     std::map<uint8_t, std::vector<uint8_t> > reassembly_;
     std::map<uint8_t, uint32_t> reassembly_total_;   // size the phone announced on the FIRST fragment

@@ -53,7 +53,7 @@ volatile int g_mayShow = 0;   // an arrow may be up: the fatal-signal handler se
 Core::Core(ClusterDisplay& d, const Settings& s, LogFn log, void* log_user)
     : d_(d), s_(s), log_fn_(log), log_user_(log_user), has_shown_(false), last_dist_t_(0), off_(false), off_since_(0),
       no_dist_(false), no_dist_since_(0), last_cancel_ok_(true), stop_(kRunning), have_next_(false), next_since_(0),
-      stage_(kHidden), timed_(false), remind_(false), fallback_(false), idle_shown_(false), idle_since_(0),
+      stage_(kHidden), timed_(false), remind_(false), far_(false), fallback_(false), idle_shown_(false), idle_since_(0),
       drawn_step_seq_(0), has_min_m_(false), min_m_(0), renew_(false), depart_(false) {
     d_.setSettings(s);
     d_.setLog(log, log_user);
@@ -75,7 +75,7 @@ void Core::fail(ClusterDisplay::Result r) {
 }
 
 const char* approachName(Approach a) {
-    return a == kApproachTime ? "time" : a == kApproachDistance ? "distance" : "off";
+    return a == kApproachIdrive ? "idrive" : a == kApproachTime ? "time" : a == kApproachDistance ? "distance" : "off";
 }
 
 // True: v is held back (not shown, and a different maneuver shown is cleared).
@@ -114,19 +114,23 @@ void Core::drawn(const NavView& v) {
     renew_ = false;
 }
 
-bool Core::timeHold(const NavView& v, double now) {
-    bool same = isShown(v);
-    if (!have_next_ || !v.sameManeuver(next_)) {      // a new next maneuver
+// Notes a new next maneuver. True: it came with the last step's position (a few metres, a few seconds right after a
+// turn), so it is judged only on a position stored after its step, or after kStalePosS. Meanwhile nothing changes on
+// the cluster.
+bool Core::newNext(const NavView& v, double now, bool same) {
+    if (!have_next_ || !v.sameManeuver(next_)) {
         have_next_ = true;
         next_ = v;
         next_since_ = now;
         stage_ = same ? kWarned : kHidden;
         timed_ = same;
     }
-    // Right after a turn the next step can come with the last step's position (a few metres, a few seconds): judge a
-    // new maneuver only on a position stored after its step, or after kStalePosS. Meanwhile nothing changes on the
-    // cluster.
-    if (!same && v.pos_seq != 0 && v.pos_seq == v.step_pos_seq && now - next_since_ < kStalePosS) return true;
+    return !same && v.pos_seq != 0 && v.pos_seq == v.step_pos_seq && now - next_since_ < kStalePosS;
+}
+
+bool Core::timeHold(const NavView& v, double now) {
+    bool same = isShown(v);
+    if (newNext(v, now, same)) return true;
     double m = 0;
     bool has_m = distanceMetres(v, m), mway = motorwayTurn(v.aa_type) && has_m;
     if (!v.has_step_s && !mway) {                     // nothing to time it by
@@ -160,6 +164,12 @@ bool Core::timeHold(const NavView& v, double now) {
     log("WARN type %d: %lld s, %.0f m (%s)%s", v.aa_type, (long long)(v.has_step_s ? v.step_s : -1), has_m ? m : -1.0,
         by_s ? "time" : "motorway distance", main ? ", main prompt already due" : "");
     return false;
+}
+
+// The far view has every maneuver up at once: nothing held back but a new one on the last step's position. No
+// main prompt either: the driver's switch to the near view redraws, and a picture switches the panel on.
+bool Core::farHold(const NavView& v, double now) {
+    return newNext(v, now, isShown(v));
 }
 
 bool Core::distanceHold(const NavView& v) {
@@ -209,7 +219,13 @@ void Core::step(const NavView* in, double now, const char* why_none, bool ended)
         renew_ = true;                                 // until it is drawn or cleared
         have_next_ = false;                            // and the time rule judges it from now
     }
-    if (approachHold(v, now)) return;
+    bool far = s_.approach == kApproachIdrive && d_.farView();
+    if (far != far_) {
+        far_ = far;
+        have_next_ = false;                            // the time rule judges afresh
+        if (!far && has_shown_) clear("far view off: the guidance moved to the cluster");
+    }
+    if (far ? farHold(v, now) : approachHold(v, now)) return;
     // A snapshot without a distance (0x8006 before its 0x8007): keep the last one rather than flicker "-".
     if (v.dist_text.empty() && has_shown_ && !shown_.dist_text.empty() && shown_.dist_text != "-") {
         v.dist_text = shown_.dist_text;
@@ -398,7 +414,7 @@ const char* KombiNav::kMediaManualFile = NULL;
 unsigned KombiNav::kWatchSkip = 0;
 
 KombiNav::KombiNav()
-    : last_msg_t_(0), session_ended_(false), quit_(false), started_(false), handle_(nbt::cluster::buildGuidanceProfile().handle),
+    : last_msg_t_(0), night_mode_(false), session_ended_(false), quit_(false), started_(false), handle_(nbt::cluster::buildGuidanceProfile().handle),
       host_(nbt::cluster::buildGuidanceProfile().host), port_(nbt::cluster::buildGuidanceProfile().port), yield_enabled_(true), forced_(-1), media_forced_(-1), enabled_(false), media_enabled_(false),
       t_setting_(-1e9), prev_guidance_(false),
       disabled_session_(false), backoff_until_(0), link_failures_(0), marked_(false), fallback_noted_(false),
@@ -473,6 +489,12 @@ bool KombiNav::mediaEnabledNow() const {
     return kombiMediaFlagSet();
 }
 
+void KombiNav::postNightMode(bool night) {
+    pthread_mutex_lock(&mu_);
+    night_mode_ = night;
+    pthread_mutex_unlock(&mu_);
+}
+
 void KombiNav::setNowPlaying(const std::string& line) {
     pthread_mutex_lock(&mu_);
     if (line != now_playing_) now_playing_ = line;
@@ -501,7 +523,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "unsupported Guidance endpoint, or a changed instance handle: NBT_KOMBI_NAV_HANDLE";
         return true;
     }
-    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15")) {
+    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15") || !strcmp(id, "6wa-f30")) {
         if (!most) {
             printf("[KombiNav] NBT_CLUSTER=%s: no MOST client to send through: cluster arrows disabled\n", id);
             return false;
@@ -510,7 +532,9 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         shadow_ = h && *h && strcmp(h, "on") != 0;
         if (shadow_ && strcmp(h, "log") != 0)
             printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
-        hudterm::HudProfile p = !strcmp(id, "6wa-f15") ? hudterm::k6waF15 : hudterm::k6wa;   // a copy: env can retune the box on the car without a rebuild
+        hudterm::HudProfile p = hudterm::k6wa;
+        if (!strcmp(id, "6wa-f15")) p = hudterm::k6waF15;
+        if (!strcmp(id, "6wa-f30")) p = hudterm::k6waF30;
         hudterm::applyHudEnv(p);
         printf("[KombiNav] HUD %s: start canvas %d,%d-%d,%d glyph %d,%d-%d,%d fill %u (fitted to the cluster's own "
                "picture buffer at start; NBT_HUD_CANVAS/GLYPH/FILL pin it)\n",
@@ -519,7 +543,10 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         hudterm::Config c;
         c.handles = hudterm::handlesOf(p);
         c.navFrame = p.frame;
+        c.nativeBars = !shadow_ && hudterm::compactNativeBarProfile(p);
         c.logBatches = !shadow_;
+        // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
+        c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
         c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
         if (p.panelBeforeText) {
             settings_.show_departure = true;
@@ -536,7 +563,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
         return true;
     }
-    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15): cluster arrows disabled\n", id);
+    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30): cluster arrows disabled\n", id);
     return false;
 }
 
@@ -545,75 +572,89 @@ void KombiNav::logHealth() {
 }
 
 namespace {
-// A number from the environment in lo..hi; anything else is logged and the default kept.
-void envNumber(const char* name, double lo, double hi, double& v) {
+// A number from the environment in lo..hi; anything else is logged and the default kept. True: taken.
+bool envNumber(const char* name, double lo, double hi, double& v) {
     const char* e = getenv(name);
-    if (!e || !*e) return;
+    if (!e || !*e) return false;
     char* end = NULL;
     double x = strtod(e, &end);
-    if (end != e && !*end && x >= lo && x <= hi) v = x;
-    else printf("[KombiNav] %s=%s out of range (%g..%g): keeping %g\n", name, e, lo, hi, v);
+    if (end != e && !*end && x >= lo && x <= hi) {
+        v = x;
+        return true;
+    }
+    printf("[KombiNav] %s=%s out of range (%g..%g): keeping %g\n", name, e, lo, hi, v);
+    return false;
 }
 }
 
-// NBT_KOMBI_NAV_APPROACH=time|distance|off (time by default), NBT_KOMBI_NAV_WARN_S, _MAIN_S (0 = no reminder),
-// _MWAY_WARN_M, _MWAY_MAIN_M, and NBT_KOMBI_NAV_APPROACH_MI for the distance rule (and time's fallback; 0 = off, as
-// before).
-void KombiNav::readApproach() {
+// NBT_KOMBI_NAV_APPROACH=idrive|time|distance|off, NBT_KOMBI_NAV_WARN_S, _MAIN_S (0 = no reminder), _MWAY_WARN_M,
+// _MWAY_MAIN_M, and NBT_KOMBI_NAV_APPROACH_MI for the distance rule (and time's fallback; 0 = off, as before).
+// Either of the two set keeps the rule it meant before idrive: time unless it says otherwise.
+void approachFromEnv(Settings& s, bool anyDistanceFlag) {
     const char* e = getenv("NBT_KOMBI_NAV_APPROACH");
-    if (e && *e) {
-        if (!strcmp(e, "time")) settings_.approach = kApproachTime;
-        else if (!strcmp(e, "distance")) settings_.approach = kApproachDistance;
-        else if (!strcmp(e, "off")) settings_.approach = kApproachOff;
-        else printf("[KombiNav] NBT_KOMBI_NAV_APPROACH=%s is not time, distance or off: keeping %s\n", e,
-                    approachName(settings_.approach));
+    const char* mi = getenv("NBT_KOMBI_NAV_APPROACH_MI");
+    const bool set = e && *e, miSet = mi && *mi;
+    if (set) {
+        if (!strcmp(e, "idrive")) s.approach = kApproachIdrive;
+        else if (!strcmp(e, "time")) s.approach = kApproachTime;
+        else if (!strcmp(e, "distance")) s.approach = kApproachDistance;
+        else if (!strcmp(e, "off")) s.approach = kApproachOff;
+        else {
+            s.approach = kApproachTime;
+            printf("[KombiNav] NBT_KOMBI_NAV_APPROACH=%s is not idrive, time, distance or off: using time\n", e);
+        }
+    } else if (miSet) {
+        s.approach = kApproachTime;
     }
-    e = getenv("NBT_KOMBI_NAV_APPROACH_MI");
-    if (e && *e) {
+    if (miSet) {
         char* end = NULL;
-        double a = strtod(e, &end);
-        if (end != e && !*end && (a == 0 || (a >= 0.1 && a <= 9.9))) {
-            settings_.approach_mi = a;
-            if (a == 0 && !getenv("NBT_KOMBI_NAV_APPROACH")) settings_.approach = kApproachOff;
+        double a = strtod(mi, &end);
+        if (end != mi && !*end && (a == 0 || (a >= 0.1 && a <= 9.9))) {
+            s.approach_mi = a;
+            if (a == 0 && !set) s.approach = kApproachOff;
         } else {
-            printf("[KombiNav] NBT_KOMBI_NAV_APPROACH_MI=%s is not 0 or 0.1..9.9: keeping %g\n", e,
-                   settings_.approach_mi);
+            printf("[KombiNav] NBT_KOMBI_NAV_APPROACH_MI=%s is not 0 or 0.1..9.9: keeping %g\n", mi, s.approach_mi);
         }
     }
     // The Settings checkbox "Show directions at any distance": at once, no distance/time gate - but only while
     // neither env var above is set (they are the documented overrides).
-    if (nbt::navAnyDistanceWanted(getenv("NBT_KOMBI_NAV_APPROACH"), getenv("NBT_KOMBI_NAV_APPROACH_MI"),
-                                  nbt::flagSet(nbt::kNavAnyDistFlagName))) {
-        settings_.approach = kApproachOff;
-        settings_.approach_mi = 0;
+    if (nbt::navAnyDistanceWanted(e, mi, anyDistanceFlag)) {
+        s.approach = kApproachOff;
+        s.approach_mi = 0;
         printf("[KombiNav] \"Show directions at any distance\" on: approach off, shown at once\n");
     }
-    envNumber("NBT_KOMBI_NAV_WARN_S", 10, 120, settings_.warn_s);
-    envNumber("NBT_KOMBI_NAV_MAIN_S", 0, 60, settings_.main_s);
-    if (settings_.main_s >= settings_.warn_s) {
-        printf("[KombiNav] the main prompt (%g s) must come after the warning (%g s): no reminder\n",
-               settings_.main_s, settings_.warn_s);
-        settings_.main_s = 0;
+    envNumber("NBT_KOMBI_NAV_WARN_S", 10, 120, s.warn_s);
+    envNumber("NBT_KOMBI_NAV_MAIN_S", 0, 60, s.main_s);
+    if (s.main_s >= s.warn_s) {
+        printf("[KombiNav] the main prompt (%g s) must come after the warning (%g s): no reminder\n", s.main_s,
+               s.warn_s);
+        s.main_s = 0;
     }
-    envNumber("NBT_KOMBI_NAV_MWAY_WARN_M", 200, 5000, settings_.mway_warn_m);
-    envNumber("NBT_KOMBI_NAV_MWAY_MAIN_M", 200, 5000, settings_.mway_main_m);
-    if (settings_.mway_main_m >= settings_.mway_warn_m) {
+    envNumber("NBT_KOMBI_NAV_MWAY_WARN_M", 200, 5000, s.mway_warn_m);
+    envNumber("NBT_KOMBI_NAV_MWAY_MAIN_M", 200, 5000, s.mway_main_m);
+    if (s.mway_main_m >= s.mway_warn_m) {
         printf("[KombiNav] the motorway main prompt (%g m) must come after the warning (%g m): using %g m\n",
-               settings_.mway_main_m, settings_.mway_warn_m, settings_.mway_warn_m / 2);
-        settings_.mway_main_m = settings_.mway_warn_m / 2;
+               s.mway_main_m, s.mway_warn_m, s.mway_warn_m / 2);
+        s.mway_main_m = s.mway_warn_m / 2;
     }
 }
 
 std::string KombiNav::approachText() const {
-    char b[200];
+    char t[160], b[320];
     const Settings& s = settings_;
-    if (s.approach == kApproachTime)
-        snprintf(b, sizeof(b), "time (warning %g s, main %g s, off-ramps/forks %g/%g m; no seconds: %g mi)", s.warn_s,
+    if (timedApproach(s.approach)) {
+        snprintf(t, sizeof(t), "warning %g s, main %g s, off-ramps/forks %g/%g m; no seconds: %g mi", s.warn_s,
                  s.main_s, s.mway_warn_m, s.mway_main_m, s.approach_mi);
-    else if (s.approach == kApproachDistance && s.approach_mi > 0)
+        if (s.approach == kApproachIdrive)
+            snprintf(b, sizeof(b), "idrive (HUD far view, the near view at %d s or %d m, roundabouts at %g s or %g m; "
+                     "elsewhere time: %s)", kJunctionS, kJunctionM, s.main_s, s.near_m, t);
+        else
+            snprintf(b, sizeof(b), "time (%s)", t);
+    } else if (s.approach == kApproachDistance && s.approach_mi > 0) {
         snprintf(b, sizeof(b), "distance %g mi", s.approach_mi);
-    else
+    } else {
         snprintf(b, sizeof(b), "off");
+    }
     return b;
 }
 
@@ -641,13 +682,14 @@ void KombiNav::start(most::Client* most) {
     if (e && *e) host_ = e;
     e = getenv("NBT_KOMBI_NAV_PORT");
     if (e && *e) port_ = (uint16_t)atoi(e);
-    readApproach();
+    approachFromEnv(settings_, nbt::flagSet(nbt::kNavAnyDistFlagName));
     if (envFlag("NBT_KOMBI_NAV_SHOW_BAR") == 1) settings_.hide_bar = false;
     if (envFlag("NBT_KOMBI_NAV_YIELD") == 0) yield_enabled_ = false;
     if (envFlag("NBT_KOMBI_NAV_LANES") == 0) settings_.lanes = false;
     if (envFlag("NBT_HUD_JUNCTION") == 0) settings_.junction = false;
     envNumber("NBT_HUD_NEAR_M", 50, 2000, settings_.near_m);
-    if (envFlag("NBT_HUD_LANES") == 1) settings_.hud_lanes = true;
+    int f = envFlag("NBT_HUD_LANES");
+    if (f >= 0) settings_.hud_lanes = f;
     media_forced_ = envFlag("NBT_KOMBI_MEDIA");
     envNumber("NBT_KOMBI_MEDIA_REFRESH_S", 0, 600, settings_.media_refresh_s);
     envNumber("NBT_KOMBI_MEDIA_SHOW_S", 0, 600, settings_.media_show_s);
@@ -666,7 +708,8 @@ void KombiNav::start(most::Client* most) {
                "iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
                enabledNow() ? "ON" : "off", forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file",
                display_->name(), target_.c_str(), shadow_ ? ", SHADOW MODE (NBT_HUDTERM=log): nothing is sent" : "",
-               approachText().c_str(), junctionText().c_str(), settings_.hud_lanes ? "on" : "off",
+               approachText().c_str(), junctionText().c_str(),
+               settings_.hud_lanes == kHudLanesAuto ? "HUD field" : settings_.hud_lanes == kHudLanesOn ? "on" : "off",
                yield_enabled_ ? "on" : "off");
     if (!display_->idleText("a").empty())
         printf("[KombiNav] now playing in the cluster %s (%s), shown for %g s (0 = while it plays), panel refresh "
@@ -804,16 +847,21 @@ void KombiNav::tick(double now) {
 
     NavMessages m;
     double last_msg;
-    bool ended;
+    bool ended, night;
     std::string playing;
     pthread_mutex_lock(&mu_);
     m = msgs_;
+    night = night_mode_;
     last_msg = last_msg_t_;
     ended = session_ended_;
     session_ended_ = false;
     if (media_enabled_) playing = now_playing_;
     pthread_mutex_unlock(&mu_);
 
+    if (settings_.hud_night != night) {
+        settings_.hud_night = night;
+        core_->setSettings(settings_);
+    }
     if (ended) {
         if (core_->shown() || core_->sentAny()) core_->clear("Android Auto session ended");
         core_->resetStop();

@@ -40,12 +40,152 @@ static void envStr(const char* name, std::string& out) {
     if (v && *v) out = v;
 }
 
+bool parseBtAddress(const char* s, std::string* out) {
+    if (out) out->clear();
+    if (!s) return false;
+    char hex[12];
+    int n = 0;
+    for (const char* p = s; *p; ++p) {
+        char c = *p;
+        if (c == ':' || c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+        if (c >= 'a' && c <= 'f') c = (char)(c - 'a' + 'A');
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) return false;
+        if (n >= 12) return false;
+        hex[n++] = c;
+    }
+    if (n != 12) return false;
+    if (out) {
+        char buf[18];
+        snprintf(buf, sizeof(buf), "%c%c:%c%c:%c%c:%c%c:%c%c:%c%c", hex[0], hex[1], hex[2], hex[3], hex[4], hex[5],
+                 hex[6], hex[7], hex[8], hex[9], hex[10], hex[11]);
+        *out = buf;
+    }
+    return true;
+}
+
+namespace {
+
+// A small file whole, 0-terminated; false when unreadable or empty.
+bool readText(const char* path, char* out, size_t n) {
+    if (!out || n < 2) return false;
+    out[0] = 0;
+    FILE* f = fopen(path, "r");
+    if (!f) return false;
+    size_t k = fread(out, 1, n - 1, f);
+    fclose(f);
+    out[k] = 0;
+    while (k && (out[k - 1] == 10 || out[k - 1] == 13 || out[k - 1] == 32 || out[k - 1] == 9)) out[--k] = 0;
+    return k > 0;
+}
+
+std::string rooted(const char* root, const char* path) {
+    if (root && *root) return std::string(root) + path;
+    return std::string(path);
+}
+
+} // namespace
+
+bool btAddrPathFromConfig(const char* cfg, char* out, size_t n) {
+    if (out && n) out[0] = 0;
+    if (!cfg || !out || n < 2) return false;
+    for (const char* p = cfg; *p;) {
+        const char* eol = strchr(p, '\n');
+        const size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        for (size_t i = 0; i + 12 <= len; ++i) {
+            if (memcmp(p + i, "BT_ADDR_FILE", 12) != 0) continue;
+            const char* q = p + i + 12;
+            const char* end = p + len;
+            while (q < end && (*q == ' ' || *q == '\t' || *q == '=')) ++q;
+            size_t k = 0;
+            while (q < end && *q != ' ' && *q != '\t' && *q != '\r' && *q != ';' && k + 1 < n) out[k++] = *q++;
+            out[k] = 0;
+            if (k > 1 && out[0] == '/') return true;
+            out[0] = 0;
+            break;
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    return false;
+}
+
+// The HU's own adapter address, from the file its Bluetooth stack keeps it in. pss_config.cfg first (it names the
+// path, so another partition layout still works), then the fixed locations from the 18-03 dump; /var is sda1 there,
+// hence the first two are the same file seen through the mount and through the raw partition.
+bool huBtAddress(std::string* addr, std::string* source, const char* root) {
+    if (addr) addr->clear();
+    if (source) source->clear();
+    static const char* const kKnown[] = {
+        "/var/opt/conn/bdaddr.txt",
+        "/fs/sda1/opt/conn/bdaddr.txt",
+        "/fs/sda0/opt/conn/bdaddr.txt",
+        "/opt/conn/bdaddr.txt",
+    };
+    std::string tries[1 + sizeof(kKnown) / sizeof(kKnown[0])];
+    int ntry = 0;
+    char cfg[16384];
+    if (readText(rooted(root, "/var/opt/conn/pss_config.cfg").c_str(), cfg, sizeof(cfg))) {
+        char fromCfg[200];
+        if (btAddrPathFromConfig(cfg, fromCfg, sizeof(fromCfg))) tries[ntry++] = rooted(root, fromCfg);
+    }
+    for (size_t i = 0; i < sizeof(kKnown) / sizeof(kKnown[0]); ++i) tries[ntry++] = rooted(root, kKnown[i]);
+
+    for (int i = 0; i < ntry; ++i) {
+        char text[64];
+        if (!readText(tries[i].c_str(), text, sizeof(text))) continue;
+        std::string a;
+        if (!parseBtAddress(text, &a)) {
+            printf("[SDR] %s ignored: '%s' is not a Bluetooth address (AA:BB:CC:DD:EE:FF)\n", tries[i].c_str(), text);
+            continue;
+        }
+        if (addr) *addr = a;
+        if (source) *source = tries[i];
+        return true;
+    }
+    return false;
+}
+
+// The car's Bluetooth adapter address: NBT_BT_ADDR, then <data dir>/bt-addr (and <app dir>/bt-addr, the hand-install
+// convention flagText uses). A value that is not an address is logged and dropped: advertising a typo as the car's
+// adapter would send the phone after a device that does not exist, and the Bluetooth channel is then left out (the
+// session log says what that costs - calls stay on the handset).
 void SdrIdentity::loadEnv() {
     envStr("NBT_CAR_MAKE", carMake);   envStr("NBT_CAR_MODEL", carModel);
     envStr("NBT_CAR_YEAR", carYear);   envStr("NBT_VEHICLE_ID", vehicleId);
     envStr("NBT_HU_MAKE", huMake);     envStr("NBT_HU_MODEL", huModel);
     envStr("NBT_SW_VERSION", swVersion);
-    envStr("NBT_BT_ADDR", btAdapterAddress);
+
+    std::string bt;
+    const char* env = getenv("NBT_BT_ADDR");
+    if (env && *env) {
+        if (parseBtAddress(env, &bt)) {
+            btAdapterAddress = bt;
+        } else {
+            printf("[SDR] NBT_BT_ADDR='%s' ignored: not a Bluetooth address (AA:BB:CC:DD:EE:FF)\n", env);
+        }
+    }
+    if (btAdapterAddress.empty()) {
+        char text[40];
+        if (flagText(kBtAddrName, text, sizeof(text))) {
+            if (parseBtAddress(text, &bt)) {
+                btAdapterAddress = bt;
+                printf("[SDR] car Bluetooth address from %s: %s\n", dataFile(kBtAddrName).c_str(), bt.c_str());
+            } else {
+                printf("[SDR] %s ignored: '%s' is not a Bluetooth address (AA:BB:CC:DD:EE:FF)\n",
+                       dataFile(kBtAddrName).c_str(), text);
+            }
+        }
+    }
+    // Nothing typed in: the address the head unit itself uses, from the file its Bluetooth stack keeps it in
+    // (huBtAddress). The car always has one - it is the address the phone pairs with - so a session on an untouched
+    // install gets a Bluetooth channel without anyone setting anything. The log names the file, for support.
+    if (btAdapterAddress.empty()) {
+        std::string a, src;
+        if (huBtAddress(&a, &src, 0)) {
+            btAdapterAddress = a;
+            printf("[SDR] car Bluetooth address from %s: %s\n", src.c_str(), a.c_str());
+        }
+    }
 }
 
 SdrIdentity dhuIdentity() {
@@ -317,7 +457,8 @@ ProtoWriter encode(const VendorExtensionService& s) {
 ProtoWriter encode(const AaChannel& c) {
     enum {
         F_ID = 1, F_SENSOR_SOURCE = 2, F_MEDIA_SINK = 3, F_INPUT_SOURCE = 4, F_MICROPHONE = 5, F_BLUETOOTH = 6,
-        F_NAV_STATUS = 8, F_MEDIA_PLAYBACK = 9, F_PHONE_STATUS = 10, F_MEDIA_BROWSER = 11, F_VENDOR_EXTENSION = 12
+        F_NAV_STATUS = 8, F_MEDIA_PLAYBACK = 9, F_PHONE_STATUS = 10, F_MEDIA_BROWSER = 11, F_VENDOR_EXTENSION = 12,
+        F_LOCAL_MEDIA = 16
     };
     enum { F_BLUETOOTH_ADDRESS = 1 };
     ProtoWriter w;
@@ -333,6 +474,7 @@ ProtoWriter encode(const AaChannel& c) {
     case AaChannel::PHONE_STATUS:     w.message(F_PHONE_STATUS, ProtoWriter()); break;
     case AaChannel::MEDIA_BROWSER:    w.message(F_MEDIA_BROWSER, ProtoWriter()); break;
     case AaChannel::VENDOR_EXTENSION: w.message(F_VENDOR_EXTENSION, encode(c.vendorExtension)); break;
+    case AaChannel::LOCAL_MEDIA:      w.message(F_LOCAL_MEDIA, ProtoWriter()); break;
     case AaChannel::BLUETOOTH: {
         ProtoWriter bluetooth;
         bluetooth.string(F_BLUETOOTH_ADDRESS, c.bluetoothAddress);
@@ -459,7 +601,7 @@ bool configureDriverPosition(ServiceDiscovery& m) {
     return m.driverPosition != was;
 }
 
-ServiceDiscovery sessionManifest(const SdrIdentity& id) {
+ServiceDiscovery sessionManifest(const SdrIdentity& id, bool radioTileUp) {
     ServiceDiscovery m = referenceManifest(id);
     configureDriverPosition(m);
     configureSensors(m);
@@ -482,6 +624,7 @@ ServiceDiscovery sessionManifest(const SdrIdentity& id) {
     addSystemAudioSink(m);
     limitGuidanceOffers(m);
     addMediaBrowserProbe(m);
+    addRadioTile(m, radioTileUp);
     return m;
 }
 
@@ -497,6 +640,13 @@ int addMediaBrowserProbe(ServiceDiscovery& manifest) {
     manifest.channels.push_back(AaChannel(AA_CH_MEDIA_BROWSER, AaChannel::MEDIA_BROWSER));
     printf("[SDR] channel %u: media browser probe (NBT_AA_BROWSE=1), empty config - every message on it is logged\n",
            (unsigned)AA_CH_MEDIA_BROWSER);
+    return 1;
+}
+
+int addRadioTile(ServiceDiscovery& m, bool on) {
+    if (!on || findChannel(m, AA_CH_LOCAL_MEDIA)) return 0;
+    m.channels.push_back(AaChannel(AA_CH_LOCAL_MEDIA, AaChannel::LOCAL_MEDIA));
+    printf("[SDR] channel %u: car local media (radio tile), empty config\n", (unsigned)AA_CH_LOCAL_MEDIA);
     return 1;
 }
 

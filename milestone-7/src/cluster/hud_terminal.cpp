@@ -55,7 +55,10 @@ Core::Core(const Config& cfg)
       lastNavMs_(0), status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
-      haveMovedTo_(false), textRefusals_(0), lastRefusedText_(0) {
+      haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
+      barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
+      nativeGeneration_(0),
+      textRefusals_(0), lastRefusedText_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     memset(&stats_, 0, sizeof(stats_));
 }
@@ -67,6 +70,95 @@ bool Core::measuredSize(int& w, int& h) const {
     return true;
 }
 
+// Geometry remains usable while the optional destructive hide capability waits for fresh evidence.
+void Core::identityChanged() {
+    compactSize_ = proofPending_ = ownFrameOn_ = false;
+    ++nativeGeneration_;
+    if (cfg_.nativeBars) {
+        measureInFlight_ = measureLate_ = false;
+        measureDue_ = cfg_.measureHandle != 0;
+    }
+}
+
+bool Core::nativeReady() const {
+    return cfg_.nativeBars && cfg_.maxBatch >= 2 && cfg_.navFrame == 1 && cfg_.measureHandle == 5 && compactSize_ && ownFrameOn_ && status_ == kReady;
+}
+
+// The bars we hid, back on show: the cluster's own strips belong to the cluster whenever we are not drawing over them.
+// Only the handles we actually hid and that the profile does not pin itself (a manual NBT_HUD_HIDE keeps its own path).
+// Built as a native batch, so every call is re-validated under MOST's send lock like the hides, and answer timeouts are
+// skipped instead of failing the terminal.
+bool Core::installNativeRestore() {
+    if (!barsHidden_ || !host_ || !linkUp_ || !self_) return false;
+    restoreDue_ = false;
+    Batch b("native bars back");
+    for (int h = 21; h <= 22; ++h)
+        if (!cfg_.handles.has(h)) b.add(kSetVisibility, setVisibility(h, true), false, true);
+    if (b.calls.empty()) {                 // both pinned by hand: nothing of ours to put back
+        barsHidden_ = false;
+        return false;
+    }
+    current_ = b;
+    currentNative_ = true;
+    sendingRestore_ = true;
+    barsHidden_ = false;
+    haveCurrent_ = true;
+    nextCall_ = 0;
+    batchStartMs_ = 0;
+    ++stats_.batches;
+    return true;
+}
+
+void Core::requestNativeRestore(uint32_t now) {
+    if (!barsHidden_) return;
+    restoreDue_ = true;
+    if (!haveCurrent_ && inFlight_.empty() && pending_.empty()) installNativeRestore();
+}
+
+// Reads the batch that just finished: was our panel switched on (hide the strips again) and was it switched off (give
+// them back -- #346 review). The two are separate facts: an identity change also clears ownFrameOn_, and that alone is
+// not our frame going off.
+bool Core::wantsNativeBars() {
+    bool refresh = false;
+    frameOffSeen_ = false;
+    for (size_t i = 0; i < current_.calls.size(); ++i) {
+        const Call& c = current_.calls[i];
+        if (c.fkt == kSetVisibility && c.handle() == cfg_.navFrame) {
+            ownFrameOn_ = c.payload[2] != 0;
+            frameOffSeen_ = !ownFrameOn_;
+            refresh = true;
+        }
+        if (c.fkt == kTextareaSetText && (c.handle() == 3 || c.handle() == 4)) refresh = true;
+    }
+    return ownFrameOn_ && refresh;
+}
+
+bool Core::nativeSendAllowed(const most::Msg& m, uint32_t generation, uint32_t now) {
+    bool payload = m.data == setVisibility(21,false) || m.data == setVisibility(22,false) ||
+                   (sendingRestore_ && (m.data == setVisibility(21,true) || m.data == setVisibility(22,true)));
+    if (!currentNative_ || !(sendingRestore_ || nativeReady()) || generation != nativeGeneration_ || m.src != self_ ||
+        m.dst != host_ || m.fblock != kFBlock || m.inst != kInst || m.fkt != kSetVisibility || !payload) return false;
+    bool pending = false;
+    for (size_t i = 0; i < inFlight_.size(); ++i)
+        if (inFlight_[i].fkt == m.fkt && inFlight_[i].handle == rdBe16(&m.data[0])) {
+            inFlight_[i].sentMs = now; // reply timeout starts after waiting for the physical send lock
+            pending = true;
+        }
+    if (!pending) return false;
+    if (sendingHide_) barsHidden_ = true;   // the hide is going out now: the strips are ours to put back
+    recent_.add(m.fkt,rdBe16(&m.data[0]),now);
+    return true;
+}
+
+void Core::nativeNotSent(const most::Msg& m, uint32_t stamp, uint32_t now) {
+    const uint16_t h = rdBe16(&m.data[0]);
+    recent_.remove(m.fkt,h,stamp);
+    for (size_t i = 0; i < inFlight_.size(); ++i)
+        if (inFlight_[i].fkt == m.fkt && inFlight_[i].handle == h) { inFlight_.erase(inFlight_.begin()+i); break; }
+    if (currentNative_) nextCall_ = current_.calls.size();
+    finishIfDone(now);
+}
+
 uint32_t Core::textRefusals(uint16_t* lastHandle) const {
     if (lastHandle) *lastHandle = lastRefusedText_;
     return textRefusals_;
@@ -75,8 +167,14 @@ uint32_t Core::textRefusals(uint16_t* lastHandle) const {
 void Core::dropWork(uint32_t now) {
     stats_.batchesDropped += (haveCurrent_ ? 1 : 0) + (uint32_t)pending_.size();
     if (haveCurrent_ || !pending_.empty()) ++epoch_;
+    if (sendingRestore_) restoreDue_ = true;   // the bars are still ours to put back
+    if (sendingHide_) barsHidden_ = true;      // some of the hides may have gone out before the drop
+    sendingHide_ = false;
     haveCurrent_ = false;
     current_ = Batch();
+    currentNative_ = false;
+    sendingRestore_ = false;
+    ownFrameOn_ = false;
     pending_.clear();
     nextCall_ = 0;
     for (size_t i = 0; i < inFlight_.size(); ++i) {
@@ -126,7 +224,10 @@ void Core::refresh(const char* why, uint32_t now) {
     if (status_ == kReady) ++epoch_;          // what we drew may be gone or overdrawn: the driver redraws
     if (s != kReady) dropWork(now);
     if (s == kReady && cfg_.measureHandle && !haveSize_) measureDue_ = true;   // ask the buffer size once we can send
-    if (status_ == kReady && s != kReady) measureInFlight_ = measureLate_ = false;   // a pending measure is dropped; re-ask later
+    if (status_ == kReady && s != kReady) {
+        measureInFlight_ = measureLate_ = false;   // a pending measure is dropped; re-ask later
+        if (barsHidden_ && s != kFailed) restoreDue_ = true;   // leaving ready with the strips hidden: give them back
+    }
     status_ = s;
     changed_ = true;
 }
@@ -135,6 +236,9 @@ void Core::fail(const char* why, uint32_t now) {
     printf("[HudTerm] FAILED: %s\n", why);
     failed_ = true;
     refresh(why, now);
+    // A failed terminal has stopped talking to the cluster, and nothing proves a hide of ours went out: no restore
+    // is sent to it (the cluster repaints its own strips when it drops us). Best effort, never a failure (#346).
+    barsHidden_ = restoreDue_ = sendingRestore_ = false;
 }
 
 // The navigation state is kept across a link change: a route that ends while the link is down leaves us yielded until
@@ -142,6 +246,7 @@ void Core::fail(const char* why, uint32_t now) {
 void Core::setLink(bool up, uint16_t self, uint32_t now) {
     if (!up) {
         if (!linkUp_) return;
+        identityChanged();
         linkUp_ = false;          // self_ stays, so late answers to our old address are not taken for the navigation
         refresh("link down", now);
         return;
@@ -153,6 +258,7 @@ void Core::setLink(bool up, uint16_t self, uint32_t now) {
         return;
     }
     if (linkUp_ && self == self_) return;
+    identityChanged();
     linkUp_ = true;
     self_ = self;
     failed_ = false;
@@ -168,6 +274,7 @@ void Core::setHost(uint16_t host, uint32_t now) {
     char why[64];
     if (host) snprintf(why, sizeof(why), "82/00 host %04X%s", host, host_ ? " (changed)" : "");
     else snprintf(why, sizeof(why), "no 82/00 host on a ring node in the registry");
+    identityChanged();
     host_ = host;
     failed_ = false;
     navActive_ = false;
@@ -178,7 +285,7 @@ void Core::setHost(uint16_t host, uint32_t now) {
     dropped_.clear();                          // answers from the old host are not ours to match
     haveSize_ = false;                         // a new host's buffer is measured afresh
     measureInFlight_ = measureLate_ = false;
-    measureDue_ = false;                        // refresh() re-arms it if the new host is ready
+    measureDue_ = cfg_.measureHandle != 0;      // also a ready-to-ready host change needs a fresh answer
     refresh(why, now);
 }
 
@@ -263,6 +370,7 @@ bool Core::merge(Batch& into, const Batch& b) {
             k = m.calls.size();
         if (k < m.calls.size()) {
             m.calls[k].payload = c.payload;
+            m.calls[k].afterReplies = m.calls[k].afterReplies || c.afterReplies;
             m.calls[k].allowTimeout = c.allowTimeout;
         } else m.calls.push_back(c);
     }
@@ -271,18 +379,25 @@ bool Core::merge(Batch& into, const Batch& b) {
     return true;
 }
 
-bool Core::next(uint32_t now, most::Msg& out) {
-    if (status_ != kReady) return false;
+bool Core::next(uint32_t now, most::Msg& out, bool* native) {
+    if (native) *native = false;
+    // A restore we owe (a frame-off, a detach, stop()) is the one batch that also goes out while the terminal is not
+    // ready. It never displaces drawing or the buffer measurement, is never waited for, and a refused send is not a
+    // failure (#346 review).
+    if (status_ != kReady && restoreDue_ && !haveCurrent_ && inFlight_.empty()) installNativeRestore();
+    const bool restoring = currentNative_ && sendingRestore_;
+    if (status_ != kReady && !restoring) return false;
     if (inFlight_.size() >= cfg_.maxInFlight) return false;
     // The one-shot buffer measurement goes first, ahead of any drawing and outside inFlight_: its answer is captured in
     // onAnswer, also a late one (tick() only notes the timeout), and no answer never fails the terminal. recent_.add so
     // the cluster's copy to the navigation is known as ours.
-    if (cfg_.measureHandle && measureDue_ && !measureInFlight_) {
+    if (status_ == kReady && !restoring && cfg_.measureHandle && measureDue_ && !measureInFlight_) {
         Call mc(kGetSize, getSize(cfg_.measureHandle));
         if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
             ++tag_;
             measureDue_ = false;
             measureInFlight_ = true;
+            proofPending_ = cfg_.nativeBars;
             measureSentMs_ = now;
             recent_.add(kGetSize, cfg_.measureHandle, now);
             ++stats_.calls;
@@ -290,10 +405,21 @@ bool Core::next(uint32_t now, most::Msg& out) {
         }
         measureDue_ = false;                   // cannot build (host or handle): keep the defaults
     }
-    if (!haveCurrent_ || nextCall_ >= current_.calls.size()) return false;
+    if (currentNative_ && !sendingRestore_ && !nativeReady()) {
+        nextCall_ = current_.calls.size();
+        finishIfDone(now);
+    }
+    if (!haveCurrent_ || nextCall_ >= current_.calls.size()) {
+        // Nothing else to send: the restore owed, last (the measurement above goes first).
+        if (status_ == kReady && restoreDue_ && installNativeRestore()) {
+            // its two calls go out below
+        } else return false;
+    }
     const Call& c = current_.calls[nextCall_];
     if (c.afterReplies && !inFlight_.empty()) return false;
-    if (!buildCall(host_, c, tag_, cfg_.handles, out)) {   // checked at submit: only a host change could do this
+    HandleSet allowed = cfg_.handles;
+    if (currentNative_) { allowed.allow(21); allowed.allow(22); }
+    if (!buildCall(host_, c, tag_, allowed, out)) {   // checked at submit: only a host change could do this
         fail("a queued call no longer builds", now);
         return false;
     }
@@ -306,12 +432,22 @@ bool Core::next(uint32_t now, most::Msg& out) {
     f.sentMs = now;
     f.allowTimeout = c.allowTimeout;
     inFlight_.push_back(f);
-    recent_.add(c.fkt, f.handle, now);
+    if (!currentNative_) recent_.add(c.fkt, f.handle, now);
+    if (native) *native = currentNative_;
     ++stats_.calls;
     return true;
 }
 
-void Core::sendFailed(uint32_t now) { fail("the MOST client did not send a call", now); }
+void Core::sendFailed(uint32_t now) {
+    if (sendingRestore_) {                      // a restore the client refused: give up on it, never fail the terminal
+        currentNative_ = false;
+        sendingRestore_ = false;
+        nextCall_ = current_.calls.size();
+        finishIfDone(now);
+        return;
+    }
+    fail("the MOST client did not send a call", now);
+}
 
 void Core::finishIfDone(uint32_t now) {
     if (!haveCurrent_ || nextCall_ < current_.calls.size() || !inFlight_.empty()) return;
@@ -319,9 +455,28 @@ void Core::finishIfDone(uint32_t now) {
     if (cfg_.logBatches)
         printf("[HudTerm] batch '%s': %u calls answered in %u ms\n", current_.label.c_str(),
                (unsigned)current_.calls.size(), now - batchStartMs_);
+    const bool wasRestore = sendingRestore_;
+    sendingHide_ = false;
+    bool wantsBars = !currentNative_ && !wasRestore && wantsNativeBars();
+    bool bars = nativeReady() && wantsBars;
+    currentNative_ = false;
+    sendingRestore_ = false;
+    // Our own frame went off in the batch that just finished: the cluster's strips are its own again (#346 review).
+    if (!wasRestore && barsHidden_ && frameOffSeen_) restoreDue_ = true;
+    if (bars) {
+        Batch b("native bars");
+        // Manual hide permissions retain their original path; do not duplicate them.
+        for (int h = 21; h <= 22; ++h)
+            if (!cfg_.handles.has(h)) b.add(kSetVisibility,setVisibility(h,false));
+        if (!b.calls.empty()) {
+            current_ = b; currentNative_ = true; sendingHide_ = true; nextCall_ = 0; batchStartMs_ = 0;
+            ++stats_.batches;
+            return;
+        }
+    }
     haveCurrent_ = false;
     if (pending_.empty()) {
-        current_ = Batch();
+        if (!restoreDue_ || !installNativeRestore()) current_ = Batch();
         return;
     }
     current_ = pending_.front();
@@ -340,7 +495,7 @@ void Core::onMessage(const most::View& m, uint32_t now) {
     if (m.src != host_ && m.dst != host_) return;             // not this terminal
     // The cluster's copy of an answer to us. A late answer to the measurement is past recent_'s window, and its copy
     // may come before our own: while it is awaited, a size for the measured handle is ours too, not the navigation.
-    bool measureCopy = measureInFlight_ && m.fkt == kGetSize && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle;
+    bool measureCopy = (measureInFlight_ || proofPending_) && m.fkt == kGetSize && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle;
     if (m.src == host_ && (measureCopy || recent_.isCopy(m.fkt, m.data, m.len, now) || awaited(m, now))) {
         ++stats_.copies;
         return;
@@ -349,10 +504,22 @@ void Core::onMessage(const most::View& m, uint32_t now) {
 }
 
 // ErrorAck (9) carries the handle first, like every answer to an Ack method; Error (F) does not, so it matches on the
-// function alone. An error fails the terminal even when it matches nothing in flight: one of our calls is wrong. Only
-// an answer to a call we dropped a moment ago is let go (see the header).
+// function alone. A refusal fails the terminal unless it belongs to a dropped call or the optional size measurement.
 void Core::onAnswer(const most::View& m, uint32_t now) {
     if (m.op == most::kOpProcessingAck || m.op == most::kOpProcessing) return;   // still working: the timeout stands
+    // The legacy fitter accepts additional replies. Only a solicited current-primary ResultAck is hide proof.
+    if (proofPending_ && most::classify(m) == most::kNormal && m.fkt == kGetSize && m.op == most::kOpResultAck &&
+        (m.len == 6 || (m.len == 7 && m.data[2] == 1)) && rdBe16(m.data) == cfg_.measureHandle) {
+        const uint8_t* a = m.data + (m.len == 7 ? 3 : 2);
+        int w = rdBe16(a), h = rdBe16(a+2);
+        if (w >= 24 && h >= 24 && w <= 1023 && h <= 1023) {
+            compactSize_ = w == 126 && h == 77;
+            proofPending_ = false;
+            if (compactSize_) ++epoch_; // late evidence redraws the same view even with pinned/equal geometry
+        }
+    }
+    if (m.fkt == kGetSize && (m.op == most::kOpError ||
+        (m.op == most::kOpErrorAck && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle))) proofPending_ = false;
     bool sized = (m.op == most::kOpResultAck || m.op == most::kOpStatus) && (m.len == 6 || m.len == 7);
     if (m.fkt == kGetSize && measureInFlight_ && (!sized || rdBe16(m.data) == cfg_.measureHandle)) {
         // The buffer measurement, outside inFlight_ (a size for another handle is not it: matched below, a stray).
@@ -384,6 +551,12 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         ++stats_.lateErrors;
         printf("[HudTerm] %s(%X) to %03X %s handle %u, a call dropped when the terminal left ready: not a failure\n",
                most::opName(m.op), m.op, m.fkt, fktName(m.fkt), h);
+        return;
+    }
+    if (!matched && m.op == most::kOpErrorAck && m.fkt == kGetSize && cfg_.measureHandle && h == cfg_.measureHandle) {
+        // Factory navigation or a display change can drop the optional measurement before its reply arrives.
+        ++stats_.lateErrors;
+        printf("[HudTerm] late ImageGetSize refusal ignored; keeping the current bounds\n");
         return;
     }
     if (error) {
@@ -456,6 +629,7 @@ void Core::onNav(const most::View& m, uint32_t now) {
 void Core::guidanceMoved(const most::View& m) {
     if (!cfg_.measureHandle || !host_ || m.src != host_) return;
     if (haveMovedTo_ && m.len == movedTo_.size() && (m.len == 0 || memcmp(m.data, &movedTo_[0], m.len) == 0)) return;
+    identityChanged();
     movedTo_.assign(m.data, m.data + m.len);
     haveMovedTo_ = true;
     measureInFlight_ = measureLate_ = false;
@@ -534,7 +708,7 @@ bool Core::takeStatusChange(Status& s) {
 
 HudTerminal::HudTerminal(const Config& cfg)
     : core_(cfg), client_(NULL), send_(NULL), sendUser_(NULL), statusCb_(NULL), statusUser_(NULL), running_(false),
-      stop_(false) {
+      stop_(false), clientIdentity_(0) {
     memset(&lastHealth_, 0, sizeof(lastHealth_));
     pthread_mutex_init(&lock_, NULL);
     pthread_condattr_t a;
@@ -585,6 +759,21 @@ bool HudTerminal::start() {
 
 void HudTerminal::stop() {
     if (!running_) return;
+    // Put the native speed bars back before the thread goes, so a stopped daemon does not leave the compact F30 HUD
+    // without its own strips (#346 review). Best effort: it goes out through the normal queue while the thread still
+    // runs, and it is given a short window -- the terminal is never failed over it.
+    pthread_mutex_lock(&lock_);
+    core_.requestNativeRestore(nowMs());
+    pthread_mutex_unlock(&lock_);
+    wake();
+    for (int i = 0; i < 20; ++i) {
+        pthread_mutex_lock(&lock_);
+        bool waiting = core_.nativeRestorePending() && core_.busy();
+        pthread_mutex_unlock(&lock_);
+        if (!waiting) break;
+        struct timespec d = { 0, 10 * 1000000 };
+        nanosleep(&d, NULL);
+    }
     pthread_mutex_lock(&lock_);
     stop_ = true;
     pthread_cond_signal(&cond_);
@@ -692,7 +881,10 @@ void HudTerminal::logHealth() {
 }
 
 void HudTerminal::onMessage(const most::View& m) {
+    uint32_t identity = client_ ? client_->identityEpoch() : 0;
+    uint16_t address = client_ ? client_->selfAddress() : 0;
     pthread_mutex_lock(&lock_);
+    syncIdentity(identity,address);
     core_.onMessage(m, nowMs());
     wake();
     pthread_mutex_unlock(&lock_);
@@ -747,6 +939,25 @@ bool HudTerminal::clientSend(const most::Msg& m, void* self) {
     return t->client_ && t->client_->send(m);
 }
 
+void HudTerminal::syncIdentity(uint32_t identity, uint16_t address) {
+    if (identity == clientIdentity_) return;
+    clientIdentity_ = identity;
+    core_.identityChanged();
+    if (address && core_.status() != kOffline) core_.setLink(true,address,nowMs());
+}
+
+bool HudTerminal::nativeGuard(const most::Msg& actual, void* user) {
+    NativeSend* n = static_cast<NativeSend*>(user);
+    HudTerminal* t = n->terminal;
+    uint32_t identity = t->client_ ? t->client_->identityEpoch() : 0;
+    pthread_mutex_lock(&t->lock_);
+    t->syncIdentity(identity,actual.src);
+    n->stamp = nowMs();
+    n->allowed = !t->stop_ && t->core_.nativeSendAllowed(actual,n->generation,n->stamp);
+    pthread_mutex_unlock(&t->lock_);
+    return n->allowed;
+}
+
 void* HudTerminal::threadMain(void* self) {
     static_cast<HudTerminal*>(self)->run();
     return NULL;
@@ -757,17 +968,33 @@ void* HudTerminal::threadMain(void* self) {
 void HudTerminal::run() {
     pthread_mutex_lock(&lock_);
     while (!stop_) {
+        pthread_mutex_unlock(&lock_);
+        uint32_t identity = client_ ? client_->identityEpoch() : 0;
+        uint16_t address = client_ ? client_->selfAddress() : 0;
+        pthread_mutex_lock(&lock_);
+        syncIdentity(identity,address);
         uint32_t now = nowMs();
         core_.tick(now);
         most::Msg m;
-        while (!stop_ && core_.next(now, m)) {
+        bool native;
+        while (!stop_ && core_.next(now, m, &native)) {
+            NativeSend n = { this, core_.nativeGeneration(), 0, false };
+            if (native) m.src = core_.selfAddress();
             SendFn fn = send_;
             void* user = sendUser_;
             pthread_mutex_unlock(&lock_);
-            bool ok = fn && fn(m, user);
+            bool ok;
+            if (native && client_ && fn == &HudTerminal::clientSend && user == this) ok = client_->sendGuarded(m,&HudTerminal::nativeGuard,&n);
+            else if (native) {
+                // Scripted sender: the production path above checks after the real MOST send lock.
+                most::Msg actual = m;
+                ok = nativeGuard(actual,&n) && fn && fn(m,user);
+            } else ok = fn && fn(m, user);
             pthread_mutex_lock(&lock_);
             now = nowMs();
-            if (!ok) core_.sendFailed(now);
+            bool restore = native && core_.wasRestore(m);
+            if (!ok && native) core_.nativeNotSent(m,n.stamp,now);
+            if (!ok && (!native || (n.allowed && !restore))) core_.sendFailed(now);
         }
         Status s;
         if (core_.takeStatusChange(s)) {

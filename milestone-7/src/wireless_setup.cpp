@@ -469,7 +469,8 @@ bool runWirelessHandshake(int fd, const ApInfo& ap, uint16_t port, int timeout_m
             // The phone closes Bluetooth once it is moving to Wi-Fi, but only after it has
             // accepted the start. Closing right after WifiInfoResponse, with no accept, is the
             // warm-boot failure: the phone never joins. Treat that as a failed handshake.
-            if (startAcked && sentInfo) {
+            if (startAcked) {
+                // Accepted the start, then closed BT = joining Wi-Fi, not a failure (mode 0 too, where sentInfo is false).
                 printf("[Wireless] phone closed Bluetooth after accepting the Wi-Fi start (joining)\n");
                 return true;
             }

@@ -7,6 +7,7 @@
 #include "lm_geometry.hpp"
 #include "favourite_strip.hpp"
 #include "favourite_composition.hpp"
+#include "usb_offer.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -160,7 +161,7 @@ VideoManager::VideoManager()
       idr_dropped_(0),
       idr_wanted_(false),
       decoder_gen_(0), frames_in_gen_(0), window_ready_(false), overlay_surface_(0), overlay_verified_(false),
-      overlay_failed_(false), favourite_preview_(false), favourite_verified_(false), favourite_failed_(false),
+      overlay_failed_(false), offer_surface_(0), favourite_preview_(false), favourite_verified_(false), favourite_failed_(false),
       aa_surface_seen_(false), aa_surface_logged_(false), aa_surface_ticks_(0),
       cp_ctx_(NULL), cp_detached_(false), frame_queue_(nbt::videoQueueCapacity()) {
     memset(&sink_, 0, sizeof(sink_));
@@ -304,7 +305,8 @@ bool VideoManager::createWindow() {
     return true;
 }
 
-bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
+bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps, bool (*stopRequested)()) {
+    if (stopRequested && stopRequested()) return false;
     printf("[VideoManager] Initializing QNX Screen context for window '%s' (%ux%u @ %ufps)...\n",
            aaWindowId(), width, height, fps);
 
@@ -323,6 +325,8 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
         snprintf(g, sizeof(g), "cpvideogrp%d", getpid());   // window group, matches factory CarPlay "cpvideogrp<pid>"
         grp_name_ = g;
     }
+    // stop() owns partial startup too, including a context/window created before an initialization failure.
+    is_initialized_ = true;
     if (sharesCarPlaySurface()) {
         // Surface 1280's factory CarPlay geometry (read-only) and the repair of what a SIGKILLed daemon left behind.
         captureFactoryGeometry();
@@ -341,13 +345,11 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
     // whose picture then stayed black, and after a Force Stop the surface was left without a window until the next
     // reboot (MINI tester, 2026-10-29). NBT_CP_HANDOFF=0 keeps the old order (window at start).
     if (!cpHandoff()) {
-        if (!createWindow()) return false;
+        if (!createWindow()) { stop(); return false; }
     } else {
         printf("[VideoManager] screen window '%s' is created when an Android Auto phone connects (surface 1280 stays "
                "with the factory CarPlay until then)\n", aaWindowId());
     }
-
-    is_initialized_ = true;
 
     // 14. Preload libstrm.so (RTLD_GLOBAL) so strm_dict_* symbols are available to libmmrndclient.so
     const char* strm_paths[] = {
@@ -421,7 +423,7 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
                 fflush(stdout);
                 bool tried = false;    // started one (or tried to) in this run
                 int waited_for = 0;    // the other mm-renderer pid already logged
-                for (int t = 0; !mmr_cnx_ && t < wait_s * 2; ++t) {
+                for (int t = 0; !mmr_cnx_ && t < wait_s * 2 && !(stopRequested && stopRequested()); ++t) {
                     mmr_launch_.alive();   // reaps ours if it died (logged, marker removed)
                     if (spawn != 0 && !tried && t % 4 == 0) {   // every 2 s: a walk over /proc
                         const int other = mmr::Launcher::findRunning();
@@ -448,9 +450,15 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
                         }
                     }
                     usleep(500000);
+                    if (stopRequested && stopRequested()) break;
                     mmr_cnx_ = fn_connect(NULL);
                     if (mmr_cnx_)
                         printf("[VideoManager] mm-renderer reachable after %d.%d s.\n", (t + 1) / 2, ((t + 1) % 2) * 5);
+                }
+                if (stopRequested && stopRequested()) {
+                    printf("[VideoManager] Initialization cancelled while waiting for mm-renderer.\n");
+                    stop();
+                    return false;
                 }
                 if (!mmr_cnx_) printf("[VideoManager] Error: mm-renderer still unreachable: no hardware decoder, video will stay black.\n");
             }
@@ -469,6 +477,7 @@ bool VideoManager::init(uint32_t width, uint32_t height, uint32_t fps) {
         printf("[VideoManager] Notice: libmmrndclient.so not found via dlopen\n");
     }
 
+    if (stopRequested && stopRequested()) { stop(); return false; }
     // 16. Start Asynchronous Video Ingestion Worker Thread
     pthread_mutex_lock(&queue_mutex_);
     worker_running_ = true;
@@ -1382,7 +1391,7 @@ void VideoManager::setVisible(bool visible) {
         const nbt::FavouriteStripRegion r = nbt::favouriteStripRegion(cc.screenW, cc.screenH, false,
                                                                                     vidEnvInt("NBT_FAVOURITE_BAR_HEIGHT", 0));
         char order[80], nativeFirst[100] = "";
-        nbt::favouriteRenderOrder(order, sizeof(order), aa, overlay_surface_, favourite_preview_);
+        renderOrder(order, sizeof(order), favourite_preview_);
         if (favourite_preview_) snprintf(nativeFirst, sizeof(nativeFirst), "%s set surface 256 visibility 1 2>/dev/null; ", L);
         snprintf(cmd, sizeof(cmd),
                  "%s%s set layer 0x80000000 render order %s 2>/dev/null; "
@@ -1415,14 +1424,15 @@ void VideoManager::refreshFavouritePreview() {
     static nbt::FavouriteComposition composition;
     struct timespec before, after;
     clock_gettime(CLOCK_MONOTONIC, &before);
-    if (composition.apply((unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
+    // The atomic path knows no USB offer surface: with one, the order goes through LayerManagerControl below.
+    if (!offer_surface_ && composition.apply((unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
         clock_gettime(CLOCK_MONOTONIC, &after);
         long ms = (long)(after.tv_sec-before.tv_sec)*1000 + (after.tv_nsec-before.tv_nsec)/1000000;
         printf("[Favourites] atomic composition preview=%d duration=%ld ms\n", favourite_preview_, ms);
         return;
     }
     char order[80], cmd[512];
-    nbt::favouriteRenderOrder(order, sizeof(order), (unsigned)aaSurface(), overlay_surface_, favourite_preview_);
+    renderOrder(order, sizeof(order), favourite_preview_);
     snprintf(cmd, sizeof(cmd),
              "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s >/dev/null 2>&1; "
              "/opt/sys/bin/LayerManagerControl set surface 256 visibility %d >/dev/null 2>&1",
@@ -1495,8 +1505,11 @@ void VideoManager::verifyOverlayOrder() {
         }
     }
     pclose(p);
-    int ids[8];
-    const int n = parseLayerRenderOrder(buf, ids, 8);
+    int all[8], ids[8];
+    const int got = parseLayerRenderOrder(buf, all, 8);
+    int n = got < 0 ? got : 0;   // the USB offer's surface sits between the pill and the picture: not part of this check
+    for (int i = 0; i < got; ++i)
+        if (!offer_surface_ || all[i] != offer_surface_) ids[n++] = all[i];
     const int aa = aaSurface();
     if (n >= 2 && ids[0] == overlay_surface_ && ids[1] == aa) {
         printf("[VolOsd] Android Auto layer render order is now %d, %d: the volume pill is on top of the picture\n",
@@ -1512,7 +1525,7 @@ void VideoManager::verifyOverlayOrder() {
     overlay_failed_ = true;
     overlay_surface_ = 0;
     char cmd[192], order[80];
-    nbt::favouriteRenderOrder(order, sizeof(order), aa, 0, favourite_preview_);
+    renderOrder(order, sizeof(order), favourite_preview_);
     snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s 2>/dev/null", order);
     system(cmd);
 }
@@ -1520,12 +1533,17 @@ void VideoManager::verifyOverlayOrder() {
 bool VideoManager::applyOverlayOrder() {
     if (!window_ready_ || !sink_.is_visible) return false;   // hidden: the hide order holds neither surface
     char cmd[192], order[80];
-    const unsigned aa = (unsigned)aaSurface();
-    nbt::favouriteRenderOrder(order, sizeof(order), aa, overlay_surface_, favourite_preview_);
+    renderOrder(order, sizeof(order), favourite_preview_);
     snprintf(cmd, sizeof(cmd), "/opt/sys/bin/LayerManagerControl set layer 0x80000000 render order %s 2>/dev/null", order);
     system(cmd);
     if (overlay_surface_ > 0 && !overlay_verified_) verifyOverlayOrder();
     return true;
+}
+
+void VideoManager::renderOrder(char* out, size_t size, bool preview) const {
+    char base[80];
+    nbt::favouriteRenderOrder(base, sizeof(base), (unsigned)aaSurface(), overlay_surface_, preview);
+    nbt::usbOfferRenderOrder(out, size, base, overlay_surface_, offer_surface_);
 }
 
 // Lines of `LayerManagerControl get surface <id>` / `get layer <id>` worth a log line.

@@ -25,6 +25,8 @@ SRC_KOMBI_NAV := src/cluster/j29_client.cpp src/cluster/j29_display.cpp src/clus
                  src/cluster/hud6wa_display.cpp src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 
 # Each test and the daemon sources it links (beyond its own .cpp).
+SRC_test_aa_frames         :=
+SRC_test_aa_local_media    :=
 SRC_test_aa_proto          := src/wireless_setup.cpp
 SRC_test_favourite_bitmap :=
 SRC_test_favourite_composition :=
@@ -46,8 +48,13 @@ SRC_test_audio_format      := src/sdr_builder.cpp
 SRC_test_audio_mixer       := src/audio/mixer.cpp src/audio/playout.cpp src/audio/drift.cpp src/audio/stream_rate.cpp
 SRC_test_audio_route       := src/audio/audio_route.cpp
 SRC_test_bcl_detect        := src/wireless_setup.cpp
+SRC_test_bidi              :=
 SRC_test_boot_guard        :=
 SRC_test_overlay_watch     :=
+SRC_test_most_tuner        :=
+SRC_test_radio_state       :=
+SRC_test_radio_text_log    :=
+SRC_test_radio_tile        :=
 SRC_test_pf_aa             :=
 SRC_test_bt_play           := src/audio/bt_play.cpp
 SRC_test_car_config        := src/sdr_builder.cpp
@@ -61,10 +68,17 @@ SRC_test_favourite_preview :=
 SRC_test_favourite_strip   :=
 SRC_test_ccs_push          :=
 SRC_test_cds_parse         :=
+SRC_test_cds_tuner         :=
 SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
+SRC_test_hud_bmw           :=
+SRC_test_hud_native_bars   := $(SRC_KOMBI_NAV)
 SRC_test_hud_terminal      := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_hudterm           :=
+SRC_test_hud_digits        :=
+SRC_test_hud_ring60        :=
+SRC_test_hud_ramps         :=
+SRC_test_mapbox_wings      := tests/mapbox_wings_other_tu.cpp
 SRC_test_hudprobe          :=
 SRC_test_j29_golden        := $(SRC_KOMBI_NAV)
 SRC_test_frame_queue       :=
@@ -105,7 +119,10 @@ SRC_test_nav_prompt_policy :=
 SRC_test_speech_focus      := src/audio/speech_focus.cpp
 SRC_test_speech_format     :=
 SRC_test_route_policy      :=
+SRC_test_screenshot_png    :=
+SRC_test_screenshot_cmd    := src/screenshot.cpp
 SRC_test_sdr               := src/sdr_builder.cpp
+SRC_test_bt_addr           := src/sdr_builder.cpp
 SRC_test_sdr_drop          := src/sdr_builder.cpp
 SRC_test_video_geometry    := src/sdr_builder.cpp
 SRC_test_session_control   := src/aa_cryptor.cpp src/aa_session.cpp src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
@@ -114,12 +131,17 @@ SRC_test_session_lifecycle := src/aa_cryptor.cpp src/aa_session.cpp src/audio/au
 SRC_test_session_bye       := src/aa_session.cpp src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_session_owner     :=
 SRC_test_spp_rereg         :=
+SRC_test_bt_pairing        := src/aa_session.cpp src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_session_sensors   := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_session_rx_timeout := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
+SRC_test_session_radio_tile := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_touch             := src/touch_probe.cpp
 SRC_test_touch_frame       :=
 SRC_test_usb_accessory     := src/tcp_server.cpp src/usb_accessory.cpp src/usb_direct.cpp src/wireless_setup.cpp
 SRC_test_usb_log           :=
+SRC_test_usb_offer         := src/usb_offer_pill.cpp src/volume_pill.cpp
+# The popup window's drawing thread (stop() joins it).
+SRC_test_usb_offer_osd     := src/usb_offer_osd.cpp src/usb_offer_pill.cpp src/volume_pill.cpp
 SRC_test_voice_scenario    := src/audio/voice_scenario.cpp
 SRC_test_volume_input      := src/car/volume_input.cpp src/car/ccs_input.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_volume_level      :=
@@ -128,6 +150,7 @@ SRC_test_aa_phone_status   :=
 SRC_test_volume            := src/audio/mixer.cpp src/audio/playout.cpp src/audio/drift.cpp src/audio/stream_rate.cpp
 SRC_test_wpp               := src/wireless_setup.cpp
 SRC_test_settings_watch    :=
+SRC_test_idrive_reboot     :=
 SRC_test_wfd_own           := src/wireless_setup.cpp src/gcf_client.cpp
 
 # Arguments some tests take (paths relative to milestone-7).
@@ -141,7 +164,7 @@ TESTS := $(patsubst SRC_%,%,$(filter SRC_test_%,$(.VARIABLES)))
 .PHONY: all check tsan clean $(TESTS) $(addprefix run-,$(TESTS)) run-test_media_payload run-test_aa_proto32 run-test_schema
 all: $(TESTS)
 
-check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh tsan check-cluster-video
+check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden run-test_screenshot_png_py tsan run-test_daemon_stop check-cluster-video
 	@echo "[CHECK] all host tests passed"
 
 .PHONY: run-test_text_ids
@@ -168,6 +191,47 @@ check-g30: check-cluster-video
 check-cluster-video:
 	CXX="$(HOST_CXX)" python3 cluster_video/check.py
 
+# Review the production driver's far arrow and all four near-route stages at native HUD resolution.
+.PHONY: hud-preview hud-matrix run-test_hud_preview run-test_hud_unified
+hud-preview: $(OUT)/hud_preview
+	@for mode in 0 1; do for stage in 0 1 2 3 4; do $(OUT)/hud_preview $$stage $$mode > $(OUT)/hud-arrows-$$mode-$$stage.svg || exit 1; done; done
+	@for mode in 0 1; do $(OUT)/hud_preview 0 $$mode lanes > $(OUT)/hud-lanes-$$mode.svg || exit 1; done
+	@echo "HUD preview sheets: $(OUT)/hud-arrows-{0,1}-{0..4}.svg"
+
+hud-matrix: $(OUT)/hud_preview
+	@for direction in ccw cw; do for mode in 0 1; do for stage in 0 1 2 3 4; do $(OUT)/hud_preview $$stage $$mode $$direction > $(OUT)/hud-rings-$$direction-$$mode-$$stage.svg || exit 1; done; done; done
+	@echo "Ring matrices: $(OUT)/hud-rings-{ccw,cw}-{0,1}-{0..4}.svg"
+
+run-test_hud_unified: $(OUT)/hud_preview
+	@python3 $(ROOT)/tools/gen_unified_hud.py --check
+	@python3 test_hud_unified.py $(OUT)/hud_preview > $(OUT)/test_hud_unified.log 2>&1 \
+	  && echo "[PASS] test_hud_unified.py" || { echo "[FAIL] test_hud_unified.py"; cat $(OUT)/test_hud_unified.log; exit 1; }
+
+.PHONY: run-test_hud_ring60_golden
+run-test_hud_ring60_golden: $(OUT)/test_hud_ring60
+	@python3 $(ROOT)/tools/gen_ring60_hud.py --check
+	@python3 test_hud_ring60.py $(OUT)/test_hud_ring60 > $(OUT)/test_hud_ring60_golden.log 2>&1 \
+	  && echo "[PASS] test_hud_ring60.py" || { echo "[FAIL] test_hud_ring60.py"; cat $(OUT)/test_hud_ring60_golden.log; exit 1; }
+
+run-test_hud_preview: $(OUT)/hud_preview
+	@python3 test_hud_preview.py $(OUT)/hud_preview > $(OUT)/test_hud_preview.log 2>&1 \
+	  && echo "[PASS] test_hud_preview.py" || { echo "[FAIL] test_hud_preview.py"; cat $(OUT)/test_hud_preview.log; exit 1; }
+
+$(OUT)/hud_preview: hud_preview.cpp $(addprefix $(ROOT)/,$(SRC_test_hud6wa)) \
+                   $(wildcard $(ROOT)/src/*.hpp $(ROOT)/src/*/*.hpp $(ROOT)/include/*.h $(ROOT)/include/*.hpp) \
+                   fake_dsi_client.hpp | $(OUT)
+	$(HOST_CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^) $(LDLIBS)
+
+.PHONY: run-test_daemon_stop
+run-test_daemon_stop:
+	@python3 test_daemon_stop.py
+	@python3 test_daemon_identity.py
+	@python3 test_video_startup_stop.py
+
+.PHONY: run-test_screenshot_png_py
+run-test_screenshot_png_py: $(OUT)/test_screenshot_png
+	@python3 test_screenshot_png.py $<
+
 $(OUT):
 	@mkdir -p $(OUT)
 
@@ -188,13 +252,33 @@ run-$(1): $(OUT)/$(1)
 endef
 $(foreach t,$(TESTS),$(eval $(call TEST_RULES,$(t))))
 
+# With multiple source files, -MF records only the last one's headers. Rebuild the HUD integrations for glyph changes.
+$(OUT)/test_hud6wa $(OUT)/test_kombi_nav $(OUT)/test_j29_golden: $(wildcard $(ROOT)/src/cluster/*.hpp)
+
 # This one #includes aa_session.cpp, so it is not in its SRC list, and with several sources -MF keeps only the last one's
 # dependencies: without this line, a change to the session would not rebuild it.
 $(OUT)/test_session_sensors: $(ROOT)/src/aa_session.cpp $(ROOT)/src/aa_session.hpp $(ROOT)/src/aa_sensor_msg.hpp $(ROOT)/src/aa_proto.hpp stub_cryptor.hpp
 $(OUT)/test_session_rx_timeout: $(ROOT)/src/aa_session.cpp $(ROOT)/src/aa_session.hpp $(ROOT)/src/aa_sensor_msg.hpp $(ROOT)/src/aa_proto.hpp stub_cryptor.hpp
+# These #include aa_session.cpp or aa_session.hpp, and with several sources -MF keeps only the last one's dependencies:
+# without these lines, a change to the session or a header it pulls in would not rebuild them.
+SESSION_DEPS := $(ROOT)/src/aa_session.cpp $(ROOT)/src/aa_session.hpp $(ROOT)/src/aa_sensor_msg.hpp $(ROOT)/src/aa_proto.hpp \
+  $(ROOT)/src/aa_frames.hpp $(ROOT)/src/radio/radio_tap.hpp $(ROOT)/src/radio/radio_tile.hpp \
+  $(ROOT)/src/radio/radio_state.hpp $(ROOT)/src/radio/cds_tuner.hpp $(ROOT)/src/radio/most_tuner.hpp $(ROOT)/src/radio/wall_time.hpp $(ROOT)/src/radio/radio_text_log.hpp \
+  $(ROOT)/src/radio/aa_local_media.hpp $(ROOT)/src/radio/radio_placeholder_art.hpp
+$(OUT)/test_session_sensors: $(SESSION_DEPS) stub_cryptor.hpp
+$(OUT)/test_session_rx_timeout: $(SESSION_DEPS) stub_cryptor.hpp
+$(OUT)/test_session_radio_tile: $(SESSION_DEPS) stub_cryptor.hpp radio_fixtures.hpp
+$(OUT)/test_session_bye: $(SESSION_DEPS) stub_cryptor.hpp
+$(OUT)/test_session_control $(OUT)/test_session_fragments $(OUT)/test_session_lifecycle: $(SESSION_DEPS)
+$(OUT)/test_session_lifecycle.tsan: $(SESSION_DEPS)
 
 # Frames are not really encrypted in this one, so it can script the phone without a TLS handshake.
 $(OUT)/test_session_bye: CXXFLAGS += -include stub_cryptor.hpp
+$(OUT)/test_bt_pairing: CXXFLAGS += -include stub_cryptor.hpp
+
+
+# The read guard of nbt-aad --screenshot, 1 s in its test.
+$(OUT)/test_screenshot_cmd: CXXFLAGS += -DNBT_SCREENSHOT_TIMEOUT_S=1
 
 # Not here: rhmiapp_host_test, which dlopens a host build of rhmiapp/libNbtAad.so linked against
 # rhmiapp_fake_appframework.cpp.
@@ -236,3 +320,8 @@ clean:
 	rm -rf $(OUT)
 
 -include $(wildcard $(OUT)/*.d)
+
+.PHONY: run-test_hud_night_signal
+check: run-test_hud_night_signal
+run-test_hud_night_signal:
+	@python3 test_hud_night_signal.py

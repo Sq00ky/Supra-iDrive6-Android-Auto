@@ -64,6 +64,7 @@ SRCS = src/main.cpp \
        src/car/geoid.cpp \
        src/car/gps.cpp \
        src/car/vehicle.cpp \
+       src/radio/radio_tap.cpp \
        src/sdr_builder.cpp \
        src/crash_handler.cpp \
        src/cluster/j29_client.cpp \
@@ -76,6 +77,9 @@ SRCS = src/main.cpp \
        src/gesture_sniff.cpp \
        src/volume_osd.cpp \
        src/volume_pill.cpp \
+       src/usb_offer_osd.cpp \
+       src/usb_offer_pill.cpp \
+       src/screenshot.cpp \
        src/compat_stdcxx.cpp
 
 # C sources: the vendored speexdsp resampler (third_party/speexdsp, BSD-3), built through src/audio/speex.c.
@@ -138,7 +142,7 @@ rhmiapp: rhmiapp/libNbtAad.so
 rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
 	@cmp -s $< $@ || cp $< $@
 
-$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
 	@echo [BUILD] PluginApp $@
 	@mkdir -p $(@D)
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++

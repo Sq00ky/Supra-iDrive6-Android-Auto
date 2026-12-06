@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // KombiListClient: the phone's "now playing" as OUR OWN instance of the KOMBI's list service (SOME/IP 0xB00E,
-// REMOTEINSTRUMENTCLUSTER.RICServiceList:BMW.Kombi, TCP 160.48.199.96:30502). Opt-in: NBT_KOMBI_LIST=1 only, and
+// REMOTEINSTRUMENTCLUSTER.RICServiceList:BMW.Kombi, TCP 160.48.199.96:30502). On by default (NBT_KOMBI_LIST=0 turns it off), and
 // nothing here runs before start().
 //
 // Why an own instance (docs/re/riclist.md, scratch/w7/riclist_bench.md): every RIC method is addressed by a
@@ -68,7 +68,7 @@ public:
     KombiListClient();
     ~KombiListClient();
 
-    // NBT_KOMBI_LIST=1 turns it on; unset (or anything but 1/on/yes/true) leaves it off. NBT_KOMBI_LIST_HOST / _PORT
+    // nbt::kombiListEnabled(): NBT_KOMBI_LIST, defaulted by main() to on for a J29 only. NBT_KOMBI_LIST_HOST / _PORT
     // override the address (the bench points it at 127.0.0.1:<forwarded port>). Returns true once, logs nothing.
     static bool enabled();
     static std::string hostFromEnv();
@@ -112,7 +112,7 @@ public:
     unsigned fades() const;        // how often the pop-up was faded out
     unsigned cursorMoves() const;  // cursor groups sent
     unsigned events() const;       // unsolicited frames the KOMBI sent us
-    bool handlesWheel() const;     // running: the daemon's wheel path belongs to this client
+    bool handlesWheel() const;     // running, created at least once, not given up: the wheel belongs to this client
 
     // What the create reply gave us (0 before one). Logged at create time; the accessors are for the log line, the
     // bench and the host test.

@@ -41,6 +41,10 @@
 namespace nbt {
 namespace kombinav {
 
+// NBT_KOMBI_NAV_APPROACH* into s, with the "Show directions at any distance" checkbox's flag (the env wins over it).
+// Logs what it does not take.
+void approachFromEnv(Settings& s, bool anyDistanceFlag);
+
 // The guidance state machine, the same for every cluster: what to show and when. How it is drawn is the
 // ClusterDisplay's (cluster/display.hpp). Single-threaded: the worker calls it. now = seconds (monotonic).
 class Core {
@@ -81,10 +85,12 @@ private:
     bool renewedStep(const NavView& v);
     void drawn(const NavView& v);
     bool approachHold(const NavView& v, double now);
+    bool newNext(const NavView& v, double now, bool same);
     bool timeHold(const NavView& v, double now);
+    bool farHold(const NavView& v, double now);
     bool distanceHold(const NavView& v);
     bool shortDist() const {   // an approach rule is on: the distance text is kept short
-        return s_.approach == kApproachTime || (s_.approach == kApproachDistance && s_.approach_mi > 0);
+        return timedApproach(s_.approach) || (s_.approach == kApproachDistance && s_.approach_mi > 0);
     }
     void fail(ClusterDisplay::Result r);   // stops and clears after a draw went wrong
     void forget();
@@ -111,6 +117,7 @@ private:
     Stage stage_;
     bool timed_;            // it was shown by the time rule (not the distance fallback): it stays until the next one
     bool remind_;           // the main prompt is due on the maneuver shown
+    bool far_;              // kApproachIdrive: the last step was on a display with a far view (no time rule)
     bool fallback_;
     bool idle_shown_;       // the idle text is up (and no maneuver)
     std::string idle_line_; // the line that is up
@@ -174,6 +181,7 @@ public:
     // What the phone is playing, as one line ("" = nothing playing), from the media status callback (session thread).
     // Shown as the cluster's idle text when "now playing in the cluster" is on and the driver has one (the 6WA).
     void setNowPlaying(const std::string& line);
+    void postNightMode(bool night); // car state from main; copied under the existing worker mutex
     // From onSessionEnded (session thread).
     void onSessionEnded();
     // From the fatal-signal handler: async-signal-safe cancel if an arrow may be up.
@@ -220,6 +228,7 @@ private:
     NavMessages msgs_;           // guarded by mu_
     std::string now_playing_;    // guarded by mu_
     double last_msg_t_;          // guarded by mu_
+    bool night_mode_;          // guarded by mu_; last valid car state, default legacy day
     bool session_ended_;         // guarded by mu_
     bool quit_;                  // guarded by mu_
     bool started_;
@@ -258,7 +267,6 @@ private:
     int watch_method_logged_;
 
     bool createDisplay(const char* id, most::Client* most);   // the place to add a cluster
-    void readApproach();                                      // NBT_KOMBI_NAV_APPROACH* into settings_
     std::string approachText() const;                         // for the start-up line
     std::string junctionText() const;                         // and the 6WA's junction view, for it too
 

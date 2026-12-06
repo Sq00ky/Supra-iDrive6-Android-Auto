@@ -12,14 +12,14 @@ using nbt::OverlayWatch;
 static const bool AA = true, NO_AA = false;
 
 int main() {
-    // 0. Camera contexts (rhmiapp-46): default 692,1023; NBT_AA_CAMERA_CTX replaces the list
+    // 0. Camera contexts (rhmiapp-46): default 692,1023,835 (835 = Night Vision, #412); NBT_AA_CAMERA_CTX replaces the list
     {
         int l[16];
         int n = nbt::parseCameraContexts(NULL, l, 16);
-        assert(n == 2 && nbt::isCameraContext(1023, l, n) && nbt::isCameraContext(692, l, n));
+        assert(n == 3 && nbt::isCameraContext(1023, l, n) && nbt::isCameraContext(692, l, n) && nbt::isCameraContext(835, l, n));
         assert(!nbt::isCameraContext(3, l, n) && !nbt::isCameraContext(50002, l, n));
         n = nbt::parseCameraContexts("", l, 16);
-        assert(n == 2);
+        assert(n == 3);
         n = nbt::parseCameraContexts("1023, 1856 ,x,0,-5,700", l, 16);
         assert(n == 3 && l[0] == 1023 && l[1] == 1856 && l[2] == 700);
         n = nbt::parseCameraContexts("1,2,3,4", l, 2);
@@ -277,6 +277,82 @@ int main() {
         OverlayWatch w;
         w.onOwnState(ownPages[i], 1000);
         assert(!w.takeAside(4000));
+    }
+    // #234: radio pages raised by an AF switch (F30, 2026-11-22).
+    {
+        assert(nbt::radioFollowPage(523, "LT_Button_Ent_Radio_StationEntry"));
+        assert(nbt::radioFollowPage(1325, "LT_Button_Ent_Presets_Entry"));
+        assert(nbt::radioFollowPage(523, "GFXIDENTIFIER_INVALID"));             // by id alone
+        assert(nbt::radioFollowPage(1777, "LT_Button_Ent_DAB_StationEntry"));   // unlogged id, by widget
+        assert(!nbt::radioFollowPage(20, "LT_Button_1Row_1CheckLeft_1IconLeft")); // Media/Radio menu: driver-opened
+        assert(!nbt::radioFollowPage(681, "LT_ScrollLabel_CCM_Details"));
+        assert(!nbt::radioFollowPage(50002, "LT_Button_Ent_X"));                // our own states
+        assert(!nbt::radioFollowPage(0, "LT_Button_Ent_X") && !nbt::radioFollowPage(1325 + 1, NULL));
+        OverlayWatch w;
+        assert(w.addIgnore(523) && w.addIgnore(1325));
+        assert(!w.addIgnore(523) && !w.addIgnore(0) && !w.addIgnore(-4));
+        assert(w.addIgnore(1856) && w.isIgnored(1856) && !w.isIgnored(681));
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.onContext(523, false, false, AA, 64589);
+        assert(w.poll(64900, AA, false, false) == OverlayWatch::NONE);
+        assert(w.poll(66000, AA, false, false) == OverlayWatch::NONE);
+        assert(!w.takeAside(67000) && !w.isAside());
+        w.onOwnState(OverlayWatch::kAaState, 67100);                         // our re-hold took
+        w.onContext(1325, false, false, AA, 99613);
+        assert(w.poll(100000, AA, false, false) == OverlayWatch::NONE && !w.takeAside(101000));
+        w.onOwnState(OverlayWatch::kAaState, 102000);                        // a real warning still steps aside
+        w.onContext(681, false, false, AA, 110000);
+        assert(w.poll(110400, AA, false, false) == OverlayWatch::STEP_ASIDE && w.aside() == 681);
+        OverlayWatch full;
+        for (int i = 1; i <= 16; ++i) assert(full.addIgnore(1000 + i));
+        assert(!full.addIgnore(2000) && !full.isIgnored(2000));
+        printf("radio follow pages OK\n");
+    }
+    // Loop guard: 4 per 10 s.
+    {
+        nbt::RadioRehold g;
+        assert(g.allow(0) && g.allow(1000) && g.allow(2000) && g.allow(3000));
+        assert(!g.allow(4000) && !g.allow(9999));
+        assert(g.allow(10000));                                              // the one at 0 has aged out
+        assert(!g.allow(10500));
+        assert(g.allow(4000000000u) && g.allow(4000000001u));                // long gap, monotonic wrap-safe
+        nbt::RadioRehold w2;
+        assert(w2.allow(0xFFFFFF00u) && w2.allow(0x00000100u));             // across the 32-bit wrap
+        assert(w2.allow(0x00000200u) && w2.allow(0x00000300u) && !w2.allow(0x00000400u));
+        printf("radio re-hold guard OK\n");
+    }
+    // Kept notices (#426): 1013 'Bluetooth: <phone>' by default; NBT_AA_CAR_KEEP replaces the list.
+    {
+        nbt::KeepList k;
+        assert(k.has(1013) && k.size() == 1 && !k.has(523) && !k.has(681));
+        nbt::KeepList unset;
+        unset.parse(NULL);                                                   // not in nbt-aad.env: defaults stay
+        assert(unset.has(1013) && unset.size() == 1);
+        nbt::KeepList mine;
+        mine.parse("1013,2044 77");                                          // any separators
+        assert(mine.has(1013) && mine.has(2044) && mine.has(77) && mine.size() == 3);
+        nbt::KeepList other;
+        other.parse("2044");                                                 // replaces, does not add
+        assert(other.has(2044) && !other.has(1013) && other.size() == 1);
+        nbt::KeepList none;
+        none.parse("none");
+        assert(none.size() == 0 && !none.has(1013));
+        nbt::KeepList zero;
+        zero.parse("0");
+        assert(zero.size() == 0);
+        nbt::KeepList bad;
+        bad.parse("50002,-5,1013,1013");                                     // own states / junk / duplicates
+        assert(bad.size() == 1 && bad.has(1013));
+        nbt::KeepList big;
+        big.parse("1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18");
+        assert(big.size() == nbt::KeepList::kMax && big.has(16) && !big.has(17));
+        // With Show iDrive warnings on, a kept notice goes on the ignore list like a radio page: no step-aside.
+        OverlayWatch w;
+        assert(w.addIgnore(1013));
+        w.onOwnState(OverlayWatch::kAaState, 1000);
+        w.onContext(1013, false, false, AA, 5000);
+        assert(w.poll(5400, AA, false, false) == OverlayWatch::NONE && !w.takeAside(6000) && !w.isAside());
+        printf("kept notices OK\n");
     }
     printf("test_overlay_watch: all passed\n");
     return 0;

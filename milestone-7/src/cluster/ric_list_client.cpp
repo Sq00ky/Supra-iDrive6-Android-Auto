@@ -149,7 +149,7 @@ KombiListClient::~KombiListClient() {
     pthread_mutex_destroy(&mu_);
 }
 
-bool KombiListClient::enabled() { return nbt::envFlag("NBT_KOMBI_LIST") == 1; }
+bool KombiListClient::enabled() { return nbt::kombiListEnabled(); }
 
 std::string KombiListClient::hostFromEnv() {
     const char* e = getenv("NBT_KOMBI_LIST_HOST");
@@ -269,7 +269,16 @@ unsigned KombiListClient::cursorRow() const { pthread_mutex_lock(&mu_); const un
 unsigned KombiListClient::fades() const { pthread_mutex_lock(&mu_); const unsigned v = fades_; pthread_mutex_unlock(&mu_); return v; }
 unsigned KombiListClient::cursorMoves() const { pthread_mutex_lock(&mu_); const unsigned v = cursorMoves_; pthread_mutex_unlock(&mu_); return v; }
 unsigned KombiListClient::events() const { pthread_mutex_lock(&mu_); const unsigned v = events_; pthread_mutex_unlock(&mu_); return v; }
-bool KombiListClient::handlesWheel() const { return running(); }
+// The wheel belongs to our list only once the KOMBI accepted our instance in this run, and not after it gave up (#431,
+// root cause by @sabifa). A client that never connects (an F-series car: its KOMBI is on MOST) or that gave up after
+// the refusals leaves the wheel to the old path (iDrive's own list / the #299 row from the last notch / 6wa-f15).
+// A short link drop after a create keeps it: the next connect creates the instance again.
+bool KombiListClient::handlesWheel() const {
+    pthread_mutex_lock(&mu_);
+    const bool v = running_ && !gaveUp_ && creates_ > 0;
+    pthread_mutex_unlock(&mu_);
+    return v;
+}
 
 void KombiListClient::setRateLimitMs(uint32_t ms) { rateLimitMs_ = ms; }
 void KombiListClient::setMaxRefusals(unsigned n) { maxRefusals_ = n ? n : 1; }

@@ -17,7 +17,12 @@
 #include "aa_control_msgs.hpp"
 #include "aa_phone_status.hpp"
 #include "aa_proto.hpp"
+#include "aa_frames.hpp"
 #include "audio/aa_media_msgs.hpp"
+#include "audio/config.hpp"
+#include "radio/aa_local_media.hpp"
+#include "radio/radio_tap.hpp"
+#include "radio/wall_time.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -96,6 +101,7 @@ AASession::AASession()
     speed_last_zero_ = false;
     last_rx_ms_ = 0;
     pending_bye_ = false;
+    pending_bye_reason_ = AA_BYE_REASON_QUIT;
     car_bearing_e6_ = 0;
     have_compass_ = false;
     compass_started_ = false;
@@ -116,6 +122,10 @@ AASession::AASession()
     mic_sent_ = 0;
     audio_frames_[0] = audio_frames_[1] = audio_frames_[2] = 0;
     aa_minor_ = 6;
+    radio_tap_ = NULL;
+    radio_open_ = radio_armed_ = radio_pending_ = radio_holding_ = false;
+    radio_hold_until_ = 0;
+    phone_media_state_ = 0xFFFFFFFFu;
     // Touch events are optional. The wake pipe is not: the knob, the microphone, and video
     // focus are delivered through it, including when NBT_TOUCH_FWD=0.
     touch_fwd_ = nbt::envFlag("NBT_TOUCH_FWD") != 0;
@@ -314,6 +324,30 @@ bool AASession::sendMicOpenResponse(uint8_t channel) {
     return sendFrame(channel, 0x0B, &enc[0], enc.size());
 }
 
+// One encrypted message; above kAaMaxFramePayload it goes out as FIRST/MIDDLE/LAST fragments, each encrypted alone.
+bool AASession::sendChannelMessage(uint8_t channel, const std::vector<uint8_t>& plain) {
+    if (plain.empty()) return false;
+    std::vector<AaFragment> parts = aaSplit(plain.size(), kAaMaxFramePayload);
+    std::vector<uint8_t> enc;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const uint8_t flags = (uint8_t)(kAaFrameEncrypted | parts[i].type);
+        bool ok = cryptor_.encrypt(&plain[parts[i].offset], parts[i].length, enc);
+        if (ok && parts[i].type == kAaFrameFirst) {
+            std::vector<uint8_t> frame = aaFrameHeader(channel, flags, (uint16_t)enc.size(), (uint32_t)plain.size());
+            frame.insert(frame.end(), enc.begin(), enc.end());
+            ok = sendAll(&frame[0], frame.size());
+        } else if (ok) {
+            ok = sendFrame(channel, flags, &enc[0], enc.size());
+        }
+        if (!ok) {
+            printf("[AASession] ch %u: message of %u bytes not sent (fragment %u of %u failed)\n", (unsigned)channel,
+                   (unsigned)plain.size(), (unsigned)i + 1, (unsigned)parts.size());
+            return false;
+        }
+    }
+    return true;
+}
+
 // AV_MEDIA_WITH_TIMESTAMP_INDICATION 0x0000: 8-byte big-endian timestamp (us, monotonic) + PCM, on ch 14.
 bool AASession::sendMicFrame(const std::vector<uint8_t>& pcm) {
     struct timespec ts;
@@ -464,11 +498,16 @@ bool AASession::start(int client_fd) {
     resetCarState(gear_);
     resetCarState(parking_brake_);
     pending_bye_ = false;
+    pending_bye_reason_ = AA_BYE_REASON_QUIT;
     compass_started_ = false;
     pending_compass_ = false;
     mic_open_ = false;
     mic_queue_.clear();
+    radio_armed_ = false;
+    radio_pending_ = false;
     pthread_mutex_unlock(&touch_mutex_);
+    radio_open_ = false;
+    phone_media_state_ = 0xFFFFFFFFu;
     mic_sent_ = 0;
     location_sent_ = 0;
     satellites_started_ = false;
@@ -518,18 +557,19 @@ void AASession::stop() {
     pthread_mutex_unlock(&lifecycle_mutex_);
 }
 
-bool AASession::byeAndWait(uint32_t wait_ms) {
+bool AASession::byeAndWait(uint32_t wait_ms, int reason) {
     if (!isRunning()) return true;
     pthread_mutex_lock(&touch_mutex_);
     pending_bye_ = true;
+    pending_bye_reason_ = reason;
     pthread_mutex_unlock(&touch_mutex_);
     wakeSessionThread();
     for (uint32_t waited = 0; waited < wait_ms && isRunning(); waited += 10) usleep(10000);
     return !isRunning();
 }
 
-bool AASession::sendByeRequest() {
-    const std::vector<uint8_t> plain = aaByeByeRequest(AA_BYE_REASON_QUIT);
+bool AASession::sendByeRequest(int reason) {
+    const std::vector<uint8_t> plain = aaByeByeRequest(reason);
     std::vector<uint8_t> enc;
     return cryptor_.encrypt(&plain[0], plain.size(), enc) && sendFrame(0x00, 0x0B, &enc[0], enc.size());
 }
@@ -796,6 +836,7 @@ void AASession::drainTouch() {
     bool gear = takeCarStatePending(gear_);
     bool parking_brake = takeCarStatePending(parking_brake_);
     bool bye = pending_bye_;
+    const int bye_reason = pending_bye_reason_;
     pending_bye_ = false;
     bool compass = pending_compass_ && compass_started_;
     pending_compass_ = false;
@@ -803,7 +844,9 @@ void AASession::drainTouch() {
     mic.swap(mic_queue_);
     pthread_mutex_unlock(&touch_mutex_);
     if (bye) {   // nothing queued matters any more
-        printf("[AASession] >>> ByeByeRequest to the phone: %s\n", sendByeRequest() ? "sent" : "not sent");
+        printf("[AASession] >>> ByeByeRequest (reason %d%s) to the phone: %s\n", bye_reason,
+               bye_reason == AA_BYE_REASON_DEVICE_SWITCH ? " = device switch" : bye_reason == AA_BYE_REASON_QUIT ? " = quit" : "",
+               sendByeRequest(bye_reason) ? "sent" : "not sent");
         return;
     }
     for (size_t i = 0; i < mic.size(); ++i) {
@@ -909,7 +952,22 @@ bool AASession::sendServiceDiscoveryResponse() {
     printf("[AASession] ServiceDiscovery identity: %s %s %s (BT channel: %s)\n",
            ident.carMake.c_str(), ident.carModel.c_str(), ident.carYear.c_str(),
            ident.btAdapterAddress.empty() ? "none" : ident.btAdapterAddress.c_str());
-    const ServiceDiscovery manifest = sessionManifest(ident);
+    // Android Auto never carries call audio: calls go over Bluetooth HFP between the phone and the car, and the
+    // phone learns the car's adapter from the Bluetooth channel in this manifest. Without the channel the phone
+    // keeps calls on the handset ("only handset and loudspeaker"), which is what native audio over USB looked like
+    // in issue #385. In Bluetooth-audio mode the phone's A2DP link is up anyway, so it is only worth saying there
+    // when someone is looking for it.
+    if (ident.btAdapterAddress.empty() && !btAudioEnabled()) {
+        printf("[AASession] no Bluetooth channel: call audio is Bluetooth HFP, never an AA channel, so the phone keeps "
+               "calls on the handset. The car's own address file (/var/opt/conn/bdaddr.txt, named by "
+               "Bluetooth.BT_ADDR_FILE in pss_config.cfg) could not be read; set the address (AA:BB:CC:DD:EE:FF, as "
+               "the phone shows it for the car) in %s or NBT_BT_ADDR, or keep the phone connected over Bluetooth in "
+               "iDrive.\n",
+               dataFile(kBtAddrName).c_str());
+    }
+    // Channel 18 only when the radio tile is really attached (main.cpp sets the tap after RadioTap::attach()): a tap
+    // that failed to attach would offer the phone a service that never sends.
+    const ServiceDiscovery manifest = sessionManifest(ident, radioTap() != NULL);
     const std::vector<uint8_t> sdr = serializeManifest(manifest);
     std::vector<uint8_t> plain_sdr;
     plain_sdr.push_back(0x00);
@@ -1023,6 +1081,23 @@ static bool pbSensorPeriod(const std::vector<uint8_t>& d, size_t off, int64_t& o
 
 bool AASession::sendSensorStartResponse(uint8_t channel, bool ok) {
     uint8_t plain[4] = { 0x80, 0x02, 0x08, (uint8_t)(ok ? 0x00 : 0x01) };
+    std::vector<uint8_t> enc;
+    if (cryptor_.encrypt(plain, sizeof(plain), enc)) {
+        return sendFrame(channel, 0x0B, &enc[0], enc.size());
+    }
+    return false;
+}
+
+// ---- Bluetooth channel (AA channel 15) ---------------------------------------------------------------------------
+// Call audio never runs over Android Auto: it is Bluetooth HFP between the phone and the car (HUIG 1.3, "Setting Up
+// Bluetooth"). The channel exists so the phone learns the car's adapter (BluetoothPairingRequest -> our
+// BluetoothPairingResponse) and then connects HFP to it. Wire layout (HUIG, aasdk, open-android-auto):
+//   request 0x8001 {phone_address = 1 string, pairing_method = 2 enum, phone_name = 3 string}  (phone -> HU)
+//   response 0x8002 {status = 1 int32 (0 = OK), already_paired = 2 bool}                       (HU -> phone)
+// With already_paired the phone skips pairing and connects HFP when both sides hold the link key, which is the case
+// for every phone that was ever paired with the car (the normal state on this head unit).
+bool AASession::sendBluetoothPairingResponse(uint8_t channel, bool alreadyPaired) {
+    uint8_t plain[6] = { 0x80, 0x02, 0x08, 0x00, 0x10, (uint8_t)(alreadyPaired ? 0x01 : 0x00) };
     std::vector<uint8_t> enc;
     if (cryptor_.encrypt(plain, sizeof(plain), enc)) {
         return sendFrame(channel, 0x0B, &enc[0], enc.size());
@@ -1159,12 +1234,90 @@ void AASession::drainSpeed() {
     if (!sendSensorEvent(3)) printf("[AASession] CAR_SPEED event: SEND FAILED\n");
 }
 
+// ---- Radio tile (ch 18, radio/radio_tile.hpp) --------------------------------------------------------------------------
+
+void AASession::setRadioTile(RadioTap* tap) {
+    pthread_mutex_lock(&touch_mutex_);
+    radio_tap_ = tap;
+    pthread_mutex_unlock(&touch_mutex_);
+}
+
+RadioTap* AASession::radioTap() {
+    pthread_mutex_lock(&touch_mutex_);
+    RadioTap* const tap = radio_tap_;
+    pthread_mutex_unlock(&touch_mutex_);
+    return tap;
+}
+
+void AASession::postRadioUpdate() {
+    pthread_mutex_lock(&touch_mutex_);
+    const bool wake = radio_armed_ && !radio_pending_;   // one wake per pending update
+    if (radio_armed_) radio_pending_ = true;
+    pthread_mutex_unlock(&touch_mutex_);
+    if (wake) wakeSessionThread();
+}
+
+void AASession::radioTileOpened() {
+    pthread_mutex_lock(&touch_mutex_);
+    RadioTap* const tap = radio_tap_;
+    radio_armed_ = tap != NULL;   // before the snapshot, so no change in between is missed
+    radio_pending_ = false;
+    pthread_mutex_unlock(&touch_mutex_);
+    if (!tap) return;
+    radio_open_ = true;
+    radio_pacer_.reset();
+    radio_sent_ = RadioTileSent();
+    radio_holding_ = false;
+    pushRadioTile(tap);
+}
+
+void AASession::drainRadioTile() {
+    if (!radio_open_) return;
+    pthread_mutex_lock(&touch_mutex_);
+    RadioTap* const tap = radio_tap_;
+    const bool changed = radio_pending_;
+    radio_pending_ = false;
+    pthread_mutex_unlock(&touch_mutex_);
+    const uint32_t now = monoMs();
+    if (changed) radio_pacer_.changed(now);
+    if (radio_pacer_.due(now)) pushRadioTile(tap);
+}
+
+// A tile counts as sent even when sending fails, so a dead connection is not retried.
+void AASession::pushRadioTile(RadioTap* tap) {
+    radio_pacer_.sent();
+    if (!tap) return;   // the tile was turned off
+    const RadioState s = tap->snapshot();
+    const uint32_t now = monoMs();   // after the snapshot: no tuning in it started later
+    const RadioTileView v = radioTileView(s, phone_media_state_ == 2, now);
+    if (v.hold) {
+        radio_pacer_.holdUntil(v.holdUntilMs);
+        if (!radio_holding_ || radio_hold_until_ != v.holdUntilMs)
+            printf("[RadioTile] %s holding the last tile %s\n", WallTime().hms, v.holdReason);
+        radio_holding_ = true;
+        radio_hold_until_ = v.holdUntilMs;
+        return;
+    }
+    radio_holding_ = false;
+    if (!v.show || !radioTileChanged(radio_sent_, v)) return;
+    radioTileRemember(radio_sent_, v);
+    const WallTime at;
+    if (!v.stationKnown) printf("[RadioTile] %s no station name yet: \"%s\"\n", at.hms, v.song.c_str());
+    const uint32_t t0 = monoMs();
+    const bool ok = sendChannelMessage(AA_CH_LOCAL_MEDIA, localMediaStatus(v.state, v.source, std::vector<int>())) &&
+                    sendChannelMessage(AA_CH_LOCAL_MEDIA, localMediaMetadata(v.song, v.artist, v.album, v.art));
+    printf("[RadioTile] %s state %d, source \"%s\", song \"%s\", artist \"%s\", art %u bytes: %s %u ms\n", at.hms,
+           v.state, v.source.c_str(), v.song.c_str(), v.artist.c_str(), (unsigned)v.art.size(),
+           ok ? "sent in" : "SEND FAILED after", (unsigned)(monoMs() - t0));
+}
+
 void AASession::drainPeriodic() {
     drainAcks();
     drainUnderflows();
     drainSatellites();
     drainCompass();
     drainSpeed();
+    drainRadioTile();
 }
 
 static uint32_t msLeft(uint32_t last_ms, uint32_t every_ms, uint32_t now) {
@@ -1173,8 +1326,9 @@ static uint32_t msLeft(uint32_t last_ms, uint32_t every_ms, uint32_t now) {
 }
 
 // 1 s ticks, 250 ms while a deferred audio ack is pending so a forced ack goes out on time, and never past the next timed
-// sensor event: a phone frame just before one is due would otherwise put it off by a whole tick, and at 1 s ticks a quiet
-// phone would stretch a compass repeat to 2 s. A 0 here cannot spin, because sendSensorEvent stamps the time before it sends.
+// sensor event or radio tile: a phone frame just before one is due would otherwise put it off by a whole tick, and at 1 s
+// ticks a quiet phone would stretch a compass repeat to 2 s. A 0 here cannot spin, because sendSensorEvent stamps the time
+// before it sends and pushRadioTile clears the pacer.
 uint32_t AASession::periodicTickMs() {
     uint32_t tick = acks_.hasPending() ? 250u : 1000u;
 #ifdef NBT_CLUSTER_VIDEO
@@ -1191,6 +1345,10 @@ uint32_t AASession::periodicTickMs() {
     }
     if (speed_last_zero_) {
         const uint32_t left = msLeft(speed_last_ms_, kCarSpeedRepeatZeroEveryMs, now);
+        if (left < tick) tick = left;
+    }
+    if (radio_open_) {
+        const uint32_t left = radio_pacer_.msUntilDue(now);
         if (left < tick) tick = left;
     }
     return tick;
@@ -1473,9 +1631,11 @@ void AASession::sessionLoop() {
                        pbFirstVarint(frame_data, 2, 2));
                 uint8_t open_resp[4] = { 0x00, 0x08, 0x08, 0x00 }; // Msg ID 8 (ChannelOpenResponse), Status 0 (OK)
                 std::vector<uint8_t> enc_resp;
+                bool opened = false;
                 if (cryptor_.encrypt(open_resp, sizeof(open_resp), enc_resp)) {
-                    sendFrame(channel, 0x0F, &enc_resp[0], enc_resp.size()); // Specific channel flag 0x0F
+                    opened = sendFrame(channel, 0x0F, &enc_resp[0], enc_resp.size()); // Specific channel flag 0x0F
                 }
+                if (opened && channel == AA_CH_LOCAL_MEDIA) radioTileOpened();
             } else if (channel == 10 && msg_id >= 0x8000) {
                 // Navigation status channel: guidance state (0x8003), next turn (0x8006), turn distance (0x8007), ...
                 // Nothing is answered; the messages go to the nav-status callback (kombi_nav). Before v1.6.3 the
@@ -1501,6 +1661,10 @@ void AASession::sessionLoop() {
                         last_state = st;
                         printf("[AASession] media status ch12: state %u\n", st);
                     }
+                    if (st != phone_media_state_) {
+                        phone_media_state_ = st;
+                        if (radio_open_) radio_pacer_.changed(monoMs());   // the tile shows whether the phone plays
+                    }
                 } else if (msg_id != 0x8003) {
                     printf("[AASession] media channel 12: msg 0x%04X (%u bytes)\n", msg_id,
                            (unsigned)frame_data.size());
@@ -1522,6 +1686,23 @@ void AASession::sessionLoop() {
                        (unsigned)frame_data.size());
                 for (size_t i = 0; i < frame_data.size() && i < 24; ++i) printf(" %02x", frame_data[i]);
                 printf("%s\n", frame_data.size() > 24 ? " ..." : "");
+            } else if (channel == AA_CH_BLUETOOTH && msg_id == 0x8001) {
+                // BluetoothPairingRequest from the phone (HUIG 1.3: the MD asks, the HU answers within 1 s). The phone
+                // only reaches this channel when service discovery carried the car's adapter (sdr_builder), and the
+                // answer is where the HFP link for call audio is set up. Without it the phone keeps the call on the
+                // handset: issue #385, native audio over USB. The method is 2 (numeric comparison) on most phones;
+                // it is only logged, because with already_paired the phone skips the exchange.
+                printf("[AASession] >>> BluetoothPairingRequest on Channel %u (pairing method %u, %u bytes): "
+                       "answering already_paired=1 (HFP for calls)\n", channel, pbFirstVarint(frame_data, 2, 2),
+                       (unsigned)frame_data.size());
+                sendBluetoothPairingResponse(channel, true);
+            } else if (channel == AA_CH_LOCAL_MEDIA && radioTap()) {
+                // Car local media: nothing from the phone is answered here; the generic AV handlers below would.
+                static unsigned local_media_msgs = 0;
+                if (local_media_msgs < 5 || local_media_msgs % 100 == 0)
+                    printf("[RadioTile] %s phone msg 0x%04X (%u bytes) on ch %u ignored, %u so far\n", WallTime().hms,
+                           msg_id, (unsigned)frame_data.size(), channel, local_media_msgs + 1);
+                ++local_media_msgs;
             } else if (msg_id == 0x8000) { // AV SETUP_REQUEST (Phone requests AV configuration on Video/Audio channel)
                 // Only focus/open the main dashboard display. Advertising/focusing all
                 // DHU display channels makes the phone encode several H.264 streams; we
@@ -1796,8 +1977,8 @@ void AASession::finishSession() {
     // asked it to, release the fd here, then tell the owner if nobody requested the stop.
     bool ended_on_its_own = exchangeRunningOff();
     releaseSocket();
-    // The position, heading, wheel speed, gear and parking brake keep coming with no phone connected: with these set, each one
-    // would write to a wake pipe nobody reads.
+    // The position, heading, wheel speed, gear, parking brake and radio keep coming with no phone connected: with these set,
+    // each one would write to a wake pipe nobody reads.
     pthread_mutex_lock(&touch_mutex_);
     location_started_ = false;
     pending_location_ = false;
@@ -1807,7 +1988,11 @@ void AASession::finishSession() {
     pending_speed_ = false;
     resetCarState(gear_);
     resetCarState(parking_brake_);
+    radio_armed_ = false;
+    radio_pending_ = false;
     pthread_mutex_unlock(&touch_mutex_);
+    radio_open_ = false;
+    phone_media_state_ = 0xFFFFFFFFu;
     if (ended_on_its_own && disconnect_cb_) {
         disconnect_cb_(disconnect_user_data_);
     }

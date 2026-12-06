@@ -18,6 +18,9 @@ int main() {
     const uint8_t zero[1] = { 0x00 };
     const uint8_t one[1] = { 0x01 };
     const uint8_t two[1] = { 0x02 };
+    // The cluster list is on by default (v1.9.126) and brings the thumb-wheel press with it; the sections below
+    // check the key bindings without it, the last one checks the default.
+    setenv("NBT_KOMBI_LIST", "0", 1);
 
     // ---- defaults: the wheel's skip buttons (511) and the head unit's buttons (C07): 02 = next, 01 = previous
     {
@@ -191,6 +194,40 @@ int main() {
         CHECK(readMflConfig().n == 4);
         unsetenv("NBT_KOMBI_TRACKS");
         CHECK(readMflConfig().n == 4);
+    }
+
+    // ---- NBT_KOMBI_LIST unset: the cluster list is on by default, so the thumb-wheel press is bound; =0 drops it
+    {
+        unsetenv("NBT_KOMBI_TRACKS"); unsetenv("NBT_KOMBI_TRACKS_PRESS"); unsetenv("NBT_KOMBI_LIST");
+        CHECK(kombiListEnabled());
+        MflConfig c = readMflConfig();
+        CHECK(c.n == 5 && c.b[4].fkt == 0xC31 && c.b[4].key == kMflWheelKey);
+        setenv("NBT_KOMBI_LIST", "1", 1);
+        CHECK(kombiListEnabled() && readMflConfig().n == 5);
+        setenv("NBT_KOMBI_LIST", "0", 1);
+        CHECK(!kombiListEnabled() && readMflConfig().n == 4);
+        unsetenv("NBT_KOMBI_LIST");
+    }
+    // #431: without NBT_KOMBI_LIST the list is on for a J29 Supra only (Toyota head unit and profile j29); a BMW with no
+    // NBT_CLUSTER also reports "j29", so the make decides. An explicit value always wins and is left alone.
+    {
+        CHECK(kombiListDefault(true, "j29"));
+        CHECK(!kombiListDefault(false, "j29"));
+        CHECK(!kombiListDefault(true, "6wa") && !kombiListDefault(false, "6wb") && !kombiListDefault(true, NULL));
+        bool fromEnv = true;
+        unsetenv("NBT_KOMBI_LIST");
+        CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
+        CHECK(readMflConfig().n == 4);                         // a BMW keeps the thumb-wheel press for #299 / 6wa-f15
+        unsetenv("NBT_KOMBI_LIST");
+        CHECK(applyKombiListDefault(true, "j29", &fromEnv) && !fromEnv && kombiListEnabled());
+        CHECK(readMflConfig().n == 5);
+        setenv("NBT_KOMBI_LIST", "1", 1);
+        CHECK(applyKombiListDefault(false, "6wb", &fromEnv) && fromEnv);     // asked for on a BMW: on
+        setenv("NBT_KOMBI_LIST", "0", 1);
+        CHECK(!applyKombiListDefault(true, "j29", &fromEnv) && fromEnv);     // asked off on the Supra: off
+        setenv("NBT_KOMBI_LIST", "junk", 1);
+        CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
+        unsetenv("NBT_KOMBI_LIST");
     }
 
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }

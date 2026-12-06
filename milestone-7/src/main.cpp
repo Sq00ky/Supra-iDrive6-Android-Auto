@@ -96,6 +96,9 @@
 #include "license_text.hpp"
 #include "tcp_server.hpp"
 #include "usb_accessory.hpp"
+#include "usb_offer.hpp"
+#include "usb_offer_osd.hpp"
+#include "aa_control_msgs.hpp"
 #include "session_owner.hpp"
 #include "aa_session.hpp"
 #include "bluetooth_manager.hpp"
@@ -113,6 +116,8 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
+#include "radio/radio_tap.hpp"
+#include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
 #include "most/trace.hpp"
 #include "crash_handler.hpp"
@@ -131,6 +136,7 @@
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
 #include "gesture_sniff.hpp"
+#include "screenshot.hpp"
 #include <termios.h>
 
 #include <stdio.h>
@@ -165,7 +171,7 @@ static nbt::AASession g_session;
 static nbt::kombinav::KombiNav g_kombiNav;   // Android Auto turn arrows on the J29 cluster / HUD (opt-in)
 static nbt::gesture::Sniffer g_gestureSniff;     // two-finger gesture -> next track in native audio (gesture_sniff.hpp)
 static nbt::riclist::KombiMedia g_kombiMedia;
-static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (NBT_KOMBI_LIST=1)
+static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (J29 default; NBT_KOMBI_LIST)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
@@ -174,6 +180,7 @@ static nbt::car::VolumeInput g_carVolume;    // the car's master volume for the 
 static nbt::car::InputActivity g_carInput;   // any car control the driver touched: a consumer of g_most
 static nbt::car::CarGps g_gps;               // the car's GPS fix: a consumer of g_most
 static nbt::car::CarVehicle g_vehicle;       // the car's wheel speed, gear and parking brake: a consumer of g_most
+static nbt::RadioTap g_radioTap;             // the iDrive radio in the media tile: a consumer of g_most
 static nbt::most::Trace g_mostTrace;         // NBT_MOST_LOG=1: logs what g_most sees
 static nbt::car::FavouritePreview g_favouritePreview;
 static volatile sig_atomic_t g_favouritePeek = 0;
@@ -395,6 +402,18 @@ static void readDayNightFile() {
     fclose(f);
 }
 
+static const char* const kTunerFile = "/dev/shmem/nbt-aad-tuner";
+static volatile int g_radioTileOn = 0;
+static void readTunerFile() {
+    FILE* f = fopen(kTunerFile, "r");
+    if (!f) return;
+    char b[512];
+    const size_t n = fread(b, 1, sizeof(b) - 1, f);
+    fclose(f);
+    b[n] = 0;
+    g_radioTap.applyCdsRecord(b, "file");
+}
+
 static void readPdcFile() {
     FILE* f = fopen(kPdcFile, "r");
     if (!f) return;
@@ -478,6 +497,9 @@ static void* ctlThread(void*) {
             int v = atoi(buf + 9);
             if (v != g_dayNight) printf("[Night] day/night change-over %d -> %d (from iDrive app)\n", (int)g_dayNight, v);
             g_dayNight = v;
+        }
+        else if (!strncmp(buf, "tuner\n", 6)) {
+            if (g_radioTileOn) g_radioTap.applyCdsRecord(buf, "app");
         }
         else if (!strncmp(buf, "media", 5) && (buf[5] == 0 || buf[5] == ' ' || buf[5] == '\n')) {
             std::string reply;
@@ -645,6 +667,11 @@ static void writeUiState(const char* state, int overlay, bool favouritePeek) {
 }
 static volatile bool g_sessionActive = false;   // AA session running (set by connect/end callbacks)
 static nbt::SessionOwner g_owner;               // which transport that session came in on (session_owner.hpp)
+// NBT_USB_OFFER=1: Wi-Fi by default, a "switch to USB?" popup for a phone plugged in during a Wi-Fi session.
+static nbt::UsbOffer g_usbOffer;
+// Accepted, and the Wi-Fi session was asked to end with a ByeByeRequest (serviceUsbOffer): only from then on may the USB
+// watcher switch the phone while a Wi-Fi session is still there (the phone did not answer the goodbye in time).
+static volatile bool g_offerByeDone = false;
 static pthread_mutex_t g_connectMutex = PTHREAD_MUTEX_INITIALIZER;   // serializes startSession() (TCP and USB)
 static bool wirelessSessionActive() { return g_owner.get() == nbt::kTransportTcp; }
 static nbt::VideoManager* g_video = NULL;       // for the session callbacks (valid between init and teardown)
@@ -1577,6 +1604,19 @@ static void signalHandler(int sig) {
     g_running = 0;   // session is stopped from main() (joining a thread in a signal handler can hang)
 }
 
+static bool startupStopRequested() { return g_running == 0; }
+
+static void finishStartupStop(nbt::VideoManager* video = NULL) {
+    // No audio/Bluetooth/transport has started at these cancellation points.
+    if (video) video->stop();
+    if (g_ctlFd >= 0) close(g_ctlFd);
+    unlink(kUiStateFile);
+    unlink(nbt::dataFile(kBootGuardName).c_str());
+    printf("[Main] Startup cancelled; startup resources released, daemon stopped.\n");
+    fflush(stdout);
+    _exit(0);   // the detached control thread must not race static destructors
+}
+
 // ---- Car microphone -> phone (Assistant / voice search), AA channel 14 (audio/mic_uplink.hpp) -------------------
 static void onMicRequest(bool open, void* user) {
     (void)user;
@@ -1696,7 +1736,13 @@ static void onSessionEnded(void* user_data) {
 // UsbAccessory: no new USB session (and no accessory switch) while a phone is already connected, and a USB bridge
 // whose session is over (owner no longer USB) is ended.
 static nbt::Transport sessionOwner(void*) {
-    return g_owner.get();
+    const nbt::Transport o = g_owner.get();
+    // NBT_USB_OFFER: the driver accepted the popup and the Wi-Fi session was asked to end (ByeByeRequest) but is still
+    // there, so USB may switch the phone anyway; startSession() then lets the USB session replace the Wi-Fi one. Wi-Fi
+    // keeps going if the phone never comes over the cable. Normally the goodbye ends the session first and USB sees
+    // a free car here.
+    const bool granted = o == nbt::kTransportTcp && g_usbOffer.takeoverGranted() && g_offerByeDone;
+    return granted ? nbt::kTransportNone : o;
 }
 
 // The one way a session starts, for both transports (the TCP accept / connector threads and the USB watch thread
@@ -1713,13 +1759,25 @@ static void startSession(int client_fd, nbt::TcpServer* server, nbt::Transport t
         pthread_mutex_unlock(&g_connectMutex);
         return;
     }
-    if (!nbt::mayStart(cur, t)) {
+    // NBT_USB_OFFER: the driver chose USB, so a phone that comes back over Wi-Fi meanwhile (it lost its Wi-Fi session)
+    // is turned away until the USB session has started.
+    if (t == nbt::kTransportTcp && g_usbOffer.takeoverGranted()) {
+        printf("[UsbOffer] [%9.3f] refusing the wireless connection on fd %d: switching this phone to USB\n", upSec(),
+               client_fd);
+        close(client_fd);
+        pthread_mutex_unlock(&g_connectMutex);
+        return;
+    }
+    const bool takeover = t == nbt::kTransportUsb && cur == nbt::kTransportTcp && g_usbOffer.takeoverGranted();
+    if (!takeover && !nbt::mayStart(cur, t)) {
         printf("[Main] [%9.3f] %s Android Auto session running: refusing the %s connection on fd %d\n", upSec(),
                nbt::transportName(cur), nbt::transportName(t), client_fd);
         close(client_fd);
         pthread_mutex_unlock(&g_connectMutex);
         return;
     }
+    if (takeover) printf("[UsbOffer] [%9.3f] the phone is on USB: ending the Wi-Fi session for it\n", upSec());
+    if (t == nbt::kTransportUsb) g_usbOffer.takeoverDone();
     // End the session this one replaces (a wireless phone that reconnected before we noticed it left) before
     // starting: its onSessionEnded() runs now, so it cannot clear the new session's flags afterwards.
     g_session.stop();
@@ -1916,8 +1974,94 @@ static void syncVolOsdSurface(nbt::VideoManager& vm) {
            want ? "added on top of 1280 in" : "taken out of", now ? "" : " (picture hidden: applied when it is shown)");
 }
 
+// ---- "Switch to USB?" popup (NBT_USB_OFFER=1) -----------------------------------------------------------------------
+static nbt::UsbOfferOsd g_usbOfferOsd;
+static void* g_usbOfferParent = NULL;   // main loop: the projection window the popup window was made for
+static bool g_usbOfferOn = false;       // main loop: its window is up
+
+static double offerTouchParam(const char* name, double def) {
+    const char* e = getenv(name);
+    return (e && *e) ? strtod(e, NULL) : def;
+}
+
+// A finger put down on the popup answers it; that finger never reaches the phone, up to its release.
+static bool offerTouch(const nbt::TouchEventOut& ev) {
+    static bool s_held = false;
+    if (s_held) {
+        if (ev.action == 1) s_held = false;   // the last finger up
+        return true;
+    }
+    if (ev.action != 0 || ev.n <= 0 || !g_usbOffer.visible()) return false;
+    int x, y, w, h;
+    if (!g_usbOfferOsd.rect(x, y, w, h)) return false;
+    // The touch forwarder's own panel -> canvas mapping (touch_probe.cpp), run backwards.
+    static const double sx = offerTouchParam("NBT_TOUCH_SX", nbt::touchScale());
+    static const double sy = offerTouchParam("NBT_TOUCH_SY", nbt::touchScale());
+    static const double ox = offerTouchParam("NBT_TOUCH_OX", nbt::defaultTouchOffsetX(nbt::carConfig()));
+    static const double oy = offerTouchParam("NBT_TOUCH_OY", 0.0);
+    const int i = ev.index >= 0 && ev.index < ev.n ? ev.index : 0;
+    if (!nbt::usbOfferTouchHit(ev.p[i].x, ev.p[i].y, sx, sy, ox, oy, x, y, w, h)) return false;
+    if (!g_usbOffer.accept()) return false;
+    printf("[UsbOffer] [%9.3f] tap on the popup: USB accepted\n", upSec());
+    s_held = true;
+    return true;
+}
+
+// Main loop, every tick. onScreen: the Android Auto picture is shown.
+static void serviceUsbOffer(nbt::VideoManager& vm, bool onScreen) {
+    if (!nbt::usbOfferEnabled()) return;
+    // One popup window per projection window, like the volume pill (it reads the panel size from it).
+    if (vm.hasWindow() && (void*)vm.screenWindow() != g_usbOfferParent) {
+        if (g_usbOfferOn) {   // out of the render order before its window goes
+            vm.setOfferSurface(0);
+            vm.applyOverlayOrder();
+            g_usbOfferOsd.stop();
+        }
+        g_usbOfferParent = (void*)vm.screenWindow();
+        g_usbOfferOn = g_usbOfferOsd.start(g_usbOfferParent);
+    }
+    const int surface = (g_usbOfferOn && g_usbOfferOsd.surfaceReady()) ? nbt::UsbOfferOsd::kSurfaceId : 0;
+    if (surface != vm.offerSurface()) {
+        vm.setOfferSurface(surface);
+        const bool now = vm.applyOverlayOrder();
+        printf("[UsbOffer] popup surface %d %s the Android Auto layer%s\n", nbt::UsbOfferOsd::kSurfaceId,
+               surface ? "added under the volume pill in" : "taken out of",
+               now ? "" : " (picture hidden: applied when it is shown)");
+    }
+    nbt::UsbAccessory* usb = g_usb;
+    const bool wifi = g_sessionActive && g_owner.get() == nbt::kTransportTcp;
+    g_usbOfferOsd.setSecondsLeft(
+        g_usbOffer.step(monoMs(), wifi, usb && usb->phoneWaiting(), onScreen && vm.offerSurface() > 0));
+
+    // Accepted: end the Wi-Fi session with a goodbye first, so the phone knows it ended on purpose and does not try to
+    // get back on Wi-Fi while it is asked to start over USB (car 2026-12-01: cut without one, the phone stayed silent on
+    // USB and kept reopening Bluetooth). Once it is gone the USB watcher sees a free car and switches the phone as for
+    // any plug-in. No answer within kByeMs: the session is replaced by the USB one as before (g_offerByeDone).
+    static const uint32_t kByeMs = 1000;
+    if (g_usbOffer.granted() && !g_offerByeDone) {
+        if (g_sessionActive && g_owner.get() == nbt::kTransportTcp) {
+            printf("[UsbOffer] [%9.3f] ending the Wi-Fi session with a ByeByeRequest before the phone goes to USB\n",
+                   upSec());
+            const double t0 = upSec();
+            // Reason DEVICE_SWITCH, not QUIT: after QUIT the A53 left the car's Bluetooth during the USB session and
+            // never came back on Wi-Fi after the unplug (car 2026-12-01, 16:17). Main loop waits: the popup is gone.
+            const bool ended = g_session.byeAndWait(kByeMs, nbt::AA_BYE_REASON_DEVICE_SWITCH);
+            if (ended)
+                printf("[UsbOffer] [%9.3f] the phone ended the Wi-Fi session after %.0f ms: USB takes it from here\n",
+                       upSec(), (upSec() - t0) * 1000.0);
+            else
+                printf("[UsbOffer] [%9.3f] no answer to the ByeByeRequest in %u ms: the USB session will replace the "
+                       "Wi-Fi one\n", upSec(), (unsigned)kByeMs);
+        }
+        g_offerByeDone = true;
+    } else if (!g_usbOffer.granted()) {
+        g_offerByeDone = false;
+    }
+}
+
 static void onTouchEvent(const nbt::TouchEventOut& ev, void* user) {
     if (!g_inputToPhone) return;   // iDrive owns the screen (driver exited AA or reverse camera)
+    if (offerTouch(ev)) return;    // NBT_USB_OFFER: a tap on the "switch to USB?" popup
     static_cast<nbt::AASession*>(user)->postTouchEvent(ev);
 }
 
@@ -2110,6 +2254,9 @@ static void onCarSatellites(const nbt::SatelliteStatus& status, void* user) {
     static_cast<nbt::AASession*>(user)->postCarSatellites(status);
 }
 
+// Radio change (DSI callback, app control thread, main at start): only queues the update for the session thread.
+static void onRadioChange(void* user) { static_cast<nbt::AASession*>(user)->postRadioUpdate(); }
+
 // The car's heading (DSI callback thread, about 1 Hz) -> AA COMPASS sensor. Kept between sessions.
 static void onCarCompass(int32_t bearing_e6, void* user) {
     static_cast<nbt::AASession*>(user)->postCarCompass(bearing_e6);
@@ -2211,6 +2358,20 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         return;
     }
     if (!g_inputToPhone) return;   // knob drives iDrive while it owns the screen
+    // NBT_USB_OFFER: a knob push while the "switch to USB?" popup is up answers it; that push (down, repeats and up)
+    // never reaches the phone.
+    if (ev.kind == 1 && ev.keycode == nbt::AAK_DPAD_CENTER) {
+        static bool s_offerPush = false;
+        if (s_offerPush) {
+            if (!ev.down) s_offerPush = false;
+            return;
+        }
+        if (ev.down && g_usbOffer.accept()) {
+            printf("[UsbOffer] [%9.3f] knob push on the popup: USB accepted\n", upSec());
+            s_offerPush = true;
+            return;
+        }
+    }
     if (ev.kind == 1 && ev.keycode == nbt::AAK_HOME) {
         if (menuOpensIdrive()) {
             if (ev.down) {
@@ -2257,7 +2418,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     }
 }
 
-#define NBT_AAD_BUILD "v1.9.125"
+#define NBT_AAD_BUILD "v1.9.129"
 
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
@@ -2341,7 +2502,8 @@ static void serviceUsbLog(bool atStart) {
     char stick[128];
     if (!on || !nbt::usblog::findStick(stick, sizeof(stick))) return;
     char path[192];
-    nbt::usblog::logPath(path, sizeof(path), stick, nbt::usblog::kDaemonName);
+    nbt::usblog::logPath(path, sizeof(path), stick, nbt::usblog::kDaemonName, nbt::usblog::kMaxBytes,
+                         nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP")));
     if (isatty(1)) printf("[Log] Save logs to USB is on: logging to %s\n", path);
     fflush(stdout);
     if (g_ramLog) printf("[Log] USB stick found: logging to %s (the RAM log %s stops here)\n", path, nbt::ramlog::kDaemonPath);
@@ -2421,7 +2583,7 @@ int main(int argc, char* argv[]) {
     // Hand install or NBTApps package (nbt_paths.hpp): from where we were started, before anything reads a setting.
     nbt::initPaths(argc > 0 ? argv[0] : NULL);
     // "Disable logging (performance test)": set before the log redirection below, so the printf traces too cost
-    // only a write to /dev/null. Not on the one-shot --pf-* / --license paths: the app reads their output.
+    // only a write to /dev/null. Only without arguments: the one-shot commands below keep their output.
     if (argc <= 1) {
         g_noLog = nbt::noLogWanted(getenv("NBT_NO_LOG"), nbt::flagSet(nbt::kNoLogFlagName));
         if (g_noLog) stdoutToNull();
@@ -2466,6 +2628,7 @@ int main(int argc, char* argv[]) {
     // the car's connection manager. Started by the daemon with LD_LIBRARY_PATH=/opt/conn/lib; prints its own result.
     if (argc > 1 && !strcmp(argv[1], "--wfd-own")) return nbt::runWfdOwnCommand(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "--wfd-own-status")) return nbt::runWfdStatusCommand();
+    if (argc > 1 && !strcmp(argv[1], "--screenshot")) return nbt::runScreenshotCommand(argc, argv);
     if (argc > 1 && (!strcmp(argv[1], "--license") || !strcmp(argv[1], "--licence"))) {
         nbt::printNbtAadLicense();
         return 0;
@@ -2494,6 +2657,12 @@ int main(int argc, char* argv[]) {
 
     if (!ctlClaimOrForward()) return 0;   // a daemon is already running (second start from the iDrive menu)
 
+    signal(SIGINT,  signalHandler);
+    signal(SIGTERM, signalHandler);
+    // Identify this instance before any potentially blocking startup. "starting" is not a ready/idle daemon.
+    writeUiRecord("starting", 0, false);
+    if (startupStopRequested()) finishStartupStop();
+
     // Child processes (audioconn, LayerManagerControl, pfctl, arp, ifconfig) inherit our environment, which comes from
     // the HMI. The bootloop log showed `ldd:FATAL: Could not preload library libEGL_X.gpp.so` from audioconn and
     // every LayerManagerControl run prints `unknown symbol: kdMain referenced from libKD.so.1`, i.e. each child loads
@@ -2518,15 +2687,23 @@ int main(int argc, char* argv[]) {
         int rc = system("pfctl -d");
         printf("[Main] 'pfctl -d' (disable packet filter) returned %d\n", rc);
     }
-
-    signal(SIGINT,  signalHandler);
-    signal(SIGTERM, signalHandler);
+    if (startupStopRequested()) finishStartupStop();
 
     applyVehicleChoice();
     // Vehicle + panel profile (NBT_VEHICLE / NBT_SCREEN, else the car's carplay.ini, else the display's own size for
     // the screen, else Toyota 1280x480).
     // Parsed here, before any thread starts.
     const nbt::CarConfig& car = nbt::carConfig();
+    {
+        char clusterFlag[24];
+        const char* prof = nbt::clusterProfile(clusterFlag, sizeof(clusterFlag));
+        bool fromEnv = false;
+        const bool on = nbt::applyKombiListDefault(car.make == nbt::MAKE_TOYOTA, prof, &fromEnv);
+        printf("[KombiList] now playing list on the cluster: %s (%s)\n", on ? "on" : "off",
+               fromEnv ? "NBT_KOMBI_LIST in nbt-aad.env"
+                       : on ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
+                            : "default off unless the car is a J29 Supra: NBT_KOMBI_LIST=1 turns it on");
+    }
     g_carplayIni = car.iniPath;                 // "" = no carplay.ini: the status line says so
     printf("[Car] vehicle %s (%s; Manufacturer=%s, logo %s), screen %dx%d (%s), carplay.ini %s%s%s%s\n",
            nbt::carMakeName(car.make), car.vehicleFrom,
@@ -2559,8 +2736,11 @@ int main(int argc, char* argv[]) {
     nbt::VideoManager video;
     if (!video.init((uint32_t)car.screenW,
                     (uint32_t)car.screenH,
-                    nbt::videoDecoderFps())) {
+                    nbt::videoDecoderFps(), &startupStopRequested)) {
         printf("[Main] Warning: Video initialization encountered an issue.\n");
+    }
+    if (startupStopRequested()) {
+        finishStartupStop(&video);
     }
     g_video = &video;
 
@@ -2681,7 +2861,7 @@ int main(int argc, char* argv[]) {
         g_kombiList.start(nbt::ricown::KombiListClient::hostFromEnv(), nbt::ricown::KombiListClient::portFromEnv());
     }
     else
-        printf("[KombiList] now playing list on the cluster: off (NBT_KOMBI_LIST=1 turns it on)\n");
+        printf("[KombiList] not started (off, see above)\n");
     if (audio_mode == nbt::AUDIO_MODE_BT)
         printf("[Gesture] two-finger gesture capture off: audio mode is Bluetooth (iDrive skips the phone itself)\n");
     else if (nbt::envFlag("NBT_GESTURE_SNIFF") == 0)
@@ -2703,6 +2883,21 @@ int main(int argc, char* argv[]) {
                nbt::usbDirectEnabled() ? "io-usb" : "/dev/oap* (NBT_USB_DIRECT=0)");
         if (usb.start()) g_usb = &usb;
         else printf("[Main] Android Auto over USB failed to start.\n");
+    }
+    {
+        const char* offerEnv = getenv("NBT_USB_OFFER");
+        if (offerEnv && *offerEnv && !nbt::usbOfferEnabled())
+            printf("[Main] NBT_USB_OFFER=%s ignored: %s\n", offerEnv,
+                   nbt::envFlag("NBT_USB_OFFER") != 1 ? "not a 1 / on / yes / true"
+                   : nbt::usbEnabled() ? "Android Auto over USB (cable only) is selected"
+                                       : "wireless is off (NBT_WIRELESS=0)");
+    }
+    if (!nbt::usbEnabled() && nbt::usbOfferEnabled()) {
+        printf("[Main] NBT_USB_OFFER=1: Wi-Fi stays on; a phone on the USB cable gets USB when no session runs, and a "
+               "\"switch to USB?\" popup during a Wi-Fi session (through %s)\n",
+               nbt::usbDirectEnabled() ? "io-usb" : "/dev/oap* (NBT_USB_DIRECT=0)");
+        if (usb.start()) g_usb = &usb;
+        else printf("[Main] USB watcher failed to start: no USB offer this run.\n");
     }
 
     // 5. Initialize Bluetooth SDP Subsystem (Advertise Wireless AA UUID)
@@ -2755,7 +2950,7 @@ int main(int argc, char* argv[]) {
         // first write comes later). The record only: writeStatus() would cache a Wi-Fi Direct probe taken before the
         // network setup for 15 s and write Settings hints from settings not loaded yet. The thread also waits for its
         // pid (favourite_owner.hpp), so a failed seed only delays the bar.
-        if (!writeUiRecord("idle", 0, false))
+        if (!writeUiRecord("starting", 0, false))
             printf("[Favourites] could not seed %s: the overlay waits for the main loop's first record\n", kUiStateFile);
         if (pthread_create(&g_favOverlayThread, NULL, favouriteOverlayThreadFn, NULL) == 0) {
             g_favOverlayRunning = true;
@@ -2790,6 +2985,16 @@ int main(int argc, char* argv[]) {
     else printf("[Main] car parking brake -> Android Auto off (NBT_CAR_PARKING_BRAKE=0).\n");
     if (!g_most.requireConsumer("vehicle sensors", g_vehicle.attach(g_most, vehicle)))
         printf("[Main] car speed, gear and parking brake failed to start.\n");
+    if (nbt::radioTileEnabled()) {
+        printf("[RadioTile] on (Settings checkbox or NBT_RADIO_TILE=1): the iDrive radio in the Android Auto media tile, "
+               "channel 18\n");
+        if (g_most.requireConsumer("radio tile", g_radioTap.attach(g_most, &onRadioChange, &g_session))) {
+            g_session.setRadioTile(&g_radioTap);
+            g_radioTileOn = 1;
+            readTunerFile();
+        }
+    } else printf("[Main] radio tile -> Android Auto off (opt-in: Settings checkbox \"Show iDrive radio in Android Auto\" "
+                  "or NBT_RADIO_TILE=1).\n");
     // NBT_CCS_DEBUG / NBT_CCS_ALL were the control-message loggers of the old ccs_input.cpp; the MOST client has one
     // logger for everything it sees now, so they turn that on.
     const bool ccsLogCompat = nbt::envFlag("NBT_CCS_DEBUG") == 1 || nbt::envFlag("NBT_CCS_ALL") == 1;
@@ -2897,6 +3102,7 @@ int main(int argc, char* argv[]) {
             if (n >= 0 && n != night_posted) {
                 printf("[Night] car is in %s mode: Android Auto %s\n", n ? "night" : "day", n ? "dark theme" : "light theme");
                 g_session.postNightMode(n != 0);
+                g_kombiNav.postNightMode(n != 0);
                 night_posted = n;
             }
         }
@@ -3136,6 +3342,7 @@ int main(int argc, char* argv[]) {
             }
         }
         g_inputToPhone = (want && act) ? 1 : 0;
+        serviceUsbOffer(video, want && act);   // NBT_USB_OFFER: the "switch to USB?" popup
         nbt::setTouchOwned(g_inputToPhone != 0);      // UDP 30567 goes back to the HMI whenever iDrive has the screen
         const bool previewGeometryChanged = video.setFavouritePreview(want && favouritePeek);
         if (previewGeometryChanged && !favouritePeek) {
@@ -3217,6 +3424,7 @@ int main(int argc, char* argv[]) {
     g_audioBackend->cancelPending();   // no queued audioconn starts while we tear down
     video.setVisible(false);   // give iDrive back first: any of the stop() calls below may block
     g_volumeOsd.setShown(false);
+    g_usbOfferOsd.setSecondsLeft(0);
     printf("[Main] [+%.2f s] overlay hidden\n", upSec() - t0);
     if (mic_live) g_audioBackend->stopMic(mic);
     voice.deactivate("shutdown");   // never leave the car mic scenario active behind us
