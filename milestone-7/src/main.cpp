@@ -132,6 +132,7 @@
 #include "spp_direction.hpp"
 #include "neutral_resume.hpp"
 #include "tile_process.hpp"
+#include "screen_gate.hpp"
 #include "cluster/nav_core.hpp"
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
@@ -237,6 +238,10 @@ static void onFavouriteTouch(const nbt::most::View& m, void*) {
 // and exits before touching the screen, firewall or Bluetooth. "show" puts the overlay back on top, "quit" stops.
 static volatile sig_atomic_t g_showReq = 0;
 static volatile sig_atomic_t g_hideReq = 0;   // iDrive app: a hard key took iDrive away from our held state (Fork F)
+// iDrive app (screen gate, screen_gate.hpp): "hold 1" while iDrive sits on its blank Android Auto state, "hold 0" while it
+// does not, "hold 2" when the driver asked for Android Auto from the menu and iDrive refuses the state. -1 until the app
+// first reports: an older app never does, and then nothing is gated.
+static volatile sig_atomic_t g_idriveHold = -1;
 static int g_ctlFd = -1;
 
 // ---- Screen ownership: who should see the display right now ---------------------------------------------
@@ -531,6 +536,17 @@ static void* ctlThread(void*) {
                 printf("[Ctl] 'hide' from the iDrive app (no reason given: older app).\n");
             g_hideReq = 1;
         }
+        else if (!strncmp(buf, "hold ", 5)) {
+            int h = atoi(buf + 5);
+            if (h < 0 || h > 2) h = 0;
+            if (h != g_idriveHold)
+                printf("[Hold] [%9.3f] iDrive app: iDrive %s\n", upSec(),
+                       h == 1 ? "is on the blank Android Auto state (the knob does nothing in iDrive)"
+                       : h == 2 ? "refuses the blank state although the driver asked for Android Auto: showing it anyway"
+                                : "is NOT on the blank Android Auto state");
+            g_idriveHold = h;
+            g_mainWake = 1;                              // the main loop acts on it now, not at its next tick
+        }
         else printf("[Ctl] unknown request '%s' ignored.\n", buf);
     }
     return NULL;
@@ -596,6 +612,8 @@ static volatile int g_apCfgState = -1;   // wireless thread's apCfgState: -1 not
 // 5 = same, only the knob turned or was pushed in the last 3 s (v1.9.19), 2 = same, and BACK is being held (hold timer running): iDrive
 // sees the BACK press too and leaves the blank state, and the plugin must not put it back while the hold may still
 // minimize Android Auto (car 2026-10-28, rhmiapp-11: refocus fought the minimize).
+// A seventh field (screen gate, screen_gate.hpp): 1 while Android Auto wants the screen, on it or held back until iDrive
+// sits on the app's blank state (then overlay is 0 and the app asks iDrive for that state). Older apps read six.
 static const char* const kUiStateFile = "/dev/shmem/nbt-aad-state";
 static void writeStatus(const char* state);    // defined after the session globals it reads
 static unsigned s_statusTick = 0;               // main-loop ticks since the status/hint files were written
@@ -630,6 +648,8 @@ static const char* const kBootGuardName = "bootguard";
 // Sixth record field: BrowserAudio::lastBuildMs() (0 = none / not browser mode), so the iDrive app can tell the
 // Media/Radio screen iDrive opens for our own audio source build from an iDrive popup (v1.9.124).
 static volatile uint32_t g_srcBuildMs = 0;
+// Seventh record field (screen gate): the main loop sets it before each record it writes.
+static volatile int g_uiWant = 0;
 // The record alone (writeUiState adds the status/hint files). Returns whether the record went in.
 static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // One fixed record, written over the previous bytes before the file is shortened. QNX /dev/shmem
@@ -639,10 +659,13 @@ static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // understand it before enabling this feature, or it may treat a preview as an ordinary exit.
     // The overlay is 0 hidden, 1 on screen, 2 BACK held, 3 menu key, 4 car
     // control, 5 knob turn / push only).
+    // The seventh field (screen gate, screen_gate.hpp): 1 while Android Auto wants the screen, on it or held back
+    // until iDrive sits on the iDrive app's blank state (then overlay is 0 and the app asks iDrive for that state).
+    // Apps without the gate read six fields and ignore it.
     // fscanf("%23s %d %d") still matches.
     char rec[64];
-    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u %u\n", state ? state : "idle", (int)getpid(), overlay,
-                     favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask, (unsigned)g_srcBuildMs);
+    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u %u %d\n", state ? state : "idle", (int)getpid(), overlay,
+                     favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask, (unsigned)g_srcBuildMs, g_uiWant ? 1 : 0);
     if (n < 0) return false;
     int fd = open(kUiStateFile, O_WRONLY | O_CREAT, 0666);
     static bool s_warned = false;
@@ -3077,6 +3100,27 @@ int main(int argc, char* argv[]) {
     int ui_overlay = -1;
     int ui_favouritePeek = -1;
     int ui_favouriteMask = -1;
+    int ui_want = -1;
+    // Screen gate (screen_gate.hpp, issue #40): the picture goes up only once the iDrive app reports iDrive on its blank
+    // state, so the knob never drives an iDrive screen under it. NBT_AA_HOLD_GATE=0 = as before (up at once);
+    // NBT_AA_UNHELD_MS = how long a picture that is up tolerates iDrive off the state (a hard key, default 4000).
+    nbt::screengate::Gate screen_gate;
+    {
+        const char* e = getenv("NBT_AA_UNHELD_MS");
+        int ms = (e && *e) ? atoi(e) : 4000;
+        if (ms < 500) ms = 500;
+        if (ms > 60000) ms = 60000;
+        screen_gate.configure(nbt::envFlag("NBT_AA_HOLD_GATE") != 0, (uint32_t)ms);
+        if (screen_gate.enabled())
+            printf("[Hold] screen gate on: Android Auto comes on screen once the iDrive app reports iDrive on its blank "
+                   "state, and steps aside when iDrive stays off it for %d ms (NBT_AA_UNHELD_MS; NBT_AA_HOLD_GATE=0 = off)\n", ms);
+        else
+            printf("[Hold] screen gate off (NBT_AA_HOLD_GATE=0): Android Auto comes on screen at once, the knob may "
+                   "reach iDrive under it\n");
+    }
+    bool want_screen = false;        // last tick: a session wants the screen (shown, or held back by the gate)
+    bool gate_waiting = false;       // last tick: the gate held it back
+    bool gate_noted = false;         // "the iDrive app reports its hold" logged once
     int night_posted = -1;
     // CarPlay hand-off: 2.5 s without an Android Auto session -> decoder context gets CarPlay's settings (an iPhone
     // taking over right away gets an unzoomed picture). Any later Android Auto connection rebuilds the Android Auto
@@ -3119,6 +3163,7 @@ int main(int argc, char* argv[]) {
             if (ki && !knobRecent) g_knobInputMs = 0;
             int ov = g_inputToPhone
                          ? (g_backState == 1 ? 2 : (menuRecent ? 3 : (inputRecent ? 4 : (knobRecent ? 5 : 1)))) : 0;
+            int wn = (want_screen && act) ? 1 : 0;       // on screen, or held back by the screen gate
             // The hint (refused links, Bluetooth state, no-join) changes without a menu state change: refresh the
             // status and hint files once a second so the iDrive row follows (v1.9.115).
             if (++s_statusTick >= 4) { s_statusTick = 0; writeStatus(st); }
@@ -3126,7 +3171,8 @@ int main(int argc, char* argv[]) {
             const bool sbChanged = sb != g_srcBuildMs;
             g_srcBuildMs = sb;
             if (strcmp(st, ui_state) != 0 || ov != ui_overlay || ui_favouritePeek != (int)g_favouritePeek ||
-                ui_favouriteMask != (int)g_favouriteTouchMask || sbChanged) {
+                ui_favouriteMask != (int)g_favouriteTouchMask || sbChanged || wn != ui_want) {
+                g_uiWant = wn;
                 writeUiState(st, ov, g_favouritePeek != 0);
                 s_statusTick = 0;
                 if (strcmp(st, ui_state) != 0) printf("[UiState] iDrive menu entry: %s\n", st);
@@ -3134,6 +3180,7 @@ int main(int argc, char* argv[]) {
                 ui_overlay = ov;
                 ui_favouritePeek = (int)g_favouritePeek;
                 ui_favouriteMask = (int)g_favouriteTouchMask;
+                ui_want = wn;
             }
         }
         // The A2I uplink is opened on the phone's first mic request and then kept running until the session ends;
@@ -3324,6 +3371,42 @@ int main(int argc, char* argv[]) {
             if (video.decoderParked()) { g_idrWaitMs = monoMs() | 1u; g_idrAsks = 0; }
             video.prepareForSession();
             g_session.postVideoFocus(true);
+        }
+        // Screen gate (screen_gate.hpp): the session wants the screen, but the picture goes up only while iDrive sits on
+        // the iDrive app's blank state. The state file's seventh field tells the app to ask iDrive for it; everything
+        // below (picture, knob and touch to the phone) follows the gated value. Not with NBT_HIDE_IDLE=0, where the
+        // overlay is up for the whole run by request.
+        want_screen = want;
+        if (want && act && hide_idle) {
+            // A favourite-key preview (the strip over the picture) is not iDrive leaving the blank state: the iDrive app
+            // suspends its hold while it is shown, so the gate does too.
+            const int hold = favouritePeek ? (int)nbt::screengate::kHeld : (int)g_idriveHold;
+            const uint32_t gnow = monoMs();
+            if (hold >= 0 && !gate_noted) {
+                gate_noted = true;
+                printf("[Hold] the iDrive app reports iDrive's blank state: screen gate %s\n",
+                       screen_gate.enabled() ? "in use" : "not used (NBT_AA_HOLD_GATE=0)");
+            }
+            const uint32_t waited = screen_gate.waitedMs(gnow);
+            const uint32_t unheld = screen_gate.unheldForMs(gnow);
+            const bool ok = screen_gate.allow(true, overlay_on, hold, gnow);
+            if (!ok && !gate_waiting) {
+                if (overlay_on)
+                    printf("[Hold] [%9.3f] iDrive has been off the blank state for %u ms: Android Auto steps aside until "
+                           "it is back (the knob drives what iDrive shows)\n", upSec(), unheld);
+                else
+                    printf("[Hold] [%9.3f] Android Auto waits behind iDrive: iDrive is not on the blank state yet (the "
+                           "iDrive app is asking for it; the Android Auto entry or its favourite key always gets it)\n",
+                           upSec());
+            } else if (ok && gate_waiting) {
+                printf("[Hold] [%9.3f] iDrive is on the blank state: Android Auto comes on screen (waited %u ms)\n",
+                       upSec(), waited);
+            }
+            gate_waiting = !ok;
+            if (!ok) want = false;
+        } else {
+            screen_gate.allow(false, overlay_on, g_idriveHold, monoMs());   // nothing wanted: its timers start over
+            gate_waiting = false;
         }
         // A video frame was lost (queue full, or mdev did not take it): everything up to the phone's next keyframe
         // decodes against the missing one. Ask for a keyframe the way the decoder rebuild above does (video focus off,

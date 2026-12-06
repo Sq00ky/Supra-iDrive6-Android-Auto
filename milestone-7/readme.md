@@ -435,6 +435,38 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 > always told left, and still is unless `NBT_DRIVER_SIDE=right` is in `nbt-aad.env`: nothing reads it from the car. Log,
 > per connection: `[SDR] driver's side: right (NBT_DRIVER_SIDE)`.
 >
+> **Screen gate (issue #40; car-tested for two weeks on an F30 LCI, NBTevo_Y24073J): the iDrive controller stays with
+> Android Auto.** The controller's messages are copies, so iDrive acts on every turn, push and key the phone gets, on
+> whatever it shows under the picture; only the iDrive app's blank state 13 makes it inert. iDrive takes the request for
+> that state from the app's own screens but can refuse it from its own: the F30 refused event 52 eight times after
+> **Start automatically**, and its knob then drove the main menu, the phone book and the split-screen settings unseen.
+> - **The picture waits for the blank state.** The daemon shows it only once the iDrive app reports iDrive on state 13
+>   (`hold 1` on the control port). The state record's seventh field tells the app that Android Auto wants the screen,
+>   so it asks for the state before anything is shown. Where iDrive refuses, Android Auto waits behind iDrive -
+>   connected, sound as usual - and the knob drives the iDrive the driver sees. A picture that is up tolerates iDrive off
+>   the state for `NBT_AA_UNHELD_MS` (4000 ms: a hard key, which the app puts back); after that it steps aside until the
+>   state is back. A favourite-key preview counts as held. `NBT_AA_HOLD_GATE=0` = as before.
+> - **The app keeps asking** (`rhmiapp/hold_ladder.hpp`): the state (event 52), our menu (53, whose focus asks for 13 at
+>   once - PR #127's hand-over, now for every picture), state 13 by its HMI state id (new event 900: a NativeStateID
+>   focus to 50002, the way BMW's ActiveSeating jumps to a native state; the id actually seen is learned and kept in the
+>   data dir as `state13-id`), the Media/Radio list (51) and the main menu (50), a poll or two apart; then every 6 s; then
+>   at 30-120 s while iDrive's screen stands still; and three more whenever the screen changes. Never while a Check
+>   Control message is up. The Android Auto entry, its Start row and the **Open Android Auto** favourite key always work.
+> - **iDrive's media player is not a warning.** iDrive often starts on its player and goes back to it by itself when the
+>   audio source changes. A screen with the `LT_Button_Controlbar` widget (1246 on the F30), or a context in
+>   `NBT_AA_REHOLD_CTX`, no longer makes Android Auto step aside as a screen the car opened: state 13 is asked for again
+>   at once.
+> - **A phone that reconnects finds the knob held:** when the phone's link ends, iDrive stays on the blank state for
+>   `NBT_AA_RECONNECT_HOLD_S` (30 s) instead of going to its main menu at once; MENU or BACK leave it.
+>
+> A unit that never takes state 13 gets the picture anyway 6 s after the driver asked for it from our menu (`hold 2`).
+> Either side with an older partner behaves as before. Each request from an iDrive screen is logged with that screen and
+> its outcome: `hold: event 900 -> state 13 by its HMI id 50002 (..., from iDrive screen 1246 'LT_Button_Controlbar')`,
+> `hold: event 900 taken: iDrive screen 1246 -> 50002 after N ms` or `... stayed on screen 1246 ... (refused or no
+> effect)`; daemon: `[Hold] Android Auto waits behind iDrive ...`, `[Hold] iDrive is on the blank state: Android Auto
+> comes on screen (waited N ms)`. Host-tested by `tests/test_hold_gate_sim.cpp`: the iDrive app itself against a model
+> of iDrive's focus rules and of the gate (22 scenarios).
+>
 > **v1.9.61-kombimedia (title and thumb-wheel press confirmed on the car, GR Supra, 2026-11-10;
 > off unless `NBT_KOMBI_TRACKS=1` is in `nbt-aad.env`): the Android Auto
 > track title in the instrument cluster's track list (GR Supra).** With the phone's music on the car's own audio source
@@ -938,7 +970,8 @@ the key. One press then does what fits the moment:
 | Not running | Starts it and opens the Android Auto menu, so "Connecting..." shows (and Force Stop / Restart are at hand if the phone never connects). Once connected, Android Auto comes to the front if that menu is still on screen |
 | Starting, or waiting for the phone | Opens the menu only (no second start) |
 | Connected, iDrive on screen | Brings Android Auto to the front |
-| On screen | Nothing |
+| Connected, waiting behind iDrive (iDrive refused the blank state) | Brings Android Auto to the front |
+| On screen | Nothing; if iDrive is not on the blank state (older daemon, `NBT_AA_HOLD_GATE=0`), puts it there |
 | Force Stop / Restart in progress | Opens the menu only |
 
 The entry carries a fixed UUID (RHMI property 55): iDrive only stores plugin entries that have one, and the
@@ -1049,6 +1082,8 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_MENU_RETURN` | home | Where iDrive goes once connected: `media` = Media/Radio list, `off` = stay in our menu |
 | `NBT_RX_TIMEOUT_S` | 5 | Seconds without data from the phone before iDrive gets the screen back; `0` = off (2 before v1.9.32) |
 | `NBT_VIDEO_QUEUE` | 15 | Maximum queued video frames (`1`-`60`). Lower it to reduce memory use and backlog on slower head units |
+| `NBT_AA_UNHELD_MS` | 4000 | How long a picture that is up tolerates iDrive off the app's blank state (a hard key takes it off for a moment) before Android Auto steps aside until the state is back; 500-60000 |
+| `NBT_AA_RECONNECT_HOLD_S` | 30 | Seconds iDrive stays on the blank state after the phone's link ended, so a reconnect finds the knob held; `0` = to the main menu at once (as before the gate), up to 86400 |
 | `NBT_VID_FPS` | (unset) | `30` or `60`: the frame rate asked of the phone and the decoder's rate. Unset: the phone is asked for 30 fps (what it delivers over Wi-Fi anyway) and the decoder is declared at 60, as before. `30` declares the decoder at 30 too (smoother on a slower head unit, car-verified on an F22); `60` asks the phone for 60 |
 | `NBT_BACK_HOLD_MS` | 2500 | BACK hold time to minimize; `0` = off (BACK forwarded at once) |
 | `NBT_KNOB_INVERT` | off | `1` reverses the rotary direction |
@@ -1074,6 +1109,8 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_AA_CAMERA_CTX` | `692,1023,835` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
 | `NBT_AA_CAR_KEEP` | `1013` | iDrive contexts that come up by themselves and go again, so Android Auto keeps the screen over them when nothing was pressed: iDrive goes straight back to Android Auto (at most 4 times in 10 s), instead of Android Auto stepping aside as for a camera or warning screen. 1013 is the `Bluetooth: <phone>` notice NBTevo_K shows each time the phone's Bluetooth SPP request completes (#426). A list replaces the default, `none` empties it. The radio pages an FM frequency switch raises (523, 1325, `LT_Button_Ent_*`, #234) are always kept. |
 | `NBT_LCI_MEDIA` | native audio | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says (and even in native audio, where it is otherwise always on). On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Default: **on whenever native audio is active** (browser mode - the Settings row is hidden then, because in browser mode iDrive's own keys command the Bluetooth source and are lost), otherwise on only with the Settings checkbox or the flag file |
+| `NBT_AA_REHOLD_CTX` | (unset) | iDrive contexts that count as its media player besides any screen with the `LT_Button_Controlbar` widget: iDrive going back to one by itself never makes Android Auto step aside, state 13 is asked for again. Comma list, e.g. `1246,1013` |
+| `NBT_AA_HOLD_GATE` | `0` | Screen gate: Android Auto comes on screen only while iDrive sits on the iDrive app's blank state, so the knob never drives an iDrive screen under the picture. Off = on screen at once, as before |
 | `NBT_PHONE_GPS` | `0` | Only matters when set: `1` = Use Phone GPS on, `0` = off, whatever the Settings checkbox says. On = no car GPS read, and no location / compass / GPS satellite / accelerometer sensors offered |
 | `NBT_CAR_SPEED` | `0` | The car's wheel speed to the phone (CAR_SPEED sensor) |
 | `NBT_CAR_GEAR` | `0` | The car's gear to the phone (GEAR sensor). Reverse-gear handling is `NBT_GEAR_ACTION` |
@@ -1879,6 +1916,8 @@ the readability of every maneuver or admission of a greater-than-32-command pack
 | `test_resampler` | speexdsp vs linear: passband 1-18 kHz, the 23 kHz alias, output length at 48 / 16 / 44.1 kHz, drift trim, chunked = whole, no click on trim changes, passthrough, engine switch, every trim clean across ±2 % (fixed-point speex needs a ratio denominator below 2^15) (link `src/audio/speex.c` built as C) |
 | `rhmiapp_host_test` (+ `rhmiapp_fake_appframework`) | iDrive app logic against a fake framework |
 | `test_entry_key` | What one press of the Open Android Auto entry / favourite key does, per daemon state |
+| `test_screen_gate`, `test_hold_ladder` | The screen gate (picture only while iDrive is on the blank state, the grace for a hard key, `hold 2`) and the requests for the state (the state / our menu in turn, burst then slow, give up) |
+| `test_hold_gate_sim` | The iDrive app itself (`rhmiapp/nbt_aad_app.cpp`, compiled into the test) against a model of iDrive's focus rules and of the daemon's gate: start automatically on a unit that refuses the state, the entry and the favourite key, reconnects, hard keys, calls, reverse, a unit that never takes the state, an older daemon, and six ways iDrive's media player may refuse or take the screen back. Counts every knob input that reached an iDrive screen under the picture |
 | `test_kombi_nav_msg`, `test_kombi_graph`, `test_kombi_nav` (+ `src/cluster/nav_core.cpp src/cluster/j29_client.cpp -lpthread`) | Cluster/HUD arrows: ch 10 decode, graph bytes, state machine + client against a fake KOMBI, iDrive-route watch, the daemon runtime end to end |
 | `test_media_payload.py` | Media metadata payloads |
 
@@ -1919,6 +1958,10 @@ the readability of every maneuver or admission of a greater-than-32-command pack
 
 - Force Stop / Restart: the v1.8.3 state-file fix needs a car test.
 - iDrive still reacts to touches while Android Auto is shown (the UDP touch stream goes to both).
+- Units that refuse the blank state from their own screens (F30 NBTevo_Y24073J): after **Start automatically** Android
+  Auto waits behind iDrive until a request is taken, the screen changes, or the Android Auto entry or the **Open
+  Android Auto** favourite key is pressed once. Which requests a unit takes from which screen shows in the
+  app log (`hold: event N taken` / `stayed on screen`).
 - CarPlay after Android Auto (v1.8.6): confirm the CarPlay picture is no longer zoomed on a `1180_480` car.
 - Firewall: `pf_aa --install` (one-time pf.conf rule + `NBT_KEEP_PF=1`) is the opt-in; making it the install default is open.
 - The older CCS controller: knob rotation (v1.8.4) needs a car confirmation, including the turn direction.

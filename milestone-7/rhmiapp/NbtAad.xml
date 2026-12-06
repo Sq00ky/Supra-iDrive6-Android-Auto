@@ -153,6 +153,10 @@
       </textIdModel>
       <raIntModel id="40" modelType="NativeStateID" value="1"/>
       <raIntModel id="41" modelType="NativeStateID" value="20"/>
+      <!-- Screen gate (#40): state 13 by its HMI state id (plugin states are 50000 + their order below; 50002 on the
+           Supra and the F30). The app puts the id it actually saw here at runtime if it differs. Ids 900/901 are away
+           from the sequential ones. -->
+      <raIntModel id="901" modelType="NativeStateID" value="50002"/>
       <textIdModel id="82" textId="23">
         <synonyms/>
       </textIdModel>
@@ -261,6 +265,7 @@
       <focusEvent id="51" targetModel="41"/>
       <focusEvent id="52" target="13"/>
       <focusEvent id="53" target="10"/>
+      <focusEvent id="900" targetModel="901"/>
     </events>
     <hmiStates>
       <hmiState id="10" text="Android Auto" textModel="3">
