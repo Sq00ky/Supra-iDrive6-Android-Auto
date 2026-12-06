@@ -5,6 +5,7 @@
 // The marker tells these from the log lines the manifest code prints. The manifest follows the NBT_ settings in the
 // environment, so the test runs this once per setting.
 #include "aa_control_msgs.hpp"
+#include "aa_input_msg.hpp"
 #include "aa_sensor_msg.hpp"
 #include "audio/aa_media_msgs.hpp"
 #include "kombi_nav_test_util.hpp"
@@ -30,11 +31,37 @@ static void manifests() {
     SdrIdentity identity;
     identity.loadEnv();
     show(kFile, kType, "session manifest", serializeManifest(sessionManifest(identity, false)), 0);
+    setTouchPadAbsolute(true);
+    show(kFile, kType, "session manifest, absolute touchpad", serializeManifest(sessionManifest(identity, false)), 0);
+    setTouchPadAbsolute(false);
 }
 
 static void control() {
     enum { MESSAGE_ID_BYTES = 2 };
     show("aa_session.proto", "nbt.session.ByeByeRequest", "quit", aaByeByeRequest(AA_BYE_REASON_QUIT), MESSAGE_ID_BYTES);
+}
+
+static void input() {
+    static const char* const kFile = "aa_session.proto";
+    static const char* const kType = "nbt.session.InputEvent";
+    enum { MESSAGE_ID_BYTES = 2 };
+    TouchEventOut two;
+    two.n = 2;
+    two.p[0].id = 0; two.p[0].x = 1279; two.p[0].y = 719;
+    two.p[1].id = 1; two.p[1].x = 0; two.p[1].y = 300;
+    two.action = 5;
+    two.index = 1;
+    show(kFile, kType, "touchscreen, second finger down", aaTouchInput(two, 1793707200123456ull, kTouchScreenField),
+         MESSAGE_ID_BYTES);
+    TouchEventOut pad;
+    pad.n = 1;
+    pad.p[0].id = 0; pad.p[0].x = 239; pad.p[0].y = 0;
+    pad.index = 0;
+    for (int action = 0; action <= 2; ++action) {
+        pad.action = action;
+        show(kFile, kType, action == 0 ? "touchpad press" : action == 1 ? "touchpad release" : "touchpad drag",
+             aaTouchInput(pad, 42, kTouchPadField), MESSAGE_ID_BYTES);
+    }
 }
 
 static void media() {
@@ -148,6 +175,7 @@ static void nav() {
 int main() {
     manifests();
     control();
+    input();
     media();
     mediaPlayback();
     sensors();

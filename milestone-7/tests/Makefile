@@ -63,6 +63,9 @@ SRC_test_car_vehicle       := src/car/vehicle.cpp src/most/client.cpp tests/fake
 SRC_test_ccs_config        :=
 SRC_test_ccs_decoder       :=
 SRC_test_ccs_input         := src/car/ccs_input.cpp src/most/client.cpp tests/fake_dsi_client.cpp
+SRC_test_ccs_touchpad      :=
+SRC_test_ccs_touchpad_control := src/most/client.cpp tests/fake_dsi_client.cpp
+SRC_test_aa_input_msg      :=
 SRC_test_tile_process      :=
 SRC_test_favourite_preview :=
 SRC_test_favourite_strip   :=
@@ -133,6 +136,7 @@ SRC_test_session_owner     :=
 SRC_test_spp_rereg         :=
 SRC_test_bt_pairing        := src/aa_session.cpp src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_session_sensors   := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
+SRC_test_session_touchpad  := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_session_rx_timeout := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_session_radio_tile := src/audio/audio_acks.cpp src/crash_handler.cpp src/sdr_builder.cpp
 SRC_test_touch             := src/touch_probe.cpp
@@ -255,7 +259,7 @@ $(OUT)/test_session_rx_timeout: $(ROOT)/src/aa_session.cpp $(ROOT)/src/aa_sessio
 # These #include aa_session.cpp or aa_session.hpp, and with several sources -MF keeps only the last one's dependencies:
 # without these lines, a change to the session or a header it pulls in would not rebuild them.
 SESSION_DEPS := $(ROOT)/src/aa_session.cpp $(ROOT)/src/aa_session.hpp $(ROOT)/src/aa_sensor_msg.hpp $(ROOT)/src/aa_proto.hpp \
-  $(ROOT)/src/aa_frames.hpp $(ROOT)/src/radio/radio_tap.hpp $(ROOT)/src/radio/radio_tile.hpp \
+  $(ROOT)/src/aa_frames.hpp $(ROOT)/src/aa_input_msg.hpp $(ROOT)/src/radio/radio_tap.hpp $(ROOT)/src/radio/radio_tile.hpp \
   $(ROOT)/src/radio/radio_state.hpp $(ROOT)/src/radio/cds_tuner.hpp $(ROOT)/src/radio/most_tuner.hpp $(ROOT)/src/radio/wall_time.hpp $(ROOT)/src/radio/radio_text_log.hpp \
   $(ROOT)/src/radio/aa_local_media.hpp $(ROOT)/src/radio/radio_placeholder_art.hpp
 $(OUT)/test_session_sensors: $(SESSION_DEPS) stub_cryptor.hpp
@@ -264,6 +268,8 @@ $(OUT)/test_session_radio_tile: $(SESSION_DEPS) stub_cryptor.hpp radio_fixtures.
 $(OUT)/test_session_bye: $(SESSION_DEPS) stub_cryptor.hpp
 $(OUT)/test_session_control $(OUT)/test_session_fragments $(OUT)/test_session_lifecycle: $(SESSION_DEPS)
 $(OUT)/test_session_lifecycle.tsan: $(SESSION_DEPS)
+$(OUT)/test_session_touchpad: $(SESSION_DEPS) stub_cryptor.hpp
+$(OUT)/test_ccs_touchpad_control: $(ROOT)/src/car/ccs_touchpad.hpp $(ROOT)/src/car/ccs_touchpad_control.hpp touchpad_fixture.hpp
 
 # Frames are not really encrypted in this one, so it can script the phone without a TLS handshake.
 $(OUT)/test_session_bye: CXXFLAGS += -include stub_cryptor.hpp

@@ -216,12 +216,15 @@ bool Client::sendGuarded(const Msg& m, SendGuard guard, void* user) {
     uint16_t key = registryKey(m.fblock, m.inst);
     for (int i = 0; i < nSendKeys_; ++i)
         if (sendKeys_[i] == key) allowed = true;
-    bool shape = m.opType <= kOpStartAck && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    const bool ringCommand = m.opType <= kOpStartAck && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    // The one local-device command: the i3 controller's touchpad mode (car/ccs_touchpad_control.hpp).
+    const bool touchpadConfig = m.dst == 0x5000 && m.fblock == 0xE5 && m.inst == 0x01 &&
+                                m.fkt == 0xC41 && m.opType == kOpSet && m.data.size() == 8;
     pthread_mutex_lock(&lock_);
     bool up = started_ && state_ == kUp && clientId_ != kClientRefused && deviceId_ != 0;
     uint32_t client = clientId_;
     uint16_t self = (uint16_t)deviceId_;
-    if (!allowed || !shape || !up) {
+    if (!allowed || !(ringCommand || touchpadConfig) || !up) {
         ++total_.sendRefused;
         pthread_mutex_unlock(&lock_);
         if (guard) pthread_mutex_unlock(&sendLock_);

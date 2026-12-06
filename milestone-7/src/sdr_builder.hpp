@@ -85,6 +85,11 @@ bool configureRailHide(ServiceDiscovery& manifest);
 // Declares the touchscreen (channel 7) at the video canvas size (1280x720 at 720p). NBT_TOUCH_CFG_H overrides its height.
 bool configureTouchScreen(ServiceDiscovery& manifest);
 
+// The DHU's 240x240 touchpad (gestures, select on tap), or with setTouchPadAbsolute(true) (main.cpp, on an i3) absolute
+// positions and no select on tap: the controller's push selects.
+void setTouchPadAbsolute(bool on);
+bool configureTouchPad(ServiceDiscovery& manifest);
+
 // Removes whole channels by id. The list comes from NBT_SDR_DROP ("9", "8,9", "none" = keep everything); when unset
 // and NBT_AUDIO_BT is on, the default is "9" (media sink only) so the phone plays media over Bluetooth A2DP.
 // Car-verified 2026-10-23: the phone refuses the session without an audio sink ("No audio playback service") or
