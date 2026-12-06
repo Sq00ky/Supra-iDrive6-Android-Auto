@@ -67,6 +67,10 @@ def fake_daemon(version=b"v2.3.4-test", **kwargs):
     return fake_elf(extra=b"NBT-AAD-VERSION=" + version + b"\0more text\0", **kwargs)
 
 
+def fake_player():
+    return fake_elf(extra=b"invented player\0")
+
+
 def fake_plugin(library=None):
     files = {name: ("invented %s\n" % name).encode("ascii") * 3 for name in mk.PLUGIN_FILES}
     files["libNbtAad.so"] = library if library is not None else fake_elf(extra=b"invented plugin\0")
@@ -132,7 +136,7 @@ def asset(name, data):
 
 def release(tag=TAG, rid=1, files=None, name="Test build: invented notes", prerelease=False):
     if files is None:
-        files = {mk.DAEMON: fake_daemon(), mk.PLUGIN_ZIP: make_zip(fake_plugin())}
+        files = {mk.DAEMON: fake_daemon(), mk.PLAYER: fake_player(), mk.PLUGIN_ZIP: make_zip(fake_plugin())}
     return {"id": rid, "tag_name": tag, "name": name, "prerelease": prerelease, "published_at": PUBLISHED,
             "upload_url": "https://uploads.example/releases/%d/assets{?name,label}" % rid,
             "assets": [asset(n, d) for n, d in files.items()]}
@@ -182,7 +186,7 @@ class HappyPath(Base):
         self.assertEqual(state["released"], "2030-01-02")
         staged = sorted(os.path.relpath(os.path.join(d, n), self.path("work", "stage"))
                         for d, _, names in os.walk(self.path("work", "stage")) for n in names)
-        self.assertEqual(staged, sorted(["manifest.json", "LICENSE.md", "payload/nbt-aad"]
+        self.assertEqual(staged, sorted(["manifest.json", "LICENSE.md", "payload/nbt-aad", "payload/kombi-player"]
                                         + ["payload/plugin/" + n for n in mk.PLUGIN_FILES]))
 
         document = self.sign(gh)
@@ -197,6 +201,7 @@ class HappyPath(Base):
         manifest = json.loads(nbt.read_zip(data)[0]["data"])
         self.assertEqual(manifest["install"], {
             "files": [{"src": "payload/nbt-aad", "dest": "${app}/nbt-aad", "mode": "0755"},
+                      {"src": "payload/kombi-player", "dest": "${app}/kombi-player", "mode": "0755"},
                       {"src": "payload/plugin/", "dest": "${plugins}/NbtAad/", "mode": "0644"}],
             "serialServices": [{"name": "AndroidAuto", "program": "nbt-aad"}],
             "reboot": "hmi-restart"})
@@ -206,7 +211,7 @@ class HappyPath(Base):
         self.assertEqual(manifest["settings"]["file"], "${data}/nbt-aad.env")
         self.assertEqual([o["key"] for o in manifest["settings"]["options"]], SETTING_KEYS)
         self.assertEqual(sorted(c["path"] for c in manifest["contents"]),
-                         sorted(["LICENSE.md", "payload/nbt-aad"] + ["payload/plugin/" + n for n in mk.PLUGIN_FILES]))
+                         sorted(["LICENSE.md", "payload/nbt-aad", "payload/kombi-player"] + ["payload/plugin/" + n for n in mk.PLUGIN_FILES]))
 
         self.assertEqual(document, {
             "id": mk.PACKAGE_ID, "version": VERSION,
@@ -224,7 +229,7 @@ class HappyPath(Base):
         self.assertIn('"commit": "%s"' % COMMIT, summary)
 
     def test_zip_with_folder_entry(self):
-        gh = FakeGitHub([release(files={mk.DAEMON: fake_daemon(),
+        gh = FakeGitHub([release(files={mk.DAEMON: fake_daemon(), mk.PLAYER: fake_player(),
                                         mk.PLUGIN_ZIP: make_zip(fake_plugin(), dir_entry=True)})])
         self.assertEqual(self.fetch(gh)["version"], VERSION)
 
@@ -277,7 +282,7 @@ class HappyPath(Base):
 
 class FetchRefusals(Base):
     def files(self, daemon=None, plugin_zip=None):
-        return {mk.DAEMON: daemon if daemon is not None else fake_daemon(),
+        return {mk.DAEMON: daemon if daemon is not None else fake_daemon(), mk.PLAYER: fake_player(),
                 mk.PLUGIN_ZIP: plugin_zip if plugin_zip is not None else make_zip(fake_plugin())}
 
     def refuses_fetch(self, text, files=None, releases=None):
@@ -290,10 +295,18 @@ class FetchRefusals(Base):
         self.refuses_fetch("has no published release with the tag", releases=[release("other")])
 
     def test_missing_daemon(self):
-        self.refuses_fetch("has no nbt-aad", files={mk.PLUGIN_ZIP: make_zip(fake_plugin())})
+        self.refuses_fetch("has no nbt-aad", files={mk.PLAYER: fake_player(), mk.PLUGIN_ZIP: make_zip(fake_plugin())})
+
+    def test_missing_player(self):
+        self.refuses_fetch("has no kombi-player", files={mk.DAEMON: fake_daemon(), mk.PLUGIN_ZIP: make_zip(fake_plugin())})
+
+    def test_player_not_arm(self):
+        files = self.files()
+        files[mk.PLAYER] = b"#!/bin/sh\necho invented\n" * 4
+        self.refuses_fetch("kombi-player is not an ELF program", files)
 
     def test_missing_zip(self):
-        self.refuses_fetch("has no Releases.zip", files={mk.DAEMON: fake_daemon()})
+        self.refuses_fetch("has no Releases.zip", files={mk.DAEMON: fake_daemon(), mk.PLAYER: fake_player()})
 
     def test_not_a_zip(self):
         self.refuses_fetch("is not a zip archive", self.files(plugin_zip=b"PK\x03\x04 invented, not a zip"))
@@ -542,7 +555,7 @@ class CommandLine(Base):
         self.assertEqual(gh.uploads, [])
 
     def test_old_build_by_main(self):
-        gh = FakeGitHub([release(files={mk.DAEMON: fake_daemon(strings=(b"/opt/aa",)),
+        gh = FakeGitHub([release(files={mk.DAEMON: fake_daemon(strings=(b"/opt/aa",)), mk.PLAYER: fake_player(),
                                         mk.PLUGIN_ZIP: make_zip(fake_plugin())})])
         code, output = self.run_main(["fetch", "--tag", TAG, "--work", self.path("work")], {},
                                      self.write_pub(self.public), gh)
@@ -571,6 +584,8 @@ class Local(Base):
         os.makedirs(self.path("in", "Releases"))
         with open(self.path("in", "nbt-aad"), "wb") as f:
             f.write(daemon or fake_daemon())
+        with open(self.path("in", "kombi-player"), "wb") as f:
+            f.write(fake_player())
         plugin = plugin or fake_plugin()
         with open(self.path("in", "Releases.zip"), "wb") as f:
             f.write(make_zip(plugin))
@@ -579,7 +594,8 @@ class Local(Base):
                 f.write(data)
 
     def local(self, *extra):
-        args = mk.parse_args(["local", "--daemon", self.path("in", "nbt-aad"), "--out", self.path("out")]
+        args = mk.parse_args(["local", "--daemon", self.path("in", "nbt-aad"), "--player", self.path("in", "kombi-player"),
+                              "--out", self.path("out")]
                              + list(extra))
         return mk.run_local(nbt, args)
 

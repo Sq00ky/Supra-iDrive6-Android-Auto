@@ -5,14 +5,14 @@
 
   make_nbtpkg.py fetch --tag TAG --work DIR [--nbtapps DIR]
   make_nbtpkg.py sign --work DIR [--nbtapps DIR]
-  make_nbtpkg.py local --daemon FILE (--zip FILE | --plugin-dir DIR) [--key FILE] [--pub FILE] [--out DIR]
+  make_nbtpkg.py local --daemon FILE --player FILE (--zip FILE | --plugin-dir DIR) [--key FILE] [--pub FILE] [--out DIR]
                        [--nbtapps DIR] [--repo OWNER/REPO --tag TAG --commit SHA [--released YYYY-MM-DD]
                        [--title TEXT]]
 
-Nothing is built here. The package holds the files a release already has: `nbt-aad` and the five plugin files in
-`Releases.zip`. The GitHub workflow .github/workflows/nbtpkg.yml runs `fetch` and then `sign`:
+Nothing is built here. The package holds the files a release already has: `nbt-aad`, `kombi-player` (the cluster map's player) and
+the five plugin files in `Releases.zip`. The GitHub workflow .github/workflows/nbtpkg.yml runs `fetch` and then `sign`:
 
-  fetch  1. downloads nbt-aad and Releases.zip from the release of TAG
+  fetch  1. downloads nbt-aad, kombi-player and Releases.zip from the release of TAG
          2. reads the five plugin files out of the zip by their exact names
          3. checks that both programs are ARM ELF files that find the package folders at run time
          4. reads the version X.Y.Z from NBT-AAD-VERSION=vX.Y.Z... in nbt-aad, and checks that no other release
@@ -64,6 +64,8 @@ import zlib
 PACKAGE_ID = "com.github.sq00ky.android-auto"
 PACKAGE_NAME = "Android Auto"
 DAEMON = "nbt-aad"
+# The cluster / HUD map player the daemon starts as /opt/aa/kombi-player: without it the map is missing.
+PLAYER = "kombi-player"
 PLUGIN_ZIP = "Releases.zip"
 ZIP_FOLDER = "Releases/"
 PLUGIN_FILES = ("libNbtAad.so", "NbtAad.manifest", "NbtAad.xml", "NbtAad_ALL_Texts.zip", "NbtAad_ALL_Images.zip")
@@ -198,14 +200,19 @@ def read_plugin_folder(folder, read=None):
     return {name: read(os.path.join(folder, name), MAX_PLUGIN_FILE, allow_empty=False) for name in PLUGIN_FILES}
 
 
-def check_program(name, data):
-    """Refuses a file that is not a 32-bit little-endian ARM ELF, or that does not name the package folders."""
+def check_elf(name, data):
+    """Refuses a file that is not a 32-bit little-endian ARM ELF."""
     if len(data) < 52 or data[:4] != ELF_MAGIC:
         raise Refused("%s is not an ELF program" % name)
     machine = struct.unpack_from("<H", data, 18)[0]
     if data[4] != 1 or data[5] != 1 or machine != EM_ARM:
         raise Refused("%s is not a 32-bit little-endian ARM program (class %d, data %d, machine %d)"
                       % (name, data[4], data[5], machine))
+
+
+def check_program(name, data):
+    """Refuses a file that is not a 32-bit little-endian ARM ELF, or that does not name the package folders."""
+    check_elf(name, data)
     for folder in FOLDER_STRINGS:
         if folder not in data:
             raise Refused("%s does not contain %s: it was built before the programs found their folders at run "
@@ -266,8 +273,10 @@ def write_file(path, data):
         f.write(data)
 
 
-def stage(stage_dir, nbt, daemon, plugin, version, template=TEMPLATE, licence=LICENCE):
+def stage(stage_dir, nbt, daemon, plugin, version, template=TEMPLATE, licence=LICENCE, player=None):
     """Writes the package's source folder as nbtpkg.py's build takes it."""
+    if not player:
+        raise Refused("no %s to stage: the cluster map needs it next to %s" % (PLAYER, DAEMON))
     if os.path.exists(stage_dir) and os.listdir(stage_dir):
         raise Refused("%s is not empty" % stage_dir)
     manifest = package_manifest(nbt, version, template)
@@ -278,6 +287,7 @@ def stage(stage_dir, nbt, daemon, plugin, version, template=TEMPLATE, licence=LI
         raise Refused("%s cannot be read: %s" % (licence, e.strerror))
     write_file(os.path.join(stage_dir, "manifest.json"), (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
     write_file(os.path.join(stage_dir, "payload", DAEMON), daemon)
+    write_file(os.path.join(stage_dir, "payload", PLAYER), player)
     for name in PLUGIN_FILES:
         write_file(os.path.join(stage_dir, "payload", "plugin", name), plugin[name])
     # The licence asks for its terms and notice to go with every copy.
@@ -626,13 +636,14 @@ def run_fetch(gh, nbt, tag, work, environ=None):
     if reason:
         return skip(work, reason, environ)
 
-    # 1. the two files
-    for name in (DAEMON, PLUGIN_ZIP):
+    # 1. the three files
+    for name in (DAEMON, PLAYER, PLUGIN_ZIP):
         if asset_named(release, name) is None:
             raise Refused("the release %s has no %s: attach it, then run this again for the tag" % (tag, name))
     daemon = gh.download(asset_named(release, DAEMON), MAX_DAEMON)
+    player = gh.download(asset_named(release, PLAYER), MAX_DAEMON)
     plugin_zip = gh.download(asset_named(release, PLUGIN_ZIP), MAX_ZIP)
-    version, plugin = check_files(daemon, plugin_zip=plugin_zip)
+    version, plugin = check_files(daemon, plugin_zip=plugin_zip, player=player)
 
     # 4. a published version never changes
     archive = archive_name(version)
@@ -641,7 +652,7 @@ def run_fetch(gh, nbt, tag, work, environ=None):
         say("%s is on this release already; sign checks that it is the same" % archive)
 
     # 5. stage
-    stage(os.path.join(work, "stage"), nbt, daemon, plugin, version)
+    stage(os.path.join(work, "stage"), nbt, daemon, plugin, version, player=player)
     state = {"tag": tag, "release": release["id"], "version": version, "archive": archive,
              "commit": gh.tag_commit(tag), "released": released_date(release.get("published_at")),
              "title": release.get("name") or "", "prerelease": bool(release.get("prerelease"))}
@@ -650,7 +661,7 @@ def run_fetch(gh, nbt, tag, work, environ=None):
     return state
 
 
-def check_files(daemon, plugin_zip=None, plugin=None):
+def check_files(daemon, plugin_zip=None, plugin=None, player=None):
     """Steps 2 to 4 up to the version: the plugin files, both programs, and the version. Returns the version and
     the plugin files."""
     if len(daemon) > MAX_DAEMON:
@@ -661,6 +672,12 @@ def check_files(daemon, plugin_zip=None, plugin=None):
     say("%s: %d bytes, %s" % (DAEMON, len(daemon), version_text(daemon) or "no version string"))
     check_programs(daemon, plugin)
     say("both programs are ARM and find the package folders at run time")
+    if not player:
+        raise Refused("there is no %s: the cluster map's player belongs to every release" % PLAYER)
+    if len(player) > MAX_DAEMON:
+        raise Refused("%s is %d bytes, more than the %d allowed" % (PLAYER, len(player), MAX_DAEMON))
+    check_elf(PLAYER, player)
+    say("%s: %d bytes, an ARM program" % (PLAYER, len(player)))
     version = daemon_version(daemon)
     say("package version %s" % version)
     return version, plugin
@@ -743,10 +760,11 @@ def write_new(path, data):
 def run_local(nbt, args):
     """By hand: files on this computer, nothing uploaded."""
     daemon = read_local(args.daemon, MAX_DAEMON)
+    player = read_local(args.player, MAX_DAEMON)
     if args.zip:
-        version, plugin = check_files(daemon, plugin_zip=read_local(args.zip, MAX_ZIP))
+        version, plugin = check_files(daemon, plugin_zip=read_local(args.zip, MAX_ZIP), player=player)
     else:
-        version, plugin = check_files(daemon, plugin=read_plugin_folder(args.plugin_dir))
+        version, plugin = check_files(daemon, plugin=read_plugin_folder(args.plugin_dir), player=player)
 
     seed = public = None
     if args.key:
@@ -764,7 +782,7 @@ def run_local(nbt, args):
 
     archive = archive_name(version)
     with tempfile.TemporaryDirectory() as work:
-        stage(os.path.join(work, "stage"), nbt, daemon, plugin, version)
+        stage(os.path.join(work, "stage"), nbt, daemon, plugin, version, player=player)
         data = build_and_verify(nbt, os.path.join(work, "stage"), version, seed, public, unsigned_ok=True)
     digest = hashlib.sha256(data).hexdigest()
     os.makedirs(args.out, exist_ok=True)
@@ -803,6 +821,7 @@ def parse_args(argv=None):
 
     p = sub.add_parser("local", help="by hand, with files on this computer; uploads nothing")
     p.add_argument("--daemon", required=True, help="nbt-aad")
+    p.add_argument("--player", required=True, help="kombi-player")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--zip", help="Releases.zip")
     group.add_argument("--plugin-dir", help="a folder with the five plugin files")

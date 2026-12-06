@@ -7,6 +7,7 @@
   "install": {
     "files": [
       {"src": "payload/nbt-aad", "dest": "${app}/nbt-aad", "mode": "0755"},
+      {"src": "payload/kombi-player", "dest": "${app}/kombi-player", "mode": "0755"},
       {"src": "payload/plugin/", "dest": "${plugins}/NbtAad/", "mode": "0644"}
     ],
     "serialServices": [{"name": "AndroidAuto", "program": "nbt-aad"}],
