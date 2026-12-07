@@ -107,8 +107,8 @@ inline void putBe32(std::vector<uint8_t>& v, int32_t x) {
 }
 
 // The host of 82/00 in a registry, or 0 if there is none or it is not a ring node.
-inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg) {
-    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, kInst));
+inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg, uint8_t instance = kInst) {
+    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, instance));
     return (e && isRingNode(e->address)) ? e->address : 0;
 }
 

@@ -45,6 +45,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          408: "F-Series (6WA-F15)",
          409: "F-Series (6WA-F30)",
          410: "Scroll long street names",
+         411: "6WB windscreen HUD",
+         412: "Automatic", 413: "F30", 414: "F10/F11", 415: "Off",
          407: "Extended character set in HUD",   # 407 = 6WA HUD: Hangul/CJK/Cyrillic/... street names (default on)
          22: "Show iDrive warnings",   # 22 = iDrive warnings checkbox (rhmiapp-32)
          23: "Settings",   # 23 = Settings row (hmiState 10) / page title (hmiState 14), rhmiapp-39

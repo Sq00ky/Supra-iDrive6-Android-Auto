@@ -45,6 +45,11 @@
       <raAction id="415"/>
       <raAction id="482"/>
       <raAction id="508"/>
+      <hmiAction id="1630" target="55"/>
+      <raAction id="1633"/>
+      <raAction id="1634"/>
+      <raAction id="1635"/>
+      <raAction id="1636"/>
       <raAction id="83"/>
       <raAction id="87"/>
       <raAction id="91"/>
@@ -117,6 +122,15 @@
       <textIdModel id="484" textId="409"><synonyms/></textIdModel>
       <raBoolModel id="509"/>
       <textIdModel id="510" textId="410"><synonyms/></textIdModel>
+      <textIdModel id="1632" textId="411"><synonyms/></textIdModel>
+      <raBoolModel id="1637"/>
+      <raBoolModel id="1638"/>
+      <raBoolModel id="1639"/>
+      <raBoolModel id="1640"/>
+      <textIdModel id="1641" textId="412"><synonyms/></textIdModel>
+      <textIdModel id="1642" textId="413"><synonyms/></textIdModel>
+      <textIdModel id="1643" textId="414"><synonyms/></textIdModel>
+      <textIdModel id="1644" textId="415"><synonyms/></textIdModel>
       <raBoolModel id="455"/>
       <textIdModel id="417" textId="408">
         <synonyms/>
@@ -418,6 +432,17 @@
           <checkbox action="508" id="511" model="509" text="Scroll long street names" textModel="510">
             <properties><property id="3" value="false"/></properties>
           </checkbox>
+          <button action="1630" id="1631" model="1632" text="6WB windscreen HUD">
+            <properties><property id="3" value="false"/></properties>
+          </button>
+        </components>
+      </hmiState>
+      <hmiState id="55" parentId="54" text="6WB windscreen HUD" textModel="1632">
+        <components>
+          <radiobutton action="1633" id="1645" model="1637" text="Automatic" textModel="1641"/>
+          <radiobutton action="1634" id="1646" model="1638" text="F30" textModel="1642"/>
+          <radiobutton action="1635" id="1647" model="1639" text="F10/F11" textModel="1643"/>
+          <radiobutton action="1636" id="1648" model="1640" text="Off" textModel="1644"/>
         </components>
       </hmiState>
 

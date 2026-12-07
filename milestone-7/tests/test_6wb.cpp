@@ -12,11 +12,19 @@ namespace {
 bool scrollSetting = true;
 bool readScrollSetting() { return scrollSetting; }
 
+void captureLog(const char* line, void* user) {
+    static_cast<std::vector<std::string>*>(user)->push_back(line);
+}
+
 class TestPort : public Port {
 public:
     Batch batch;
-    Status status() const { return kReady; }
-    uint32_t epoch() const { return 1; }
+    Status state = kReady;
+    uint32_t generation = 1;
+    int width = 0, height = 0;
+    Status status() const { return state; }
+    uint32_t epoch() const { return generation; }
+    bool measuredSize(int& w, int& h) const { w = width; h = height; return (w > 0 && h > 0); }
     bool waiting(int) const { return false; }
     bool waitIdle(uint32_t) { return true; }
     void reset() {}
@@ -41,6 +49,87 @@ public:
         return count;
     }
 };
+
+void checkHudProjection() {
+    using namespace nbt;
+    assert(hud6wbMode(k6wbHudAuto, "F30-NBTEvo-0716") == k6wbHudF30);
+    assert(hud6wbMode(k6wbHudAuto, "F10-NBTEvo") == k6wbHudF11);
+    assert(hud6wbMode(k6wbHudAuto, "F11") == k6wbHudF11);
+    assert(hud6wbMode(k6wbHudAuto, "F110") == k6wbHudOff);
+    assert(hud6wbMode(k6wbHudF30, "F11") == k6wbHudF30);
+
+    TestPort primary, secondary;
+    Display6wb f30(primary, false, readScrollSetting, k6wbHudF30);
+    NavView v;
+    v.aa_type = 8; v.road = "First Road"; v.aa_unit = 1; v.dist_text = "700";
+    primary.width = 221; primary.height = 158;
+    assert(f30.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(primary.sent(kSetVisibility, setVisibility(0x35, false)));
+    primary.width = 126; primary.height = 77;
+    assert(f30.keepUp(v, 1) == ClusterDisplay::kOk);
+    assert(!primary.sent(kSetVisibility, setVisibility(0x35, false)));
+    assert(primary.polygonsIn(0x1F, 0x20) > 0);
+    for (const Call& call : primary.batch.calls) if (call.fkt == kAddPolygon)
+        for (size_t i = 6; i < call.payload.size(); i += 4) {
+            assert(rdBe16(&call.payload[i]) < 126);
+            assert(rdBe16(&call.payload[i+2]) < 77);
+        }
+    primary.width = 221; primary.height = 158;
+    assert(f30.keepUp(v, 1.5) == ClusterDisplay::kOk);
+    assert(primary.sent(kSetVisibility, setVisibility(0x35, false)));
+
+    Display6wb f11(primary, false, readScrollSetting, k6wbHudF11, &secondary);
+    assert(f11.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(primary.polygonsIn(0x1F, 0x20) > 0 && secondary.polygonsIn(0x1F, 0x20) > 0);
+    for (const Call& call : secondary.batch.calls) if (call.fkt == kAddPolygon)
+        for (size_t i = 6; i < call.payload.size(); i += 4) {
+            assert(rdBe16(&call.payload[i]) >= 88 && rdBe16(&call.payload[i]) <= 144);
+            assert(rdBe16(&call.payload[i+2]) >= 12 && rdBe16(&call.payload[i+2]) <= 82);
+        }
+    v.road.clear();
+    assert(f11.stepHeld(v, NULL, 0.1) == ClusterDisplay::kOk);
+    assert(primary.sent(kTextareaSetText, setText(0x1A, "")));
+    assert(secondary.sent(kTextareaSetText, setText(0x1A, "")));
+
+    secondary.state = kOffline;
+    ++secondary.generation;
+    secondary.batch.calls.clear();
+    v.road = "Second Road"; v.dist_text = "90";
+    assert(f11.showManeuver(v, 1, true, false) == ClusterDisplay::kOk);
+    assert(primary.sent(kTextareaSetText, setText(0x1A, "Second Road")));
+    assert(secondary.batch.calls.empty());
+    secondary.state = kReady;
+    assert(f11.keepUp(v, 2) == ClusterDisplay::kOk);
+    assert(secondary.sent(kTextareaSetText, setText(0x1A, "Second Road")));
+    assert(f11.clear(NULL));
+    assert(secondary.sent(kSetVisibility, setVisibility(0x17, false)));
+}
+
+void checkHudInstances() {
+    nbt::hudterm::Core cluster(Display6wb::config(nbt::k6wbHudF30));
+    nbt::hudterm::Core projection(Display6wb::config(nbt::k6wbHudF11, true));
+    const uint16_t host = 0x0102, self = 0x2077;
+    cluster.setLink(true, self, 0); cluster.setHost(host, 0);
+    projection.setLink(true, self, 0); projection.setHost(host, 0);
+    nbt::most::Msg sent;
+    assert(cluster.next(0, sent) && sent.inst == 0 && sent.fkt == kGetSize);
+    assert(projection.next(0, sent) && sent.inst == 2 && sent.fkt == kGetSize);
+    const uint8_t size[] = {0, 0x1F, 0, 221, 0, 90};
+    nbt::most::View ack = {};
+    ack.src = host; ack.dst = self; ack.fblock = kFBlock; ack.inst = 2;
+    ack.fkt = kGetSize; ack.op = nbt::most::kOpResultAck; ack.data = size; ack.len = sizeof(size);
+    cluster.onMessage(ack, 1); projection.onMessage(ack, 1);
+    int w, h;
+    assert(!cluster.measuredSize(w, h));
+    assert(projection.measuredSize(w, h) && w == 221 && h == 90);
+    ack.inst = 0;
+    cluster.onMessage(ack, 2);
+    assert(cluster.measuredSize(w, h) && cluster.stats().answers == 1);
+    ack.fkt = kGuidanceMovedFkt;
+    cluster.guidanceMoved(ack);
+    assert(cluster.next(3, sent) && sent.inst == 0 && sent.fkt == kGetSize);
+    assert(!projection.measuring());
+}
 
 void checkTransition(Approach approach) {
     using namespace kntest;
@@ -94,7 +183,8 @@ void checkStreetScroll() {
     TestPort port;
     Display6wb display(port, false, readScrollSetting);
     Settings settings;
-    nbt::kombinav::Core core(display, settings);
+    std::vector<std::string> logs;
+    nbt::kombinav::Core core(display, settings, captureLog, &logs);
     NavMessages messages;
     const auto tick = [&](double now) {
         NavView view;
@@ -106,21 +196,25 @@ void checkStreetScroll() {
     const Bytes step = navState(7, road);
     assert(messages.store(0x8006, &step[0], step.size()));
     tick(0);
-    const std::string first = utf8Prefix(road, 24);
+    const std::string first = utf8Prefix(road, 32);
     assert(port.sent(kTextareaSetText, setText(0x1A, first.c_str())));
+    assert(logs.size() == 2 && logs[0].find(road) != std::string::npos);
+    assert(logs[1].find("6WB street set field=0x1A") == 0);
     tick(1.25);
     assert(port.batch.calls.empty());
     const Bytes position = curPos(400, "400", 1, 15);
     assert(messages.store(0x8007, &position[0], position.size()));
     tick(1.5);
     const size_t second = utf8Prefix(road, 1).size();
-    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(second), 24).c_str())));
+    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(second), 32).c_str())));
     assert(port.sent(kTextareaSetText, setText(0x1B, "400")));
     assert(messages.store(0x8006, &step[0], step.size()));
+    const size_t logCount = logs.size();
     tick(2);
     const size_t third = utf8Prefix(road, 2).size();
-    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(third), 24).c_str())));
+    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(third), 32).c_str())));
     assert(port.batch.calls.size() == 1);
+    assert(logs.size() == logCount);
 
     scrollSetting = false;
     tick(3);
@@ -131,7 +225,7 @@ void checkStreetScroll() {
     tick(4);
     assert(port.batch.calls.empty());
     tick(5.5);
-    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(second), 24).c_str())));
+    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(second), 32).c_str())));
 
     const Bytes unnamed = navState(8, "");
     assert(messages.store(0x8006, &unnamed[0], unnamed.size()));
@@ -139,8 +233,13 @@ void checkStreetScroll() {
     assert(port.sent(kTextareaSetText, setText(0x1A, "")));
     assert(port.sent(kSetVisibility, setVisibility(0x1A, false)));
     assert(port.sent(kTextareaSetText, setText(0x1B, "")));
+    assert(logs.size() == logCount + 2);
+    assert(logs.back().find("6WB street clear field=0x1A step_seq=2 pos_seq=1 step_pos_seq=1 type=8") == 0);
+    assert(logs.back().find("stage=waiting_pos epoch=1 result=queued terminal=82/00") != std::string::npos);
+    assert(logs.back().find("previous=\"" + road + "\" road=\"\" window=\"\"") != std::string::npos);
     tick(6.5);
     assert(port.batch.calls.empty());
+    assert(logs.size() == logCount + 2);
     assert(messages.store(0x8007, &position[0], position.size()));
     tick(6.75);
     assert(port.sent(kTextareaSetText, setText(0x1B, "400")));
@@ -160,8 +259,8 @@ void checkStreetScroll() {
 }
 
 void checkTextWindow() {
-    nbt::TextWindow window(24, 1.5, 0.5);
-    const std::string fits(24, 'A');
+    nbt::TextWindow window(32, 1.5, 0.5);
+    const std::string fits(32, 'A');
     assert(window.view(fits, true, 0) == fits);
     assert(window.view(fits, true, 3) == fits);
     const std::string longText = fits + "BC";
@@ -223,6 +322,8 @@ int main() {
     checkTransition(kApproachIdrive);
     checkStreetScroll();
     checkTextWindow();
+    checkHudProjection();
+    checkHudInstances();
     checkArtwork();
     puts("test_6wb OK");
 }

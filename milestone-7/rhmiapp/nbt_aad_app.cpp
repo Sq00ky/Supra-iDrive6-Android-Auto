@@ -374,6 +374,9 @@ const int k6wbChoice = 2;
 const unsigned kAct6wbStreetScroll = 508;
 const unsigned k6wbStreetScrollModel = 509;
 const unsigned k6wbStreetScrollCheckbox = 511;
+const unsigned k6wbHudState = 55;
+const unsigned k6wbHudButton = 1631;
+const unsigned k6wbHudModels[] = {1637, 1638, 1639, 1640};
 const unsigned    kAboutText       = 17;
 // "Save logs to USB" checkbox (rhmiapp-10): <checkbox action="26" model="38"> in hmiState 14, flag
 // usblog (nbt::usblog). Off = no log files at all; on = both logs on the first /mnt/umass* stick.
@@ -2319,10 +2322,40 @@ bool on6wbStreetScrollToggle(void*, const bmw::Parcel&) {
     return true;
 }
 
+void show6wbHudMode(bmw::PluginApp* app, int choice) {
+    const nbt::Hud6wbMode selected = nbt::hud6wbPreference();
+    for (int i = 0; i <= nbt::k6wbHudOff; ++i) app->updateModel(k6wbHudModels[i], i == selected);
+    bmw::Parcel visible(show6wbStreetScrollFor(choice));
+    app->setProperty(k6wbHudButton, kPropVisible, visible);
+}
+
+template<int Mode>
+bool on6wbHudPick(void*, const bmw::Parcel&) {
+    const int choice = clusterChoice();
+    if (!show6wbStreetScrollFor(choice)) return true;
+    nbt::makeDataDir();
+    const nbt::FilePath path = nbt::dataFile(nbt::k6wbHudFlag);
+    FILE* file = fopen(path.c_str(), "w");
+    if (file) {
+        fprintf(file, "%s\n", nbt::k6wbHudValues[Mode]);
+        fclose(file);
+    } else alog("6WB HUD: cannot write %s", path.c_str());
+    if (g_app) show6wbHudMode(g_app, choice);
+    return true;
+}
+
+bool on6wbHudFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) show6wbHudMode(g_app, clusterChoice());
+    return true;
+}
+
 void showClusterType(bmw::PluginApp* app) {
     const int sel = clusterChoice();
     for (int i = 0; i < kClusterCount; ++i) app->updateModel(kClusterModels[i], i == sel);
     show6wbStreetScroll(app, sel);
+    show6wbHudMode(app, sel);
     alog("settings: HUD profile %s", sel < 0 ? "(unset: NBT_CLUSTER or j29)" : kClusterValues[sel]);
 }
 
@@ -3549,6 +3582,7 @@ bool g_setSnapPending = false;
 time_t g_setSnapTime = 0;
 
 int g_clusterAtEntry = -1;
+nbt::Hud6wbMode g_6wbHudAtEntry = nbt::k6wbHudAuto;
 bool g_favOffAtEntry = false;
 
 void settingsPageEntered() {
@@ -3556,6 +3590,7 @@ void settingsPageEntered() {
     g_setSnap = nbt::settingsSnapshot(kSettingsFlags, kSettingsFlagCount, &settingFlagSet);
     g_vehicleAtEntry = readVehicleChoice();
     g_clusterAtEntry = clusterChoice();
+    g_6wbHudAtEntry = nbt::hud6wbPreference();
     g_favOffAtEntry = fileExists(nbt::favouriteDisabledPath().c_str());
     g_setSnapPending = true;
     g_setSnapTime = time(NULL);
@@ -3576,6 +3611,10 @@ void settingsBackOnMainPage() {
         if (!diff.empty()) diff += ", ";
         diff += std::string("HUD profile ") + (g_clusterAtEntry < 0 ? "unset" : kClusterValues[g_clusterAtEntry]) + " -> " +
                 (clusterNow < 0 ? "unset" : kClusterValues[clusterNow]);
+    }
+    if (nbt::hud6wbPreference() != g_6wbHudAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        diff += "6WB windscreen HUD";
     }
     const bool favOffNow = fileExists(nbt::favouriteDisabledPath().c_str());
     if (favOffNow != g_favOffAtEntry) {
@@ -3823,6 +3862,16 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 415, &onCluster6waF15);
     addAction(self, 482, &onCluster6waF30);
     addAction(self, kAct6wbStreetScroll, &on6wbStreetScrollToggle);
+    addAction(self, 1633, &on6wbHudPick<0>);
+    addAction(self, 1634, &on6wbHudPick<1>);
+    addAction(self, 1635, &on6wbHudPick<2>);
+    addAction(self, 1636, &on6wbHudPick<3>);
+    {
+        bmw::ActionDelegate hud;
+        hud.object = self;
+        hud.stub = &on6wbHudFocus;
+        self->addHandler(k6wbHudState, kHandlerFocus, hud);
+    }
     addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
     addAction(self, 423, &onVehiclePick<2>); addAction(self, 424, &onVehiclePick<3>);
     addAction(self, 425, &onVehiclePick<4>);

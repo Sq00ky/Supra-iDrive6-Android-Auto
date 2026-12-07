@@ -7,6 +7,7 @@
 #endif
 #include "cluster/profiles/guidance.hpp"
 #include "cluster/6wb_display.hpp"
+#include "car_config.hpp"
 #include "nbt_env.hpp"
 #ifdef NBT_CLUSTER_VIDEO
 #include "cluster/video_settings.hpp"
@@ -443,7 +444,7 @@ KombiNav::KombiNav()
       disabled_session_(false), backoff_until_(0), link_failures_(0), marked_(false), fallback_noted_(false),
       watch_pid_(-1), watch_fd_(-1),
       watch_thread_(false), watch_spawned_(-1e9), watch_failed_logged_(false), watch_fp_(NULL),
-      watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), shadow_(false),
+      watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), wbProjection_(NULL), shadow_(false),
       stopHint_(""), stale_shown_(false), display_(NULL), core_(NULL) {
     pthread_mutex_init(&mu_, NULL);
     pthread_mutex_init(&watch_mu_, NULL);
@@ -453,6 +454,7 @@ KombiNav::~KombiNav() {
     stop();
     delete core_;
     delete display_;
+    delete wbProjection_;
     delete terminal_;
     delete client_;
     delete graph_;
@@ -579,8 +581,16 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
             printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
         hudterm::Config c;
         hudterm::HudProfile p = hudterm::k6wa;
+        Hud6wbMode wbMode = k6wbHudOff;
         if (wb) {
-            c = Display6wb::config();
+            const Hud6wbMode preference = hud6wbPreference();
+            const std::string& model = carConfig().model;
+            wbMode = hud6wbMode(preference, model);
+            c = Display6wb::config(wbMode);
+            if (shadow_) c.measureHandle = 0;
+            printf("[KombiNav] 6WB HUD preference=%s model='%s' mode=%s target=%s\n",
+                   k6wbHudValues[preference], model.c_str(), k6wbHudValues[wbMode],
+                   wbMode == k6wbHudF11 ? "82/00+82/02" : wbMode == k6wbHudF30 ? "82/00 switched by iDrive" : "cluster only");
             settings_.hud_bar = envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
             settings_.clear_route_end = true;
             settings_.junction = false;
@@ -611,7 +621,18 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
             printf("[KombiNav] cannot attach the HUDTerminal to the MOST client: cluster arrows disabled\n");
             return false;
         }
-        if (wb) display_ = new Display6wb(*terminal_, shadow_);
+        if (wb) {
+            hudterm::Port* projection = NULL;
+            if (wbMode == k6wbHudF11) {
+                hudterm::Config secondary = Display6wb::config(wbMode, true);
+                secondary.logBatches = !shadow_;
+                if (shadow_) secondary.measureHandle = 0;
+                wbProjection_ = new hudterm::HudTerminal(secondary);
+                if (wbProjection_->attach(*most, !shadow_) && wbProjection_->start()) projection = wbProjection_;
+                else printf("[KombiNav] 6WB HUD 82/02 unavailable, using cluster only\n");
+            }
+            display_ = new Display6wb(*terminal_, shadow_, NULL, wbMode, projection);
+        }
         else display_ = new Hud6waDisplay(*terminal_, p, shadow_);
         target_ = "HUDTerminal 82/00 on MOST";
         stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
@@ -623,6 +644,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
 
 void KombiNav::logHealth() {
     if (terminal_) terminal_->logHealth();
+    if (wbProjection_) wbProjection_->logHealth();
 }
 
 namespace {

@@ -81,8 +81,10 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    uint8_t instance;        // MOST HUDTerminal instance / Экземпляр MOST HUDTerminal
+    bool traceProjection;    // 6WB HUD diagnostics / Диагностика проекции 6WB
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false), instance(kInst), traceProjection(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -306,6 +308,7 @@ private:
     void run();
     void wake();
 
+    const uint8_t instance_;
     Core core_;
     most::Client* client_;
     SendFn send_;
