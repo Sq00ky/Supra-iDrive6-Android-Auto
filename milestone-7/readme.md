@@ -11,6 +11,22 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.132 / rhmiapp-107 (pre-release): cluster panel (day and time, media card), Settings submenus.**
+> - **Cluster panel** (Settings > Cluster & HUD > Cluster panel): the day and time in the cluster when no song plays,
+>   in the car's local time (MOST E0/01 fkt 515; QNX itself runs on UTC); a **media card** instead of the map while
+>   music plays and no route is up (needs a Cluster map profile), style Minimal or Square art (264 px art).
+> - The card keeps through track skips (2 s grace for the phone's brief "stopped"), and no longer makes the router
+>   cycle the cluster's video focus every 10 s (map flashing over the card).
+> - Titles in Japanese, Chinese, Korean, Arabic, Persian, Hebrew, Cyrillic, Greek, Thai... drawn from the head unit's
+>   own fonts (Arabic joined, right-to-left lines right-aligned); `AA_CLUSTER_CARD_FONTS faces=N` in the log names
+>   them, `NBT_CARD_FONTS` overrides the list. Emoji are left out instead of '?'.
+> - The J29 HUD no longer shows the captured route's right-turn arrow while the cluster map runs
+>   (`NBT_KOMBI_PIP_ARROW=1` brings the old graph back).
+> - **Settings** split into Connection, Audio, Screen & controls, Cluster & HUD and Diagnostics; leaving Settings
+>   after a change still restarts nbt-aad once.
+> - Host-tested and built; the clock, card, menu and fonts ran on a J29 (84928a2); the skip fix, the 264 px art and
+>   the HUD arrow are not car-tested yet.
+>
 > **v1.9.131 / rhmiapp-106: the Android Auto map in the instrument cluster (and HUD).**
 > - **#232** (@ryseek): Google Maps' second map (the phone's cluster display) is decoded in hardware and shown in the
 >   cluster's navigation area over the factory picture-in-picture link. Settings **Cluster map profile**: Off,
