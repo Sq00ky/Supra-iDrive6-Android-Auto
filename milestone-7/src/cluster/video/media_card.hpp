@@ -44,7 +44,7 @@ namespace card {
 // The Supra cluster darkens the left part of the map area towards its tachometer ring (a fade that reaches about
 // 90 px into this canvas; HMIEmu IC_MID 006_001_002), and leaves the right, top and bottom alone: the content starts
 // at MarginLeft and runs to MarginRight from the right edge.
-enum { Width = 522, Height = 313, Margin = 26, MarginLeft = 96, MarginRight = 14, ArtSize = 180, MaxText = 160,
+enum { Width = 522, Height = 313, Margin = 26, MarginLeft = 96, MarginRight = 14, ArtSize = 224, MaxText = 160,
        MaxArtBytes = 600 * 1024 };
 enum Style { Minimal = 1, SquareArt = 2 };
 
@@ -299,7 +299,7 @@ inline void render(const Info& info, const Art* art, uint8_t* px, unsigned strid
                 cv.fill(bx, top, bx + 1, top + int(n * 0.06f), 150, 150, 155);
             }
         }
-        const int tx = ax + n + 18, tw = Width - MarginRight - tx;
+        const int tx = ax + n + 16, tw = Width - MarginRight - tx;
         int y = ay + 6;
         const int lines = draw_two_lines(cv, kBold28, tx, y, tw, title, 255, 255, 255);
         y += lines * kBold28.line + 6;

@@ -200,6 +200,7 @@ static void* worker(void*) {
     // Media card state (this worker only).
     bool card_on = false, card_shown = false, card_drop = false;
     unsigned card_drop_epoch = 0;
+    uint32_t card_gap_since = 0;   // card shown, but the feed says "not playing" since then (0 = no gap)
     unsigned card_style = 1, card_sent_version = ~0u, card_sent_style = 0;
     uint32_t card_checked = 0, card_last_sent = 0, card_sent_art = 0;
     card_buffer = (uint8_t*)malloc(MaxCardPayload);
@@ -268,18 +269,36 @@ static void* worker(void*) {
             card_checked = now;
             card_on = card_setting(&card_style);
         }
-        bool card_wanted = false;
-        if (card_on && (current & 1) && card_buffer && !nbt::cluster::mostMap(map_profile)) {
+        bool card_wanted = false, card_guidance = false;
+        const bool card_possible = card_on && (current & 1) && card_buffer && !nbt::cluster::mostMap(map_profile);
+        if (card_possible) {
             pthread_mutex_lock(&card_feed.mu);
-            card_wanted = card_feed.state == 2 && card_feed.title[0] && !card_feed.guidance;
+            card_guidance = card_feed.guidance != 0;
+            card_wanted = card_feed.state == 2 && card_feed.title[0] && !card_guidance;
             pthread_mutex_unlock(&card_feed.mu);
+        }
+        // A track change reports "stopped" for a few ms before "playing": keep the card through gaps under 2 s, or
+        // every skip would bring the map back for a moment. A route (guidance) still takes over at once.
+        if (card_wanted) {
+            card_gap_since = 0;
+        } else if (card_shown && card_possible && !card_guidance) {
+            if (!card_gap_since) card_gap_since = now | 1u;
+            if (uint32_t(now - card_gap_since) < 2000) card_wanted = true;
         }
         if (card_shown && !card_wanted) {
             card_shown = false;
-            card_drop = true;                  // until the router starts the new stream (a new epoch)
-            card_drop_epoch = current;
-            store(&resync_flag, 1);
-            printf("[AA cluster] media card off: the map comes back with the phone's next keyframe\n");
+            card_gap_since = 0;
+            if (current & 1) {
+                // The stream runs on: the map needs a keyframe, which the router asks for (focus off/on).
+                card_drop = true;              // until the router starts the new stream (a new epoch)
+                card_drop_epoch = current;
+                store(&resync_flag, 1);
+                printf("[AA cluster] media card off: the map comes back with the phone's next keyframe\n");
+            } else {
+                // The cluster stream itself stopped: its next start begins at a keyframe anyway. Asking for one here
+                // made the router cycle the focus, which stopped the stream again, every 10 s (map flashing).
+                printf("[AA cluster] media card off: the cluster stream stopped (no keyframe request)\n");
+            }
         }
         if (card_drop && current != card_drop_epoch) card_drop = false;
         if (ok && card_drop && !card_wanted) {
