@@ -41,7 +41,11 @@
 namespace aa_cluster {
 namespace card {
 
-enum { Width = 522, Height = 313, Margin = 26, ArtSize = 210, MaxText = 160, MaxArtBytes = 600 * 1024 };
+// The Supra cluster darkens the left part of the map area towards its tachometer ring (a fade that reaches about
+// 90 px into this canvas; HMIEmu IC_MID 006_001_002), and leaves the right, top and bottom alone: the content starts
+// at MarginLeft and runs to MarginRight from the right edge.
+enum { Width = 522, Height = 313, Margin = 26, MarginLeft = 96, MarginRight = 14, ArtSize = 180, MaxText = 160,
+       MaxArtBytes = 600 * 1024 };
 enum Style { Minimal = 1, SquareArt = 2 };
 
 struct Info {
@@ -264,7 +268,7 @@ inline void render(const Info& info, const Art* art, uint8_t* px, unsigned strid
     format_time(total, dur);
     const char* title = info.title[0] ? info.title : "Unknown title";
     if (info.style == SquareArt) {
-        const int n = ArtSize, ax = Margin, ay = (Height - n) / 2;
+        const int n = ArtSize, ax = MarginLeft, ay = (Height - n) / 2;
         const int radius = 10;
         if (art && art->valid) {
             for (int y = 0; y < n; ++y)
@@ -295,7 +299,7 @@ inline void render(const Info& info, const Art* art, uint8_t* px, unsigned strid
                 cv.fill(bx, top, bx + 1, top + int(n * 0.06f), 150, 150, 155);
             }
         }
-        const int tx = ax + n + 20, tw = Width - Margin - tx;
+        const int tx = ax + n + 18, tw = Width - MarginRight - tx;
         int y = ay + 6;
         const int lines = draw_two_lines(cv, kBold28, tx, y, tw, title, 255, 255, 255);
         y += lines * kBold28.line + 6;
@@ -309,7 +313,7 @@ inline void render(const Info& info, const Art* art, uint8_t* px, unsigned strid
         return;
     }
     // Minimal
-    const int x = Margin, w = Width - 2 * Margin;
+    const int x = MarginLeft, w = Width - MarginLeft - MarginRight;
     int y = Margin + 22;
     const int lines = draw_two_lines(cv, kBold34, x, y, w, title, 255, 255, 255);
     y += lines * kBold34.line + 8;

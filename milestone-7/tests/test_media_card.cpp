@@ -56,23 +56,24 @@ int main(int argc, char** argv) {
 
     Info m = make(Minimal, "Midnight City", "M83", "Hurry Up, We\xE2\x80\x99re Dreaming", 104000, 243000);
     render(m, 0, px, Width * 4);
-    CHECK(lit(Margin, Margin, Width - Margin, Height / 2) > 500);   // the title
-    CHECK(lit(0, 0, Width, 3) == 0 && lit(0, 0, 3, Height) == 0);    // the margins stay black
+    CHECK(lit(MarginLeft, Margin, Width - MarginRight, Height / 2) > 500);   // the title
+    CHECK(lit(0, 0, Width, 3) == 0 && lit(0, 0, MarginLeft - 2, Height) == 0);   // the faded left part stays black
     unsigned orange = 0;
     for (int x = 0; x < Width; ++x) {
         const uint8_t* p = px + ((Height - Margin - 31) * Width + x) * 4;
         if (p[2] == 255 && p[1] == 90 && p[0] == 0) ++orange;
     }
-    CHECK(orange > 150 && orange < 230);                  // 104 of 243 s of a 470 px bar
+    CHECK(orange > 140 && orange < 210);                  // 104 of 243 s of a 412 px bar
     save(dir, "minimal");
 
     Info d = make(SquareArt, "Midnight City", "M83", "Hurry Up, We're Dreaming", 104000, 243000);
     render(d, &art, px, Width * 4);
-    const uint8_t* c = px + ((Height / 2) * Width + Margin + 5) * 4;
+    const uint8_t* c = px + ((Height / 2) * Width + MarginLeft + 5) * 4;
+    CHECK(lit(0, 0, MarginLeft - 2, Height) == 0);       // art clear of the fade too
     CHECK(c[2] > 100);                                     // art pixels on the left
     save(dir, "square_art");
     render(d, 0, px, Width * 4);                          // no art: the note placeholder
-    CHECK(lit(Margin, (Height - ArtSize) / 2, Margin + ArtSize, (Height + ArtSize) / 2) > ArtSize * ArtSize / 2);
+    CHECK(lit(MarginLeft, (Height - ArtSize) / 2, MarginLeft + ArtSize, (Height + ArtSize) / 2) > ArtSize * ArtSize / 2);
     save(dir, "square_noart");
 
     Info l = make(SquareArt, "A Really Quite Extraordinarily Long Song Title (Extended Club Remix Version)",
@@ -83,7 +84,7 @@ int main(int argc, char** argv) {
     save(dir, "square_long");
     Info e = make(Minimal, "", "", "", 0, 0);              // no data at all: no crash, "Unknown title"
     render(e, 0, px, Width * 4);
-    CHECK(lit(Margin, Margin, Width - Margin, Height / 2) > 200);
+    CHECK(lit(MarginLeft, Margin, Width - MarginRight, Height / 2) > 200);
     save(dir, "minimal_empty");
 
     char t[16];
