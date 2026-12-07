@@ -104,6 +104,13 @@ public:
     // Each step on a maneuver shown that was not drawn again: whatever the cluster needs kept up (the J29: the
     // position its lane row is checked against).
     virtual Result keepUp(const NavView& v, double now) = 0;
+    // Prepare the display's input, and update it if the approach rule holds that input back.
+    // Подготовка данных для приборки и её обновление, если правило приближения задержало показ.
+    // shown points to the current view only when it represents the same maneuver.
+    // shown указывает на текущие данные только для того же манёвра.
+    virtual size_t roadCharLimit(size_t fallback) const { return fallback; }
+    virtual void prepareStep(NavView&, const NavView*) {}
+    virtual Result stepHeld(const NavView&, const NavView*, double) { return kOk; }
     // The maneuver shown reached its main prompt (kApproachTime): show it again if the cluster can hide it by
     // itself (the 6WA: the driver can dismiss the panel with the stalk button). Nothing by default.
     virtual Result remind(const NavView& v, double now) { (void)v; (void)now; return kOk; }

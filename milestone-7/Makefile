@@ -79,6 +79,7 @@ SRCS = src/main.cpp \
        src/cluster/j29_display.cpp \
        src/cluster/nav_core.cpp \
        src/cluster/hud_terminal.cpp \
+       src/cluster/6wb_display.cpp \
        src/cluster/hud6wa_display.cpp \
        src/cluster/ric_media.cpp \
        src/cluster/ric_list_client.cpp \
@@ -150,7 +151,7 @@ rhmiapp: rhmiapp/libNbtAad.so
 rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
 	@cmp -s $< $@ || cp $< $@
 
-$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp src/cluster/6wb_settings.hpp
 	@echo [BUILD] PluginApp $@
 	@$(call mkdirp,$(@D))
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
@@ -244,39 +245,3 @@ hudprobe: $(HUDPROBE_SRCS) tools/hudprobe_protocol.hpp tools/hudprobe_visual.hpp
 # kdprobe: the supported overlay path -- KD window + EGL/GLES surface (see tools/kdprobe.cpp).
 kdprobe: tools/kdprobe.cpp
 	$(CXX) $(CXXFLAGS) -o $@ tools/kdprobe.cpp -L./lib -lscreen -lKD -lEGL -lGLESv2 -lang-c++ -lm
-
-# Native player and read-only Screen inspector. No installation side effects.
-CLUSTER_VIDEO_SRC = src/cluster/video
-CLUSTER_VIDEO_HEADERS = $(wildcard $(CLUSTER_VIDEO_SRC)/*.hpp \
-                       $(CLUSTER_VIDEO_SRC)/native/*.hpp $(CLUSTER_VIDEO_SRC)/native/*.inc \
-                       src/cluster/j29_*.hpp) $(CLUSTER_PROFILE_HEADERS) \
-                       src/cluster/video_settings.hpp
-CLUSTER_VIDEO_FLAGS = -O2 -Wall -D_QNX_SOURCE -Wc,-std=gnu++0x \
-                      -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp \
-                      -I./src $(CLUSTER_DEFINES)
-
-.PHONY: kombi-player kombi-player-hardware cluster-inspect g30-player g30-inspect
-kombi-player: $(CLUSTER_OUT)/kombi-player
-kombi-player-hardware: $(CLUSTER_OUT)/kombi-player-hardware
-cluster-inspect: $(CLUSTER_OUT)/inspect
-
-# Compatibility entry points for existing local packaging and bench commands.
-g30-player:
-	$(MAKE) kombi-player
-g30-inspect:
-	$(MAKE) cluster-inspect
-
-CLUSTER_PLAYER_SRCS = $(CLUSTER_VIDEO_SRC)/player.cpp $(CLUSTER_VIDEO_SRC)/supervisor.cpp $(CLUSTER_VIDEO_SRC)/hardware_decoder.cpp \
-                      $(CLUSTER_VIDEO_SRC)/sixwb_bus.cpp src/most/client.cpp src/dsi_client.cpp
-
-$(CLUSTER_OUT)/kombi-player: Makefile $(CLUSTER_PLAYER_SRCS) $(CLUSTER_VIDEO_HEADERS)
-	@$(call mkdirp,$(@D))
-	$(CXX) $(CLUSTER_VIDEO_FLAGS) -fno-rtti $(CLUSTER_PLAYER_SRCS) -L./lib -lscreen -lsocket -lm -lang-c++ -Wl,-rpath,/lib:/usr/lib -o $@
-
-# Older bench scripts use this output name.
-$(CLUSTER_OUT)/kombi-player-hardware: $(CLUSTER_OUT)/kombi-player
-	cp $< $@
-
-$(CLUSTER_OUT)/inspect: $(CLUSTER_VIDEO_SRC)/inspect.cpp $(CLUSTER_VIDEO_HEADERS)
-	@$(call mkdirp,$(@D))
-	$(CXX) $(CLUSTER_VIDEO_FLAGS) $< -L./lib -lscreen -lang-c++ -Wl,-rpath,/lib:/usr/lib -o $@

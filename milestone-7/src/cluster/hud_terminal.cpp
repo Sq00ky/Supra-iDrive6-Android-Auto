@@ -58,7 +58,7 @@ Core::Core(const Config& cfg)
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
-      textRefusals_(0), lastRefusedText_(0) {
+      textRefusals_(0), lastRefusedText_(0), bitmapFailures_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     memset(&stats_, 0, sizeof(stats_));
 }
@@ -137,7 +137,7 @@ bool Core::nativeSendAllowed(const most::Msg& m, uint32_t generation, uint32_t n
     bool payload = m.data == setVisibility(21,false) || m.data == setVisibility(22,false) ||
                    (sendingRestore_ && (m.data == setVisibility(21,true) || m.data == setVisibility(22,true)));
     if (!currentNative_ || !(sendingRestore_ || nativeReady()) || generation != nativeGeneration_ || m.src != self_ ||
-        m.dst != host_ || m.fblock != kFBlock || m.inst != kInst || m.fkt != kSetVisibility || !payload) return false;
+        m.dst != host_ || m.fblock != kFBlock || m.inst != cfg_.instance || m.fkt != kSetVisibility || !payload) return false;
     bool pending = false;
     for (size_t i = 0; i < inFlight_.size(); ++i)
         if (inFlight_[i].fkt == m.fkt && inFlight_[i].handle == rdBe16(&m.data[0])) {
@@ -272,8 +272,8 @@ void Core::setHost(uint16_t host, uint32_t now) {
     if (!isRingNode(host)) host = 0;
     if (host == host_) return;
     char why[64];
-    if (host) snprintf(why, sizeof(why), "82/00 host %04X%s", host, host_ ? " (changed)" : "");
-    else snprintf(why, sizeof(why), "no 82/00 host on a ring node in the registry");
+    if (host) snprintf(why, sizeof(why), "82/%02X host %04X%s", cfg_.instance, host, host_ ? " (changed)" : "");
+    else snprintf(why, sizeof(why), "no 82/%02X host on a ring node in the registry", cfg_.instance);
     identityChanged();
     host_ = host;
     failed_ = false;
@@ -394,6 +394,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (status_ == kReady && !restoring && cfg_.measureHandle && measureDue_ && !measureInFlight_) {
         Call mc(kGetSize, getSize(cfg_.measureHandle));
         if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
+            out.inst = cfg_.instance;
             ++tag_;
             measureDue_ = false;
             measureInFlight_ = true;
@@ -415,6 +416,16 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
             // its two calls go out below
         } else return false;
     }
+    // Drop unsent work on a rejected optional bitmap surface, except hides.
+    // После отказа необязательного растра пропускаем оставшиеся команды, кроме скрытия.
+    while (bitmapFailures_ && haveCurrent_ && nextCall_ < current_.calls.size()) {
+        const Call& c = current_.calls[nextCall_];
+        if (!c.allowTimeout || !cfg_.handles.hasBitmap(c.handle()) ||
+            (c.fkt == kSetVisibility && c.payload[2] == 0)) break;
+        ++nextCall_;
+        finishIfDone(now);
+    }
+    if (!haveCurrent_ || nextCall_ >= current_.calls.size()) return false;
     const Call& c = current_.calls[nextCall_];
     if (c.afterReplies && !inFlight_.empty()) return false;
     HandleSet allowed = cfg_.handles;
@@ -423,6 +434,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
         fail("a queued call no longer builds", now);
         return false;
     }
+    out.inst = cfg_.instance;
     if (nextCall_ == 0) batchStartMs_ = now;
     ++tag_;
     ++nextCall_;
@@ -446,6 +458,13 @@ void Core::sendFailed(uint32_t now) {
         finishIfDone(now);
         return;
     }
+    if (!inFlight_.empty() && inFlight_.back().allowTimeout && cfg_.handles.hasBitmap(inFlight_.back().handle)) {
+        ++bitmapFailures_;
+        printf("[HudTerm] MOST client refused optional bitmap surface call\n");
+        inFlight_.pop_back();
+        finishIfDone(now);
+        return;
+    }
     fail("the MOST client did not send a call", now);
 }
 
@@ -455,6 +474,9 @@ void Core::finishIfDone(uint32_t now) {
     if (cfg_.logBatches)
         printf("[HudTerm] batch '%s': %u calls answered in %u ms\n", current_.label.c_str(),
                (unsigned)current_.calls.size(), now - batchStartMs_);
+    if (cfg_.traceProjection)
+        printf("[HudTerm] 82/%02X batch '%s' complete, errors_total=%u\n",
+               cfg_.instance, current_.label.c_str(), stats_.errors);
     const bool wasRestore = sendingRestore_;
     sendingHide_ = false;
     bool wantsBars = !currentNative_ && !wasRestore && wantsNativeBars();
@@ -486,7 +508,7 @@ void Core::finishIfDone(uint32_t now) {
 }
 
 void Core::onMessage(const most::View& m, uint32_t now) {
-    if (m.fblock != kFBlock || m.inst != kInst || !host_) return;
+    if (m.fblock != kFBlock || m.inst != cfg_.instance || !host_) return;
     if (self_ && m.src == self_) return;                      // our own, if the server shows them to us
     if (self_ && m.dst == self_) {
         if (m.src == host_) onAnswer(m, now);
@@ -522,6 +544,12 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         (m.op == most::kOpErrorAck && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle))) proofPending_ = false;
     bool sized = (m.op == most::kOpResultAck || m.op == most::kOpStatus) && (m.len == 6 || m.len == 7);
     if (m.fkt == kGetSize && measureInFlight_ && (!sized || rdBe16(m.data) == cfg_.measureHandle)) {
+        // The extra request forms can succeed after another one is refused.
+        // Один формат запроса может сработать после отказа другого.
+        if (cfg_.instance == 2 && !sized) {
+            printf("[HudTerm] 82/02 ImageGetSize form refused; still listening\n");
+            return;
+        }
         // The buffer measurement, outside inFlight_ (a size for another handle is not it: matched below, a stray).
         if (sized) {
             const uint8_t* a = m.data + (m.len == 7 ? 3 : 2);   // skip the handle, and the 6WB form's 01 byte
@@ -542,6 +570,12 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
     size_t i = 0;
     while (i < inFlight_.size() && !(inFlight_[i].fkt == m.fkt && (!byHandle || inFlight_[i].handle == h))) ++i;
     bool matched = i < inFlight_.size();
+    if (cfg_.traceProjection && matched && inFlight_[i].handle == 0x1A &&
+        (m.fkt == kTextareaSetText || m.fkt == kSetVisibility) &&
+        (current_.label.compare(0, 11, "6wb street ") == 0 || current_.label == "6wb clear"))
+        printf("[HudTerm] 82/%02X street field=0x1A fkt=%03X reply=%s epoch=%u\n",
+               cfg_.instance, m.fkt, most::opName(m.op), (unsigned)epoch_);
+    const bool bitmapCall = matched && inFlight_[i].allowTimeout && cfg_.handles.hasBitmap(inFlight_[i].handle);
     if (matched) {
         if (now - inFlight_[i].sentMs > cfg_.copyMs) ++stats_.slow;
         inFlight_.erase(inFlight_.begin() + i);
@@ -566,6 +600,12 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
                          matched ? "" : " (matches no call in flight)");
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
+        if (bitmapCall) {
+            ++bitmapFailures_;
+            printf("[HudTerm] %s: optional bitmap surface refused\n", why);
+            finishIfDone(now);
+            return;
+        }
         if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue)) {
             printf("[HudTerm] %s: %s refused, guidance kept\n", why,
                    m.fkt == kTextareaSetText ? "text" : "distance bar");
@@ -592,7 +632,7 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
 // Clearing up (RemoveAllItems, empty texts, other instances switched off) is not drawing.
 static bool draws(const most::View& m) {
     switch (m.fkt) {
-        case kSwitchVisibility: case kAddPolygon: case kAddCircle: case kAddCircleDiameter: case 0xC05:   // ImageAddBitmap
+        case kSwitchVisibility: case kAddPolygon: case kAddCircle: case kAddCircleDiameter: case kAddBitmap:
             return true;
         case kTextareaSetText:                    // handle, encoding byte, then the text
             for (size_t i = 3; i < m.len; ++i)
@@ -635,6 +675,8 @@ void Core::guidanceMoved(const most::View& m) {
     measureInFlight_ = measureLate_ = false;
     measureDue_ = true;
     ++stats_.remeasures;
+    if (cfg_.traceProjection)
+        printf("[HudTerm] 82/%02X guidance moved (52/00 CFF), size query scheduled\n", cfg_.instance);
 }
 
 // A navigation we yield to holds the HUD until its frame goes off and it is quiet (tick): a parked route is quiet too,
@@ -661,16 +703,17 @@ void Core::tick(uint32_t now) {
         printf("[HudTerm] no answer to ImageGetSize in %u ms: still listening, the defaults meanwhile\n",
                (unsigned)cfg_.copyMs);
     }
-    while (status_ == kReady && !inFlight_.empty() && left(inFlight_[0].sentMs, cfg_.replyMs, now) == 0) {
+    while (status_ == kReady && !inFlight_.empty() && left(inFlight_[0].sentMs, replyLimit(inFlight_[0]), now) == 0) {
         InFlight f = inFlight_.front();
         ++stats_.timeouts;
         char why[96];
-        snprintf(why, sizeof(why), "no answer to %03X %s handle %u in %u ms", f.fkt, fktName(f.fkt), f.handle, cfg_.replyMs);
+        snprintf(why, sizeof(why), "no answer to %03X %s handle %u in %u ms", f.fkt, fktName(f.fkt), f.handle, replyLimit(f));
         if (!f.allowTimeout) {
             fail(why, now);
             break;
         }
-        printf("[HudTerm] %s, skipped optional media text\n", why);
+        if (cfg_.handles.hasBitmap(f.handle)) ++bitmapFailures_;
+        printf("[HudTerm] %s, skipped optional call\n", why);
         inFlight_.erase(inFlight_.begin());
         f.sentMs = now;
         expireDropped(now);
@@ -684,10 +727,14 @@ void Core::tick(uint32_t now) {
     }
 }
 
+uint32_t Core::replyLimit(const InFlight& call) const {
+    return call.allowTimeout && cfg_.handles.hasBitmap(call.handle) && cfg_.replyMs > 2000 ? 2000 : cfg_.replyMs;
+}
+
 uint32_t Core::msUntilDeadline(uint32_t now) const {
     uint32_t d = 0xFFFFFFFFu;
     if (status_ == kReady && !inFlight_.empty()) {
-        uint32_t t = left(inFlight_[0].sentMs, cfg_.replyMs, now);
+        uint32_t t = left(inFlight_[0].sentMs, replyLimit(inFlight_[0]), now);
         if (t < d) d = t;
     }
     if (navActive_ && !routeOn_) {
@@ -707,7 +754,7 @@ bool Core::takeStatusChange(Status& s) {
 // ---- HudTerminal ---------------------------------------------------------------------------------------------------
 
 HudTerminal::HudTerminal(const Config& cfg)
-    : core_(cfg), client_(NULL), send_(NULL), sendUser_(NULL), statusCb_(NULL), statusUser_(NULL), running_(false),
+    : instance_(cfg.instance), core_(cfg), client_(NULL), send_(NULL), sendUser_(NULL), statusCb_(NULL), statusUser_(NULL), running_(false),
       stop_(false), clientIdentity_(0) {
     memset(&lastHealth_, 0, sizeof(lastHealth_));
     pthread_mutex_init(&lock_, NULL);
@@ -730,9 +777,9 @@ bool HudTerminal::attach(most::Client& c, bool sending) {
         send_ = &HudTerminal::clientSend;
         sendUser_ = this;
     }
-    if (sending && !c.allowSend(kFBlock, kInst)) return false;
-    return c.addRoute(kFBlock, kInst, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
-           c.addRoute(kGuidanceFBlock, kGuidanceInst, kGuidanceMovedFkt, most::kAny, &HudTerminal::movedTramp, this) &&
+    if (sending && !c.allowSend(kFBlock, instance_)) return false;
+    return c.addRoute(kFBlock, instance_, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
+           (instance_ != kInst || c.addRoute(kGuidanceFBlock, kGuidanceInst, kGuidanceMovedFkt, most::kAny, &HudTerminal::movedTramp, this)) &&
            c.addLinkListener(&HudTerminal::linkTramp, this) && c.addRegistryListener(&HudTerminal::regTramp, this);
 }
 
@@ -834,6 +881,13 @@ uint32_t HudTerminal::textRefusals(uint16_t* lastHandle) const {
     return n;
 }
 
+uint32_t HudTerminal::bitmapFailures() const {
+    pthread_mutex_lock(&lock_);
+    const uint32_t count = core_.bitmapFailures();
+    pthread_mutex_unlock(&lock_);
+    return count;
+}
+
 bool HudTerminal::measuring() const {
     pthread_mutex_lock(&lock_);
     bool m = core_.measuring();
@@ -913,8 +967,10 @@ void HudTerminal::onLink(bool up, uint16_t self) {
 }
 
 void HudTerminal::onRegistry(const std::vector<most::RegistryEntry>& reg) {
-    uint16_t host = terminalHost(reg);
+    uint16_t host = terminalHost(reg, instance_);
     pthread_mutex_lock(&lock_);
+    if (instance_ != kInst && core_.host() != host)
+        printf("[HudTerm] 82/%02X registry host=%04X\n", instance_, host);
     core_.setHost(host, nowMs());
     wake();
     pthread_mutex_unlock(&lock_);
@@ -936,7 +992,19 @@ void HudTerminal::regTramp(const std::vector<most::RegistryEntry>& reg, void* se
 
 bool HudTerminal::clientSend(const most::Msg& m, void* self) {
     HudTerminal* t = static_cast<HudTerminal*>(self);
-    return t->client_ && t->client_->send(m);
+    if (!t->client_) return false;
+    const bool sent = t->client_->send(m);
+    if (m.inst != 2 || m.fkt != kGetSize || m.data.size() != 2) return sent;
+    // The 6WB windscreen HUD may only answer the marked request on transmission 4.
+    // Проекция 6WB может отвечать только на запрос с маркером и типом передачи 4.
+    most::Msg alternate = m;
+    alternate.txType = 4;
+    const bool bare = t->client_->send(alternate);
+    alternate.data.push_back(1);
+    const bool marked = t->client_->send(alternate);
+    printf("[HudTerm] 82/02 ImageGetSize host=%04X handle=0x%02X sent=%d/%d/%d\n",
+           m.dst, rdBe16(&m.data[0]), (int)sent, (int)bare, (int)marked);
+    return sent || bare || marked;
 }
 
 void HudTerminal::syncIdentity(uint32_t identity, uint16_t address) {

@@ -53,10 +53,12 @@ const uint16_t kGuidanceMovedFkt = 0xCFF;
 enum Fkt {
     kSetVisibility = 0x204, kIsVisible = 0x205, kSwitchVisibility = 0x20E, kTextareaSetText = 0x210,
     kSetLineColor = 0x218, kSetLineWidth = 0x219, kSetFillColor = 0x21B, kSetFillMode = 0x21C, kAddPolygon = 0x21D,
-    kAddCircle = 0x21E, kRemoveAllItems = 0x220, kPotentiometerSetValue = 0x227, kGetSize = 0xC04, kAddCircleDiameter = 0xC09
+    kAddCircle = 0x21E, kRemoveAllItems = 0x220, kPotentiometerSetValue = 0x227, kGetSize = 0xC04,
+    kAddBitmap = 0xC05, kAddCircleDiameter = 0xC09
 };
 enum PolyType { kPolyline = 2, kPolygon = 3 };
 enum { kMaxPoints = 99, kMaxTextChars = 32, kMaxHandle = 255 };
+enum { kBitmapDataLimit = 4096 };
 const int32_t kMaxAngle = 7200;   // tenths of a degree; the cluster wraps modulo 3600
 
 inline bool isRingNode(uint16_t a) { return a >= 0x0100 && a <= 0x0FFF; }
@@ -87,7 +89,7 @@ inline const char* fktName(uint16_t f) {
         case 0x300: return "TerminalInterface";
         case 0xC03: return "ImageSetTextareaFormat";
         case kGetSize: return "ImageGetSize";
-        case 0xC05: return "ImageAddBitmap";
+        case kAddBitmap: return "ImageAddBitmap";
         case 0xC06: return "ImageSetPositionRotation";
         case 0xC07: return "AnimationSetGuidingStep";
         case 0xC08: return "CurrentGuidingStep";
@@ -107,19 +109,25 @@ inline void putBe32(std::vector<uint8_t>& v, int32_t x) {
 }
 
 // The host of 82/00 in a registry, or 0 if there is none or it is not a ring node.
-inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg) {
-    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, kInst));
+inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg, uint8_t instance = kInst) {
+    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, instance));
     return (e && isRingNode(e->address)) ? e->address : 0;
 }
 
 // The handles (instances) a cluster's profile lets us use. Handle 0 is never allowed.
 class HandleSet {
 public:
-    HandleSet() { memset(on_, 0, sizeof(on_)); }
+    HandleSet() { memset(on_, 0, sizeof(on_)); memset(bitmap_, 0, sizeof(bitmap_)); }
     void allow(int h) { if (h > 0 && h <= kMaxHandle) on_[h] = true; }
+    void allowBitmap(int h) {
+        allow(h);
+        if (has(h)) bitmap_[h] = true;
+    }
     bool has(int h) const { return h > 0 && h <= kMaxHandle && on_[h]; }
+    bool hasBitmap(int h) const { return has(h) && bitmap_[h]; }
 private:
     bool on_[kMaxHandle + 1];
+    bool bitmap_[kMaxHandle + 1];
 };
 
 // ---- payloads ----
@@ -309,6 +317,9 @@ inline std::string decodeText(const uint8_t* p, size_t n) {
 inline bool payloadShapeOk(uint16_t fkt, const std::vector<uint8_t>& p) {
     size_t n = p.size();
     switch (fkt) {
+        case kAddBitmap:
+            return n > 14 && n <= 10 + kBitmapDataLimit && p[6] == 0x81 && p[7] == 1 && p[8] == 1 &&
+                   rdBe16(&p[10]) && rdBe16(&p[12]);
         case kSetVisibility: return n == 3 && p[2] <= 1;
         case kRemoveAllItems: case kGetSize: return n == 2;
         case kSwitchVisibility: return n == 4;
@@ -335,7 +346,7 @@ struct Call {
     uint16_t fkt;
     std::vector<uint8_t> payload;
     bool afterReplies;
-    bool allowTimeout;       // an idle media label can be skipped if the HUD ignores it
+    bool allowTimeout;       // an optional media label or bitmap call can be skipped if the HUD ignores it
     Call() : fkt(0), afterReplies(false), allowTimeout(false) {}
     Call(uint16_t f, const std::vector<uint8_t>& p, bool barrier = false, bool optional = false)
         : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional) {}
@@ -345,6 +356,7 @@ struct Call {
 // Whether a call keeps every limit: the shape, its handle, and for SwitchVisibility the second handle too.
 inline bool callOk(const Call& c, const HandleSet& allowed) {
     if (!payloadShapeOk(c.fkt, c.payload) || !allowed.has(c.handle())) return false;
+    if (c.fkt == kAddBitmap && !allowed.hasBitmap(c.handle())) return false;
     if (c.fkt == kSwitchVisibility && !allowed.has(rdBe16(&c.payload[2]))) return false;
     return true;
 }

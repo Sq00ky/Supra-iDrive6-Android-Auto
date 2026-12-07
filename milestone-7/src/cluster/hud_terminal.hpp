@@ -81,8 +81,10 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    uint8_t instance;        // MOST HUDTerminal instance / Экземпляр MOST HUDTerminal
+    bool traceProjection;    // 6WB HUD diagnostics / Диагностика проекции 6WB
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false), instance(kInst), traceProjection(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -156,6 +158,7 @@ public:
     bool measuredSize(int& w, int& h) const;
     // TextareaSetText calls the cluster answered with an error (a glyph its font lacks), and the last one's handle.
     uint32_t textRefusals(uint16_t* lastHandle) const;
+    uint32_t bitmapFailures() const { return bitmapFailures_; }
     // A measurement is due or awaited and not yet late: a picture drawn now would be on the last size.
     bool measuring() const { return measureDue_ || (measureInFlight_ && !measureLate_); }
     // How long until tick() has something to do, for the send thread's wait; a large value when nothing is timed.
@@ -166,6 +169,7 @@ public:
 
 private:
     struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
+    uint32_t replyLimit(const InFlight& call) const;
 
     bool nativeReady() const;
     bool wantsNativeBars();
@@ -224,6 +228,7 @@ private:
     uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
+    uint32_t bitmapFailures_;
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.
@@ -252,6 +257,7 @@ public:
     // How many TextareaSetText calls the cluster refused since the start, and the last one's handle: a driver that sent
     // letters the font may lack sends that text again without them. Default 0: a test fake need not implement it.
     virtual uint32_t textRefusals(uint16_t* lastHandle) const { if (lastHandle) *lastHandle = 0; return 0; }
+    virtual uint32_t bitmapFailures() const { return 0; }
 };
 
 // A Core on its own thread. attach() before the client's start(). The listener runs on the terminal's thread with no
@@ -282,6 +288,7 @@ public:
     bool measuring() const;
     bool claim();
     uint32_t textRefusals(uint16_t* lastHandle) const;
+    uint32_t bitmapFailures() const;
     TerminalStats stats() const;
     void logHealth();                             // one line, from main's 60 s loop
 
@@ -306,6 +313,7 @@ private:
     void run();
     void wake();
 
+    const uint8_t instance_;
     Core core_;
     most::Client* client_;
     SendFn send_;

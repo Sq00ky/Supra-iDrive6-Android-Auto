@@ -6,6 +6,8 @@
 #include "cluster/video/bridge.hpp"
 #endif
 #include "cluster/profiles/guidance.hpp"
+#include "cluster/6wb_display.hpp"
+#include "car_config.hpp"
 #include "nbt_env.hpp"
 #ifdef NBT_CLUSTER_VIDEO
 #include "cluster/video_settings.hpp"
@@ -218,7 +220,7 @@ void Core::step(const NavView* in, double now, const char* why_none, bool ended)
     off_ = false;
     NavView v = *in;
     // The road as it is stored in shown_, before anything compares the two (an unnamed road is " ").
-    v.road = utf8Prefix(v.road.empty() ? std::string(" ") : v.road, kMaxRoad);
+    v.road = utf8Prefix(v.road.empty() ? std::string(" ") : v.road, d_.roadCharLimit(kMaxRoad));
     if (!renew_ && renewedStep(v)) {
         renew_ = true;                                 // until it is drawn or cleared
         have_next_ = false;                            // and the time rule judges it from now
@@ -229,7 +231,15 @@ void Core::step(const NavView* in, double now, const char* why_none, bool ended)
         have_next_ = false;                            // the time rule judges afresh
         if (!far && has_shown_) clear("far view off: the guidance moved to the cluster");
     }
-    if (far ? farHold(v, now) : approachHold(v, now)) return;
+    const NavView* shown = isShown(v) ? &shown_ : NULL;
+    d_.prepareStep(v, shown);
+    if (far ? farHold(v, now) : approachHold(v, now)) {
+        if (has_shown_) {
+            const ClusterDisplay::Result r = d_.stepHeld(v, shown, now);
+            if (r != ClusterDisplay::kOk) fail(r);
+        }
+        return;
+    }
     // A snapshot without a distance (0x8006 before its 0x8007): keep the last one rather than flicker "-".
     if (v.dist_text.empty() && has_shown_ && !shown_.dist_text.empty() && shown_.dist_text != "-") {
         v.dist_text = shown_.dist_text;
@@ -434,7 +444,7 @@ KombiNav::KombiNav()
       disabled_session_(false), backoff_until_(0), link_failures_(0), marked_(false), fallback_noted_(false),
       watch_pid_(-1), watch_fd_(-1),
       watch_thread_(false), watch_spawned_(-1e9), watch_failed_logged_(false), watch_fp_(NULL),
-      watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), shadow_(false),
+      watch_method_(-1), watch_method_logged_(-1), graph_(NULL), client_(NULL), terminal_(NULL), wbProjection_(NULL), shadow_(false),
       stopHint_(""), stale_shown_(false), display_(NULL), core_(NULL) {
     pthread_mutex_init(&mu_, NULL);
     pthread_mutex_init(&watch_mu_, NULL);
@@ -444,6 +454,7 @@ KombiNav::~KombiNav() {
     stop();
     delete core_;
     delete display_;
+    delete wbProjection_;
     delete terminal_;
     delete client_;
     delete graph_;
@@ -558,7 +569,8 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "unsupported Guidance endpoint, or a changed instance handle: NBT_KOMBI_NAV_HANDLE";
         return true;
     }
-    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15") || !strcmp(id, "6wa-f30")) {
+    const bool wb = !strcmp(id, "6wb");
+    if (wb || !strcmp(id, "6wa") || !strcmp(id, "6wa-f15") || !strcmp(id, "6wa-f30")) {
         if (!most) {
             printf("[KombiNav] NBT_CLUSTER=%s: no MOST client to send through: cluster arrows disabled\n", id);
             return false;
@@ -567,43 +579,72 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         shadow_ = h && *h && strcmp(h, "on") != 0;
         if (shadow_ && strcmp(h, "log") != 0)
             printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
-        hudterm::HudProfile p = hudterm::k6wa;
-        if (!strcmp(id, "6wa-f15")) p = hudterm::k6waF15;
-        if (!strcmp(id, "6wa-f30")) p = hudterm::k6waF30;
-        hudterm::applyHudEnv(p);
-        printf("[KombiNav] HUD %s: start canvas %d,%d-%d,%d glyph %d,%d-%d,%d fill %u (fitted to the cluster's own "
-               "picture buffer at start; NBT_HUD_CANVAS/GLYPH/FILL pin it)\n",
-               p.name, p.canvas.x0, p.canvas.y0, p.canvas.x1, p.canvas.y1,
-               p.glyph.x0, p.glyph.y0, p.glyph.x1, p.glyph.y1, (unsigned)p.fill);
         hudterm::Config c;
-        c.handles = hudterm::handlesOf(p);
-        c.navFrame = p.frame;
-        c.nativeBars = !shadow_ && hudterm::compactNativeBarProfile(p);
-        c.logBatches = !shadow_;
-        // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
-        c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
-        c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
-        if (p.panelBeforeText) {
-            settings_.show_departure = true;
+        hudterm::HudProfile p = hudterm::k6wa;
+        Hud6wbMode wbMode = k6wbHudOff;
+        if (wb) {
+            const Hud6wbMode preference = hud6wbPreference();
+            const std::string& model = carConfig().model;
+            wbMode = hud6wbMode(preference, model);
+            c = Display6wb::config(wbMode);
+            if (shadow_) c.measureHandle = 0;
+            printf("[KombiNav] 6WB HUD preference=%s model='%s' mode=%s target=%s\n",
+                   k6wbHudValues[preference], model.c_str(), k6wbHudValues[wbMode],
+                   wbMode == k6wbHudF11 ? "82/00+82/02" : wbMode == k6wbHudF30 ? "82/00 switched by iDrive" : "cluster only");
+            settings_.hud_bar = envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
             settings_.clear_route_end = true;
+            settings_.junction = false;
+            settings_.dist_chars = 5;
+        } else {
+            if (!strcmp(id, "6wa-f15")) p = hudterm::k6waF15;
+            if (!strcmp(id, "6wa-f30")) p = hudterm::k6waF30;
+            hudterm::applyHudEnv(p);
+            printf("[KombiNav] HUD %s: start canvas %d,%d-%d,%d glyph %d,%d-%d,%d fill %u (fitted to the cluster's own "
+                   "picture buffer at start; NBT_HUD_CANVAS/GLYPH/FILL pin it)\n",
+                   p.name, p.canvas.x0, p.canvas.y0, p.canvas.x1, p.canvas.y1,
+                   p.glyph.x0, p.glyph.y0, p.glyph.x1, p.glyph.y1, (unsigned)p.fill);
+            c.handles = hudterm::handlesOf(p);
+            c.navFrame = p.frame;
+            c.nativeBars = !shadow_ && hudterm::compactNativeBarProfile(p);
+            // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
+            c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
+            c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
+            if (p.panelBeforeText) {
+                settings_.show_departure = true;
+                settings_.clear_route_end = true;
+            }
+            settings_.hud_bar = p.distanceBar && envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
         }
-        settings_.hud_bar = p.distanceBar && envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
+        c.logBatches = !shadow_;
         terminal_ = new hudterm::HudTerminal(c);   // never deleted before exit once attached: the client calls it
         if (!most->requireConsumer("HUDTerminal", terminal_->attach(*most, !shadow_) && terminal_->start())) {
             printf("[KombiNav] cannot attach the HUDTerminal to the MOST client: cluster arrows disabled\n");
             return false;
         }
-        display_ = new Hud6waDisplay(*terminal_, p, shadow_);
+        if (wb) {
+            hudterm::Port* projection = NULL;
+            if (wbMode == k6wbHudF11) {
+                hudterm::Config secondary = Display6wb::config(wbMode, true);
+                secondary.logBatches = !shadow_;
+                if (shadow_) secondary.measureHandle = 0;
+                wbProjection_ = new hudterm::HudTerminal(secondary);
+                if (wbProjection_->attach(*most, !shadow_) && wbProjection_->start()) projection = wbProjection_;
+                else printf("[KombiNav] 6WB HUD 82/02 unavailable, using cluster only\n");
+            }
+            display_ = new Display6wb(*terminal_, shadow_, NULL, wbMode, projection);
+        }
+        else display_ = new Hud6waDisplay(*terminal_, p, shadow_);
         target_ = "HUDTerminal 82/00 on MOST";
         stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
         return true;
     }
-    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30): cluster arrows disabled\n", id);
+    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30, 6wb): cluster arrows disabled\n", id);
     return false;
 }
 
 void KombiNav::logHealth() {
     if (terminal_) terminal_->logHealth();
+    if (wbProjection_) wbProjection_->logHealth();
 }
 
 namespace {
