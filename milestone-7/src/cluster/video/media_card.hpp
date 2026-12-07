@@ -47,7 +47,7 @@ namespace card {
 // The Supra cluster darkens the left part of the map area towards its tachometer ring (a fade that reaches about
 // 90 px into this canvas; HMIEmu IC_MID 006_001_002), and leaves the right, top and bottom alone: the content starts
 // at MarginLeft and runs to MarginRight from the right edge.
-enum { Width = 522, Height = 313, Margin = 26, MarginLeft = 96, MarginRight = 14, ArtSize = 224, MaxText = 160,
+enum { Width = 522, Height = 313, Margin = 26, MarginLeft = 60, MarginRight = 14, ArtSize = 264, MaxText = 160,
        MaxArtBytes = 600 * 1024 };
 enum Style { Minimal = 1, SquareArt = 2 };
 

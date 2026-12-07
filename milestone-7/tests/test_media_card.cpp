@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
             render(ar, &jpg, px, Width * 4);
             // right-aligned: ink near the right edge of the text column, none at its far left
             CHECK(lit(Width - MarginRight - 60, (Height - ArtSize) / 2, Width - MarginRight, (Height - ArtSize) / 2 + 40) > 200);
-            CHECK(lit(tx, (Height - ArtSize) / 2 + 4, tx + 30, (Height - ArtSize) / 2 + 34) == 0);
+            CHECK(lit(tx, (Height - ArtSize) / 2 + 4, tx + 12, (Height - ArtSize) / 2 + 34) == 0);
             save(dir, "square_ar");
             Info mix = make(Minimal, "\xD0\x9A\xD0\xB8\xD0\xBD\xD0\xBE \xE2\x80\x94 \xD0\x93\xD1\x80\xD1\x83\xD0\xBF\xD0\xBF\xD0\xB0 \xD0\xBA\xD1\x80\xD0\xBE\xD0\xB2\xD0\xB8",  // Кино — Группа крови
                             "\xEB\xB0\xA9\xED\x83\x84\xEC\x86\x8C\xEB\x85\x84\xEB\x8B\xA8 \xF0\x9F\x8E\xB5",   // 방탄소년단 🎵
