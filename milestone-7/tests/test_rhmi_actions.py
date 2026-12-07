@@ -47,7 +47,7 @@ assert english[text_models[speech.get('textModel')]] == speech.get('text')
 row = next(c for c in main.iter('button') if c.get('text') == 'Cluster map profile')
 link = main.find(f"actions/hmiAction[@id='{row.get('action')}']")
 picker = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
-assert picker.get('parentId') == '14' and picker.get('textModel') == row.get('model')
+assert picker.get('parentId') == '25' and picker.get('textModel') == row.get('model')
 assert english[text_models[row.get('model')]] == row.get('text')
 choices = list(picker.iter('radiobutton'))
 assert [c.get('text') for c in choices] == ['Off', 'Automatic', 'Toyota Supra (J29)', 'BMW G30', 'Rolls-Royce IC High HUD', 'BMW F-series 6WB HUD', 'BMW F-series 6WB HUD (NBT layout)']
@@ -57,7 +57,7 @@ for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
     assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 
-# The radio tile checkbox is opt-in: it must exist on the Settings page, be wired to its own handler and restart
+# The radio tile checkbox is opt-in: it must exist on the Settings > Audio page, be wired to its own handler and restart
 # nbt-aad on the way out like every other Settings control.
 radio = next(c for c in main.iter('checkbox') if c.get('text') == 'Show iDrive radio in Android Auto')
 assert handlers[radio.get('action')] == 'onRadioTileToggle'
@@ -65,7 +65,7 @@ assert english[text_models[radio.get('textModel')]] == radio.get('text')
 restart = next(c for c in main.iter('button') if c.get('text') == 'Restart iDrive')
 assert handlers[restart.get('action')] == 'onIrebootRow'
 assert english[text_models[restart.get('model')]] == restart.get('text')
-settings = next(s for s in main.find('hmiStates') if s.get('id') == '14')
+settings = next(s for s in main.find('hmiStates') if s.get('id') == '23')   # Settings > Audio
 assert radio in list(settings.iter('checkbox')), 'radio tile checkbox is not on the Settings page'
 assert 'kRadioTileFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0], \
     'the radio tile flag is not in kSettingsFlags: leaving Settings would not restart nbt-aad'

@@ -11,10 +11,15 @@
 //                                       the row reads "Connecting..." / "Open Android Auto" with the daemon state
 //   Force Stop          (raAction 22) - "quit", then SIGTERM after 3 s, SIGKILL after 10 s
 //   Restart             (raAction 23) - Force Stop, then Start
-//   Settings            (hmiAction 80 -> hmiState 14) - the checkboxes (rhmiapp-39: they were rows of hmiState 10
-//                                       before, which kept the menu long); the app refreshes their models on focus
+//   Settings            (hmiAction 80 -> hmiState 14) - five rows, one per submenu: Connection, Audio, Screen &
+//                                       controls, Cluster & HUD, Diagnostics. Each is a child state of 14, so BACK
+//                                       returns to it; the checkboxes and the deeper pages that used to sit on one
+//                                       flat page live there (rhmiapp-39: they were rows of hmiState 10 before, which
+//                                       kept the menu long; rhmiapp-107 split the page). The app refreshes the rows of
+//                                       whichever page iDrive shows, on that page's focus notification
 //   About               (hmiAction 25 -> hmiState 12) - one Richtext text, XML only
-//   Restart iDrive      (raAction 490, Settings page) - reboots the head unit through OnOffDSICommander ecureset;
+//   Restart iDrive      (raAction 490, Settings > Diagnostics) - reboots the head unit through
+//                                       OnOffDSICommander ecureset;
 //                                       two presses, refused while moving / during a software update
 //                                       (rhmiapp/idrive_reboot.hpp; docs/idrive-reboot.md)
 // When the phone connects after Start, the app sends iDrive back to the main menu (focusEvent 50 -> NativeStateID 1,
@@ -246,11 +251,20 @@ const unsigned    kEntryTextModel = 3;       // <entryButton model="3"> = textId
 const unsigned    kTextDefault    = 1;       // "Android Auto"           (NbtAad_ALL_Texts.zip, make_db.py)
 const unsigned    kTextConnecting = 2;       // "Android Auto: Connecting..."
 const unsigned    kStatusPollMs   = 1000;
-// Android Auto menu (NbtAad.xml): hmiState 10 with three rows, plus the Settings row (hmiState 14, the checkboxes)
-// and the About row (hmiState 12). Both sub-pages are pure XML (hmiAction 80 / 25); only the Settings page has a focus
-// handler here, to refresh the twelve checkbox models whenever it is shown.
+// Android Auto menu (NbtAad.xml): hmiState 10 with three rows, plus the Settings row (hmiState 14, the hub of the
+// five Settings submenus) and the About row (hmiState 12). All of it is pure XML navigation (hmiAction 80 / 25 /
+// 1555-1559); the focus handlers here only refresh the models of the page iDrive shows, so a box reads the saved flag
+// the moment its page opens, however it was reached.
 const unsigned    kMenuState      = 10;      // <hmiState id="10">
-const unsigned    kSettingsState  = 14;      // <hmiState id="14" parentId="10">, "Settings": the checkboxes
+const unsigned    kSettingsState  = 14;      // <hmiState id="14" parentId="10">, "Settings": the five submenu rows
+// The five Settings submenus (rhmiapp-107), each a child state of 14 so BACK lands back on Settings. They are the last
+// states in NbtAad.xml: the framework numbers plugin states 50000 + XML order, so 10 (50000) and 13 (50002) must not
+// move and every page added here sits above them.
+const unsigned    kSettingsConnState    = 22;  // <hmiState id="22" parentId="14">, "Connection"
+const unsigned    kSettingsAudioState   = 23;  // <hmiState id="23" parentId="14">, "Audio"
+const unsigned    kSettingsScreenState  = 24;  // <hmiState id="24" parentId="14">, "Screen & controls"
+const unsigned    kSettingsClusterState = 25;  // <hmiState id="25" parentId="14">, "Cluster & HUD"
+const unsigned    kSettingsDiagState    = 26;  // <hmiState id="26" parentId="14">, "Diagnostics"
 const unsigned    kActStart       = 21;      // <raAction id="21"/> row "Start Android Auto"
 const unsigned    kActStop        = 22;      // <raAction id="22"/> row "Force Stop"
 const unsigned    kActRestart     = 23;      // <raAction id="23"/> row "Restart"
@@ -3486,10 +3500,13 @@ bool onRestartRow(void*, const bmw::Parcel&) {
 }
 
 // ---- restart after a Settings change (rhmiapp-68, settings_watch.hpp) ----------------------------------------------
-// Snapshot of every checkbox when the Settings page is entered; compared when iDrive comes back to the Android Auto
+// Snapshot of every checkbox when the Settings hub is entered; compared when iDrive comes back to the Android Auto
 // main page. Anything different and nbt-aad running = Restart (the same path as the Restart row), so a change applies
 // at once instead of "at the next Start / Restart". The snapshot stays pending if Settings is left another way (a hard
 // key), and is compared the next time the main page shows. NBT_SETTINGS_RESTART=0 in nbt-aad.env turns it off.
+// The five submenus (rhmiapp-107) belong to the same visit: opening one does not re-snapshot (settingsPageEntered()
+// keeps the pending snapshot) and closing one does not compare, so a change made on any page under Settings still
+// restarts nbt-aad exactly once, on the way out to the menu.
 const char* const kSettingsFlags[] = {
     kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kAnyDistFlag, kNoLogFlag,
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
@@ -3591,10 +3608,11 @@ bool onMenuFocus(void*, const bmw::Parcel& p) {
     return true;
 }
 
-// Settings page (hmiState 14, rhmiapp-39): pure XML navigation (hmiAction 80 -> state 14), like the About page. The
-// Settings controls are initialized by the status poll and updated when toggled. The focus callback only handles
-// screen ownership and takes the settings snapshot for the restart decision.
-// Favourites bar switch (rhmiapp-98): one checkbox on the Settings page, no submenu. It reads
+// Settings hub (hmiState 14, rhmiapp-39, submenus rhmiapp-107): pure XML navigation (hmiAction 80 -> state 14), like the
+// About page; its five rows are hmiActions 1555-1559. The hub itself holds no control, so this callback handles screen
+// ownership and takes the settings snapshot for the restart decision, and still refreshes every model once (cheap, and
+// it keeps the models right before the first submenu opens). Each submenu refreshes its own rows on its own focus.
+// Favourites bar switch (rhmiapp-98): one checkbox on Settings > Screen & controls. It reads
 // "Disable Favorites Bar" and is ticked exactly when the disabled marker exists - the file is the state, the tick
 // only reflects it, the same rule every other row on this page follows.
 void showFavouriteBar(bmw::PluginApp* app) {
@@ -3631,6 +3649,67 @@ bool onHudCyrillicToggle(void*,const bmw::Parcel&) {
     if(g_app)showHudCyrillic(g_app);
     return true;
 }
+// ---- Settings submenus (rhmiapp-107) -------------------------------------------------------------------------------
+// Settings (state 14) is a hub of five rows; each row opens a child page of 14. The controls keep the ids, models and
+// actions they had on the flat page, so the saved flags, the handlers and the restart-on-exit snapshot (kSettingsFlags,
+// settingsBackOnMainPage) are unchanged: the snapshot is taken when the hub is entered and compared when iDrive is back
+// on the menu, not when a submenu is opened, so a change made anywhere under Settings still restarts nbt-aad once.
+// A page refreshes its own rows from their flag files when it takes the focus, the way the hub used to refresh all of
+// them, so a box shows the saved value the moment iDrive opens its page.
+void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
+    if (!app) return;
+    switch (state) {
+    case kSettingsConnState:      // Connection
+        showAutostart(app);
+        showUsbAa(app);
+        showWfdOnly(app);
+        showPhoneGps(app);
+        showCpCompat(app);
+        break;
+    case kSettingsAudioState:     // Audio
+        showNativeAudio(app);
+        showLciMedia(app);
+        showNavPromptOwn(app);
+        showSpeechBt(app);
+        showBrowserEnt(app);
+        showRadioTile(app);
+        break;
+    case kSettingsScreenState:    // Screen & controls
+        showMenuIdrive(app);
+        showGestureMute(app);
+        showFavouriteBar(app);
+        showDriveMode(app);
+        showWarnings(app);
+        break;
+    case kSettingsClusterState:   // Cluster & HUD
+        showKombiNav(app);
+        showAnyDist(app);
+        showHudCyrillic(app);
+        break;
+    case kSettingsDiagState:      // Diagnostics
+        showUsbLog(app);
+        showNoLog(app);
+        break;
+    default:
+        break;
+    }
+}
+
+// Focus notification of one Settings submenu (addFocusHandler(state, &onSettingsSubFocus<kXxxState>)). The Parcel only
+// says gained / lost, the page itself is in the template argument.
+template <unsigned State>
+bool onSettingsSubFocus(void*, const bmw::Parcel& p) {
+    bool f = false;
+    p.readBool(f);
+    // iDrive is in our menu here: inOurMenu() must keep holding (rhmiapp-32/37). The overlay watch is not told, as on
+    // the deeper Settings pages (19/20/21/54): opening a page is driver input, so its context is not a car overlay.
+    g_settingsFocused = f;
+    if (!f) return true;
+    g_colourFocused = false;
+    refreshSettingsPage(State, g_app);
+    return true;
+}
+
 bool onSettingsFocus(void*, const bmw::Parcel& p) {
     bool f = false;
     p.readBool(f);
@@ -3668,7 +3747,7 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         showLciMedia(g_app);
         showCpCompat(g_app);
         showSpeechBt(g_app);
-        alog("settings: thirteen checkbox models refreshed");
+        alog("settings: all checkbox models refreshed (hub)");
     }
     if (g_app) showFavouriteBar(g_app);  // Refresh the externally editable Favorites marker on re-entry.
     return true;
@@ -3691,6 +3770,14 @@ void addAction(bmw::PluginApp* self, unsigned id, bool (*stub)(void*, const bmw:
     d.object = self;
     d.stub = stub;
     self->addHandler(id, d);
+}
+
+// Focus handler of one hmiState (same shape as the blocks in appOnInit, for the pages that need nothing else).
+void addFocusHandler(bmw::PluginApp* self, unsigned state, bool (*stub)(void*, const bmw::Parcel&)) {
+    bmw::ActionDelegate d;
+    d.object = self;
+    d.stub = stub;
+    self->addHandler(state, kHandlerFocus, d);
 }
 
 bool appOnInit(bmw::PluginApp* self) {
@@ -3754,10 +3841,16 @@ bool appOnInit(bmw::PluginApp* self) {
         d.object = self;
         d.stub = &onMenuFocus;
         self->addHandler(kMenuState, 1, d);
-        bmw::ActionDelegate s;                           // Settings page: refresh the checkbox models, hold accounting
+        bmw::ActionDelegate s;                           // Settings hub: snapshot for the restart, hold accounting
         s.object = self;
         s.stub = &onSettingsFocus;
         self->addHandler(kSettingsState, kHandlerFocus, s);
+        // Settings submenus (rhmiapp-107): each page refreshes its own rows when iDrive shows it.
+        addFocusHandler(self, kSettingsConnState, &onSettingsSubFocus<kSettingsConnState>);
+        addFocusHandler(self, kSettingsAudioState, &onSettingsSubFocus<kSettingsAudioState>);
+        addFocusHandler(self, kSettingsScreenState, &onSettingsSubFocus<kSettingsScreenState>);
+        addFocusHandler(self, kSettingsClusterState, &onSettingsSubFocus<kSettingsClusterState>);
+        addFocusHandler(self, kSettingsDiagState, &onSettingsSubFocus<kSettingsDiagState>);
         bmw::ActionDelegate cluster;
         cluster.object = self;
         cluster.stub = &onClusterFocus;

@@ -18,7 +18,7 @@ assert len(by_id) == len(states), 'duplicate state id'
 # manufacturer choice has its own page.
 assert '16' not in by_id and '17' not in by_id, 'favourites submenu should be gone'
 assert by_id['15'].get('text') == 'Version'
-assert by_id['18'].get('text') == 'Car manufacturer' and by_id['18'].get('parentId') == '14'
+assert by_id['18'].get('text') == 'Car manufacturer' and by_id['18'].get('parentId') == '22'   # Settings > Connection
 rows = [c for c in app.iter('checkbox') if c.get('text') == 'Disable Favorites Bar']
 assert len(rows) == 1, 'the Disable Favorites Bar checkbox is missing'
 assert len([c for c in by_id['18'].iter('radiobutton')]) == 5, 'manufacturer page needs five radios'

@@ -28,7 +28,9 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100001: "Rolls-Royce IC High HUD", 100002: "BMW F-series 6WB HUD",
          100003: "BMW F-series 6WB HUD (NBT layout)",
          100009: "Cluster panel", 100010: "Day and time when no song plays",   # Cluster panel page (state 20) and its day/time box
-         100011: "Media card style", 100012: "Media card instead of map (no route)", 100013: "Minimal", 100014: "Square art",   # media card style page (state 21)
+         100011: "Media card style", 100012: "Media card instead of map (needs Cluster map profile)", 100013: "Minimal", 100014: "Square art",   # media card style page (state 21)
+         100015: "Connection", 100016: "Audio", 100017: "Screen & controls", 100018: "Cluster & HUD",
+         100019: "Diagnostics",   # 100015-100019 = the five Settings submenu rows / page titles (rhmiapp-107)
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -261,6 +263,35 @@ LANG_TEXTS = {
         408: "Серия F (6WA-F15)",
     }
 }
+# Settings submenus (rhmiapp-107): the five page rows / titles, and the media card box that names the cluster map
+# profile it needs. ASCII only, like the overrides above. Order: de, es, fr, it, pt, ru, pl, hu, tr.
+SUBMENU_TEXTS = {
+    100015: ("Verbindung", "Conexion", "Connexion", "Connessione", "Ligacao", "Подключение", "Polaczenie",
+             "Kapcsolat", "Baglanti"),
+    100016: ("Audio", "Audio", "Audio", "Audio", "Audio", "Звук", "Dzwiek", "Hang", "Ses"),
+    100017: ("Display & Bedienung", "Pantalla y controles", "Ecran et commandes", "Schermo e comandi",
+             "Ecra e controlos", "Экран и управление", "Ekran i sterowanie", "Kijelzo es vezerles",
+             "Ekran ve kontroller"),
+    100018: ("Kombi & HUD", "Cuadro y HUD", "Combine et HUD", "Quadro e HUD", "Quadrante e HUD", "Приборка и HUD",
+             "Zegary i HUD", "Muszerfal es HUD", "Gosterge ve HUD"),
+    100019: ("Diagnose", "Diagnostico", "Diagnostic", "Diagnostica", "Diagnostico", "Диагностика", "Diagnostyka",
+             "Diagnosztika", "Teshis"),
+}
+SUBMENU_LANGS = ("de", "es-ES", "fr-FR", "it", "pt", "ru", "pl", "hu", "tr")
+for _i, _lang in enumerate(SUBMENU_LANGS):
+    for _id, _row in SUBMENU_TEXTS.items():
+        LANG_TEXTS.setdefault(_lang, {})[_id] = _row[_i]
+MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
+              "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",
+              "fr-FR": "Carte media sans itineraire (profil de carte requis)",
+              "it": "Scheda media senza percorso (serve un profilo mappa)",
+              "pt": "Cartao de midia sem rota (requer perfil de mapa)",
+              "ru": "Медиакарточка без маршрута (нужен профиль карты)",
+              "pl": "Karta multimediow bez trasy (wymaga profilu mapy)",
+              "hu": "Mediakartya utvonal nelkul (kartenprofil szukseges)",
+              "tr": "Rota yokken medya karti (harita profili gerekir)"}
+for _lang, _text in MEDIA_CARD.items():
+    LANG_TEXTS[_lang][100012] = _text
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:

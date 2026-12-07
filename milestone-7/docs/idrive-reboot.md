@@ -1,6 +1,7 @@
 # "Restart iDrive": `OnOffDSICommander ecureset` and why it is safe
 
-The Settings page has a **Restart iDrive** row (raAction 490, `rhmiapp/idrive_reboot.hpp`). It reboots the head
+The Settings page has a **Restart iDrive** row on **Settings > Diagnostics** (raAction 490, `rhmiapp/idrive_reboot.hpp`).
+It reboots the head
 unit with the unit's own command:
 
 ```

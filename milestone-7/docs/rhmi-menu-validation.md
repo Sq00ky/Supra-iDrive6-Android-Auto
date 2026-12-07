@@ -73,3 +73,39 @@ USB hardware are not emulated; IDEmu returns an explicit unsupported error for
 typed native windows. Daemon survival does not establish video rendering.
 Firmware, framework libraries, plugin binaries, screenshots and private
 captures are not included with these source changes.
+
+## Settings submenus (rhmiapp-107)
+
+The Settings page was one flat list of 32 rows. It is now a hub of five rows, each a child `hmiState` of 14, so BACK
+always returns to Settings:
+
+```
+14 Settings (hub)
+├ 22 Connection        Start automatically, Android Auto over USB, Use WiFi Direct, Use Phone GPS,
+│                      CarPlay compatibility, Car manufacturer > (18)
+├ 23 Audio             Native Audio, Native media controls, Nav prompts in Music, Prompts on car radio,
+│                      Disable Entertainment source, Show iDrive radio
+├ 24 Screen & controls MENU key opens iDrive, 2-finger gesture, Disable Favorites Bar,
+│                      Show driving mode changes, Show iDrive warnings
+├ 25 Cluster & HUD     Navigation in cluster/HUD, Directions at any distance, Extended characters,
+│                      Cluster map profile > (19), HUD profiles > (54), Cluster panel > (20 -> 21)
+└ 26 Diagnostics       Save logs to USB, Disable logging, Install/Check/Uninstall PF Rules, Restart iDrive
+```
+
+Every row kept its component id, model id and action id, so the flag files, the action handlers and the
+restart-on-exit snapshot are unchanged: the snapshot is still taken when the hub takes the focus and compared when
+iDrive is back on the Android Auto menu, so a change made on any page under Settings restarts nbt-aad once. Each page
+refreshes its own rows from its focus notification, so the boxes read the saved flags when the page opens.
+
+New ids: `hmiState` 22-26, buttons 1560-1564, `hmiAction` 1555-1559, `textIdModel` 1600-1604, text ids 100015-100019
+(`Connection`, `Audio`, `Screen & controls`, `Cluster & HUD`, `Diagnostics`). Text 100012 now reads "Media card instead
+of map (needs Cluster map profile)". The five states are appended after every existing state: plugin state ids are
+50000 + XML order, so state 13 still reports 50002.
+
+Static checks (no car): the XML parses (`xml.etree`), every id is unique, every model / action / textId / hmiAction
+target resolves, every text id exists in all 13 languages, all 32 rows of the old page are on exactly one page, and
+every state has a back path to the menu no deeper than Settings -> page -> page. `tests/test_text_ids.py` and
+`tests/test_settings_refresh.py` pass unchanged; `tests/test_rhmi_actions.py` and `tests/test_favourite_resources.py`
+still assert the old flat layout (`parentId` 14 for states 18/19, the radio checkbox inside state 14) and need those
+three assertions retargeted to 22 / 25 / 23. The C++ compiles host-side with `g++ -fsyntax-only -Wall -Wextra`.
+Nothing here has been run on a head unit or in IDEmu yet.
