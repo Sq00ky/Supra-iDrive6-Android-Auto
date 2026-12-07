@@ -2387,6 +2387,17 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         s->postKeyEvent(ev.keycode, ev.down != 0);
         return;
     }
+    // NBT_MEDIA_RETURNS_AA=1 (experimental, #434 follow-up): the MEDIA hard key forces Android Auto back to the front
+    // (the same strong re-show as selecting the iDrive AA entry: g_showReq -> force_show), from any screen - including
+    // while iDrive owns it (FM), which is why this sits BEFORE the g_inputToPhone gate below. It does not return: when
+    // Android Auto owns the screen the press still flows to the normal MEDIA handling further down. Off by default so
+    // it does not change the exit behaviour (cf. #130). The log line also tells us whether a MEDIA press even reaches
+    // us while iDrive is on top (if it does not print from FM, iDrive consumes the key and no daemon fix is possible).
+    if (ev.kind == 1 && ev.down && ev.what && !strcmp(ev.what, "MEDIA") && nbt::envFlag("NBT_MEDIA_RETURNS_AA") == 1) {
+        g_showReq = 1;
+        printf("[Knob] MEDIA: NBT_MEDIA_RETURNS_AA on -> forcing Android Auto to front (g_showReq), g_inputToPhone=%d\n",
+               (int)g_inputToPhone);
+    }
     if (!g_inputToPhone) return;   // knob drives iDrive while it owns the screen
     // NBT_USB_OFFER: a knob push while the "switch to USB?" popup is up answers it; that push (down, repeats and up)
     // never reaches the phone.
@@ -3233,6 +3244,14 @@ int main(int argc, char* argv[]) {
             g_userExit = 0;
             g_carExit = 0;
             if (act) g_session.postVideoFocus(true);     // phone resumes projecting (it may have paused while native)
+            // NBT_MEDIA_RETURNS_AA=1 (experimental, #360 / #434 follow-up): coming back to Android Auto does not
+            // reclaim the speakers when a native source (FM) took them while we were away - the screen returns but FM
+            // keeps playing. refocus() rebuilds our audioconn high-sync connection (the same call used when the mic
+            // closes), which pulls the sink back to the browser source. Only meaningful with a live session (act).
+            if (act && g_browserAudio && nbt::envFlag("NBT_MEDIA_RETURNS_AA") == 1) {
+                printf("[Focus] back to Android Auto: reclaiming the audio source (refocus)\n");
+                g_browserAudio->refocus("back to Android Auto");
+            }
             printf("[Focus] iDrive entry selected: back to Android Auto%s\n", act ? "" : " (no phone session yet)");
             force_show = true;                           // re-assert even if we think it is up (HMI may have reordered layers)
             if (was_park) { park_dismissed = true; printf("[Park] Android Auto chosen during park assist: kept until it ends\n"); }
