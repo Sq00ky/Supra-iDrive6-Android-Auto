@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Android Auto for BMW iDrive 6 &amp; Toyota Supra | NBT-AAD</title>
+<meta name="description" content="NBT-AAD runs Android Auto natively on iDrive 6 (NBT Evo) in BMW F- and G-series, MINI and the Toyota Supra, with navigation in the HUD. Free, always: no MMI box, no activation fee.">
+<meta name="theme-color" content="#060708">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Saira:wdth,wght@75..125,400..800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap">
+<style>
+:root{--bg:#060708;--bg2:#0c0e10;--bg3:#13161a;--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.16);
+  --t1:#f4f2ee;--t2:rgba(244,242,238,.72);--t3:rgba(244,242,238,.48);--amb:#ffb13d;--amb2:#ffc463;--amb-ink:#1d1200;--glow:255,48,80;
+  --nav-h:66px;--wrap:1240px}
+*{box-sizing:border-box}
+html{background:var(--bg);color-scheme:dark}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+body{margin:0;background:var(--bg);color:var(--t1);font:400 17px/1.6 "Source Sans 3",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
+img{max-width:100%;display:block}
+:focus-visible{outline:2px solid var(--amb);outline-offset:3px;border-radius:6px}
+.wrap{max-width:var(--wrap);margin:0 auto;padding:0 40px}
+.disp{font-family:"Saira",sans-serif;font-variation-settings:"wdth" 88}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ---------- nav ---------- */
+.nav{position:sticky;top:0;z-index:50;height:var(--nav-h);background:rgba(6,7,8,.82);backdrop-filter:saturate(1.3) blur(14px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;align-items:center;gap:30px;height:100%}
+.brand{font:700 20px/1 "Saira",sans-serif;letter-spacing:.03em;text-decoration:none;font-variation-settings:"wdth" 110;white-space:nowrap}
+.brand b{color:var(--amb)}
+.links{display:flex;align-items:center;gap:4px;margin-left:auto}
+.links a{padding:8px 12px;border-radius:999px;text-decoration:none;font-size:15.5px;color:var(--t2);transition:color .15s,background .15s}
+.links a:hover{color:var(--t1);background:rgba(255,255,255,.05)}
+.links a[aria-current="page"]{color:var(--t1);background:rgba(255,255,255,.08)}
+.links a.donate{color:var(--amb)}
+.links a.donate[aria-current="page"]{background:rgba(255,177,61,.14)}
+.gh{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;text-decoration:none;font-size:14.5px;font-weight:600;box-shadow:inset 0 0 0 1px var(--line2);white-space:nowrap}
+.gh:hover{box-shadow:inset 0 0 0 1px var(--t2)}
+.gh svg{width:16px;height:16px}
+.menu-btn{display:none;margin-left:auto;padding:8px 14px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line2);font-weight:600;font-size:15px}
+
+/* ---------- shared bits ---------- */
+.btn{display:inline-flex;align-items:center;gap:10px;padding:15px 24px;border-radius:999px;font:600 16px/1 "Saira",sans-serif;letter-spacing:.03em;text-decoration:none;text-transform:uppercase;font-variation-settings:"wdth" 100;transition:background .15s,box-shadow .15s,transform .15s}
+.btn.pri{background:var(--amb);color:var(--amb-ink)}
+.btn.pri:hover{background:var(--amb2);transform:translateY(-1px)}
+.btn.sec{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.28)}
+.btn.sec:hover{box-shadow:inset 0 0 0 1.5px #fff}
+.btn.sm{padding:11px 18px;font-size:14px}
+.btn svg{width:18px;height:18px}
+.label{font:600 13px/1 "Saira",sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--amb)}
+.h2{margin:14px 0 0;font:700 clamp(36px,4.4vw,62px)/.98 "Saira",sans-serif;text-transform:uppercase;letter-spacing:-.005em;font-variation-settings:"wdth" 86;text-wrap:balance}
+.lede{margin:18px 0 0;color:var(--t2);font-size:19px;max-width:36em;text-wrap:pretty}
+.more{display:inline-flex;align-items:center;gap:8px;margin-top:26px;font:600 15px/1 "Saira",sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--amb);text-decoration:none}
+.more:hover{color:var(--amb2)}
+.more svg{width:16px;height:16px;transition:transform .15s}
+.more:hover svg{transform:translateX(3px)}
+section{padding:110px 0}
+.band{background:var(--bg2);border-block:1px solid var(--line)}
+.shot{position:relative;border-radius:22px;overflow:hidden;background:var(--bg3);box-shadow:0 0 0 1px var(--line)}
+.shot img{width:100%;height:100%;object-fit:cover}
+.shot figcaption{position:absolute;left:14px;bottom:12px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.6);font-size:12.5px;color:var(--t2);backdrop-filter:blur(6px)}
+.copy{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;background:rgba(255,255,255,.08);font-size:13.5px;font-weight:600;transition:background .15s}
+.copy:hover{background:rgba(255,255,255,.14)}
+.copy.done{background:var(--amb);color:var(--amb-ink)}
+.free-line{display:flex;gap:12px;align-items:baseline;font-size:15.5px;color:var(--t2)}
+.free-line b{flex:none;font:700 13px/1 "Saira";letter-spacing:.14em;text-transform:uppercase;color:var(--amb);padding:6px 10px;border-radius:999px;box-shadow:inset 0 0 0 1px rgba(255,177,61,.45)}
+code{font:.86em "JetBrains Mono",monospace;color:var(--amb2);background:rgba(255,255,255,.06);padding:1px 6px;border-radius:5px}
+.yt{position:relative;display:block;width:100%;aspect-ratio:16/9;border:0;padding:0;border-radius:24px;overflow:hidden;background:#000;box-shadow:0 0 0 1px var(--line)}
+.yt img{width:100%;height:100%;object-fit:cover;transition:transform .5s}
+.yt:hover img{transform:scale(1.02)}
+.yt .play{position:absolute;inset:0;margin:auto;width:84px;height:84px;border-radius:50%;background:var(--amb);display:grid;place-items:center;transition:transform .2s}
+.yt:hover .play{transform:scale(1.06)}
+.yt .play svg{width:30px;height:30px;fill:var(--amb-ink);margin-left:4px}
+.yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+details summary{cursor:pointer;list-style:none}
+details summary::-webkit-details-marker{display:none}
+
+/* ---------- page header (sub-pages) ---------- */
+.phead{position:relative;padding:96px 0 72px;overflow:hidden;border-bottom:1px solid var(--line)}
+.phead::before{content:"";position:absolute;left:-10%;right:-10%;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,rgba(var(--glow),.9),transparent);box-shadow:0 0 30px 4px rgba(var(--glow),.45)}
+.phead h1{margin:16px 0 0;font:700 clamp(46px,6.4vw,96px)/.92 "Saira",sans-serif;text-transform:uppercase;font-variation-settings:"wdth" 84;text-wrap:balance;max-width:12em}
+.phead h1 span{color:var(--amb)}
+.phead.split .wrap{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:56px;align-items:center}
+.phead .shot{aspect-ratio:16/10}
+
+/* ---------- home: hero ---------- */
+.hero{position:relative;min-height:calc(100vh - var(--nav-h));max-height:860px;display:flex;align-items:center;overflow:hidden;border-bottom:1px solid var(--line)}
+.hero-photo{position:absolute;top:0;right:0;bottom:0;width:62%;background:url(img/hero-night.webp) 50% 30%/cover no-repeat;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 30%);mask-image:linear-gradient(90deg,transparent 0,#000 30%)}
+.hero-photo::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(6,7,8,.55),transparent 28%,transparent 70%,var(--bg))}
+.hero .wrap{position:relative;width:100%}
+.hero-in{max-width:600px;padding:72px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px}
+.chip{padding:6px 12px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--t2);background:rgba(6,7,8,.6);box-shadow:inset 0 0 0 1px var(--line2);backdrop-filter:blur(6px)}
+.chip.amb{color:var(--amb);box-shadow:inset 0 0 0 1px rgba(255,177,61,.5)}
+.hero h1{margin:0;font:700 clamp(50px,6.6vw,104px)/.9 "Saira",sans-serif;text-transform:uppercase;font-variation-settings:"wdth" 84;letter-spacing:-.005em}
+.hero h1 span{display:block;color:var(--amb)}
+.hero p.l{margin:24px 0 0;font-size:19.5px;color:var(--t2);max-width:31em}
+.ctas{display:flex;flex-wrap:wrap;gap:12px;margin-top:32px}
+.hero .free-line{margin-top:30px}
+.hero .cap{position:absolute;right:28px;bottom:22px;font-size:12.5px;color:var(--t3)}
+/* ---------- home: coding band ---------- */
+.fix{padding:84px 0 92px}
+.fix-head{display:flex;justify-content:space-between;align-items:end;gap:28px;flex-wrap:wrap}
+.fix-head p{margin:12px 0 0;color:var(--t2);max-width:34em}
+.coding{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:40px}
+.cg{display:flex;flex-direction:column;border-radius:22px;padding:22px;background:radial-gradient(120% 100% at 100% 0%,rgba(255,177,61,.09),transparent 55%),var(--bg);box-shadow:inset 0 0 0 1px rgba(255,177,61,.22)}
+.cg .sym{display:flex;align-items:center;gap:10px;font:700 15px/1.2 "Saira";letter-spacing:.08em;text-transform:uppercase;color:var(--amb)}
+.cg .sym i{width:8px;height:8px;border-radius:50%;background:var(--amb);box-shadow:0 0 12px var(--amb)}
+.cg h3{margin:10px 0 2px;font:700 22px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.cg .what{margin:0 0 12px;color:var(--t2);font-size:15px}
+.cg .unit{margin:12px 0 4px;font:600 12px/1 "JetBrains Mono",monospace;color:var(--t3);letter-spacing:.04em}
+.cg .ln{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed rgba(255,255,255,.1);font:400 13.5px/1.3 "JetBrains Mono",monospace;overflow-wrap:anywhere}
+.cg .ln b{flex:none;color:var(--amb);letter-spacing:.06em;font-weight:600}
+.cg .after{margin:12px 0 0;font-size:14.5px;color:var(--t2)}
+.cg .foot{margin-top:auto;padding-top:16px;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:var(--t3)}
+.fix .tools{margin-top:22px;font-size:15px;color:var(--t3)}
+/* ---------- home: chassis marquee ---------- */
+.codes{overflow:hidden;border-bottom:1px solid var(--line)}
+.codes .track{display:flex;gap:56px;padding:26px 0;width:max-content;animation:slide 70s linear infinite}
+.codes:hover .track{animation-play-state:paused}
+.codes a{font:700 44px/1 "Saira",sans-serif;font-variation-settings:"wdth" 78;color:transparent;-webkit-text-stroke:1px rgba(255,255,255,.32);text-decoration:none;transition:color .2s,-webkit-text-stroke-color .2s}
+.codes a:hover{color:var(--amb);-webkit-text-stroke-color:var(--amb)}
+@keyframes slide{to{transform:translateX(-50%)}}
+.supported{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;padding:28px 0 0}
+.supported p{margin:0;font:600 20px/1.3 "Saira";font-variation-settings:"wdth" 92;letter-spacing:.01em}
+.supported p span{color:var(--t3)}
+/* ---------- home: why ---------- */
+.why .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:72px;align-items:center}
+.quote{margin:26px 0 0;font:500 clamp(26px,2.6vw,36px)/1.25 "Saira",sans-serif;font-variation-settings:"wdth" 92;text-wrap:pretty}
+.quote::before{content:"“";color:var(--amb)}
+.quote::after{content:"”";color:var(--amb)}
+.sig{display:flex;align-items:center;gap:14px;margin-top:28px}
+.sig img{width:52px;height:52px;border-radius:50%;box-shadow:0 0 0 2px var(--amb)}
+.sig b{display:block;font:700 17px/1.2 "Saira";text-transform:uppercase;letter-spacing:.04em}
+.sig small{color:var(--t3);font-size:14.5px}
+.why .shot{aspect-ratio:4/3}
+.why .shot img{object-position:42% 40%}
+/* ---------- home: highlights ---------- */
+.hl-head{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap}
+.hl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin-top:48px}
+@media (max-width:1180px){ .hl{grid-template-columns:repeat(2,minmax(0,1fr))} }
+.hl a{display:block;text-decoration:none}
+.hl .shot{aspect-ratio:4/3;transition:box-shadow .2s}
+.hl a:hover .shot{box-shadow:0 0 0 2px var(--amb)}
+.hl h3{margin:20px 0 6px;font:700 22px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.hl p{margin:0;color:var(--t2);font-size:16px}
+/* ---------- home: price strip ---------- */
+.price-strip .wrap{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:48px;align-items:center}
+.zero{font:700 clamp(96px,12vw,170px)/.8 "Saira",sans-serif;font-variation-settings:"wdth" 80;color:var(--amb)}
+.price-strip h2{margin:0;font:700 clamp(28px,3vw,40px)/1.05 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 88}
+.price-strip p{margin:10px 0 0;color:var(--t2)}
+/* ---------- home: people strip ---------- */
+.faces{display:flex;flex-wrap:wrap;row-gap:10px;margin-top:40px;padding-left:10px}
+.faces a{margin-left:-10px;border-radius:50%;text-decoration:none;transition:transform .15s}
+.faces a:hover{transform:translateY(-4px);z-index:2}
+.faces img,.faces .ini{width:56px;height:56px;border-radius:50%;box-shadow:0 0 0 3px var(--bg);background:var(--bg3);display:grid;place-items:center;font:700 18px "Saira";color:var(--t2)}
+.faces a.lead img{box-shadow:0 0 0 3px var(--amb)}
+/* ---------- home: video ---------- */
+.video .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:56px;align-items:center}
+
+/* ---------- install ---------- */
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.steps-head{margin-bottom:48px}
+.steps-cta{display:flex;flex-wrap:wrap;align-items:center;gap:20px}
+.steps-cta .more{margin-top:0}
+.step .n{font:700 96px/.8 "Saira",sans-serif;color:transparent;-webkit-text-stroke:1.5px var(--amb);font-variation-settings:"wdth" 78}
+.step h3{margin:18px 0 8px;font:700 24px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.step p{margin:0;color:var(--t2)}
+.step .phone{margin-top:26px;width:min(240px,100%);aspect-ratio:540/1135;object-fit:cover;object-position:top;border-radius:26px;background:#0b111c;box-shadow:0 30px 60px -30px rgba(0,0,0,.9),0 0 0 1px var(--line2)}
+.cards2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.card{border-radius:22px;padding:28px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.card h3{margin:0 0 12px;font:700 22px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.card ul{margin:0;padding-left:20px;color:var(--t2)}
+.card li+li{margin-top:8px}
+.card p{margin:0 0 16px;color:var(--t2)}
+.card .row{display:flex;flex-wrap:wrap;gap:10px}
+.first{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:56px;align-items:center}
+.first .shot{aspect-ratio:16/10}
+.first .shot img{object-position:46% 36%}
+.olist{list-style:none;counter-reset:o;margin:24px 0 0;padding:0}
+.olist li{position:relative;padding:14px 0 14px 52px;border-top:1px solid var(--line);color:var(--t2)}
+.olist li b{color:var(--t1)}
+.olist li::before{counter-increment:o;content:counter(o);position:absolute;left:0;top:13px;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:rgba(255,177,61,.14);color:var(--amb);font:700 15px "Saira"}
+
+/* ---------- cars ---------- */
+.lines{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;border-radius:24px;overflow:hidden;margin-top:56px}
+.lines > div{padding:26px 24px;background:var(--bg2)}
+.lines h3{margin:0;font:700 26px/1 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 86}
+.lines .tick{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font:600 12.5px/1 "Saira";letter-spacing:.1em;text-transform:uppercase;color:var(--amb)}
+.lines p{margin:12px 0 0;color:var(--t2);font-size:15px}
+.lines .cc{margin-top:14px;font:600 13.5px/1.7 "JetBrains Mono",monospace;color:var(--t3)}
+.finder{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:56px;align-items:start}
+.finder input{width:100%;height:62px;margin-top:28px;padding:0 24px;border-radius:999px;border:0;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line2);color:var(--t1);font:600 19px "Saira",sans-serif;letter-spacing:.03em;outline:0}
+.finder input:focus{box-shadow:inset 0 0 0 2px var(--amb)}
+.finder .hint{margin:16px 0 0;font-size:15px;color:var(--t3)}
+.finder .hint b{color:var(--t2)}
+.res{border-radius:22px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);max-height:470px;overflow:auto}
+.res .row{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:16px;align-items:baseline;padding:14px 22px;border-top:1px solid var(--line)}
+.res .row:first-child{border-top:0}
+.res .code{font:700 21px/1 "Saira";color:var(--amb)}
+.res .nm{font-weight:600}
+.res .nm small{display:block;font-weight:400;color:var(--t3);font-size:14px}
+.res .yr{color:var(--t3);font-size:14.5px;white-space:nowrap}
+.res .none{padding:22px;color:var(--t2)}
+.no{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px;margin-top:40px}
+.no div{padding:22px 0;border-top:1px solid var(--line)}
+.no h3{margin:0 0 6px;font:700 20px/1.2 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.no p{margin:0;color:var(--t2)}
+.no a{color:var(--amb)}
+
+/* ---------- features ---------- */
+.frow{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:64px;align-items:center;padding:56px 0;border-top:1px solid var(--line)}
+.frow:first-child{border-top:0;padding-top:0}
+.frow.flip > :first-child{order:2}
+.frow .shot{aspect-ratio:16/10}
+.frow h2{margin:12px 0 0;font:700 clamp(30px,3.2vw,44px)/1 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 88;text-wrap:balance}
+.frow p{margin:16px 0 0;color:var(--t2);font-size:18px}
+.frow .works{margin-top:18px;font-size:14.5px;color:var(--t3)}
+.frow .works b{color:var(--amb);font-weight:600}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pair .shot{aspect-ratio:4/3}
+.fgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;border-radius:24px;overflow:hidden;margin-top:56px}
+.fgrid div{padding:28px 26px;background:var(--bg2)}
+.fgrid h3{margin:0 0 8px;font:700 21px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.fgrid p{margin:0;color:var(--t2);font-size:16px}
+
+/* ---------- compare ---------- */
+.price{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;border-radius:24px;overflow:hidden}
+.price > div{padding:30px 26px;background:var(--bg2)}
+.price .us{background:var(--amb);color:var(--amb-ink)}
+.price h3{margin:0;font:600 14px/1.2 "Saira";letter-spacing:.1em;text-transform:uppercase;opacity:.8}
+.price .cost{margin:16px 0 10px;font:700 52px/1 "Saira",sans-serif;font-variation-settings:"wdth" 82}
+.price .cost small{font-size:16px;font-weight:600;letter-spacing:.02em}
+.price p{margin:0;font-size:15px;opacity:.82}
+.tbl{overflow-x:auto;margin-top:22px;border-radius:24px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+table{width:100%;border-collapse:collapse;font-size:15.5px}
+th,td{padding:17px 20px;text-align:left;vertical-align:top;border-top:1px solid var(--line)}
+thead th{border-top:0;font:600 13px/1.2 "Saira";letter-spacing:.1em;text-transform:uppercase;color:var(--t3)}
+tbody th{font-weight:600;color:var(--t2);width:16%}
+td{color:var(--t2)}
+td.us,th.us{background:rgba(255,177,61,.08)}
+th.us{color:var(--amb)}
+td.us{color:var(--t1);font-weight:600}
+.ex td.p,.ex thead th:last-child{text-align:right}
+.ex td.p{font:700 19px/1.2 "Saira";color:var(--t1);white-space:nowrap}
+.ex .grp td{padding-top:26px;font:700 13px/1 "Saira";letter-spacing:.12em;text-transform:uppercase;color:var(--amb);border-top:0;background:transparent}
+.fn{margin:16px 0 0;font-size:14px;color:var(--t3)}
+
+/* ---------- help ---------- */
+.faq{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:56px;align-items:start;margin-top:40px}
+.faq-col{min-width:0}
+.faq details{break-inside:avoid;border-top:1px solid var(--line)}
+.faq summary{display:flex;justify-content:space-between;gap:16px;padding:18px 0;font:600 19px/1.3 "Saira",sans-serif;font-variation-settings:"wdth" 94;letter-spacing:.01em}
+.faq summary::after{content:"+";color:var(--amb);font-size:24px;line-height:1}
+.faq details[open] summary::after{content:"−"}
+.faq summary:hover{color:var(--amb)}
+.faq summary code{font-size:.8em;overflow-wrap:anywhere}
+.faq .a{padding:0 0 20px;color:var(--t2)}
+.faq .a a{color:var(--amb)}
+.stuck{display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap;margin-top:56px;padding:28px 32px;border-radius:24px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.stuck h3{margin:0;font:700 24px/1.1 "Saira";text-transform:uppercase}
+.stuck p{margin:6px 0 0;color:var(--t2)}
+
+/* ---------- about ---------- */
+.story .text{max-width:800px}
+.story .text p{margin:0 0 22px;font-size:20px;line-height:1.65;color:var(--t2);text-wrap:pretty}
+.story .text p:first-of-type{font:500 clamp(30px,3vw,42px)/1.2 "Saira",sans-serif;font-variation-settings:"wdth" 90;color:var(--amb)}
+.story aside{position:sticky;top:calc(var(--nav-h) + 32px)}
+.story aside .shot{aspect-ratio:4/5}
+.story aside .shot img{object-position:44% 50%}
+.wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:22px 18px;margin-top:56px}
+.face{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;text-decoration:none;color:inherit}
+.face img,.face .ini{width:86px;height:86px;border-radius:50%;filter:grayscale(1) contrast(1.05);transition:filter .25s,box-shadow .25s;background:var(--bg3);display:grid;place-items:center;font:700 24px "Saira";color:var(--t2)}
+.face:hover img,.face:hover .ini{filter:none;box-shadow:0 0 0 3px var(--amb)}
+.face.core img,.face.core .ini{width:106px;height:106px;filter:none;box-shadow:0 0 0 2px rgba(255,177,61,.6)}
+.face b{font-size:15px;font-weight:600;overflow-wrap:anywhere;line-height:1.25}
+.face small{font-size:12.5px;color:var(--t3);margin-top:-6px}
+.face .tag{color:var(--amb)}
+.wall .lead{grid-column:span 2;grid-row:span 2;justify-content:center;border-radius:24px;background:radial-gradient(120% 100% at 50% 0%,rgba(255,177,61,.14),transparent 60%),var(--bg2);box-shadow:inset 0 0 0 1px rgba(255,177,61,.32);padding:22px}
+.wall .lead img{width:136px;height:136px;filter:none;box-shadow:0 0 0 3px var(--amb)}
+.wall .lead b{font:700 24px "Saira";text-transform:uppercase}
+.wall .lead small{font-size:14px;color:var(--t2)}
+.wall .lead em{font-style:normal;color:var(--amb);font:600 14px "Saira";letter-spacing:.06em;text-transform:uppercase}
+.rule{margin:30px 0 0;font-size:14.5px;color:var(--t3)}
+.thanks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:40px}
+.thanks .card{display:flex;flex-direction:column}
+.thanks .card p{flex:1;margin-bottom:0}
+.thanks .more{margin-top:22px}
+
+
+/* ---------- about: timeline ---------- */
+.tl{position:relative;margin-top:48px;padding-left:34px}
+.tl::before{content:"";position:absolute;left:7px;top:8px;bottom:8px;width:2px;background:linear-gradient(var(--amb),rgba(255,177,61,.15))}
+.tl-item{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:32px;align-items:center;padding:26px 0;border-top:1px solid var(--line)}
+.tl-item:first-child{border-top:0;padding-top:0}
+.tl-item::before{content:"";position:absolute;left:-34px;top:calc(50% - 8px);width:16px;height:16px;border-radius:50%;background:var(--bg);box-shadow:inset 0 0 0 3px var(--amb)}
+.tl-item:first-child::before{top:calc(50% - 21px)}
+.tl-item.now::before{background:var(--amb);box-shadow:0 0 0 4px rgba(255,177,61,.25),0 0 18px var(--amb)}
+.tl time{font:700 14px/1 "Saira";letter-spacing:.12em;text-transform:uppercase;color:var(--amb)}
+.tl h3{margin:8px 0 6px;font:700 24px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 90}
+.tl p{margin:0;color:var(--t2)}
+.tl .shot{aspect-ratio:4/3;border-radius:16px}
+.tl-item.noimg{grid-template-columns:minmax(0,1fr)}
+.tl-link{display:inline-block;margin-top:10px;font:600 14.5px/1.3 "Saira";letter-spacing:.04em;color:var(--amb);text-decoration:none}
+.tl-link:hover{text-decoration:underline}
+.tl .ms{display:inline-block;margin-left:8px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.07);font:600 11.5px/1.3 "Saira";letter-spacing:.08em;color:var(--t3);vertical-align:3px}
+@media (max-width:760px){ .tl-item{grid-template-columns:minmax(0,1fr);gap:16px} .tl-item::before,.tl-item:first-child::before{top:30px} .tl-item:first-child::before{top:4px} }
+
+
+/* ---------- install: the one-time cable ---------- */
+.cb-chain{list-style:none;margin:40px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:34px}
+.cb-node{position:relative;display:flex;flex-direction:column;padding:26px 22px 22px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.025)}
+.cb-node.buy{border-color:rgba(255,177,61,.55);background:rgba(255,177,61,.06)}
+.cb-node:not(:last-child)::after{content:"";position:absolute;top:58px;right:-35px;width:34px;height:3px;border-radius:2px;background:var(--amb)}
+.cb-node svg{width:96px;height:44px;color:var(--amb);margin-bottom:18px}
+.cb-node h3{margin:0 0 6px;font:700 19px/1.2 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.cb-node p{margin:0;color:var(--t2);font-size:15.5px;flex:1}
+.cb-tag{align-self:flex-start;margin-top:16px;padding:5px 11px;border-radius:999px;font:700 12px/1.2 "Saira";letter-spacing:.1em;text-transform:uppercase;background:rgba(255,255,255,.07);color:var(--t3)}
+.cb-node.buy .cb-tag{background:var(--amb);color:#140d02}
+a.cb-tag{text-decoration:none;background:rgba(255,177,61,.14);color:var(--amb);box-shadow:inset 0 0 0 1px rgba(255,177,61,.55);transition:background .15s,color .15s}
+a.cb-tag:hover{background:var(--amb);color:#140d02}
+.cb-node.buy a.cb-tag{box-shadow:none}
+.cb-node.buy a.cb-tag:hover{filter:brightness(1.12)}
+.cb-no{margin-top:26px;display:flex;gap:12px;align-items:flex-start;padding:16px 20px;border-radius:14px;background:rgba(255,90,70,.08);border:1px solid rgba(255,90,70,.3);color:var(--t2)}
+.cb-no b{color:#ff8a7a}
+@media (max-width:900px){ .cb-chain{grid-template-columns:minmax(0,1fr);gap:26px} .cb-node:not(:last-child)::after{top:auto;bottom:-27px;right:auto;left:66px;width:3px;height:26px} }
+
+
+/* ---------- install: coding first ---------- */
+.first-code{position:relative;padding:30px 32px;border-radius:22px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.first-code::before{content:"";position:absolute;left:0;top:28px;bottom:28px;width:3px;border-radius:0 3px 3px 0;background:var(--amb)}
+.fc-row .more{margin-top:0}
+.first-code .label{margin:0 0 8px}
+.first-code h2{margin:0;font:700 26px/1.15 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 92}
+.first-code > div > p{margin:10px 0 0;color:var(--t2);max-width:66ch}
+.fc-list{list-style:none;margin:22px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fc-list li{display:flex;flex-direction:column;gap:6px;padding:14px 16px;border-radius:14px;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px var(--line)}
+.fc-list b{font:600 16px/1.2 "Saira";letter-spacing:.02em}
+.fc-list code{font-size:12.5px;color:var(--t3);overflow-wrap:anywhere}
+.fc-req{align-self:flex-start;margin-top:2px;font:600 12px/1.2 "Saira";letter-spacing:.08em;text-transform:uppercase;color:var(--amb)}
+.fc-req.opt{color:var(--t3)}
+.fc-row{margin-top:22px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.cb-ok{margin-top:26px;display:flex;gap:12px;align-items:flex-start;padding:16px 20px;border-radius:14px;background:rgba(80,200,120,.08);border:1px solid rgba(80,200,120,.35);color:var(--t2)}
+.cb-ok b{color:#7fe0a0}
+.cb-ok + .cb-no{margin-top:12px}
+.cb-maybe{margin-top:12px;display:flex;gap:12px;align-items:flex-start;padding:16px 20px;border-radius:14px;background:rgba(255,177,61,.07);border:1px solid rgba(255,177,61,.35);color:var(--t2)}
+.cb-maybe b{color:var(--amb)}
+/* steps: keep the screenshots level whatever the text length */
+.step{display:flex;flex-direction:column}
+.step p{flex:1}
+/* footer brand column */
+.free-inline{margin:18px 0 0;max-width:26em;font-size:15.5px;line-height:1.8;color:var(--t2)}
+.free-inline b{display:inline-block;margin-right:10px;padding:6px 10px;border-radius:999px;font:700 13px/1 "Saira";letter-spacing:.14em;text-transform:uppercase;color:var(--amb);box-shadow:inset 0 0 0 1px rgba(255,177,61,.45);vertical-align:1px}
+.ftag{margin:14px 0 0;max-width:26em}
+@media (max-width:760px){ .first-code{padding:24px 20px} .fc-list{grid-template-columns:minmax(0,1fr)} }
+
+
+/* ---------- compare: big price first, steal & sell callout ---------- */
+.price .cost small{display:block;margin-top:8px;font-size:16px;font-weight:600;letter-spacing:.02em;opacity:.75}
+.tbl.ex td.p small{display:block;font-size:12.5px;font-weight:500;color:var(--t3)}
+.stolen{margin-top:56px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:36px;align-items:center;padding:38px 40px;border-radius:24px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.stolen blockquote{margin:0;font:800 clamp(28px,3.2vw,44px)/1.05 "Saira";text-transform:uppercase;font-variation-settings:"wdth" 86}
+.stolen blockquote span{color:var(--amb)}
+.stolen p{margin:14px 0 0;color:var(--t2);max-width:62ch}
+@media (max-width:760px){ .stolen{grid-template-columns:minmax(0,1fr);padding:28px 22px;gap:22px} }
+
+
+/* ---------- help: grouped FAQ ---------- */
+.faq-search{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin-top:30px}
+.faq-search input{flex:1 1 320px;max-width:560px;height:54px;padding:0 22px;border-radius:999px;border:0;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line2);color:var(--t1);font:600 17px "Saira",sans-serif;letter-spacing:.02em;outline:0}
+.faq-search input:focus{box-shadow:inset 0 0 0 2px var(--amb)}
+.faq-search span{font-size:14px;color:var(--t3)}
+.faq-none{margin:32px 0 0;color:var(--t2)}
+.faq-none a{color:var(--amb)}
+.faq-g{margin-top:52px}
+.faq-g:first-child{margin-top:40px}
+.faq-h{margin:0;font:600 13px/1 "Saira";letter-spacing:.14em;text-transform:uppercase;color:var(--amb)}
+.faq-g .faq{margin-top:14px}
+/* ---------- compare: reseller label ---------- */
+.unauth{display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;font:700 11px/1.2 "Saira";letter-spacing:.08em;text-transform:uppercase;background:rgba(255,90,70,.12);color:#ff8a7a;vertical-align:2px;white-space:nowrap}
+.fn .unauth{margin:0 4px 0 0}
+.tbl.ex th .unauth{display:table;margin:7px 0 0}
+
+/* ---------- compare: updates note ---------- */
+.upd{margin-top:56px;padding:28px 32px;border-radius:22px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.upd p{margin:10px 0 0;font-size:19px;color:var(--t1);max-width:62ch}
+.upd + .stolen{margin-top:22px}
+
+/* ---------- donate ---------- */
+.donate-box{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:64px;align-items:start}
+.donate-box blockquote{margin:0;font-size:18px;line-height:1.7;color:var(--t2)}
+.donate-box blockquote p{margin:0 0 20px}
+.donate-box blockquote p:first-child{color:var(--t1)}
+.pp{border-radius:22px;padding:28px;background:var(--bg2);box-shadow:inset 0 0 0 1px var(--line)}
+.pp h2{margin:0;font:600 20px/1.1 "Saira";text-transform:uppercase;letter-spacing:.04em}
+.pp p{margin:10px 0 22px;color:var(--t2)}
+.pp .btn{width:100%;justify-content:center}
+.pp small{display:block;margin-top:14px;color:var(--t3);font-size:14px;text-align:center}
+.helps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;border-radius:24px;overflow:hidden;margin-top:48px}
+.helps a{display:block;padding:26px 24px;background:var(--bg2);text-decoration:none;transition:background .15s}
+.helps a:hover{background:var(--bg3)}
+.helps h3{margin:0 0 6px;font:700 19px/1.15 "Saira";text-transform:uppercase}
+.helps p{margin:0;color:var(--t2);font-size:15px}
+
+/* ---------- footer ---------- */
+footer{padding:64px 0 48px;border-top:1px solid var(--line);color:var(--t3);font-size:15px}
+footer .top{display:grid;grid-template-columns:1.4fr repeat(3,minmax(0,1fr));gap:40px}
+footer h4{margin:0 0 12px;font:600 13px/1 "Saira";letter-spacing:.14em;text-transform:uppercase;color:var(--t2)}
+footer ul{list-style:none;margin:0;padding:0}
+footer li{margin:7px 0}
+footer a{color:var(--t2);text-decoration:none}
+footer a:hover{color:var(--t1)}
+footer .bot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;margin-top:44px;padding-top:24px;border-top:1px solid var(--line);font-size:13.5px}
+footer .bot a{color:var(--amb)}
+
+/* ---------- responsive ---------- */
+@media (max-width:1100px){
+  .links a{padding:8px 9px;font-size:15px}
+  .nav .wrap{gap:18px}
+}
+@media (max-width:980px){
+  .wrap{padding:0 22px}
+  section{padding:80px 0}
+  .menu-btn{display:block}
+  .links{display:none;position:absolute;top:var(--nav-h);left:0;right:0;flex-direction:column;align-items:stretch;gap:0;padding:10px 16px 18px;background:rgba(6,7,8,.97);border-bottom:1px solid var(--line)}
+  .nav.open .links{display:flex}
+  .links a{padding:13px 12px;font-size:17px;border-radius:12px}
+  .nav .gh{display:none}
+  .hero{min-height:0;max-height:none;flex-direction:column;align-items:stretch}
+  .hero-photo{position:relative;width:100%;height:auto;aspect-ratio:16/10;-webkit-mask-image:linear-gradient(180deg,#000 70%,transparent);mask-image:linear-gradient(180deg,#000 70%,transparent);background-position:50% 6%}
+  .hero-photo::after{display:none}
+  .hero-in{padding:0 0 56px;margin-top:-30px}
+  .hero .cap{display:none}
+  .coding,.hl,.steps,.cards2,.fgrid{grid-template-columns:minmax(0,1fr)}
+  .why .wrap,.first,.finder,.frow,.story,.donate-box,.video .wrap,.phead.split .wrap{grid-template-columns:minmax(0,1fr)}
+  .frow.flip > :first-child{order:0}
+  .price-strip .wrap{grid-template-columns:minmax(0,1fr);gap:20px}
+  .price,.lines,.helps{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .no,.thanks{grid-template-columns:minmax(0,1fr)}
+  .faq{grid-template-columns:minmax(0,1fr)}
+  .story aside{position:static}
+  footer .top{grid-template-columns:1fr 1fr}
+  .phead{padding:64px 0 52px}
+}
+@media (max-width:560px){
+  .price,.lines,.helps{grid-template-columns:minmax(0,1fr)}
+  .wall .lead{grid-column:span 2}
+  .codes a{font-size:34px}
+}
+</style>
+</head>
+<body>
+<header class="nav" id="nav"><div class="wrap">
+  <a class="brand" href="#/">NBT<b>·</b>AAD</a>
+  <button class="menu-btn" id="menu" aria-expanded="false" aria-controls="links">Menu</button>
+  <nav class="links" id="links" aria-label="Site">
+    <a href="#/install">Install</a><a href="#/features">Features</a><a href="#/compare">Compare</a><a href="#/help">Help</a><a href="#/about">About</a><a href="#/cars">Compatibility</a><a href="#/donate" class="donate">Donate</a>
+  </nav>
+  <a class="gh" id="gh" href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto"></a>
+</div></header>
+<main id="app"></main>
+<footer id="foot"></footer>
+
+<script>
+/* ============================== content ============================== */
+const REPO = 'https://github.com/Sq00ky/Supra-iDrive6-Android-Auto';
+const L = {
+  repo: REPO, releases: REPO + '/releases', issues: REPO + '/issues', license: REPO + '/blob/main/LICENSE.md', shame: REPO + '/blob/main/WALL-OF-SHAME.md',
+  install: REPO + '/blob/main/install.md', coding: REPO + '/blob/main/coding-requirements.md', reqs: REPO + '/blob/main/requirements.md',
+  nbtapps: 'https://nbtapps.com/', nbtappsDl: 'https://nbtapps.com/download/', play: 'https://play.google.com/store/apps/details?id=com.nbtapps.store', turbo: 'https://turbocode.shop/nbt-evo-android-auto/', bavarian: 'https://ssh.bavarian-aa.uk/',
+  enet: 'https://www.amazon.com/dp/B0CSX3F5GR', usbEth: 'https://www.amazon.com/s?k=usb+c+to+ethernet+adapter', entrynav: 'https://github.com/Jiraiya43/EntryNav2-Android-Auto',
+  paypal: 'https://paypal.me/banananaisu', blog: 'https://blog.spookysec.net/', video: 'Ohddu9yGSi4',
+  ytWatch: 'https://www.youtube.com/watch?v=Ohddu9yGSi4',
+};
+let STARS = 549;
+
+const CODING = [
+  { id: 'hmi', sym: 'Not showing', title: 'HMI plugin', what: 'Android Auto is missing from Media / Radio.',
+    units: [{ unit: '3000 HMI', keys: ['REMOTE_HMI', 'A4A', 'A4A_REMOTE_APPS'] }] },
+  { id: 'bt', sym: "Won't connect", title: 'Extended Bluetooth Support', what: 'The phone never connects, or the log shows ServiceRequestError.',
+    units: [{ unit: '3002 AUDIO_TUNER_TRAFFIC', keys: ['A4A_ANDROID'] }, { unit: '3003 TELEFON_TELEMATIK_ONLINE', keys: ['A4A_WIRELESS_ANDROID'] }] },
+  { id: 'wfd', sym: 'No CarPlay', title: 'Wi-Fi Direct', what: 'Your car has no CarPlay, so Android Auto connects over Wi-Fi Direct.',
+    units: [{ unit: '3000 HMI', keys: ['ENT_MIRACAST', 'ENT_MC_WLAN_STREAM_DMP', 'ENT_MIRACAST_DISPLAY_SETTINGS', 'WLAN_WIFI_DIRECT', 'WLAN_STATUS', 'WLAN_AP'] }],
+    after: 'Then tick Vehicle WiFi in Manage Mobile Devices → Settings. In Media / Radio → Android Auto → Settings, set Car manufacturer and tick Use WiFi Direct Network.' },
+];
+const CODING_TOOLS = 'BimmerCode, BimmerUtility, E-Sys or ProTool';
+const codingText = g => g.units.map(u => u.unit + '\n' + u.keys.map(k => k + ' = aktiv').join('\n')).join('\n\n');
+
+const CARS = [
+  { make: 'Toyota', model: 'Supra', code: 'J29', years: '2020, 2022, 2024', line: 'supra' },
+  { make: 'BMW', model: '1 Series', code: 'F20', years: '2017–2018', line: 'f' },
+  { make: 'BMW', model: '2 Series, M235i', code: 'F22', years: '2016–2017', note: 'iDrive 4 → 6 upgrade', line: 'f' },
+  { make: 'BMW', model: 'M2', code: 'F87', years: '2017, 2020', line: 'f' },
+  { make: 'BMW', model: '3 Series, 340i', code: 'F30', years: '2016–2018', line: 'f' },
+  { make: 'BMW', model: '3 Series Gran Turismo', code: 'F34', years: '2017', line: 'f' },
+  { make: 'BMW', model: 'M3', code: 'F80', years: '2015, 2017', line: 'f' },
+  { make: 'BMW', model: '4 Series', code: 'F32', years: '2018–2019', line: 'f' },
+  { make: 'BMW', model: '4 Series Gran Coupé', code: 'F36', years: '2016–2017', line: 'f' },
+  { make: 'BMW', model: 'M6', code: 'F06', years: '2018', line: 'f' },
+  { make: 'BMW', model: 'X1', code: 'F48', years: '2019', line: 'f' },
+  { make: 'BMW', model: 'X3', code: 'F25', years: '2017', line: 'f' },
+  { make: 'BMW', model: 'X5', code: 'F15', years: '2016', line: 'f' },
+  { make: 'BMW', model: '5 Series', code: 'G30', years: '2017', line: 'g' },
+  { make: 'BMW', model: '5 Series Touring', code: 'G31', years: '2017–2018', line: 'g' },
+  { make: 'BMW', model: 'X3', code: 'G01', years: '2018', line: 'g' },
+  { make: 'BMW', model: 'i3', code: 'I01', years: '2021', line: 'f' },
+  { make: 'MINI', model: 'Clubman', code: 'F54', years: '2017', line: 'mini' },
+];
+const carHay = c => `${c.make} ${c.model} ${c.code} ${c.years} ${c.note || ''}`.toLowerCase();
+const findCars = q => { const w = q.trim().toLowerCase().split(/\s+/).filter(Boolean); return w.length ? CARS.filter(c => w.every(x => carHay(c).includes(x))) : CARS; };
+const codesOf = line => CARS.filter(c => c.line === line).map(c => c.code).join(' · ');
+
+const FAQ_GROUPS = [
+  ['Not showing or not connecting', [
+    ['Android Auto doesn’t show up in Media / Radio', 'The head unit is missing the HMI plugin coding: set <code>REMOTE_HMI</code>, <code>A4A</code> and <code>A4A_REMOTE_APPS</code> to aktiv in 3000 HMI.'],
+    ['My phone never connects', 'Check <code>A4A_ANDROID</code> and <code>A4A_WIRELESS_ANDROID</code>. Then forget the car on your phone and pair it again as a new device; the first setup needs this nine times out of ten. Still nothing? Uninstall MyBMW or AAIdrive from the phone.'],
+    ['Stuck on “Waiting for phone over USB”', 'Try a different USB cable. It has to carry data, not just charge, and cheaper cables often don’t.'],
+    ['The head unit says “No CarPlay WiFi Network”', 'Go to Media / Radio → Android Auto → Settings. Set <b>Car manufacturer</b> to your car’s brand, and tick <b>Use WiFi Direct Network (own password)</b>.'],
+    ['Wi-Fi Direct doesn’t work', 'Check the Wi-Fi Direct coding above, and that <b>Car manufacturer</b> in Android Auto → Settings matches your car: the network name is built from it. You can also name the network yourself with <code>NBT_WFD_SSID=YOURSSID</code> in nbt-aad.env.'],
+    ['Wireless doesn’t work, but USB does', 'Turn USB off while you test wireless. With USB active, the Wi-Fi connection isn’t used.'],
+    ['My car has no CarPlay or Wi-Fi antenna', 'USB still works: wired Android Auto runs on every iDrive 6 car, whatever the coding. Wireless needs the car’s Wi-Fi antenna, plus CarPlay activated or the Wi-Fi Direct coding above. Without CarPlay it can be temperamental.'],
+    ['Wired Android Auto only works in one USB port', 'Try the USB port in the armrest. Which ports work for phones is decided by the head unit, not NBT-AAD.'],
+    ['Can it switch between USB and wireless on its own?', 'No. It uses one or the other, set with <b>Android Auto over USB</b> in the settings. That’s on purpose: switching by itself caused more problems than it solved.'],
+  ]],
+  ['Screen and navigation', [
+    ['No directions in the HUD or cluster', 'Make sure you have the right gauge cluster selected in the settings: Media / Radio → Android Auto → Settings → <b>HUD profiles</b>, for example F-series (6WA) or G-Series/Supra. Then check that <b>Show navigation in HUD/gauge cluster</b> is ticked.'],
+    ['Android Auto is greyed out while driving', `On some cars the head unit won’t let you reopen it on the move. It looks like a coding difference, and it’s being looked into in <a href="${L.issues}/266">issue #266</a>.`],
+    ['The picture is the wrong size or blurry', 'Update to the latest release: it now reads your screen’s resolution itself. On wide 1440 × 540 screens the picture is scaled up from 720p, so it can look a little soft.'],
+    ['It feels a bit laggy', 'Android Auto sets its own frame rate: about 15 fps when you’re not using it, up to around 30 when you are. NBT-AAD decodes on the car’s own hardware and can’t change that. Turning off 3D buildings in Google Maps helps.'],
+    ['There are two Android Auto entries in Media / Radio', 'That’s expected. The entries come from the head unit’s plugins, and one of them lets you put Open Android Auto on a favourite button. They may be merged into one later.'],
+    ['Google Maps asks me to turn on the phone’s location', 'Leave it on. Google Maps can use the car’s GPS, but it still needs location services on the phone.'],
+  ]],
+  ['Sound and calls', [
+    ['Steering-wheel buttons don’t work', 'Update to the latest release and tick <b>Native Functionality Media Controls Restore</b> in the Android Auto settings. If that doesn’t help, untick <b>Use Native Audio instead of Bluetooth</b> to go back to Bluetooth audio.'],
+    ['The volume won’t go below about 25%', 'Update to the latest release and use <b>Entertainment Browser Audio</b>. It’s on by default and gives you the full volume range.'],
+    ['Do phone calls go through the car?', 'Yes, through the car’s speakers over Bluetooth, like normal hands-free. If you use native audio over USB and calls stay on the phone, switch to Bluetooth audio.'],
+  ]],
+  ['After installing', [
+    ['ConnectedDrive apps stopped working', 'Update NBT-AAD to the latest release. Current versions install the PF rules ConnectedDrive needs by default.'],
+    ['CarPlay shows a black screen after installing', 'Update to the latest release, then tick <b>CarPlay compatibility</b> in Media / Radio → Android Auto → Settings.'],
+    ['The head unit freezes after 20 to 30 seconds', 'Do you have other apps on the head unit, like Boost Deck? Update NBT-AAD to the latest release.'],
+    ['Android Auto shows an error when a VPN is on', 'That error comes from Android Auto itself, not NBT-AAD. Turn off the VPN on your phone.'],
+  ]],
+  ['Installing and updating', [
+    ['Your phone or laptop can’t find the car', `Check the chain: the ENET cable in the OBD port under the dash, its Ethernet end in a USB-C to Ethernet adapter on your phone (or in your laptop), and the car switched on. The engine can be running; no diagnostic mode or battery charger needed. Disconnect from Wi-Fi and other networks, then try again. Bluetooth OBD dongles won’t work, and Wi-Fi ones might not; see <a href="#/install">what you need</a>.`],
+    ['Should the engine be running?', 'It can be. Setup doesn’t need diagnostic mode or a battery charger; Ronnie’s engine was running in the install video.'],
+    ['Can I install from a Mac, or without a laptop?', `Yes: NBTApps, free on <a href="${L.play}">Google Play</a>, installs it from an Android phone with no laptop at all. TurboCode’s installer is Windows-only.`],
+    ['My antivirus flags the TurboCode installer', 'Antivirus tools often misflag it, because it’s a Python app. If you’d rather avoid it, install from an Android phone with NBTApps instead.'],
+    ['Enabling SSH fails: <code>ECU 63 Reject Service 31: request out of range (31)</code>', `You’re probably running an EntryNav or EntryNav 2 unit, not NBT Evo, and NBT-AAD doesn’t support it. An installer that reports “EntryEvo” means the same thing. Others in the community have open-source projects that extend support, like <a href="${L.entrynav}">EntryNav2 Android Auto</a>.`],
+    ['Retrofit: SSH unlocked, but the head unit didn’t answer', 'Check that the OABR connection was installed in your head unit. That’s its Ethernet link to the car, and retrofits sometimes leave it out. Without it, the unlock can go through but nothing answers on SSH.'],
+    ['Retrofit: upgraded from iDrive 4 to iDrive 6', `One owner has reported it working on a car upgraded from iDrive 4 to iDrive 6. <a href="${L.reqs}">Add your result</a> so others know.`],
+    ['CarPlay retrofitted with Feature Installer, and you can’t code the head unit', 'That’s because Feature Installer uses self-signed FSCs. You’ll need a tool like E-Sys or BimmerUtility to code the car; BimmerCode says the head unit isn’t in its original state.'],
+    ['Do I need to buy a coding app?', 'No. E-Sys can do the coding. BimmerCode, BimmerUtility and ProTool are paid, easier alternatives.'],
+    ['Should I back up the head unit first?', 'There’s nothing to back up. NBT-AAD doesn’t change or hook any system files; it adds two folders and a handful of files.'],
+    ['How do I update?', 'Install the new version over the old one, with the same tool you installed it with. You don’t need to uninstall first.'],
+    ['NBTApps won’t update Android Auto', 'Did you first install it with TurboCode? Uninstall it with TurboCode, then install it with NBTApps. From then on, NBTApps keeps it up to date.'],
+    ['Can I uninstall it? Will a dealer notice?', 'Yes, it can be removed. SSH only opens until the head unit restarts, so no fault codes should stay stored; if one shows up, such as B7F8E5, BimmerUtility or ISTA clears it. Only someone inspecting the head unit’s files would notice, and they’d need a reason to look.'],
+    ['ISTA shows fault B7F8E5 after installing', 'That’s “unauthorised access to control unit”, and it’s safe to clear. Some SSH tools leave SSH open permanently, which may trigger it.'],
+  ]],
+  ['Will it work for me?', [
+    ['Which NBT Evo software versions work?', 'Owners have confirmed versions from K to Y. Find yours in Navigation → Settings → Position and software version.'],
+    ['Does it work on iDrive 5?', 'Owners have reported it working on iDrive 5 cars with the NBT Evo head unit, but it isn’t tested here and may need a manual install.'],
+    ['Does it work with EntryNav?', `No, EntryNav isn’t supported. Others in the community have open-source projects that extend support, like <a href="${L.entrynav}">EntryNav2 Android Auto</a>.`],
+    ['I have an iPhone. Is this for me?', 'NBT-AAD is Android Auto, so it needs an Android phone. With <b>CarPlay compatibility</b> ticked, CarPlay keeps working for iPhones in the same car. For CarPlay directions in the HUD, see the community project <a href="https://github.com/st1ng/nbtevo-carplay-advanced">nbtevo-carplay-advanced</a>.'],
+    ['Does it work outside the US?', 'Yes. Owners run it in the UK and Europe too: what matters is the head unit, not the market.'],
+    ['Can I keep my MMI box?', 'Yes. Ronnie had one fitted while recording the install video; the two don’t conflict.'],
+    ['Will it affect my tune or DME unlock?', 'No. Nothing touches the DME.'],
+    ['Is it really free?', 'Yes. Free, always: NBT-AAD costs nothing, and nobody is allowed to sell it or charge you to install or activate it.'],
+  ]],
+];
+const FAQ = FAQ_GROUPS.flatMap(g => g[1]);
+
+const PRICE_CARDS = [
+  { h: 'NBT-AAD', cost: '$0', p: 'Free, always, with help on GitHub. Runs on the head unit you already have.', us: true },
+  { h: 'MMI boxes', cost: '$749', from: '$199', p: 'A box wired in behind the dash, plus fitting.' },
+  { h: 'Paid “native activation”', cost: '$250', from: '$50', p: 'Per car, for a technician to do the same thing NBT-AAD does, in a remote session.' },
+  { h: 'Wayglass', cost: '~$100', p: 'Per car, for a licence code and their installer.' },
+];
+const COMPARE = {
+  cols: ['NBT-AAD', 'MMI box', 'Paid “native activation”', 'Wayglass'],
+  rows: [
+    ['Price', ['Free', 'Up to $749 (from $199)', 'Up to $250 per car (from $50)', 'About $100 per car']],
+    ['NBT Evo (iDrive 6)', ['Supported: BMW F- and G-series, MINI, Toyota Supra', 'Supported, with a kit for each model', 'Supported (BMW and MINI)', 'Supported (BMW with wireless CarPlay)']],
+    ['Extra hardware', ['None', 'Module and harness behind the dash', 'None', 'None']],
+    ['Installing', ['About 10 minutes, yourself, with free tools and an OBD to ENET cable', '1 to 4 hours; trim and faceplate come off', 'Remote session with the seller: the same install NBT-AAD does, done for you', 'Their installer over an ENET cable']],
+    ['Support', ['Free, on GitHub, from the people who write it. Updates through NBTApps.', 'From the box maker', 'Only from the seller, not from the people who wrote the software', 'From Wayglass']],
+  ],
+};
+const EXAMPLES = [
+  ['MMI boxes', [
+    ['BimmerTech', 'Android Auto MMI Prime', '$749'],
+    ['Andream', 'MMI Prime box for CIC / NBT / EVO', '$199–$329'],
+    ['Roadtop', 'Wireless CarPlay / Android Auto box for NBT / EVO', '$200–$220'],
+  ]],
+  ['Replacement screens', [['Andream', '8.8″ / 10.25″ Android screen, 3 and 4 Series', '$245–$289']]],
+  ['Paid “native activation”', [
+    ['Bimmer-Remote', 'Remote activation and coding', '$249.99'],
+    ['BimmerFits', 'Remote activation', '$219', true],
+    ['Bimmer Drive', 'Remote activation (iDrive 5/6)', '$168', true],
+    ['Elite Car Coding', 'Remote activation (iDrive 5/6)', '$167', true],
+    ['Bimmer Expert Code', 'Remote activation', '$50'],
+  ]],
+  ['Licence', [['Wayglass', 'Android Auto on NBT Evo, one car', '~$100']]],
+];
+const exPrice = p => p.includes('–') ? `${p.split('–')[1]}<small>from ${p.split('–')[0]}</small>` : p;
+
+const MAINTAINER = { login: 'Sq00ky', name: 'Ronnie', role: 'Creator & maintainer', blurb: 'Built & tested on his own Supra.' };
+const NBTAPPS_AUTHOR = 'tom-pryor';
+const CONTRIBUTORS = [{"login": "tom-pryor", "name": "Tom Pryor", "lines": 23632, "commits": 94, "since": "2026-10-31"}, {"login": "sabifa", "name": "sabifa", "lines": 14965, "commits": 114, "since": "2026-11-14"}, {"login": "ryseek", "name": "ryseek", "lines": 10778, "commits": 10, "since": "2026-11-15"}, {"login": "FreZZZeR", "name": "FreZZZeR", "lines": 7202, "commits": 50, "since": "2026-11-18"}, {"login": "dn00", "name": "dn00", "lines": 3480, "commits": 17, "since": "2026-11-01"}, {"login": "fadynasralla88", "name": "fadynasralla88", "lines": 1681, "commits": 7, "since": "2026-11-15"}, {"login": "LeongKY", "name": "LeongKY", "lines": 1439, "commits": 4, "since": "2026-11-23"}, {"login": "octavio-sa", "name": "octavio-sa", "lines": 892, "commits": 1, "since": "2026-12-02"}, {"login": null, "name": "Stelios Koutsouris", "lines": 742, "commits": 5, "since": "2026-10-31"}, {"login": "ryanriccio1", "name": "ryanriccio1", "lines": 491, "commits": 8, "since": "2026-11-02"}, {"login": "ashefi", "name": "ashefi", "lines": 467, "commits": 2, "since": "2026-11-29"}, {"login": null, "name": "Bartłomiej Zawodnik", "lines": 426, "commits": 1, "since": "2026-11-20"}, {"login": "owenashurst", "name": "owenashurst", "lines": 224, "commits": 1, "since": "2026-11-11"}, {"login": "jongchane", "name": "jongchane", "lines": 154, "commits": 1, "since": "2026-11-27"}, {"login": "drecksoft", "name": "drecksoft", "lines": 142, "commits": 6, "since": "2026-11-09"}, {"login": "Pitros", "name": "Pitros", "lines": 112, "commits": 1, "since": "2026-12-05"}, {"login": "pstryju", "name": "pstryju", "lines": 97, "commits": 2, "since": "2026-11-15"}, {"login": "sycra4president", "name": "sycra4president", "lines": 82, "commits": 4, "since": "2026-11-19"}, {"login": "meistertechnoid", "name": "meistertechnoid", "lines": 78, "commits": 1, "since": "2026-11-30"}, {"login": "alabalag1", "name": "alabalag1", "lines": 59, "commits": 1, "since": "2026-11-27"}, {"login": "bryce00723", "name": "bryce00723", "lines": 31, "commits": 1, "since": "2026-11-07"}, {"login": "houssems", "name": "houssems", "lines": 21, "commits": 2, "since": "2026-10-26"}];
+const PEOPLE = CONTRIBUTORS.length + 1;
+
+const TIMELINE = [
+  { d: 'Oct 22, 2026', t: 'First picture', ms: 'Milestone 2', p: 'Android Auto video from the phone on the Supra’s screen, for the first time. The forum thread goes up the same day.', img: 'img/t-1022.webp', alt: 'The first Android Auto picture on the Supra’s screen' },
+  { d: 'Oct 24, 2026', t: 'So close', ms: 'Milestones 3–4', p: 'Touch, the iDrive knob, Bluetooth and Wi-Fi: “We should be ready for full testing soon!” Testers sign up on r/Supra, and we install it on the first cars by hand.', link: ['https://www.reddit.com/r/Supra/comments/1xed51k/native_android_auto_project_nearing_completion/', 'The r/Supra post'], img: 'img/t-1024.webp', alt: 'Early Android Auto menu in the Supra' },
+  { d: 'Oct 25, 2026', t: 'It runs on a BMW', p: 'A 2019 X3 becomes the first BMW to run it. The same code, a different car. It was a little buggy with the resolution off, but it was a quick fix!', img: 'img/t-1025.webp', alt: 'Android Auto running in a 2019 BMW X3' },
+  { d: 'Oct 26, 2026', t: 'A real menu', ms: 'Milestone 5', p: 'Native integration: Open Android Auto, Force Stop and Restart, right in Media / Radio. The call goes out on r/Supra: free testers wanted.', link: ['https://www.reddit.com/r/Supra/comments/1xga47n/free_native_android_auto_testers_wanted_only_need/', 'Testers wanted'], img: 'img/t-1026.webp', alt: 'The Android Auto menu in the Supra’s Media / Radio menu' },
+  { d: 'Nov 1, 2026', t: 'Arrows in the cluster', p: 'The first turn arrow in the Supra’s instrument cluster. Work in progress.', img: 'img/t-1101.webp', alt: 'An early turn arrow in the Supra cluster' },
+  { d: 'Nov 11, 2026', t: 'Install it yourself', p: 'We publish the first self-install guide. Owners no longer need us to install it for them.' },
+  { d: 'Dec 2026', t: 'Navigation in the HUD', now: true, p: `Turn-by-turn in the head-up display, a live Google Map in the cluster, installs from your phone with NBTApps, and ${CONTRIBUTORS.length + 1} people contributing.`, img: 'img/cluster-map.webp', alt: 'Google Maps turn-by-turn in the Supra cluster', pos: '62% 50%' },
+];
+
+const STORY = [
+  'I was tired of a subpar experience with MMI units.',
+  'For years, companies have charged hundreds of dollars for a box behind the dash that was just good enough: its own menus, audio over AUX, one more thing to wire in and go wrong. They could have driven innovation. They settled for “good enough” and counted on people to bite.',
+  'The head unit in these cars was always capable of more. So I started on my own Supra, and after days’ worth of development, back and forth, running between my desktop and my car, we finally had a working prototype: Android Auto running on the head unit itself, using the screen, the controls and the speakers the car already has.',
+  'I don’t charge for it, and I never will. The goal was never to make money. It was to give everyone a better option that costs nothing, so nobody has to put up with an MMI box or pay someone to install free software.',
+  `It’s grown well beyond me. ${CONTRIBUTORS.length} more people have contributed time, effort and resources to this project, and it now runs in BMWs and MINIs as well as the Supra. If it’s in your car: thank you for trying it. If something doesn’t work, tell us on GitHub.`,
+];
+
+const CB_ICONS = {
+  port: '<svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" aria-hidden="true"><path d="M20 6h56l-7 32H27z"/><g fill="currentColor" stroke="none">' + [0,1,2,3,4,5,6,7].map(i => `<circle cx="${31 + i * 5}" cy="17" r="1.8"/><circle cx="${33 + i * 4.3}" cy="28" r="1.8"/>`).join('') + '</g></svg>',
+  enet: '<svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 11h24l-4 22H7z"/><path d="M27 22c12 0 12 12 24 12s12-12 23-12"/><rect x="74" y="13" width="19" height="18" rx="2"/><path d="M79 18v4M83.5 18v4M88 18v4"/></svg>',
+  usbc: '<svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="4" y="7" width="38" height="30" rx="6"/><path d="M14 16h18v12h-4v4H18v-4h-4z"/><path d="M42 22h22"/><rect x="64" y="15" width="18" height="14" rx="4"/><rect x="82" y="18.5" width="9" height="7" rx="3.5"/></svg>',
+  device: '<svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="8" y="5" width="48" height="29" rx="3"/><path d="M2 39h60"/><rect x="70" y="5" width="22" height="35" rx="4"/><path d="M78 35h6"/></svg>',
+};
+const CABLE = [
+  { i: 'port', t: 'Your car’s OBD port', p: 'Under the dash on the driver’s side.', tag: 'In the car' },
+  { i: 'enet', t: 'ENET cable', p: 'An OBD plug on one end and an Ethernet (RJ45) plug on the other. Search for “ENET cable” or “OBD to Ethernet”.', tag: 'About $15', href: L.enet, buy: true },
+  { i: 'usbc', t: 'USB-C to Ethernet adapter', p: 'Phones and most new laptops have no Ethernet port. A USB-C hub with an Ethernet port works too. Skip it if yours has one.', tag: 'About $10–15', href: L.usbEth, buy: true },
+  { i: 'device', t: 'Your phone or laptop', p: 'NBTApps on your phone unlocks the head unit and puts its Agent on it. Using a laptop? See the laptop route below.', tag: 'Free on Google Play', href: L.play },
+];
+const cableHTML = () => `
+  <section class="band"><div class="wrap">
+    <div class="label">Before you start</div><h2 class="h2">The one-time cable.</h2>
+    <p class="lede">Getting the NBTApps Agent onto the car takes a wired connection, once. After that, NBTApps installs and updates Android Auto over Bluetooth and Wi-Fi.</p>
+    <ol class="cb-chain">${CABLE.map(c => `<li class="cb-node${c.buy ? ' buy' : ''}">${CB_ICONS[c.i]}<h3>${c.t}</h3><p>${c.p}</p>${c.href ? `<a class="cb-tag" href="${c.href}">${c.tag} <span aria-hidden="true">→</span></a>` : `<span class="cb-tag">${c.tag}</span>`}</li>`).join('')}</ol>
+    <p class="cb-ok"><b>No diagnostic mode. No battery charger.</b> The car can be running, engine on, the whole time you set up.</p>
+    <p class="cb-no"><b>Bluetooth won’t work.</b> Bluetooth OBD dongles can’t do this, and neither can K+DCAN USB cables.</p>
+    <p class="cb-maybe"><b>Wi-Fi OBD adapters might work.</b> Some may, some won’t, and there’s no list of which ones do. If yours doesn’t, use an ENET cable.</p>
+  </div></section>`;
+
+const firstCodeHTML = () => `
+  <section style="padding-top:0"><div class="wrap">
+    <div class="first-code"><div>
+      <div class="label">Before you install</div>
+      <h2>Is your car coded for Android Auto?</h2>
+      <p>You need HMI apps support and Extended Bluetooth Support. Most are already coded! If yours aren’t, Android Auto installs fine but doesn’t appear in Media / Radio, or the phone won’t connect. You can set them with ${CODING_TOOLS}.</p>
+      <ul class="fc-list">${CODING.map(g => `<li><b>${g.id === 'hmi' ? 'HMI apps support' : g.title}</b><code>${g.units.map(u => u.unit.split(' ')[0]).join(' + ')} · ${g.units.reduce((n, u) => n.concat(u.keys), []).length > 3 ? g.units.reduce((n, u) => n + u.keys.length, 0) + ' values' : g.units.reduce((n, u) => n.concat(u.keys), []).join(', ')}</code><span class="fc-req${g.id === 'wfd' ? ' opt' : ''}">${g.id === 'wfd' ? 'Only without CarPlay' : 'Needed · usually already coded'}</span></li>`).join('')}</ul>
+      <div class="fc-row"><a class="btn sec sm" href="#/help">See the coding requirements</a>${more(L.coding, 'coding-requirements.md')}</div>
+    </div></div>
+  </div></section>`;
+
+const STEPS = [
+  { t: 'Set up your car', d: `Install the free NBTApps app from <a href="${L.play}" style="color:var(--amb)">Google Play</a> on your Android phone (Android 13 or later) and pair the phone with the car in Bluetooth settings. Then connect the phone to the car with the ENET cable above, once: NBTApps unlocks the head unit and puts its Agent on it.`, img: 'img/nbtapps-setup.webp', alt: 'NBTApps “Set up your car” screen: the agent on the head unit, and the phone paired with the car' },
+  { t: 'Get Android Auto', d: 'Open Android Auto in the catalogue. It’s the community package by nanaisu, always the latest release. Tap Download; that part doesn’t need the car.', img: 'img/nbtapps-android-auto.webp', alt: 'The Android Auto page in NBTApps, with a Download button for version 1.9.130' },
+  { t: 'Install', d: 'Coding done? Connect to your car from the top of the screen, check the plan and tap Start. The head unit restarts its menus to finish, then Android Auto is in Media / Radio.', img: 'img/nbtapps-plan.webp', alt: 'The NBTApps install plan with a Start button' },
+];
+
+/* ============================== helpers ============================== */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const av = (p, size = 96) => p.login ? `<img src="https://github.com/${p.login}.png?size=${size}" alt="" loading="lazy" width="${size / 2}" height="${size / 2}">`
+  : `<span class="ini" aria-hidden="true">${esc(p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join(''))}</span>`;
+const who = p => esc(p.login || p.name);
+const profile = p => p.login ? `https://github.com/${p.login}` : `${REPO}/commits/main?author=${encodeURIComponent(p.name)}`;
+const core = () => CONTRIBUTORS.filter(p => p.lines >= 1000);
+const rest = () => CONTRIBUTORS.filter(p => p.lines < 1000);
+const ICON = {
+  gh: '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>',
+  arrow: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>',
+};
+const more = (href, text) => `<a class="more" href="${href}">${text} ${ICON.arrow}</a>`;
+const shot = (src, alt, opts = {}) => `<figure class="shot" style="margin:0"><img src="${src}" alt="${esc(alt)}" loading="lazy"${opts.pos ? ` style="object-position:${opts.pos}"` : ''}>${opts.cap ? `<figcaption>${opts.cap}</figcaption>` : ''}</figure>`;
+const videoFacade = () => `<button class="yt" data-yt="${L.video}" aria-label="Play the install video (11:43)"><img src="https://i.ytimg.com/vi/${L.video}/maxresdefault.jpg" alt="Toyota Supra at night: free Android Auto install guide" loading="lazy"><span class="play">${ICON.play}</span></button>`;
+const phead = (label, title, lede, extra = '') => `<header class="phead${extra ? ' split' : ''}"><div class="wrap"><div><div class="label">${label}</div><h1>${title}</h1>${lede ? `<p class="lede">${lede}</p>` : ''}</div>${extra}</div></header>`;
+const codingCards = () => CODING.map(g => `<div class="cg">
+    <div class="sym"><i></i>${g.sym}</div><h3>${g.title}</h3><p class="what">${g.what}</p>
+    ${g.units.map(u => `<div class="unit">${u.unit}</div>${u.keys.map(k => `<div class="ln"><span>${k}</span><b>AKTIV</b></div>`).join('')}`).join('')}
+    ${g.after ? `<p class="after">${g.after}</p>` : ''}
+    <div class="foot"><span>${g.units.reduce((n, u) => n + u.keys.length, 0)} values</span><button class="copy" data-copy="${g.id}">Copy</button></div>
+  </div>`).join('');
+const FREE = `<p class="free-line"><b>Free, always</b><span>NBT-AAD costs nothing. Nobody is allowed to sell it, or charge you to install or activate it.</span></p>`;
+
+/* ============================== pages ============================== */
+const PAGES = {};
+
+PAGES[''] = { title: 'Free Android Auto for BMW iDrive 6 & Toyota Supra | NBT-AAD', html: () => `
+  <section class="hero" style="padding:0">
+    <div class="hero-photo" role="img" aria-label="Android Auto with Google Maps on the screen of Ronnie’s Toyota Supra at night"></div>
+    <div class="wrap"><div class="hero-in">
+      <div class="chips"><span class="chip">iDrive 6 · NBT Evo</span><span class="chip">BMW F &amp; G series · MINI · Toyota Supra</span></div>
+      <h1>Android Auto. <span>Already in your dash.</span></h1>
+      <p class="l">Native Android Auto for iDrive 6, running on the head unit itself: the full screen, the iDrive controller, touch, your car’s speakers and navigation in your head-up display. No box. No adapter. No activation fee.</p>
+      <div class="ctas"><a class="btn pri" href="#/install">Install with NBTApps</a><a class="btn sec" href="#/cars">Is my car supported?</a></div>
+      ${FREE}
+    </div></div>
+  </section>
+
+
+  <div class="codes" aria-label="Confirmed chassis codes"><div class="track">${CARS.map(c => `<a href="#/cars?q=${c.code}">${c.code}</a>`).join('').repeat(2)}</div></div>
+  <div class="wrap supported"><p>Built for iDrive 6 (NBT Evo) <span>· BMW F-series · G-series · MINI · Toyota Supra</span></p>${more('#/cars', 'Check your car')}</div>
+
+  <section class="why"><div class="wrap">
+    <div>
+      <div class="label">Why NBT-AAD exists</div>
+      <p class="quote">I was tired of a subpar experience with MMI units. The head unit was always capable of more.</p>
+      <div class="sig">${av(MAINTAINER, 104)}<div><b>Ronnie</b><small>Built &amp; tested on his own Supra</small></div></div>
+      ${more('#/about', 'Read the story')}
+    </div>
+    ${shot('img/p-media.webp', 'Android Auto in the Supra’s Media / Radio menu', { cap: 'Media / Radio → Android Auto', pos: '50% 50%' })}
+  </div></section>
+
+  <section class="band"><div class="wrap">
+    <div class="hl-head"><div><div class="label">What you get</div><h2 class="h2">Feels like it came from the factory.</h2></div>${more('#/features', 'All features')}</div>
+    <div class="hl">
+      <a href="#/features">${shot('img/p-map.webp', 'Google Maps across the full width of the Supra’s screen', { pos: '78% 40%' })}<h3>The whole screen</h3><p>Google Maps, Waze and your music across the full display, on touch and the iDrive controller.</p></a>
+      <a href="#/features">${shot('img/p-hud.webp', 'A Google Maps turn arrow and street name in the Supra’s head-up display', { pos: '50% 50%' })}<h3>Navigation in your HUD</h3><p>Turn-by-turn from Google Maps or Waze in the head-up display, right where BMW navigation puts it.</p></a>
+      <a href="#/features">${shot('img/cluster-map.webp', 'A live Google Map with a turn arrow in the Supra’s instrument cluster', { pos: '62% 50%' })}<h3>A map in your cluster</h3><p>A live Google Map with turn arrows in the instrument cluster, right in front of you.</p></a>
+      <a href="#/features">${shot('img/p-cluster-media.webp', 'The song playing in the Supra’s instrument cluster, with album art', { pos: '50% 50%' })}<h3>Music in your cluster</h3><p>The song that’s playing, with the artist and album art, in the instrument cluster.</p></a>
+    </div>
+  </div></section>
+
+  <section class="price-strip"><div class="wrap">
+    <div class="zero" aria-hidden="true">$0</div>
+    <div><h2>Others charge up to $749 for the same screen.</h2><p>MMI boxes, paid activations and licence codes, side by side.</p></div>
+    ${more('#/compare', 'Compare')}
+  </div></section>
+
+  <section class="band" style="padding:96px 0"><div class="wrap">
+    <div class="hl-head"><div><div class="label">The people</div><h2 class="h2">${PEOPLE} people wrote it. Nobody sells it.</h2></div>${more('#/about', 'Meet them')}</div>
+    <div class="faces"><a class="lead" href="https://github.com/${MAINTAINER.login}" title="Ronnie (@Sq00ky)">${av(MAINTAINER, 128)}</a>${CONTRIBUTORS.map(p => `<a href="${profile(p)}" title="${who(p)}">${av(p, 128)}</a>`).join('')}</div>
+  </div></section>
+
+  <section class="video"><div class="wrap">
+    <div><div class="label">Watch</div><h2 class="h2">The whole install in 11 minutes.</h2><p class="lede" style="font-size:17.5px">Ronnie installs NBT-AAD on his Supra with a laptop and an ENET cable, then walks through every setting.</p></div>
+    ${videoFacade()}
+  </div></section>` };
+
+PAGES['install'] = { title: 'Install Android Auto on iDrive 6 with NBTApps | NBT-AAD', html: () => `
+  ${phead('Install', 'Three steps. <span>One phone.</span>', 'NBTApps is a free app store for the NBT Evo, made by Tom Pryor, one of our contributors. It installs Android Auto wirelessly and keeps it up to date, and it’s free on Google Play.')}
+  ${firstCodeHTML()}
+  ${cableHTML()}
+  <section><div class="wrap">
+    <div class="hl-head steps-head"><div><div class="label">Install with NBTApps</div><h2 class="h2">Three steps on your phone.</h2></div>
+      <div class="steps-cta"><a class="btn pri" href="${L.play}">Get it on Google Play</a>${more(L.nbtapps, 'nbtapps.com')}</div></div>
+    <div class="steps">${STEPS.map((s, i) => `<div class="step"><div class="n">0${i + 1}</div><h3>${s.t}</h3><p>${s.d}</p><img class="phone" src="${s.img}" alt="${s.alt}" loading="lazy"></div>`).join('')}</div>
+  </div></section>
+  <section class="band"><div class="wrap cards2">
+    <div class="card"><h3>What you need</h3><ul>
+      <li>iDrive 6 (NBT Evo) with Apple CarPlay activated, or the <a href="#/help" style="color:var(--amb)">Wi-Fi Direct coding</a></li>
+      <li><b>Apps support coded in the HMI:</b> <code>REMOTE_HMI</code>, <code>A4A</code> and <code>A4A_REMOTE_APPS</code> set to aktiv in 3000 HMI. Check the <a href="#/help" style="color:var(--amb)">coding requirements</a> before you install.</li>
+      <li>An <a href="${L.enet}" style="color:var(--amb)">ENET cable</a> (OBD to Ethernet, about $15), plus a <a href="${L.usbEth}" style="color:var(--amb)">USB-C to Ethernet adapter</a> if your phone or laptop has no Ethernet port. Only for the one-time setup, with the car running: no diagnostic mode or charger needed. Bluetooth OBD dongles won’t work; Wi-Fi ones might not.</li>
+      <li>An Android phone (Android 13 or later)</li></ul></div>
+    <div class="card"><h3>Prefer a laptop?</h3><p>Plug the ENET cable into the car and the laptop, through a USB-C to Ethernet adapter if it has no Ethernet port. Open SSH with the free <a href="${L.bavarian}" style="color:var(--amb)">Bavarian SSH client</a>, then TurboCode’s free Windows installer does the rest in a few clicks. Or follow the manual guide on GitHub.</p>
+      <div class="row"><a class="btn sec sm" href="${L.bavarian}">Bavarian SSH client</a><a class="btn sec sm" href="${L.turbo}">TurboCode installer</a><a class="btn sec sm" href="${L.install}">Manual guide</a><a class="btn sec sm" href="${L.ytWatch}">Watch the video</a></div></div>
+  </div></section>
+  <section><div class="wrap first">
+    ${shot('img/p-menu.webp', 'The Android Auto menu in iDrive: Start Android Auto, Force Stop, Restart, Settings', { cap: 'Media / Radio → Android Auto', pos: '50% 30%' })}
+    <div><div class="label">First start</div><h2 class="h2">Before you press start.</h2>
+      <ol class="olist">
+        <li><b>Open Media / Radio → Android Auto → Settings</b> and set what you want first: phone GPS, Wi-Fi Direct, native audio, navigation in the HUD and cluster.</li>
+        <li><b>Press Start Android Auto.</b></li>
+        <li><b>The first time, forget the car on your phone and pair it again.</b> Your phone doesn’t know Android Auto is there until you do.</li>
+      </ol>
+      ${more('#/help', 'Not working? Check your coding')}
+    </div>
+  </div></section>` };
+
+PAGES['cars'] = { title: 'Is my car supported? iDrive 6 / NBT Evo compatibility | NBT-AAD', html: q => `
+  ${phead('Compatibility', 'Built for <span>iDrive 6.</span>', 'NBT-AAD runs on the NBT Evo head unit (iDrive 6) in BMW F-series and G-series cars, MINIs and the Toyota Supra.')}
+  <section style="padding-top:0"><div class="wrap">
+    <div class="lines">
+      <div><h3>BMW F-series</h3><span class="tick">✓ Supported</span><p>1 to 6 Series, X1, X3, X5, M2, M3, M6 and i3 with iDrive 6.</p><div class="cc">${codesOf('f')}</div></div>
+      <div><h3>BMW G-series</h3><span class="tick">✓ Supported</span><p>G-series cars built with iDrive 6. Later ones moved to iDrive 7.</p><div class="cc">${codesOf('g')}</div></div>
+      <div><h3>MINI</h3><span class="tick">✓ Supported</span><p>MINIs with the NBT Evo head unit.</p><div class="cc">${codesOf('mini')}</div></div>
+      <div><h3>Toyota Supra</h3><span class="tick">✓ Supported</span><p>Where it started. Every build is tested on a Supra.</p><div class="cc">${codesOf('supra')} · 2020–2024</div></div>
+    </div>
+  </div></section>
+  <section class="band"><div class="wrap finder">
+    <div><div class="label">Check your car</div><h2 class="h2">Confirmed by owners.</h2>
+      <label class="sr" for="carq">Search your car</label><input id="carq" placeholder="F30 · X3 · SUPRA" autocomplete="off" value="${esc(q.get('q') || '')}">
+      <p class="hint">Find your software version in <b>Navigation → Settings → Position and software version</b>. Owners have confirmed K to Y.</p>
+      <p class="hint">You also need Apple CarPlay activated (or the Wi-Fi Direct coding) and the car’s Wi-Fi antenna.</p>
+      <p class="hint">Not listed? It may still work. <a href="${L.reqs}" style="color:var(--amb)">Add your result</a> so others know.</p></div>
+    <div class="res" id="carlist"></div>
+  </div></section>
+  <section><div class="wrap">
+    <div class="label">Not supported</div><h2 class="h2">Other head units.</h2>
+    <div class="no">
+      <div><h3>EntryNav and EntryNav 2</h3><p>Not supported. Others in the community have open-source projects that extend support, like <a href="${L.entrynav}">EntryNav2 Android Auto</a>.</p><p style="margin-top:10px">Enabling SSH fails with <code>ECU 63 Reject Service 31: request out of range (31)</code>? You’re probably on an EntryNav unit.</p></div>
+      <div><h3>CIC and the original NBT (iDrive 4)</h3><p>Not supported as they are. Owners report it working after an upgrade to iDrive 6.</p></div>
+      <div><h3>iDrive 7 and newer</h3><p>A different head unit, not NBT Evo, so NBT-AAD doesn’t apply. Android Auto is already there, built by BMW.</p></div>
+      <div><h3>Retrofits and bench setups</h3><p>Many work, but we can’t test your hardware, so we can’t support them.</p></div>
+    </div>
+  </div></section>` };
+
+PAGES['features'] = { title: 'Features: native Android Auto on iDrive 6 | NBT-AAD', html: () => `
+  ${phead('Features', 'Feels like it came <span>from the factory.</span>', 'Everything runs on the head unit, with the screen, controls and speakers your car already has.')}
+  <section><div class="wrap">
+    <div class="frow">${shot('img/p-map.webp', 'Google Maps across the full width of the Supra’s screen', { pos: '50% 40%' })}<div><div class="label">The whole screen</div><h2>Google Maps, full width.</h2><p>Android Auto fills the wide display. Touch, the iDrive controller and the steering-wheel buttons all work, and holding BACK for five seconds takes you back to iDrive.</p></div></div>
+    <div class="frow flip"><div class="pair">${shot('img/p-hud.webp', 'A Google Maps turn arrow and street name in the Supra’s head-up display', { pos: '50% 50%' })}${shot('img/cluster-map.webp', 'Turn-by-turn on the live map in the Supra’s cluster', { pos: '64% 50%' })}</div><div><div class="label">HUD &amp; cluster</div><h2>Navigation in your HUD.</h2><p>Turn arrows, distances and street names from Google Maps or Waze, up in the head-up display, right where BMW navigation puts them. The instrument cluster gets them too, or a live Google Map.</p><p class="works"><b>HUD and cluster directions:</b> Supra and various BMWs.<br><b>Map in cluster:</b> Tested on Supra and G30.</p><p class="works">Support varies from car to car, because F-series cars do it in different ways. G-series cars and the Supra should work out of the box: start navigation and the arrows pop up.</p></div></div>
+    <div class="frow"><div class="pair">${shot('img/cockpit-cluster.webp', 'A live Google Map in the Supra’s instrument cluster', { pos: '50% 50%' })}${shot('img/p-cluster-media.webp', 'The song playing in the Supra’s instrument cluster, with album art, artist and progress', { pos: '50% 50%' })}</div><div><div class="label">Cluster</div><h2>Navigation &amp; media in your cluster.</h2><p>Turn arrows and a live Google Map in the instrument cluster, and the song that’s playing: title, artist, album art and how far through it you are.</p></div></div>
+    <div class="frow flip"><div class="pair">${shot('img/reverse.webp', 'The reverse camera and parking sensors')}${shot('img/sport.webp', 'The drive mode screen')}</div><div><div class="label">Safety first</div><h2>The car still comes first.</h2><p>Reverse camera, parking sensors and the drive-mode screen pop up over Android Auto exactly as they should, then hand it back.</p></div></div>
+    <div class="frow">${shot('img/p-settings.webp', 'The Android Auto menu in iDrive, with Settings selected', { pos: '50% 45%' })}<div><div class="label">Your settings</div><h2>Set it up in iDrive.</h2><p>Every option sits in the Android Auto menu in Media / Radio: start automatically, phone GPS, Wi-Fi Direct, native audio and more. No laptop needed to change them.</p></div></div>
+  </div></section>
+  <section class="band"><div class="wrap">
+    <div class="label">And more</div><h2 class="h2">The small things.</h2>
+    <div class="fgrid">
+      <div><h3>No Wi-Fi? No problem.</h3><p>USB support. Connect wirelessly over the car’s CarPlay Wi-Fi or Wi-Fi Direct, or plug in a cable.</p></div>
+      <div><h3>An iPhone in the family?</h3><p>CarPlay compatibility mode keeps CarPlay working for the iPhone in the same car.</p></div>
+      <div><h3>Phone GPS</h3><p>No built-in navigation? Use your phone’s GPS instead.</p></div>
+      <div><h3>Your car’s speakers</h3><p>Native audio through the car’s sound system, or Bluetooth if you prefer.</p></div>
+      <div><h3>Starts with the car</h3><p>Turn on Start automatically and Android Auto is ready when you get in.</p></div>
+      <div><h3>Keep your MMI box</h3><p>Already have one fitted? The two don’t conflict.</p></div>
+    </div>
+  </div></section>` };
+
+PAGES['compare'] = { title: 'NBT-AAD vs MMI boxes, Wayglass and paid activation: cost | NBT-AAD', html: () => `
+  ${phead('Compare', 'Same screen. <span>Very different bill.</span>', 'What the other ways to get Android Auto on iDrive 6 cost, in US dollars.')}
+  <section><div class="wrap">
+    <div class="price">${PRICE_CARDS.map(p => `<div class="${p.us ? 'us' : ''}"><h3>${p.h}</h3><div class="cost">${p.cost}${p.from ? `<small>from ${p.from}</small>` : ''}</div><p>${p.p}</p></div>`).join('')}</div>
+    <div class="tbl"><table><thead><tr><th></th>${COMPARE.cols.map((c, i) => `<th class="${i ? '' : 'us'}">${c}</th>`).join('')}</tr></thead>
+      <tbody>${COMPARE.rows.map(([h, cells]) => `<tr><th>${h}</th>${cells.map((c, i) => `<td class="${i ? '' : 'us'}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="upd"><div class="label">Always improving</div><p>We’re constantly updating: new releases weekly, adding new features, extending functionality and fixing bugs, with help from the community.</p>${more(L.releases, 'See the releases')}</div>
+    <div class="stolen"><div>
+      <blockquote>Our software is so good, others <span>try to sell it.</span></blockquote>
+      <p>You won’t get support from them. NBT-AAD is free, and help comes from the people who actually write it, on GitHub, whether or not someone charged you for it.</p>
+    </div><a class="btn sec" href="${L.issues}">Get help on GitHub</a></div>
+  </div></section>
+  <section class="band"><div class="wrap">
+    <div class="label">Price examples</div><h2 class="h2">What sellers charge.</h2>
+    <div class="tbl ex"><table><thead><tr><th>Seller</th><th>What you get</th><th>Price</th></tr></thead><tbody>
+      ${EXAMPLES.map(([g, rows]) => `<tr class="grp"><td colspan="3">${g}</td></tr>` + rows.map(([s, w, p, u]) => `<tr><th>${s}${u ? '<span class="unauth">Unauthorised reseller</span>' : ''}</th><td>${w}</td><td class="p">${exPrice(p)}</td></tr>`).join('')).join('')}
+    </tbody></table></div>
+    <p class="fn">Prices from each seller’s website, December 2026, before shipping and fitting. Wayglass sells in euros (€89); converted. BimmerTech’s $749 is list price ($636.65 on sale). Roadtop shows a “regular price” of $599.</p>
+    <p class="fn"><span class="unauth">Unauthorised reseller</span> charges for NBT-AAD, which is free, without permission. <a href="${L.shame}" style="color:var(--amb)">Others are listed on GitHub.</a></p>
+  </div></section>` };
+
+PAGES['help'] = { title: 'Android Auto not working on iDrive 6? Coding and fixes | NBT-AAD', html: () => `
+  ${phead('Help', 'Not working? <span>Start here.</span>', `Most problems are one missing coding value. Set these with ${CODING_TOOLS}, then work through the fixes below.`)}
+  <section style="padding-top:72px"><div class="wrap">
+    <div class="label">Coding requirements</div>
+    <div class="coding" style="margin-top:22px">${codingCards()}</div>
+    <p class="fn">From <a href="${L.coding}" style="color:var(--amb)">coding-requirements.md</a> on GitHub.</p>
+  </div></section>
+  <section class="band"><div class="wrap">
+    <div class="label">Common problems</div><h2 class="h2">Find the symptom.</h2>
+    <div class="faq-search"><label class="sr" for="faqq">Search the questions</label><input id="faqq" type="search" placeholder="Search: volume, Wi-Fi, HUD, SSH…" autocomplete="off"><span id="faqn"></span></div>
+    <p class="faq-none" id="faqnone" hidden>Nothing matches. <a href="${L.issues}">Ask on GitHub</a>.</p>
+    ${FAQ_GROUPS.map(([g, items]) => `<div class="faq-g"><h3 class="faq-h">${g}</h3><div class="faq">${[items.slice(0, Math.ceil(items.length / 2)), items.slice(Math.ceil(items.length / 2))].map(col => `<div class="faq-col">${col.map(([q, a]) => `<details><summary><span>${q}</span></summary><div class="a">${a}</div></details>`).join('')}</div>`).join('')}</div></div>`).join('')}
+    <div class="stuck"><div><h3>Still stuck?</h3><p>Open an issue on GitHub and attach <code>nbt-aad.log</code> and <code>nbt-aad-app.log</code>. Turn on Log to USB first, or fetch them with TurboCode.</p></div><a class="btn sec sm" href="${L.issues}">Open an issue</a></div>
+  </div></section>` };
+
+PAGES['about'] = { title: 'About NBT-AAD: why it exists and who builds it', html: () => `
+  ${phead('About', 'Why I <span>built this.</span>', '')}
+  <section style="padding-top:72px"><div class="wrap story">
+    <div class="text">${STORY.map(p => `<p>${p}</p>`).join('')}
+      <div class="sig">${av(MAINTAINER, 104)}<div><b>Ronnie</b><small>@Sq00ky · creator &amp; maintainer</small></div></div></div>
+      </div></section>
+  <section class="band"><div class="wrap">
+    <div class="label">How it got here</div><h2 class="h2">From first frame to your dash.</h2>
+    <p class="lede">Straight from the development thread on SupraMKV.</p>
+    <div class="tl">${TIMELINE.map(e => `<div class="tl-item${e.now ? ' now' : ''}${e.img ? '' : ' noimg'}"><div><time>${e.d}</time><h3>${e.t}${e.ms ? `<span class="ms">${e.ms}</span>` : ''}</h3><p>${e.p}</p>${e.link ? `<a class="tl-link" href="${e.link[0]}">${e.link[1]} <span aria-hidden="true">→</span></a>` : ''}</div>${e.img ? shot(e.img, e.alt, e.pos ? { pos: e.pos } : {}) : ''}</div>`).join('')}</div>
+  </div></section>
+  <section><div class="wrap">
+    <div class="label">The people</div><h2 class="h2">${PEOPLE} people wrote it. Nobody sells it.</h2>
+    <p class="lede">Every face here has code running in someone’s car.</p>
+    <div class="wall">
+      <a class="face lead" href="https://github.com/${MAINTAINER.login}">${av(MAINTAINER, 272)}<b>${MAINTAINER.name}</b><small>@${MAINTAINER.login} · ${MAINTAINER.role}</small><em>${MAINTAINER.blurb}</em></a>
+      ${core().map(p => `<a class="face core" href="${profile(p)}">${av(p, 212)}<b>${who(p)}</b><small>${p.login === NBTAPPS_AUTHOR ? '<span class="tag">NBTApps</span> · ' : ''}${p.commits} commits</small></a>`).join('')}
+      ${rest().map(p => `<a class="face" href="${profile(p)}">${av(p, 172)}<b>${who(p)}</b></a>`).join('')}
+    </div>
+    <p class="rule">Everyone with at least five lines of meaningful source code, counted from the git history. Docs, tables and copied folders don’t count.</p>
+    <div class="thanks">
+      <div class="card"><h3>NBTApps</h3><p>Tom Pryor’s free app store for the NBT Evo, on Google Play, and the easiest way to install NBT-AAD.</p>${more(L.nbtapps, 'nbtapps.com')}</div>
+      <div class="card"><h3>TurboCode</h3><p>The only authorised bundler: a free installer and guidance on native integration.</p>${more(L.turbo, 'turbocode.shop')}</div>
+      <div class="card"><h3>Bavarian SSH client</h3><p>Free SSH access to the head unit until the next reboot, on Windows, macOS, Linux and Android. It also installs the NBTApps Agent.</p>${more(L.bavarian, 'ssh.bavarian-aa.uk')}</div>
+    </div>
+  </div></section>` };
+
+PAGES['donate'] = { title: 'Donate to NBT-AAD', html: () => `
+  <h1 class="sr">Donate to NBT-AAD</h1>
+  <section style="padding-top:96px"><div class="wrap donate-box">
+    <blockquote>
+      <p>I don’t charge for this project, and I don’t charge for installs. I didn’t even when I installed it by hand in the early days. If it has helped you, here’s my PayPal.</p>
+      <p>Please don’t feel obligated to send anything. A few people asked, so here it is.</p>
+      <p>My goal was never to make money. It was to give everyone a free option, so nobody has to deal with MMI boxes or with people selling native Android Auto.</p>
+      <div class="sig">${av(MAINTAINER, 104)}<div><b>Ronnie</b><small>@Sq00ky</small></div></div>
+    </blockquote>
+    <div class="pp"><h2>PayPal</h2><p>Thank you for your support.</p><a class="btn sec" href="${L.paypal}">Open PayPal</a><small>paypal.me/banananaisu</small></div>
+  </div></section>
+  <section class="band" style="padding:84px 0"><div class="wrap">
+    <div class="label">Other ways to help</div><h2 class="h2">Free ways count too.</h2>
+    <div class="helps">
+      <a href="${L.repo}"><h3>Star the repo</h3><p>It helps other owners find the real thing.</p></a>
+      <a href="${L.reqs}"><h3>Add your car</h3><p>Tell us your model and software version.</p></a>
+      <a href="${L.issues}"><h3>Report a bug</h3><p>With logs, so it can actually be fixed.</p></a>
+      <a href="${REPO}/pulls"><h3>Write code</h3><p>Five lines and you’re on the wall.</p></a>
+    </div>
+  </div></section>` };
+
+const FOOT = () => `<div class="wrap">
+  <div class="top">
+    <div><a class="brand" href="#/" style="font-size:22px">NBT<b>·</b>AAD</a><p class="free-inline"><b>Free, always</b>NBT-AAD costs nothing. Nobody is allowed to sell it, or charge you to install or activate it.</p><p class="ftag">Native Android Auto for iDrive 6 (NBT Evo) in BMW <span style="white-space:nowrap">F&#8209; and G&#8209;series</span> cars, MINIs and the Toyota Supra.</p></div>
+    <div><h4>Get it</h4><ul><li><a href="#/install">Install</a></li><li><a href="#/cars">Compatibility</a></li><li><a href="${L.nbtapps}">NBTApps</a></li><li><a href="${L.releases}">Releases</a></li></ul></div>
+    <div><h4>Help</h4><ul><li><a href="#/help">Coding &amp; fixes</a></li><li><a href="${L.issues}">GitHub issues</a></li><li><a href="${L.ytWatch}">Install video</a></li></ul></div>
+    <div><h4>Project</h4><ul><li><a href="#/about">About</a></li><li><a href="${L.repo}">GitHub</a></li><li><a href="${L.license}">Licence</a></li><li><a href="#/donate">Donate</a></li></ul></div>
+  </div>
+  <div class="bot"><span>Not affiliated with BMW AG, Toyota or Google. Android Auto is a trademark of Google LLC.</span></div>
+</div>`;
+
+/* ============================== behaviour ============================== */
+const app = document.getElementById('app');
+const nav = document.getElementById('nav');
+
+function copyText(text, btn) {
+  const done = () => { const t = btn.textContent; btn.classList.add('done'); btn.textContent = 'Copied'; setTimeout(() => { btn.classList.remove('done'); btn.textContent = t; }, 1400); };
+  (navigator.clipboard && isSecureContext ? navigator.clipboard.writeText(text) : Promise.reject()).then(done, () => {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) {} ta.remove();
+  });
+}
+
+function wire(page, q) {
+  app.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(codingText(CODING.find(g => g.id === b.dataset.copy)), b)));
+  app.querySelectorAll('.yt').forEach(b => b.addEventListener('click', () => {
+    const f = document.createElement('iframe');
+    f.src = `https://www.youtube-nocookie.com/embed/${b.dataset.yt}?autoplay=1&rel=0`;
+    f.title = 'iDrive 6 & Toyota Supra: Free Android Auto Install Guide';
+    f.allow = 'autoplay; encrypted-media; picture-in-picture'; f.allowFullscreen = true;
+    b.replaceChildren(f);
+  }, { once: true }));
+  const fq = app.querySelector('#faqq');
+  if (fq) {
+    const items = [...app.querySelectorAll('.faq details')];
+    const run = () => {
+      const words = fq.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let n = 0;
+      items.forEach(d => { const hit = words.every(w => d.textContent.toLowerCase().includes(w)); d.hidden = !hit; if (hit) n++; });
+      app.querySelectorAll('.faq-g').forEach(g => { g.hidden = !g.querySelector('details:not([hidden])'); });
+      app.querySelector('#faqnone').hidden = n > 0;
+      app.querySelector('#faqn').textContent = words.length ? `${n} of ${items.length}` : `${items.length} questions`;
+    };
+    fq.addEventListener('input', run); run();
+  }
+  const cq = app.querySelector('#carq');
+  if (cq) {
+    const list = app.querySelector('#carlist');
+    const draw = () => {
+      const hits = findCars(cq.value);
+      list.innerHTML = hits.length ? hits.map(c => `<div class="row"><span class="code">${c.code}</span><span class="nm">${c.make} ${c.model}${c.note ? `<small>${c.note}</small>` : ''}</span><span class="yr">${c.years}</span></div>`).join('')
+        : `<div class="none">Not confirmed yet. If your car has iDrive 6 (NBT Evo), it may still work. Try it and add your result.</div>`;
+    };
+    cq.addEventListener('input', draw); draw();
+  }
+}
+
+function route() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, qs] = raw.split('?');
+  const key = PAGES[path] ? path : '';
+  const q = new URLSearchParams(qs || '');
+  const page = PAGES[key];
+  app.innerHTML = page.html(q);
+  document.title = page.title;
+  document.querySelectorAll('.links a').forEach(a => { if (a.getAttribute('href') === '#/' + key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  nav.classList.remove('open'); document.getElementById('menu').setAttribute('aria-expanded', 'false');
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  wire(key, q);
+}
+document.getElementById('foot').innerHTML = FOOT();
+const gh = document.getElementById('gh');
+const drawStars = () => { gh.innerHTML = `${ICON.gh} <span>${STARS.toLocaleString('en-US')}</span> ★`; gh.setAttribute('aria-label', `GitHub, ${STARS} stars`); };
+drawStars();
+document.getElementById('menu').addEventListener('click', e => { const open = nav.classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', String(open)); });
+addEventListener('hashchange', route);
+route();
+fetch('https://api.github.com/repos/Sq00ky/Supra-iDrive6-Android-Auto').then(r => r.ok ? r.json() : null).then(d => { if (d && d.stargazers_count) { STARS = d.stargazers_count; drawStars(); } }).catch(() => {});
+</script>
+</body>
+</html>
