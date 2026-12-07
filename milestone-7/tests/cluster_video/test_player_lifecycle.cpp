@@ -610,9 +610,34 @@ static void test_change_map_profile() {
     delete player;
 }
 
+
+// The media card: after the map's first frame, Card packets are drawn and presented in its place (with and without
+// art, both styles); a malformed Card is skipped without ending playback.
+static uint8_t card_packet[aa_cluster::MaxCardPayload];
+static void test_media_card() {
+    prepare_one_frame();
+    service_mode = true;
+    unsigned n = card_payload(card_packet, sizeof(card_packet), 1, 61000, 243000, "Midnight City", "M83", "Album", 0, 0, 0);
+    check(n > CardHeaderSize, "card payload built");
+    peer::packet(Card, 3, card_packet, n);
+    n = card_payload(card_packet, sizeof(card_packet), 2, 62000, 243000, "Midnight City", "M83", "Album", 5,
+                     first_frame, 64);                   // not an image: the art is refused, the card still draws
+    peer::packet(Card, 3, card_packet, n);
+    card_packet[0] = 9;                                   // unknown version: skipped
+    peer::packet(Card, 3, card_packet, n);
+    check(demo_main() == 0, "map frame, then media cards, then a malformed one");
+    peer::expect_cleaned(true, 3);                        // the map frame and the two cards
+    CardFields f;
+    n = card_payload(card_packet, sizeof(card_packet), 2, 1, 2, "t", "a", "l", 7, first_frame, 10);
+    check(parse_card(card_packet, n, f) && f.style == 2 && f.art_id == 7 && f.art_size == 10 && !strcmp(f.album, "l"),
+          "card fields round trip");
+    check(!parse_card(card_packet, n - 1, f), "a cut card is refused");
+}
+
 int main() {
     using namespace nbt::cluster;
     load_first_frame();
+    test_media_card();
     test_change_map_profile();
     test_supra_cluster_fit();
     test_supra_cluster_fit_for(MapJ29);

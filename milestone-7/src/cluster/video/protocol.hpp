@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 namespace aa_cluster {
 
@@ -11,11 +12,14 @@ enum {
     Port = 34980,
     HeaderSize = 24,
     MaxPayload = 512 * 1024,
+    MaxCardPayload = 768 * 1024,   // a Card (track + album art); also the player's receive buffer
     MaxConfig = 64 * 1024,
     QueueSize = 256,
     QueueBytes = 4 * 1024 * 1024
 };
-enum Kind { Reset = 1, Video = 2, Stop = 3 };
+// Card (media card, media_card.hpp): the track to draw instead of the map, see card_header() below.
+enum Kind { Reset = 1, Video = 2, Stop = 3, Card = 4 };
+enum { CardHeaderSize = 28, CardTextMax = 159 };
 
 inline uint32_t be32(const uint8_t* bytes) {
     return uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | bytes[3];
@@ -47,10 +51,58 @@ inline void header(uint8_t* bytes, unsigned kind, unsigned epoch, unsigned lengt
 inline bool valid_header(const uint8_t* bytes) {
     const unsigned kind = be32(bytes + 4);
     const unsigned length = be32(bytes + 12);
-    return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Stop &&
-           (kind == Video ? (length > 0 && length <= MaxPayload) : length == 0);
+    return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Card &&
+           (kind == Video ? (length > 0 && length <= MaxPayload)
+            : kind == Card ? (length >= CardHeaderSize && length <= MaxCardPayload) : length == 0);
 }
 
+// Card payload: u8 version (1), u8 style (1 minimal, 2 square art), u16 0, u32 position ms, u32 duration ms,
+// u32 art id (0 = no art; the player keeps the decoded art of the last id), u32 art bytes (0 = same art as before),
+// u16 title, artist, album lengths, u16 0, then the three UTF-8 strings and the art bytes (the phone's JPEG/PNG).
+inline unsigned card_put16(uint8_t* b, unsigned v) { b[0] = uint8_t(v >> 8); b[1] = uint8_t(v); return 2; }
+inline unsigned card_be16(const uint8_t* b) { return unsigned(b[0]) << 8 | b[1]; }
+inline unsigned card_text_len(const char* s) {
+    unsigned n = 0;
+    while (s && s[n] && n < CardTextMax) ++n;
+    return n;
+}
+// Writes the payload into out (capacity bytes); returns its length, 0 if it does not fit.
+inline unsigned card_payload(uint8_t* out, unsigned capacity, unsigned style, unsigned position_ms, unsigned duration_ms,
+                             const char* title, const char* artist, const char* album, uint32_t art_id,
+                             const uint8_t* art, unsigned art_size) {
+    const unsigned t = card_text_len(title), a = card_text_len(artist), l = card_text_len(album);
+    const unsigned total = CardHeaderSize + t + a + l + art_size;
+    if (total > capacity || total > MaxCardPayload) return 0;
+    out[0] = 1; out[1] = uint8_t(style); out[2] = out[3] = 0;
+    put32(out + 4, position_ms); put32(out + 8, duration_ms); put32(out + 12, art_id); put32(out + 16, art_size);
+    card_put16(out + 20, t); card_put16(out + 22, a); card_put16(out + 24, l); card_put16(out + 26, 0);
+    unsigned o = CardHeaderSize;
+    memcpy(out + o, title, t); o += t;
+    memcpy(out + o, artist, a); o += a;
+    memcpy(out + o, album, l); o += l;
+    if (art_size) memcpy(out + o, art, art_size);
+    return total;
+}
+struct CardFields {
+    unsigned style, position_ms, duration_ms, art_size;
+    uint32_t art_id;
+    const uint8_t* art;
+    char title[CardTextMax + 1], artist[CardTextMax + 1], album[CardTextMax + 1];
+};
+inline bool parse_card(const uint8_t* p, unsigned size, CardFields& f) {
+    if (size < CardHeaderSize || p[0] != 1) return false;
+    f.style = p[1]; f.position_ms = be32(p + 4); f.duration_ms = be32(p + 8);
+    f.art_id = be32(p + 12); f.art_size = be32(p + 16);
+    const unsigned t = card_be16(p + 20), a = card_be16(p + 22), l = card_be16(p + 24);
+    if (t > CardTextMax || a > CardTextMax || l > CardTextMax ||
+        CardHeaderSize + t + a + l + (unsigned long long)f.art_size != size) return false;
+    unsigned o = CardHeaderSize;
+    memcpy(f.title, p + o, t); f.title[t] = 0; o += t;
+    memcpy(f.artist, p + o, a); f.artist[a] = 0; o += a;
+    memcpy(f.album, p + o, l); f.album[l] = 0; o += l;
+    f.art = f.art_size ? p + o : 0;
+    return true;
+}
 inline bool annexb_idr(const uint8_t* bytes, size_t size) {
     // A three-byte start code also matches the tail of a four-byte start code.
     for (size_t i = 2; i + 1 < size; ++i) {

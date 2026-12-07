@@ -135,6 +135,9 @@
 #include "cluster/nav_core.hpp"
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
+#ifdef NBT_CLUSTER_VIDEO
+#include "cluster/video/bridge.hpp"
+#endif
 #include "gesture_sniff.hpp"
 #include "screenshot.hpp"
 #include <termios.h>
@@ -2149,9 +2152,23 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
     const std::string listSong = g_media.song, listArtist = g_media.artist, listAlbum = g_media.album,
                       listSource = g_media.source;
     const bool listPlaying = g_media.state == 2;                  // 2 = playing
+    const unsigned cardState = g_media.state, cardPos = g_media.position, cardDur = g_media.duration;
     pthread_mutex_unlock(&g_mediaMutex);
     if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
     g_kombiList.update(listSong, listArtist, listAlbum, listSource, listPlaying);
+#ifdef NBT_CLUSTER_VIDEO
+    // The cluster media card (cluster/video/media_card.hpp): the track, and the album art bytes as the phone sent them.
+    idriver_cluster_card_media(listSong.c_str(), listArtist.c_str(), listAlbum.c_str(), cardState, cardPos, cardDur);
+    if (msg_id == 0x8003 && body) {
+        nbt::proto::PbReader r(body, len);
+        nbt::proto::PbField f;
+        bool art = false;
+        while (r.next(f)) {
+            if (f.num == 4 && f.wire == nbt::proto::WIRE_LENGTH) { idriver_cluster_card_art(f.data, f.len); art = true; }
+        }
+        if (!art) idriver_cluster_card_art(NULL, 0);
+    }
+#endif
 }
 
 // One press: a media key acts on the down edge, and the phone expects the release too.

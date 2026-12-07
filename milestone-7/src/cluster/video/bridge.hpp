@@ -20,5 +20,11 @@ void idriver_cluster_init(ClusterSetup setup, ClusterFocus focus);
 int idriver_cluster_receive(void* session, unsigned channel, const uint8_t* bytes, size_t size);
 void idriver_cluster_end();
 const uint8_t* idriver_cluster_manifest(const uint8_t* bytes, size_t size);
+// Media card (media_card.hpp): what the phone plays (state 2 = playing, times in seconds), the album art from
+// MediaPlaybackMetadata field 4 (NULL / 0 = none), and whether an Android Auto route is up. Any thread.
+void idriver_cluster_card_media(const char* title, const char* artist, const char* album, unsigned state,
+                                unsigned position_s, unsigned duration_s);
+void idriver_cluster_card_art(const uint8_t* bytes, size_t size);
+void idriver_cluster_card_guidance(bool active);
 
 } // extern "C"

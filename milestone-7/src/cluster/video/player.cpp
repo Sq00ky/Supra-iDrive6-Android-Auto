@@ -9,6 +9,7 @@
 #include "recovery.hpp"
 #include "native/screen_output.hpp"
 #include "native/control.hpp"
+#include "media_card.hpp"
 #ifndef NBT_CLUSTER_HOST_TEST
 #include <signal.h>
 #include "../video_settings.hpp"
@@ -30,10 +31,12 @@ struct Player {
     unsigned number, epoch, last_present;
     uint8_t pixels[nbt::cluster::VideoProfile::ContentWidth *
                    nbt::cluster::VideoProfile::ContentHeight * 4];
+    card::Art art;            // the media card's decoded album art (media_card.hpp)
+    unsigned cards;
 
     Player()
         : output{}, control{-1, -1, -1, 0, 1, 0, 0}, active(false), marked(false), cancelled(false),
-          presenting(false), have_picture(false), number(0), epoch(0), last_present(0) {}
+          presenting(false), have_picture(false), number(0), epoch(0), last_present(0), cards(0) {}
 
     void clear_marker(bool cleaned) {
 #ifndef NBT_CLUSTER_HOST_TEST
@@ -226,6 +229,7 @@ struct Player {
             printf("AA_CLUSTER_EPOCH_ERROR received=%u expected=%u\n", packet_epoch, epoch);
             return false;
         }
+        if (kind == Card) return card_picture(payload, payload_size);
         // Decode every reference frame while draining backlog, but limit
         // presentation work to one frame per 200 ms until caught up.
         bool present = !have_picture || !backlog || millis() - last_present >= 200;
@@ -243,6 +247,36 @@ struct Player {
             return true;
         }
         return decoded_picture(be64(packet_header + 16));
+    }
+
+    // The media card instead of the map: nbt-aad stops sending the phone's map while it sends cards, and starts a
+    // new stream (Reset, then an IDR) when the map comes back.
+    bool card_picture(const uint8_t* payload, unsigned size) {
+        typedef nbt::cluster::VideoProfile P;
+        CardFields f;
+        if (!parse_card(payload, size, f)) {
+            printf("AA_CLUSTER_CARD_INVALID bytes=%u\n", size);
+            return true;                                  // skipped, never fatal
+        }
+        if (!f.art_id) art.clear();
+        else if (f.art_size && f.art_id != art.id) {
+            const unsigned began = millis();
+            const bool ok = art.load(f.art, f.art_size, f.art_id);
+            printf("AA_CLUSTER_CARD_ART id=%u bytes=%u decoded=%d elapsed_ms=%u\n", unsigned(f.art_id), f.art_size,
+                   int(ok), millis() - began);
+        }
+        card::Info info;
+        info.style = f.style;
+        info.position_ms = f.position_ms;
+        info.duration_ms = f.duration_ms;
+        memcpy(info.title, f.title, sizeof(f.title));
+        memcpy(info.artist, f.artist, sizeof(f.artist));
+        memcpy(info.album, f.album, sizeof(f.album));
+        memset(pixels, 0, sizeof(pixels));
+        card::render(info, art.valid && art.id == f.art_id ? &art : 0, pixels + P::PaddingX * 4, P::ContentWidth * 4);
+        for (unsigned i = 0; i < P::ContentWidth * P::ContentHeight; ++i) pixels[i * 4 + 3] = 255;
+        if (!cards++) printf("AA_CLUSTER_CARD style=%u art=%u\n", f.style, unsigned(art.valid));
+        return decoded_picture(0);
     }
 
     bool decoded_picture(uint64_t pts) {
@@ -279,7 +313,7 @@ extern "C" int demo_main() {
     signal(13, (void (*)(int))1); // SIGPIPE cannot prevent normal cleanup.
     end_time = millis() + 65000;
     Player* player = new Player;
-    uint8_t* payload = (uint8_t*)malloc(MaxPayload);
+    uint8_t* payload = (uint8_t*)malloc(MaxCardPayload);   // >= MaxPayload
     int server = socket(2, 1, 0), client = -1, result = 1;
     Address local = {
         16, 2, uint16_t((aa_cluster::Port >> 8) | (aa_cluster::Port << 8)), 0x0100007f, {}};

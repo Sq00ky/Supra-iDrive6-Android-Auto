@@ -38,6 +38,38 @@ static ClusterAck acknowledge;
 static Router router;
 static uint8_t manifest[16384];
 
+// ---- media card feed (the player draws it, media_card.hpp) ----------------------------------------------------------
+// Shown instead of the phone's map while: the setting is on (NBT_KOMBI_CARD, else the kombi-card flag file from
+// iDrive: Settings > Cluster panel), music plays, no Android Auto route is up, and the map stream is live (the
+// player owns the picture). Style: NBT_KOMBI_CARD_STYLE=minimal|square, else the kombi-card-square flag file.
+struct CardFeed {
+    pthread_mutex_t mu;
+    char title[CardTextMax + 1], artist[CardTextMax + 1], album[CardTextMax + 1];
+    unsigned state, position_s, duration_s;
+    uint32_t updated, art_id, version;
+    bool guidance;
+    uint8_t* art;
+    unsigned art_size;
+};
+static CardFeed card_feed = {PTHREAD_MUTEX_INITIALIZER, "", "", "", 0, 0, 0, 0, 0, 0, false, 0, 0};
+static uint8_t* card_buffer;            // worker only: one Card payload
+
+static void copy_text(char* out, const char* in) {
+    unsigned n = card_text_len(in);
+    memcpy(out, in ? in : "", n);
+    out[n] = 0;
+}
+static bool card_setting(unsigned* style) {
+    const char* e = getenv("NBT_KOMBI_CARD");
+    bool on;
+    if (e && *e) on = !(strcmp(e, "0") == 0 || strcmp(e, "off") == 0 || strcmp(e, "no") == 0 || strcmp(e, "false") == 0);
+    else on = nbt::flagSet("kombi-card");
+    const char* s = getenv("NBT_KOMBI_CARD_STYLE");
+    if (s && *s) *style = strcmp(s, "square") == 0 ? 2u : 1u;
+    else *style = nbt::flagSet("kombi-card-square") ? 2u : 1u;
+    return on;
+}
+
 static unsigned load(const unsigned* value) {
     return atomic_load(value);
 }
@@ -165,6 +197,12 @@ static void* worker(void*) {
     int fd = -1;
     unsigned sent_state = ~0u;
     uint32_t retry = 0;
+    // Media card state (this worker only).
+    bool card_on = false, card_shown = false, card_drop = false;
+    unsigned card_drop_epoch = 0;
+    unsigned card_style = 1, card_sent_version = ~0u, card_sent_style = 0;
+    uint32_t card_checked = 0, card_last_sent = 0, card_sent_art = 0;
+    card_buffer = (uint8_t*)malloc(MaxCardPayload);
     const char* path = video_environment("NBT_CLUSTER_SERVICE", "NBT_G30_CLUSTER_SERVICE");
     bool legacy = path && *path;
     // The player sits next to the daemon: /opt/aa on a hand install, the app folder on an NBTApps install.
@@ -209,6 +247,8 @@ static void* worker(void*) {
                 continue;
             }
             sent_state = ~0u;
+            card_sent_art = 0;                 // a new player has no art yet
+            card_sent_version = ~0u;
             store(&connected, 1);
             printf("[AA cluster] decoder connected on loopback:%u\n", Port);
         }
@@ -221,7 +261,73 @@ static void* worker(void*) {
             ok = transfer(fd, packet_header, sizeof(packet_header), true);
             sent_state = current;
         }
-        const EncodedQueue::Item* item = queue.front();
+        // Media card: decided once a second; while it is shown the phone's map frames are acknowledged but not
+        // sent, and the map comes back through a new stream (resync: new epoch, Reset, keyframe request).
+        const uint32_t now = millis();
+        if (!card_checked || uint32_t(now - card_checked) >= 1000) {
+            card_checked = now;
+            card_on = card_setting(&card_style);
+        }
+        bool card_wanted = false;
+        if (card_on && (current & 1) && card_buffer && !nbt::cluster::mostMap(map_profile)) {
+            pthread_mutex_lock(&card_feed.mu);
+            card_wanted = card_feed.state == 2 && card_feed.title[0] && !card_feed.guidance;
+            pthread_mutex_unlock(&card_feed.mu);
+        }
+        if (card_shown && !card_wanted) {
+            card_shown = false;
+            card_drop = true;                  // until the router starts the new stream (a new epoch)
+            card_drop_epoch = current;
+            store(&resync_flag, 1);
+            printf("[AA cluster] media card off: the map comes back with the phone's next keyframe\n");
+        }
+        if (card_drop && current != card_drop_epoch) card_drop = false;
+        if (ok && card_drop && !card_wanted) {
+            // Frames of the old stream reference pictures the player never decoded: acknowledge, do not send.
+            const EncodedQueue::Item* stale = queue.front();
+            if (stale) {
+                if (stale->epoch == current && acknowledge) ok = credits.publish(stale->epoch);
+                queue.pop();
+                continue;
+            }
+        }
+        if (ok && card_wanted) {
+            if (!card_shown) {
+                card_shown = true;
+                card_sent_version = ~0u;
+                printf("[AA cluster] media card on (style %s): music plays and no route is up\n",
+                       card_style == 2 ? "square art" : "minimal");
+            }
+            unsigned length = 0;
+            pthread_mutex_lock(&card_feed.mu);
+            if (card_feed.version != card_sent_version || card_style != card_sent_style ||
+                uint32_t(now - card_last_sent) >= 1000) {
+                unsigned position = card_feed.position_s * 1000u;
+                if (card_feed.updated) position += now - card_feed.updated;   // playing: it moves on between updates
+                const bool send_art = card_feed.art_id && card_feed.art_id != card_sent_art;
+                length = card_payload(card_buffer, MaxCardPayload, card_style, position, card_feed.duration_s * 1000u,
+                                      card_feed.title, card_feed.artist, card_feed.album, card_feed.art_id,
+                                      send_art ? card_feed.art : 0, send_art ? card_feed.art_size : 0);
+                if (length && send_art) card_sent_art = card_feed.art_id;
+                card_sent_version = card_feed.version;
+                card_sent_style = card_style;
+            }
+            pthread_mutex_unlock(&card_feed.mu);
+            if (length) {
+                card_last_sent = now;
+                header(packet_header, Card, current, length, 0);
+                ok = transfer(fd, packet_header, sizeof(packet_header), true) &&
+                     transfer(fd, card_buffer, length, true);
+            }
+            // The phone's map frames: acknowledged (its stream keeps running), not drawn.
+            const EncodedQueue::Item* dropped = queue.front();
+            if (ok && dropped) {
+                if (dropped->epoch == current && acknowledge) ok = credits.publish(dropped->epoch);
+                queue.pop();
+                continue;
+            }
+        }
+        const EncodedQueue::Item* item = card_wanted ? 0 : queue.front();
         if (ok && item) {
             const EncodedQueue::Item& frame = *item;
             if (frame.epoch == current && (current & 1)) {
@@ -338,6 +444,53 @@ extern "C" int idriver_cluster_receive(void* session, unsigned channel, const ui
 extern "C" void idriver_cluster_end() {
     router.end();
     store(&session_live, 0);
+    idriver_cluster_card_guidance(false);
+    idriver_cluster_card_media("", "", "", 0, 0, 0);
+    idriver_cluster_card_art(0, 0);
+}
+
+extern "C" void idriver_cluster_card_media(const char* title, const char* artist, const char* album, unsigned state,
+                                           unsigned position_s, unsigned duration_s) {
+    pthread_mutex_lock(&card_feed.mu);
+    const bool same = !strncmp(card_feed.title, title ? title : "", CardTextMax) &&
+                      !strncmp(card_feed.artist, artist ? artist : "", CardTextMax) &&
+                      !strncmp(card_feed.album, album ? album : "", CardTextMax) && card_feed.state == state &&
+                      card_feed.position_s == position_s && card_feed.duration_s == duration_s;
+    if (!same) {
+        copy_text(card_feed.title, title);
+        copy_text(card_feed.artist, artist);
+        copy_text(card_feed.album, album);
+        card_feed.state = state;
+        card_feed.position_s = position_s;
+        card_feed.duration_s = duration_s;
+        card_feed.updated = state == 2 ? (millis() | 1u) : 0;
+        ++card_feed.version;
+    }
+    pthread_mutex_unlock(&card_feed.mu);
+}
+
+extern "C" void idriver_cluster_card_art(const uint8_t* bytes, size_t size) {
+    pthread_mutex_lock(&card_feed.mu);
+    if (!bytes || !size || size > 600 * 1024) {
+        if (card_feed.art_id) { card_feed.art_id = 0; ++card_feed.version; }
+    } else if (size != card_feed.art_size || !card_feed.art || memcmp(card_feed.art, bytes, size)) {
+        uint8_t* copy = (uint8_t*)realloc(card_feed.art, size);
+        if (copy) {
+            memcpy(copy, bytes, size);
+            card_feed.art = copy;
+            card_feed.art_size = unsigned(size);
+            static uint32_t next_id = 0;
+            card_feed.art_id = ++next_id ? next_id : ++next_id;
+            ++card_feed.version;
+        }
+    }
+    pthread_mutex_unlock(&card_feed.mu);
+}
+
+extern "C" void idriver_cluster_card_guidance(bool active) {
+    pthread_mutex_lock(&card_feed.mu);
+    if (card_feed.guidance != active) { card_feed.guidance = active; ++card_feed.version; }
+    pthread_mutex_unlock(&card_feed.mu);
 }
 
 extern "C" const uint8_t* idriver_cluster_manifest(const uint8_t* bytes, size_t size) {

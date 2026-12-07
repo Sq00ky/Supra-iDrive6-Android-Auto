@@ -458,6 +458,15 @@ const unsigned    kClusterPanelState = 20;
 const unsigned    kActKombiClock    = 1533;
 const unsigned    kKombiClockModel  = 1534;
 const char* const kKombiClockFlag   = "kombi-clock";
+// "Media card instead of map (no route)" on the Cluster panel page: <checkbox action="1543" model="1544">, flag
+// kombi-card. Its style on the Media card style page (state 21, from Settings by hmiAction 1540): radio 1547
+// "Minimal" (model 1551) / 1548 "Square art" (model 1552), the flag kombi-card-square = square art. nbt-aad reads
+// both every second (cluster/video/bridge.cpp); NBT_KOMBI_CARD / NBT_KOMBI_CARD_STYLE in nbt-aad.env win.
+const unsigned    kMediaCardStyleState = 21;
+const unsigned    kActKombiCard     = 1543;
+const unsigned    kKombiCardModel   = 1544;
+const char* const kKombiCardFlag    = "kombi-card";
+const char* const kKombiCardSquareFlag = "kombi-card-square";
 // "Switch 2 Finger Gesture to Mute", off by default: <checkbox action="474" id="477" model="475" textModel="476">.
 // Off: in native audio nbt-aad turns the two-finger gesture into next track. On: it sends nothing (two fingers is set
 // to mute in iDrive, which mutes by itself). Flag read by nbt-aad at every gesture (src/nbt_env.hpp
@@ -3120,13 +3129,43 @@ bool onKombiClockToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     if (g_runApp) showKombiClock(g_runApp);
     return true;
 }
-// The Cluster panel page: both boxes re-read their flag files whenever it is entered.
+bool g_kombiCardShown = false;
+void showKombiCard(bmw::PluginApp* app) {
+    app->updateModel(kKombiCardModel, nbt::flagSet(kKombiCardFlag));
+    g_kombiCardShown = true;
+}
+bool onKombiCardToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kKombiCardFlag, "Media card instead of map while no route is up (NBT_KOMBI_CARD in nbt-aad.env wins; "
+                                   "nbt-aad reads it every second)");
+    if (g_runApp) showKombiCard(g_runApp);
+    return true;
+}
+void showCardStyle(bmw::PluginApp* app) {
+    const bool square = nbt::flagSet(kKombiCardSquareFlag);
+    app->updateModel(1551, !square);
+    app->updateModel(1552, square);
+}
+template<bool square>
+bool onCardStylePick(void*, const bmw::Parcel&) {
+    if (square != nbt::flagSet(kKombiCardSquareFlag)) toggleFlagFile(kKombiCardSquareFlag, "Media card style: square art");
+    alog("media card style: %s", square ? "square art" : "minimal");
+    if (g_app) showCardStyle(g_app);
+    return true;
+}
+bool onCardStyleFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) showCardStyle(g_app);
+    return true;
+}
+// The Cluster panel page: its boxes re-read their flag files whenever it is entered.
 bool onClusterPanelFocus(void*, const bmw::Parcel& p) {
     bool focused = false;
     p.readBool(focused);
     if (focused && g_app) {
         showKombiMedia(g_app);
         showKombiClock(g_app);
+        showKombiCard(g_app);
     }
     return true;
 }
@@ -3259,6 +3298,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_kombiVideoShown) showKombiVideo(app);
     if (!g_kombiMediaShown) showKombiMedia(app);
     if (!g_kombiClockShown) showKombiClock(app);
+    if (!g_kombiCardShown) { showKombiCard(app); showCardStyle(app); }
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
@@ -3685,6 +3725,9 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActAnyDist, &onAnyDistToggle);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActKombiClock, &onKombiClockToggle);
+    addAction(self, kActKombiCard, &onKombiCardToggle);
+    addAction(self, 1547, &onCardStylePick<false>);
+    addAction(self, 1548, &onCardStylePick<true>);
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
@@ -3727,6 +3770,10 @@ bool appOnInit(bmw::PluginApp* self) {
         panel.object = self;
         panel.stub = &onClusterPanelFocus;
         self->addHandler(kClusterPanelState, kHandlerFocus, panel);
+        bmw::ActionDelegate cardStyle;
+        cardStyle.object = self;
+        cardStyle.stub = &onCardStyleFocus;
+        self->addHandler(kMediaCardStyleState, kHandlerFocus, cardStyle);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;

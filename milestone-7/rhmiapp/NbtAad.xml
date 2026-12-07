@@ -23,6 +23,10 @@
       <hmiAction id="1490" target="19"/>
       <hmiAction id="1530" target="20"/>
       <raAction id="1533"/>
+      <hmiAction id="1540" target="21"/>
+      <raAction id="1543"/>
+      <raAction id="1547"/>
+      <raAction id="1548"/>
       <raAction id="1494"/>
       <raAction id="1495"/>
       <raAction id="1496"/>
@@ -150,6 +154,14 @@
       <textIdModel id="1532" textId="100009"><synonyms/></textIdModel>
       <raBoolModel id="1534"/>
       <textIdModel id="1535" textId="100010"><synonyms/></textIdModel>
+      <!-- Media card (the track drawn instead of the cluster map while no route is up) and its style page (state 21). -->
+      <textIdModel id="1542" textId="100011"><synonyms/></textIdModel>
+      <raBoolModel id="1544"/>
+      <textIdModel id="1545" textId="100012"><synonyms/></textIdModel>
+      <raBoolModel id="1551"/>
+      <raBoolModel id="1552"/>
+      <textIdModel id="1549" textId="100013"><synonyms/></textIdModel>
+      <textIdModel id="1550" textId="100014"><synonyms/></textIdModel>
       <raBoolModel id="1500"/>
       <textIdModel id="1504" textId="100005"><synonyms/></textIdModel>
       <raBoolModel id="1501"/>
@@ -364,6 +376,7 @@
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
           <checkbox action="167" id="169" model="170" text="Show directions at any distance" textModel="168"/>
           <button action="1530" id="1531" model="1532" text="Cluster panel"/>
+          <button action="1540" id="1541" model="1542" text="Media card style"/>
           <checkbox action="173" id="174" model="175" text="Disable logging (performance test)" textModel="176"/>
           <checkbox action="174" id="180" model="177" text="Prompts on car radio (BT, beta)" textModel="178"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
@@ -445,6 +458,16 @@
         <components>
           <checkbox action="470" id="473" model="471" text="Song title in gauge cluster" textModel="472"/>
           <checkbox action="1533" id="1536" model="1534" text="Day and time when no song plays" textModel="1535"/>
+          <checkbox action="1543" id="1546" model="1544" text="Media card instead of map (no route)" textModel="1545"/>
+        </components>
+      </hmiState>
+      <hmiState id="21" parentId="14" text="Media card style" textModel="1542">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <radiobutton action="1547" id="1553" model="1551" text="Minimal" textModel="1549"/>
+          <radiobutton action="1548" id="1554" model="1552" text="Square art" textModel="1550"/>
         </components>
       </hmiState>
       </hmiStates>

@@ -2,6 +2,9 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/nav_core.hpp"
 #include "cluster/clock_line.hpp"
+#ifdef NBT_CLUSTER_VIDEO
+#include "cluster/video/bridge.hpp"
+#endif
 #include "cluster/profiles/guidance.hpp"
 #include "nbt_env.hpp"
 #ifdef NBT_CLUSTER_VIDEO
@@ -779,6 +782,9 @@ void KombiNav::navStatusCallback(uint16_t msg_id, const uint8_t* body, size_t le
     if (!self) return;
     pthread_mutex_lock(&self->mu_);
     if (self->msgs_.store(msg_id, body ? body : (const uint8_t*)"", body ? len : 0)) self->last_msg_t_ = monoS();
+#ifdef NBT_CLUSTER_VIDEO
+    idriver_cluster_card_guidance(self->msgs_.guidanceActive());   // the media card steps aside for a route
+#endif
     pthread_mutex_unlock(&self->mu_);
 }
 
