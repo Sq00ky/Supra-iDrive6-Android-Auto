@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Android Auto on iDrive 6 with NBTApps | NBT-AAD</title>
+<meta name="description" content="Install Android Auto on iDrive 6 (NBT Evo) for free with NBTApps from your Android phone: check your coding, connect an ENET cable once, and install in about 10 minutes.">
+<link rel="canonical" href="https://nbtaad.com/install/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="NBT-AAD">
+<meta property="og:title" content="Install Android Auto on iDrive 6 with NBTApps | NBT-AAD">
+<meta property="og:description" content="Install Android Auto on iDrive 6 (NBT Evo) for free with NBTApps from your Android phone: check your coding, connect an ENET cable once, and install in about 10 minutes.">
+<meta property="og:url" content="https://nbtaad.com/install/">
+<meta property="og:image" content="https://nbtaad.com/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#060708">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="manifest" href="../site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Saira:wdth,wght@75..125,400..800&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap">
+<link rel="stylesheet" href="../assets/site.css">
+
+</head>
+<body>
+<header class="nav" id="nav"><div class="wrap">
+  <a class="brand" href="../" aria-label="NBT-AAD home"><svg class="mark" viewBox="13 8 38 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M17.04 52 32 12l14.96 40" stroke-width="5.2"/><path d="M32 44v7.2" stroke-width="5.2"/><path d="M32 33.2v5.6" stroke-width="4.16"/><path d="M32 25.2v3.6" stroke-width="3.22"/></g></svg><span>NBT<b>·</b>AAD</span></a>
+  <button class="menu-btn" id="menu" aria-expanded="false" aria-controls="links">Menu</button>
+  <nav class="links" id="links" aria-label="Site">
+    <a href="../install/" aria-current="page">Install</a><a href="../features/">Features</a><a href="../compare/">Compare</a><a href="../help/">Help</a><a href="../about/">About</a><a href="../compatibility/">Compatibility</a><a href="../donate/" class="donate">Donate</a>
+  </nav>
+  <a class="gh" id="gh" href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto" aria-label="GitHub, 549 stars"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg> <span>549</span> ★</a>
+</div></header>
+<main id="main">
+  <header class="phead"><div class="wrap"><div><div class="label">Install</div><h1>Three steps. <span>One phone.</span></h1><p class="lede">NBTApps is a free app store for the NBT Evo, made by Tom Pryor, one of our contributors. It installs Android Auto wirelessly and keeps it up to date, and it’s free on Google Play.</p></div></div></header>
+  
+  <section style="padding-top:0"><div class="wrap">
+    <div class="first-code"><div>
+      <div class="label">Before you install</div>
+      <h2>Is your car coded for Android Auto?</h2>
+      <p>You need HMI apps support and Extended Bluetooth Support. Most are already coded! If yours aren’t, Android Auto installs fine but doesn’t appear in Media / Radio, or the phone won’t connect. You can set them with BimmerCode, BimmerUtility, E-Sys or ProTool.</p>
+      <ul class="fc-list"><li><b>HMI apps support</b><code>3000 · REMOTE_HMI, A4A, A4A_REMOTE_APPS</code><span class="fc-req">Needed · usually already coded</span></li><li><b>Extended Bluetooth Support</b><code>3002 + 3003 · A4A_ANDROID, A4A_WIRELESS_ANDROID</code><span class="fc-req">Needed · usually already coded</span></li><li><b>Wi-Fi Direct</b><code>3000 · 6 values</code><span class="fc-req opt">Only without CarPlay</span></li></ul>
+      <div class="fc-row"><a class="btn sec sm" href="../help/">See the coding requirements</a><a class="more" href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/blob/main/coding-requirements.md">coding-requirements.md <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div>
+    </div></div>
+  </div></section>
+  
+  <section class="band"><div class="wrap">
+    <div class="label">Before you start</div><h2 class="h2">The one-time cable.</h2>
+    <p class="lede">Getting the NBTApps Agent onto the car takes a wired connection, once. After that, NBTApps installs and updates Android Auto over Bluetooth and Wi-Fi.</p>
+    <ol class="cb-chain"><li class="cb-node"><svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" aria-hidden="true"><path d="M20 6h56l-7 32H27z"/><g fill="currentColor" stroke="none"><circle cx="31" cy="17" r="1.8"/><circle cx="33" cy="28" r="1.8"/><circle cx="36" cy="17" r="1.8"/><circle cx="37.3" cy="28" r="1.8"/><circle cx="41" cy="17" r="1.8"/><circle cx="41.6" cy="28" r="1.8"/><circle cx="46" cy="17" r="1.8"/><circle cx="45.9" cy="28" r="1.8"/><circle cx="51" cy="17" r="1.8"/><circle cx="50.2" cy="28" r="1.8"/><circle cx="56" cy="17" r="1.8"/><circle cx="54.5" cy="28" r="1.8"/><circle cx="61" cy="17" r="1.8"/><circle cx="58.8" cy="28" r="1.8"/><circle cx="66" cy="17" r="1.8"/><circle cx="63.099999999999994" cy="28" r="1.8"/></g></svg><h3>Your car’s OBD port</h3><p>Under the dash on the driver’s side.</p><span class="cb-tag">In the car</span></li><li class="cb-node buy"><svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 11h24l-4 22H7z"/><path d="M27 22c12 0 12 12 24 12s12-12 23-12"/><rect x="74" y="13" width="19" height="18" rx="2"/><path d="M79 18v4M83.5 18v4M88 18v4"/></svg><h3>ENET cable</h3><p>An OBD plug on one end and an Ethernet (RJ45) plug on the other. Search for “ENET cable” or “OBD to Ethernet”.</p><a class="cb-tag" href="https://www.amazon.com/dp/B0CSX3F5GR">About $15 <span aria-hidden="true">→</span></a></li><li class="cb-node buy"><svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="4" y="7" width="38" height="30" rx="6"/><path d="M14 16h18v12h-4v4H18v-4h-4z"/><path d="M42 22h22"/><rect x="64" y="15" width="18" height="14" rx="4"/><rect x="82" y="18.5" width="9" height="7" rx="3.5"/></svg><h3>USB-C to Ethernet adapter</h3><p>Phones and most new laptops have no Ethernet port. A USB-C hub with an Ethernet port works too. Skip it if yours has one.</p><a class="cb-tag" href="https://www.amazon.com/s?k=usb+c+to+ethernet+adapter">About $10–15 <span aria-hidden="true">→</span></a></li><li class="cb-node"><svg viewBox="0 0 96 44" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="8" y="5" width="48" height="29" rx="3"/><path d="M2 39h60"/><rect x="70" y="5" width="22" height="35" rx="4"/><path d="M78 35h6"/></svg><h3>Your phone or laptop</h3><p>NBTApps on your phone unlocks the head unit and puts its Agent on it. Using a laptop? See the laptop route below.</p><a class="cb-tag" href="https://play.google.com/store/apps/details?id=com.nbtapps.store">Free on Google Play <span aria-hidden="true">→</span></a></li></ol>
+    <p class="cb-ok"><b>No diagnostic mode. No battery charger.</b> The car can be running, engine on, the whole time you set up.</p>
+    <p class="cb-no"><b>Bluetooth won’t work.</b> Bluetooth OBD dongles can’t do this, and neither can K+DCAN USB cables.</p>
+    <p class="cb-maybe"><b>Wi-Fi OBD adapters might work.</b> Some may, some won’t, and there’s no list of which ones do. If yours doesn’t, use an ENET cable.</p>
+  </div></section>
+  <section><div class="wrap">
+    <div class="hl-head steps-head"><div><div class="label">Install with NBTApps</div><h2 class="h2">Three steps on your phone.</h2></div>
+      <div class="steps-cta"><a class="btn pri" href="https://play.google.com/store/apps/details?id=com.nbtapps.store">Get it on Google Play</a><a class="more" href="https://nbtapps.com/">nbtapps.com <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div></div>
+    <div class="steps"><div class="step"><div class="n">01</div><h3>Set up your car</h3><p>Install the free NBTApps app from <a href="https://play.google.com/store/apps/details?id=com.nbtapps.store" style="color:var(--amb)">Google Play</a> on your Android phone (Android 13 or later) and pair the phone with the car in Bluetooth settings. Then connect the phone to the car with the ENET cable above, once: NBTApps unlocks the head unit and puts its Agent on it.</p><img class="phone" src="../img/nbtapps-setup.webp" alt="NBTApps “Set up your car” screen: the agent on the head unit, and the phone paired with the car" loading="lazy"></div><div class="step"><div class="n">02</div><h3>Get Android Auto</h3><p>Open Android Auto in the catalogue. It’s the community package by nanaisu, always the latest release. Tap Download; that part doesn’t need the car.</p><img class="phone" src="../img/nbtapps-android-auto.webp" alt="The Android Auto page in NBTApps, with a Download button for version 1.9.130" loading="lazy"></div><div class="step"><div class="n">03</div><h3>Install</h3><p>Coding done? Connect to your car from the top of the screen, check the plan and tap Start. The head unit restarts its menus to finish, then Android Auto is in Media / Radio.</p><img class="phone" src="../img/nbtapps-plan.webp" alt="The NBTApps install plan with a Start button" loading="lazy"></div></div>
+  </div></section>
+  <section class="band"><div class="wrap cards2">
+    <div class="card"><h3>What you need</h3><ul>
+      <li>iDrive 6 (NBT Evo) with Apple CarPlay activated, or the <a href="../help/" style="color:var(--amb)">Wi-Fi Direct coding</a></li>
+      <li><b>Apps support coded in the HMI:</b> <code>REMOTE_HMI</code>, <code>A4A</code> and <code>A4A_REMOTE_APPS</code> set to aktiv in 3000 HMI. Check the <a href="../help/" style="color:var(--amb)">coding requirements</a> before you install.</li>
+      <li>An <a href="https://www.amazon.com/dp/B0CSX3F5GR" style="color:var(--amb)">ENET cable</a> (OBD to Ethernet, about $15), plus a <a href="https://www.amazon.com/s?k=usb+c+to+ethernet+adapter" style="color:var(--amb)">USB-C to Ethernet adapter</a> if your phone or laptop has no Ethernet port. Only for the one-time setup, with the car running: no diagnostic mode or charger needed. Bluetooth OBD dongles won’t work; Wi-Fi ones might not.</li>
+      <li>An Android phone (Android 13 or later)</li></ul></div>
+    <div class="card"><h3>Prefer a laptop?</h3><p>Plug the ENET cable into the car and the laptop, through a USB-C to Ethernet adapter if it has no Ethernet port. Open SSH with the free <a href="https://ssh.bavarian-aa.uk/" style="color:var(--amb)">Bavarian SSH client</a>, then TurboCode’s free Windows installer does the rest in a few clicks. Or follow the manual guide on GitHub.</p>
+      <div class="row"><a class="btn sec sm" href="https://ssh.bavarian-aa.uk/">Bavarian SSH client</a><a class="btn sec sm" href="https://turbocode.shop/nbt-evo-android-auto/">TurboCode installer</a><a class="btn sec sm" href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/blob/main/install.md">Manual guide</a><a class="btn sec sm" href="https://www.youtube.com/watch?v=Ohddu9yGSi4">Watch the video</a></div></div>
+  </div></section>
+  <section><div class="wrap first">
+    <figure class="shot" style="margin:0"><img src="../img/p-menu.webp" alt="The Android Auto menu in iDrive: Start Android Auto, Force Stop, Restart, Settings" loading="lazy" style="object-position:50% 30%"><figcaption>Media / Radio → Android Auto</figcaption></figure>
+    <div><div class="label">First start</div><h2 class="h2">Before you press start.</h2>
+      <ol class="olist">
+        <li><b>Open Media / Radio → Android Auto → Settings</b> and set what you want first: phone GPS, Wi-Fi Direct, native audio, navigation in the HUD and cluster.</li>
+        <li><b>Press Start Android Auto.</b></li>
+        <li><b>The first time, forget the car on your phone and pair it again.</b> Your phone doesn’t know Android Auto is there until you do.</li>
+      </ol>
+      <a class="more" href="../help/">Not working? Check your coding <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+    </div>
+  </div></section></main>
+<footer id="foot"><div class="wrap">
+  <div class="top">
+    <div><a class="brand" href="../" style="font-size:22px">NBT<b>·</b>AAD</a><p class="free-inline"><b>Free, always</b>NBT-AAD costs nothing. Nobody is allowed to sell it, or charge you to install or activate it.</p><p class="ftag">Native Android Auto for iDrive 6 (NBT Evo) in BMW <span style="white-space:nowrap">F&#8209; and G&#8209;series</span> cars, MINIs and the Toyota Supra.</p></div>
+    <div><h4>Get it</h4><ul><li><a href="../install/">Install</a></li><li><a href="../compatibility/">Compatibility</a></li><li><a href="https://nbtapps.com/">NBTApps</a></li><li><a href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases">Releases</a></li></ul></div>
+    <div><h4>Help</h4><ul><li><a href="../help/">Coding &amp; fixes</a></li><li><a href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/issues">GitHub issues</a></li><li><a href="https://www.youtube.com/watch?v=Ohddu9yGSi4">Install video</a></li></ul></div>
+    <div><h4>Project</h4><ul><li><a href="../about/">About</a></li><li><a href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto">GitHub</a></li><li><a href="https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/blob/main/LICENSE.md">Licence</a></li><li><a href="../donate/">Donate</a></li></ul></div>
+  </div>
+  <div class="bot"><span>Not affiliated with BMW AG, Toyota or Google. Android Auto is a trademark of Google LLC.</span></div>
+</div></footer>
+<script src="../assets/site.js" defer></script>
+</body>
+</html>
