@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+// Host test: cluster/f_kombi_list (the F-series cluster pop-up, MOST CA/00). The builders against the bytes iDrive sent
+// in the F30 capture of 2026-12-07 (most-spy-car round 2, list 02 and the cleared list 03), the client's Status opt-in,
+// and the worker end to end against the fake DsiClient: a wheel step sends C02 + C03 + C01, the timeout clears.
+#include "cluster/f_kombi_list.hpp"
+#include "most/client.hpp"
+#include "fake_dsi_client.hpp"
+#include "most_fixture.hpp"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+using namespace nbt;
+using namespace nbt::fkombi;
+
+static Bytes hex(const char* s) {
+    Bytes b;
+    for (; s[0] && s[1]; s += 2) {
+        unsigned v;
+        sscanf(s, "%2x", &v);
+        b.push_back((uint8_t)v);
+    }
+    return b;
+}
+
+static void testCapturedBytes() {
+    // iDrive's Bluetooth pop-up, list 02, cursor on Next, "Power Of The Beast".
+    assert(rowsPayload(0x02, "Power Of The Beast", 60) ==
+           hex("00000000010203000100000002000202020101000050006f0077006500720020004f0066002000540068006500200042006500610073007400000000030203000200000001ffff02ffffff000000ff"));
+    assert(cursorPayload(0x02, kRowNext) == hex("02000300000003"));
+    assert(cursorPayload(0x04, kRowPrevious) == hex("04000300000001"));
+    assert(headerPayload(0x02, false) == hex("0203000000000000000000040403"));
+    // The cleared list 03.
+    assert(clearedRowsPayload(0x03) == hex("000000ffff03ffffff000000ff"));
+    assert(cursorPayload(0x03, 0) == hex("03000300000000"));
+    assert(headerPayload(0x03, true) == hex("0300000000000000000000000000"));
+}
+
+static void testUtf16() {
+    assert(utf16be("A\xc3\xa9", 0) == hex("004100e9"));
+    assert(utf16be("\xf0\x9f\x8e\xb5x", 0) == hex("d83cdfb50078"));     // a surrogate pair
+    assert(utf16be("\xf0\x9f\x8e\xb5x", 2) == hex("d83cdfb5"));         // the limit counts units
+    assert(utf16be("a\xf0\x9f\x8e\xb5", 2) == hex("0061"));             // and never splits a pair
+    assert(utf16be(std::string("a\0b", 3), 0) == hex("0061fffd0062"));  // no NUL inside a row's text
+}
+
+static void handler(const most::View&, void*) {}
+
+static void testClientStatusOptIn() {
+    fake_dsi::reset();
+    most::Client c;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(c.allowSend(0x82, 0) && c.allowStatus(0xCA, 0));
+    most_fixture::startClient(c);
+    most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0; m.dst = 0x0101; m.src = 0; m.inst = 0; m.fkt = 0xC03; m.hdrTag = 1;
+    m.data.push_back(0);
+    m.fblock = 0x82; m.opType = most::kOpStatus;
+    assert(!c.send(m));                        // allowSend alone: commands only
+    m.fblock = 0xCA;
+    assert(c.send(m));                         // allowStatus: Status too
+    m.opType = most::kOpResultAck;
+    assert(!c.send(m));                        // but no other answer
+    m.opType = most::kOpStatus; m.dst = 0x2023;
+    assert(!c.send(m));                        // and only to ring nodes
+}
+
+static size_t messagesSent() {
+    size_t n = 0;
+    for (size_t i = 0; i < fake_dsi::calls.size(); ++i)
+        if (fake_dsi::calls[i].kind == fake_dsi::Call::kRequest && fake_dsi::calls[i].id == most::kReqProcessMessage) ++n;
+    return n;
+}
+
+// The k-th ProcessMessage request: fkt and payload.
+static void sentMessage(size_t k, uint16_t* fkt, uint8_t* op, Bytes* payload) {
+    for (size_t i = 0; i < fake_dsi::calls.size(); ++i) {
+        const fake_dsi::Call& c = fake_dsi::calls[i];
+        if (c.kind != fake_dsi::Call::kRequest || c.id != most::kReqProcessMessage) continue;
+        if (k--) continue;
+        const uint8_t* p = &c.payload[4];   // after the u32 client id
+        assert(most::rdLe16(p + 12) == 0x0101 && p[16] == 0xCA && p[17] == 0x00);
+        *fkt = most::rdLe16(p + 18);
+        *op = p[20];
+        const uint32_t n = most::rdLe32(p + 28);
+        payload->assign(p + 32, p + 32 + n);
+        return;
+    }
+    assert(!"no such message");
+}
+
+static void testWorker() {
+    fake_dsi::reset();
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "500", 1);
+    setenv("NBT_F_KOMBI_LIST_ID", "20", 1);
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c));
+    most_fixture::startClient(c);
+    assert(list.start());
+    assert(!list.handlesWheel());              // nothing to show yet
+    list.wheelTurn(-1);
+    assert(list.wheelPress() == FKombiList::kPressNone);
+    list.update("Song");
+    assert(list.handlesWheel());
+    usleep(200 * 1000);
+    assert(messagesSent() == 0);               // a title alone opens nothing
+    list.wheelTurn(-1);                        // down: Next
+    usleep(200 * 1000);
+    assert(messagesSent() == 3);
+    uint16_t fkt; uint8_t op; Bytes p;
+    sentMessage(0, &fkt, &op, &p); assert(fkt == 0xC02 && op == most::kOpStatus && p == rowsPayload(0x20, "Song", 60));
+    sentMessage(1, &fkt, &op, &p); assert(fkt == 0xC03 && p == cursorPayload(0x20, kRowNext));
+    sentMessage(2, &fkt, &op, &p); assert(fkt == 0xC01 && p == headerPayload(0x20, false));
+    assert(list.wheelPress() == FKombiList::kPressNext);
+    list.wheelTurn(1);                         // up while it is up: only the cursor, same list id
+    usleep(200 * 1000);
+    assert(messagesSent() == 4);
+    sentMessage(3, &fkt, &op, &p); assert(fkt == 0xC03 && p == cursorPayload(0x20, kRowPrevious));
+    list.wheelTurn(1);                         // the same row again (the F30 repeats 80 per notch): nothing sent
+    usleep(200 * 1000);
+    assert(messagesSent() == 4);
+    assert(list.wheelPress() == FKombiList::kPressPrevious);
+    list.update("Next song");                  // a title change while it is up re-sends it as a new list
+    usleep(200 * 1000);
+    assert(messagesSent() == 7);
+    sentMessage(4, &fkt, &op, &p); assert(fkt == 0xC02 && p == rowsPayload(0x21, "Next song", 60));
+    sentMessage(5, &fkt, &op, &p); assert(p == cursorPayload(0x21, kRowPrevious));
+    list.wheelTurn(1);                         // a wheel event keeps it up past the press's timeout
+    usleep(400 * 1000);
+    assert(messagesSent() == 7);
+    usleep(400 * 1000);                        // then it times out
+    assert(messagesSent() == 10);
+    sentMessage(7, &fkt, &op, &p); assert(fkt == 0xC02 && p == clearedRowsPayload(0x22));
+    sentMessage(9, &fkt, &op, &p); assert(fkt == 0xC01 && p == headerPayload(0x22, true));
+    assert(list.wheelPress() == FKombiList::kPressNone);
+    list.update("Third");                      // closed: a title change sends nothing
+    usleep(200 * 1000);
+    assert(messagesSent() == 10);
+    list.wheelTurn(-1);                        // closed: a new list
+    usleep(200 * 1000);
+    assert(messagesSent() == 13);
+    sentMessage(10, &fkt, &op, &p); assert(p == rowsPayload(0x23, "Third", 60));
+    list.update(std::string());                // AA gone: cleared at once
+    usleep(200 * 1000);
+    assert(messagesSent() == 16 && !list.handlesWheel());
+    list.stop();
+    assert(messagesSent() == 16);              // nothing up, nothing to clear
+    assert(list.sent() == 6 && list.refused() == 0);   // 5 lists + 1 cursor move
+}
+
+static void testFixedId() {
+    fake_dsi::reset();
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "500", 1);
+    setenv("NBT_F_KOMBI_LIST_ID", "7", 1);
+    setenv("NBT_F_KOMBI_LIST_ID_STEP", "0", 1);
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c));
+    most_fixture::startClient(c);
+    assert(list.start());
+    list.update("Song");
+    list.wheelTurn(1);
+    usleep(800 * 1000);                        // opened, then cleared
+    assert(messagesSent() == 6);
+    uint16_t fkt; uint8_t op; Bytes p;
+    sentMessage(0, &fkt, &op, &p); assert(p == rowsPayload(0x07, "Song", 60));
+    sentMessage(3, &fkt, &op, &p); assert(p == clearedRowsPayload(0x07));   // the same id
+    list.stop();
+    unsetenv("NBT_F_KOMBI_LIST_ID_STEP");
+}
+
+int main() {
+    testCapturedBytes();
+    testUtf16();
+    testClientStatusOptIn();
+    testWorker();
+    testFixedId();
+    printf("test_f_kombi_list OK\n");
+    return 0;
+}

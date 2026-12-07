@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+// FKombiList: the Android Auto track in the F-series (6WA) cluster's thumb-wheel pop-up, over MOST. EXPERIMENTAL, off
+// unless NBT_F_KOMBI_LIST=1. Issue #434.
+//
+// What iDrive does (car captures 2026-12-07, F30 LCI / 6WA / NBTevo_Y24073J, tcpdump of veom0 TCP 5555):
+//   - The pop-up is MOST FBlock CA, instance 00, sent by iDrive's entertainment app (its address changes per boot:
+//     0x2023, 0x201B) to the KOMBI 0x0101 as Status (op 0xC): fkt C02 (rows), then C03 (cursor), then C01 (header),
+//     all three with the same list id, a byte that goes up by one with every update.
+//   - With Bluetooth audio each thumb-wheel step sends a fresh list of three rows (Previous / the track / Next) with
+//     the cursor on Previous (1, a step up) or Next (3, a step down), and ~4 s after the last step a cleared list
+//     closes the pop-up.
+//   - With Android Auto as the audio source iDrive sends nothing on CA/00, which is why the cluster shows no title.
+//
+// This module copies the Bluetooth pop-up byte for byte, from nbt-aad's own MOST address. Whether the KOMBI draws a
+// list that does not come from the address registered for CA/00 is exactly what this build is meant to find out.
+//
+// The builders below are pure (host-tested in tests/test_f_kombi_list.cpp against the captured bytes); the worker in
+// f_kombi_list.cpp does the timing and the sending. Plain C++98 (GCC 4.4.2 on the car).
+#ifndef CLUSTER_F_KOMBI_LIST_HPP
+#define CLUSTER_F_KOMBI_LIST_HPP
+
+#include <pthread.h>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+namespace nbt {
+namespace most { class Client; }
+namespace fkombi {
+
+typedef std::vector<uint8_t> Bytes;
+
+static const uint8_t kFBlock = 0xCA;
+static const uint8_t kInst = 0x00;
+static const uint16_t kKombi = 0x0101;
+static const uint16_t kFktHeader = 0xC01, kFktRows = 0xC02, kFktCursor = 0xC03;
+enum { kRowPrevious = 1, kRowTitle = 2, kRowNext = 3, kRows = 3 };
+
+// UTF-8 -> UTF-16BE, at most maxUnits units (0 = no limit), never splitting a surrogate pair.
+Bytes utf16be(const std::string& s, unsigned maxUnits);
+
+// C02: 00 00 00, the three rows, the terminator row. title is UTF-8.
+//   row: [u16 row id][u8 list id][u8 kind][u8 flag][u16 ?][UTF-16BE text][00 00][u8 action]
+//   Previous: kind 03, ? 0100, no text, action 02. Track: kind 02, flag 01, ? 0100, the title, action 00.
+//   Next: kind 03, ? 0200, no text, action 01. Terminator: ff ff [id] ff ff ff 00 00 00 ff.
+Bytes rowsPayload(uint8_t id, const std::string& title, unsigned maxUnits);
+// C02 of a cleared list: the prefix and the terminator only.
+Bytes clearedRowsPayload(uint8_t id);
+// C03: [id][u16 rows][u16 playing row = 0][u16 cursor row]; cursor 0 = cleared.
+Bytes cursorPayload(uint8_t id, unsigned cursorRow);
+// C01: [id][list type 03 = tracks, 00 = cleared] 00 x9 [04 04 03 | 00 00 00].
+Bytes headerPayload(uint8_t id, bool cleared);
+
+class FKombiList {
+public:
+    enum WheelAction { kPressNone = 0, kPressPrevious = 1, kPressNext = 2 };
+    enum { kDefaultShowMs = 4000, kDefaultFirstId = 0x01, kTitleUnits = 60 };
+
+    FKombiList();
+    ~FKombiList();
+
+    static bool enabled();   // NBT_F_KOMBI_LIST=1
+
+    // Before client.start(): asks for CA/00 sends with Status. False (logged) when the client refuses.
+    bool attach(most::Client& client);
+    // Starts the worker. Reads NBT_F_KOMBI_LIST_SHOW_MS (default 4000), NBT_F_KOMBI_LIST_ID (first list id, hex,
+    // default 01) and NBT_F_KOMBI_LIST_ID_STEP (how much the id goes up per update, default 1; 0 = every update uses
+    // the same id, to find out whether the KOMBI cares). False when not attached or the thread cannot start.
+    bool start();
+    // Sends a cleared list if the pop-up is up, then joins the worker.
+    void stop();
+
+    // The phone's track (any thread, never blocks). An empty title = nothing to show: closes the pop-up and stops
+    // answering the wheel. A title change while the pop-up is up re-sends it, as iDrive does after a skip.
+    void update(const std::string& title);
+    // One thumb-wheel event (15/02 C30): dir > 0 = up (cursor on Previous), < 0 = down (cursor on Next). With the
+    // pop-up closed it opens a new list; while it is up only a cursor change is sent (C03 alone, same list id, as
+    // iDrive does), and every event keeps the pop-up up.
+    void wheelTurn(int dir);
+    // The thumb-wheel press: the row the cursor is on, kPressNone when the pop-up is not up.
+    WheelAction wheelPress();
+    // The wheel belongs to this list: running and a title to show.
+    bool handlesWheel() const;
+
+    unsigned sent() const;      // lists sent (each C02 + C03 + C01) and cursor moves (C03)
+    unsigned refused() const;   // client.send() refusals
+
+private:
+    static void* workerStub(void* self);
+    void worker();
+    bool sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared);
+    bool sendCursor(uint8_t id, unsigned cursor);
+    bool sendOne(uint16_t fkt, const Bytes& payload);
+
+    mutable pthread_mutex_t mu_;
+    pthread_t thread_;
+    most::Client* client_;
+    bool running_, stop_;
+    std::string title_;
+    bool shown_;            // a list is on the cluster (sent, not yet cleared)
+    bool dirty_;            // a list must go out (wheel step or title change while shown)
+    bool cursorDirty_;      // only the cursor changed while shown: C03 with the current id
+    unsigned cursor_;       // kRowPrevious or kRowNext
+    uint8_t shownId_;       // the id of the list that is up
+    uint32_t closeAtMs_;
+    uint32_t showMs_;
+    uint8_t nextId_;
+    uint8_t idStep_;
+    unsigned sent_, refused_;
+    uint32_t tag_;
+};
+
+} // namespace fkombi
+} // namespace nbt
+
+#endif

@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+// See f_kombi_list.hpp.
+#include "cluster/f_kombi_list.hpp"
+
+#include "most/client.hpp"
+#include "most/ids.hpp"
+#include "most/msg.hpp"
+#include "nbt_env.hpp"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+namespace nbt {
+namespace fkombi {
+
+namespace {
+
+uint32_t nowMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000);
+}
+
+void put16(Bytes& b, uint16_t v) { b.push_back((uint8_t)(v >> 8)); b.push_back((uint8_t)v); }
+
+void putRow(Bytes& b, uint16_t row, uint8_t id, uint8_t kind, uint8_t flag, uint16_t q, const Bytes& text,
+            uint8_t action) {
+    put16(b, row);
+    b.push_back(id);
+    b.push_back(kind);
+    b.push_back(flag);
+    put16(b, q);
+    b.insert(b.end(), text.begin(), text.end());
+    b.push_back(0);
+    b.push_back(0);
+    b.push_back(action);
+}
+
+void putTerminator(Bytes& b, uint8_t id) {
+    static const uint8_t tail[] = {0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff};
+    b.push_back(0xff);
+    b.push_back(0xff);
+    b.push_back(id);
+    b.insert(b.end(), tail, tail + sizeof(tail));
+}
+
+} // namespace
+
+Bytes utf16be(const std::string& s, unsigned maxUnits) {
+    Bytes o;
+    size_t i = 0;
+    while (i < s.size()) {
+        const uint8_t c = (uint8_t)s[i];
+        uint32_t cp = 0xFFFD;
+        size_t n = 1;
+        if (c < 0x80) cp = c;
+        else if ((c & 0xE0) == 0xC0) { n = 2; cp = c & 0x1F; }
+        else if ((c & 0xF0) == 0xE0) { n = 3; cp = c & 0x0F; }
+        else if ((c & 0xF8) == 0xF0) { n = 4; cp = c & 0x07; }
+        if (n > 1) {
+            if (i + n > s.size()) { cp = 0xFFFD; n = 1; }
+            else for (size_t k = 1; k < n; ++k) {
+                const uint8_t d = (uint8_t)s[i + k];
+                if ((d & 0xC0) != 0x80) { cp = 0xFFFD; n = 1; break; }
+                cp = (cp << 6) | (d & 0x3F);
+            }
+        }
+        i += n;
+        const unsigned units = cp >= 0x10000 ? 2 : 1;
+        if (maxUnits && o.size() / 2 + units > maxUnits) break;
+        if (cp >= 0x10000) {
+            cp -= 0x10000;
+            put16(o, (uint16_t)(0xD800 | (cp >> 10)));
+            put16(o, (uint16_t)(0xDC00 | (cp & 0x3FF)));
+        } else {
+            if (cp == 0) cp = 0xFFFD;   // a NUL would end the row's text early
+            put16(o, (uint16_t)cp);
+        }
+    }
+    return o;
+}
+
+Bytes rowsPayload(uint8_t id, const std::string& title, unsigned maxUnits) {
+    Bytes b(3, 0);
+    const Bytes none;
+    putRow(b, kRowPrevious, id, 0x03, 0x00, 0x0100, none, 0x02);
+    putRow(b, kRowTitle, id, 0x02, 0x01, 0x0100, utf16be(title, maxUnits), 0x00);
+    putRow(b, kRowNext, id, 0x03, 0x00, 0x0200, none, 0x01);
+    putTerminator(b, id);
+    return b;
+}
+
+Bytes clearedRowsPayload(uint8_t id) {
+    Bytes b(3, 0);
+    putTerminator(b, id);
+    return b;
+}
+
+Bytes cursorPayload(uint8_t id, unsigned cursorRow) {
+    Bytes b;
+    b.push_back(id);
+    put16(b, kRows);
+    put16(b, 0);
+    put16(b, (uint16_t)cursorRow);
+    return b;
+}
+
+Bytes headerPayload(uint8_t id, bool cleared) {
+    Bytes b(14, 0);
+    b[0] = id;
+    if (!cleared) {
+        b[1] = 0x03;
+        b[11] = 0x04;
+        b[12] = 0x04;
+        b[13] = 0x03;
+    }
+    return b;
+}
+
+FKombiList::FKombiList()
+    : client_(NULL), running_(false), stop_(false), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
+      shownId_(0), closeAtMs_(0),
+      showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), sent_(0), refused_(0), tag_(0) {
+    pthread_mutex_init(&mu_, NULL);
+}
+
+FKombiList::~FKombiList() {
+    stop();
+    pthread_mutex_destroy(&mu_);
+}
+
+bool FKombiList::enabled() { return envFlag("NBT_F_KOMBI_LIST") == 1; }
+
+bool FKombiList::attach(most::Client& client) {
+    if (!client.allowStatus(kFBlock, kInst)) {
+        printf("[FKombiList] the MOST client refused CA/00 sends (too many send blocks, or already started)\n");
+        return false;
+    }
+    client_ = &client;
+    return true;
+}
+
+bool FKombiList::start() {
+    if (!client_ || running_) return false;
+    const char* e = getenv("NBT_F_KOMBI_LIST_SHOW_MS");
+    if (e && *e) {
+        const long v = strtol(e, NULL, 10);
+        showMs_ = v < 500 ? 500 : v > 30000 ? 30000 : (uint32_t)v;
+    }
+    e = getenv("NBT_F_KOMBI_LIST_ID");
+    if (e && *e) nextId_ = (uint8_t)strtoul(e, NULL, 16);
+    e = getenv("NBT_F_KOMBI_LIST_ID_STEP");
+    if (e && *e) idStep_ = (uint8_t)strtoul(e, NULL, 10);
+    stop_ = false;
+    running_ = true;
+    if (pthread_create(&thread_, NULL, &FKombiList::workerStub, this) != 0) {
+        running_ = false;
+        printf("[FKombiList] cannot start the worker\n");
+        return false;
+    }
+    printf("[FKombiList] started (EXPERIMENTAL, #434): CA/00 Status to KOMBI 0x%04X from our own MOST address, "
+           "pop-up %u ms, first list id %02x, id step %u\n", kKombi, (unsigned)showMs_, nextId_, (unsigned)idStep_);
+    return true;
+}
+
+void FKombiList::stop() {
+    if (!running_) return;
+    pthread_mutex_lock(&mu_);
+    stop_ = true;
+    pthread_mutex_unlock(&mu_);
+    pthread_join(thread_, NULL);
+    running_ = false;
+}
+
+void FKombiList::update(const std::string& title) {
+    pthread_mutex_lock(&mu_);
+    if (title != title_) {
+        title_ = title;
+        if (shown_) dirty_ = true;   // iDrive re-sends the open pop-up with the new title (round 2, step 4)
+    }
+    pthread_mutex_unlock(&mu_);
+}
+
+void FKombiList::wheelTurn(int dir) {
+    if (dir == 0) return;
+    pthread_mutex_lock(&mu_);
+    if (running_ && !title_.empty()) {
+        const unsigned row = dir > 0 ? kRowPrevious : kRowNext;
+        if (!shown_) dirty_ = true;                        // closed: a new list
+        else if (row != cursor_) cursorDirty_ = true;      // up: just the cursor
+        cursor_ = row;
+        closeAtMs_ = nowMs() + showMs_;
+    }
+    pthread_mutex_unlock(&mu_);
+}
+
+FKombiList::WheelAction FKombiList::wheelPress() {
+    pthread_mutex_lock(&mu_);
+    WheelAction a = kPressNone;
+    if (shown_ || dirty_) {
+        a = cursor_ == kRowPrevious ? kPressPrevious : kPressNext;
+        closeAtMs_ = nowMs() + showMs_;   // a press keeps the pop-up up, as on iDrive's list
+    }
+    pthread_mutex_unlock(&mu_);
+    return a;
+}
+
+bool FKombiList::handlesWheel() const {
+    pthread_mutex_lock(&mu_);
+    const bool h = running_ && !title_.empty();
+    pthread_mutex_unlock(&mu_);
+    return h;
+}
+
+unsigned FKombiList::sent() const {
+    pthread_mutex_lock(&mu_);
+    const unsigned n = sent_;
+    pthread_mutex_unlock(&mu_);
+    return n;
+}
+
+unsigned FKombiList::refused() const {
+    pthread_mutex_lock(&mu_);
+    const unsigned n = refused_;
+    pthread_mutex_unlock(&mu_);
+    return n;
+}
+
+void* FKombiList::workerStub(void* self) {
+    static_cast<FKombiList*>(self)->worker();
+    return NULL;
+}
+
+bool FKombiList::sendOne(uint16_t fkt, const Bytes& payload) {
+    most::Msg m;
+    m.txType = 0;
+    m.varTag = 1;
+    m.varVal = 0;
+    m.dst = kKombi;
+    m.src = 0;   // the client uses its registered address
+    m.fblock = kFBlock;
+    m.inst = kInst;
+    m.fkt = fkt;
+    m.opType = most::kOpStatus;
+    m.hdrTag = ++tag_;
+    m.data = payload;
+    return client_->send(m);
+}
+
+// A cursor move on the list that is up: C03 alone, the list's own id (iDrive, round 1: list 06, cursor 3 -> 1).
+bool FKombiList::sendCursor(uint8_t id, unsigned cursor) {
+    const bool ok = sendOne(kFktCursor, cursorPayload(id, cursor));
+    pthread_mutex_lock(&mu_);
+    if (ok) ++sent_;
+    else ++refused_;
+    const unsigned s = sent_, r = refused_;
+    pthread_mutex_unlock(&mu_);
+    printf("[FKombiList] list %02x: cursor -> %s%s (%u sent, %u refused)\n", id,
+           cursor == kRowPrevious ? "Previous" : "Next", ok ? "" : " - REFUSED by the client", s, r);
+    return ok;
+}
+
+// One update the way iDrive sends it: C02, C03, C01, same id.
+bool FKombiList::sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared) {
+    const bool ok = sendOne(kFktRows, cleared ? clearedRowsPayload(id) : rowsPayload(id, title, kTitleUnits)) &&
+                    sendOne(kFktCursor, cursorPayload(id, cleared ? 0 : cursor)) &&
+                    sendOne(kFktHeader, headerPayload(id, cleared));
+    pthread_mutex_lock(&mu_);
+    if (ok) ++sent_;
+    else ++refused_;
+    const unsigned s = sent_, r = refused_;
+    pthread_mutex_unlock(&mu_);
+    if (cleared)
+        printf("[FKombiList] list %02x cleared%s (%u sent, %u refused)\n", id, ok ? "" : " - REFUSED by the client", s, r);
+    else
+        printf("[FKombiList] list %02x: cursor %s, title '%s'%s (%u sent, %u refused)\n", id,
+               cursor == kRowPrevious ? "Previous" : "Next", title.c_str(), ok ? "" : " - REFUSED by the client", s, r);
+    return ok;
+}
+
+void FKombiList::worker() {
+    for (;;) {
+        pthread_mutex_lock(&mu_);
+        const bool stopping = stop_;
+        const uint32_t now = nowMs();
+        bool send = false, clear = false, move = false;
+        std::string title;
+        unsigned cursor = cursor_;
+        uint8_t id = 0;
+        if (stopping || title_.empty()) {
+            clear = shown_;
+            dirty_ = cursorDirty_ = false;
+        } else if (dirty_) {
+            send = true;
+            dirty_ = cursorDirty_ = false;
+            title = title_;
+        } else if (cursorDirty_) {
+            move = shown_;
+            cursorDirty_ = false;
+            id = shownId_;
+        } else if (shown_ && (int32_t)(now - closeAtMs_) >= 0) {
+            clear = true;
+        }
+        if (send || clear) {
+            id = nextId_;
+            nextId_ = (uint8_t)(nextId_ + idStep_);
+            shown_ = send;
+            shownId_ = id;
+        }
+        pthread_mutex_unlock(&mu_);
+        if (send || clear) sendList(id, title, cursor, clear);
+        else if (move) sendCursor(id, cursor);
+        if (stopping) break;
+        usleep(50 * 1000);
+    }
+}
+
+} // namespace fkombi
+} // namespace nbt
