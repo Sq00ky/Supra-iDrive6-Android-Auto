@@ -10,12 +10,15 @@
 // the Supra shows it as the map, scaled to 395 x 237 in the middle of its 460 x 237 inset.
 //   Style 1 "Minimal": title, artist, album, an orange progress bar and the times.
 //   Style 2 "Square art": the album art on the left (a note symbol without art), the same text on the right.
-// Text is Latin-1 (card_font.hpp); other characters show as '?'. Pure drawing, no I/O: tests/test_media_card.cpp.
+// Latin-1 comes from the built-in font (card_font.hpp); Japanese, Chinese, Korean, Arabic, Hebrew, Cyrillic, Greek,
+// Thai... from the head unit's own fonts (card_text.hpp, with Arabic joining and right-to-left order). Characters
+// no font has show as '?', emoji as nothing. Drawing only, plus a read-only font open: tests/test_media_card.cpp.
 #pragma once
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "card_font.hpp"
+#include "card_text.hpp"
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -103,7 +106,7 @@ struct Canvas {
     }
 };
 
-// UTF-8 to the font's Latin-1 (curly quotes and dashes folded, the rest '?').
+// UTF-8 to code points (curly quotes and dashes folded to the built-in font's ASCII, broken bytes '?').
 inline unsigned next_char(const char*& s) {
     const unsigned char* u = (const unsigned char*)s;
     unsigned c = *u, n = 0;
@@ -120,79 +123,127 @@ inline unsigned next_char(const char*& s) {
     if (c == 0x2018 || c == 0x2019 || c == 0x2032) return '\'';
     if (c == 0x201C || c == 0x201D) return '"';
     if (c == 0x2013 || c == 0x2014 || c == 0x2212) return '-';
-    if (c == 0x2026) return 0x85;                      // our ellipsis marker, drawn as "..."
-    return c < 256 ? c : '?';
+    if (c == 0x2026) return Ellipsis;
+    if (c == 0x85 || c > 0x10FFFF) return '?';
+    return c;
+}
+
+// Zero-width and formatting characters (bidi marks, joiners, variation selectors, BOM): never drawn.
+inline bool invisible(unsigned c) {
+    return (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) ||
+           (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || c >= 0xE0000;
+}
+// Emoji and pictographs: no head unit font has them; drawn as nothing rather than '?'.
+inline bool pictograph(unsigned c) {
+    return (c >= 0x2600 && c <= 0x27BF) || (c >= 0x1F000 && c <= 0x1FAFF) || (c >= 0x2B00 && c <= 0x2BFF);
+}
+
+// One line of text as code points: logical order, Arabic joined.
+struct Line { unsigned cp[MaxText + 1]; int n; };
+inline void decode(const char* s, Line& l) {
+    l.n = 0;
+    while (*s && l.n < MaxText) {
+        const unsigned c = next_char(s);
+        if (!invisible(c)) l.cp[l.n++] = c;
+    }
+    for (int i = 0; i < l.n; ++i)
+        if (l.cp[i] >= 0x0600 && l.cp[i] <= 0x06FF) { l.n = shape_arabic(l.cp, l.n); break; }
+}
+
+inline bool bold_font(const Font& f) { return &f == &kBold34 || &f == &kBold28; }
+
+inline GlyphView glyph_for(const Font& f, unsigned c) {
+    GlyphView g;
+    int i = glyph_index(c);
+    if (i < 0 && c >= 0x100 && fallback().glyph(f, bold_font(f), c, g)) return g;
+    if (i < 0 && pictograph(c)) { memset(&g, 0, sizeof(g)); return g; }
+    if (i < 0) i = glyph_index('?');
+    const Glyph& gl = f.glyphs[i];
+    g.alpha = f.alpha + gl.offset; g.w = gl.w; g.h = gl.h; g.x = gl.x; g.y = gl.y; g.advance = gl.advance;
+    return g;
 }
 
 inline int char_width(const Font& f, unsigned c) {
-    if (c == 0x85) return 3 * char_width(f, '.');
-    const int i = glyph_index(c);
-    return i < 0 ? char_width(f, '?') : f.glyphs[i].advance;
+    if (c == Ellipsis) return 3 * char_width(f, '.');
+    return glyph_for(f, c).advance;
 }
 
 inline int draw_char(Canvas& cv, const Font& f, int x, int baseline, unsigned c, uint8_t r, uint8_t g, uint8_t b) {
-    if (c == 0x85) {
+    if (c == Ellipsis) {
         int w = 0;
         for (int k = 0; k < 3; ++k) w += draw_char(cv, f, x + w, baseline, '.', r, g, b);
         return w;
     }
-    int i = glyph_index(c);
-    if (i < 0) i = glyph_index('?');
-    const Glyph& gl = f.glyphs[i];
-    for (int yy = 0; yy < gl.h; ++yy)
-        for (int xx = 0; xx < gl.w; ++xx)
-            cv.blend(x + gl.x + xx, baseline + gl.y + yy, f.alpha[gl.offset + yy * gl.w + xx], r, g, b);
+    const GlyphView gl = glyph_for(f, c);
+    if (gl.alpha)
+        for (int yy = 0; yy < gl.h; ++yy)
+            for (int xx = 0; xx < gl.w; ++xx)
+                cv.blend(x + gl.x + xx, baseline + gl.y + yy, gl.alpha[yy * gl.w + xx], r, g, b);
     return gl.advance;
 }
 
-inline int text_width(const Font& f, const char* s) {
+inline int line_width(const Font& f, const unsigned* cp, int n) {
     int w = 0;
-    while (*s) w += char_width(f, next_char(s));
+    for (int i = 0; i < n; ++i) w += char_width(f, cp[i]);
     return w;
+}
+
+inline int text_width(const Font& f, const char* s) {
+    Line l;
+    decode(s, l);
+    return line_width(f, l.cp, l.n);
+}
+
+// One line of code points (logical order), cut with "..." to fit max_w, then drawn in display order: left-aligned,
+// or right-aligned when it is a right-to-left line. Returns the drawn width.
+inline int draw_points(Canvas& cv, const Font& f, int x, int top, int max_w, Line& l, uint8_t r, uint8_t g, uint8_t b) {
+    const bool rtl = rtl_line(l.cp, l.n);
+    if (line_width(f, l.cp, l.n) > max_w) {
+        const int dots = char_width(f, Ellipsis);
+        int w = 0, k = 0;
+        while (k < l.n && w + char_width(f, l.cp[k]) + dots <= max_w) w += char_width(f, l.cp[k++]);
+        while (k > 0 && l.cp[k - 1] == ' ') --k;
+        l.n = k;
+        l.cp[l.n++] = Ellipsis;
+    }
+    visual_order(l.cp, l.n);
+    const int width = line_width(f, l.cp, l.n);
+    const int baseline = top + f.ascent;
+    int cx = rtl && width < max_w ? x + max_w - width : x;
+    for (int i = 0; i < l.n; ++i) cx += draw_char(cv, f, cx, baseline, l.cp[i], r, g, b);
+    return width;
 }
 
 // One line, cut with "..." to fit max_w. Returns the drawn width.
 inline int draw_line(Canvas& cv, const Font& f, int x, int top, int max_w, const char* s, uint8_t r, uint8_t g,
                      uint8_t b) {
-    const int baseline = top + f.ascent;
-    const int dots = 3 * char_width(f, '.');
-    if (text_width(f, s) <= max_w) {
-        int w = 0;
-        while (*s) w += draw_char(cv, f, x + w, baseline, next_char(s), r, g, b);
-        return w;
-    }
-    int w = 0;
-    while (*s) {
-        const char* save = s;
-        unsigned c = next_char(s);
-        if (w + char_width(f, c) + dots > max_w) { s = save; break; }
-        w += draw_char(cv, f, x + w, baseline, c, r, g, b);
-    }
-    return w + draw_char(cv, f, x + w, baseline, 0x85, r, g, b);
+    Line l;
+    decode(s, l);
+    return draw_points(cv, f, x, top, max_w, l, r, g, b);
 }
 
-// Up to two lines, broken at a space where possible; the second is cut with "...". Returns the lines used.
+// Up to two lines, broken at a space where possible (anywhere in text without spaces, e.g. Japanese); the second
+// is cut with "...". Returns the lines used.
 inline int draw_two_lines(Canvas& cv, const Font& f, int x, int top, int max_w, const char* s, uint8_t r, uint8_t g,
                           uint8_t b) {
-    if (text_width(f, s) <= max_w) { draw_line(cv, f, x, top, max_w, s, r, g, b); return 1; }
-    const char* p = s;
-    const char* brk = 0;
-    int w = 0;
-    while (*p) {
-        const char* save = p;
-        unsigned c = next_char(p);
-        if (c == ' ') brk = save;
-        w += char_width(f, c);
-        if (w > max_w) { if (!brk) brk = save; break; }
+    Line l;
+    decode(s, l);
+    if (line_width(f, l.cp, l.n) <= max_w) { draw_points(cv, f, x, top, max_w, l, r, g, b); return 1; }
+    int brk = -1, w = 0, i = 0;
+    for (; i < l.n; ++i) {
+        if (l.cp[i] == ' ') brk = i;
+        w += char_width(f, l.cp[i]);
+        if (w > max_w) { if (brk <= 0) brk = i > 0 ? i : 1; break; }
     }
-    char first[MaxText];
-    size_t n = size_t(brk - s);
-    if (n >= sizeof(first)) n = sizeof(first) - 1;
-    memcpy(first, s, n);
-    first[n] = 0;
-    draw_line(cv, f, x, top, max_w, first, r, g, b);
-    while (*brk == ' ') ++brk;
-    draw_line(cv, f, x, top + f.line, max_w, brk, r, g, b);
+    Line a, b2;
+    a.n = brk;
+    memcpy(a.cp, l.cp, sizeof(unsigned) * size_t(a.n));
+    int k = brk;
+    while (k < l.n && l.cp[k] == ' ') ++k;
+    b2.n = l.n - k;
+    memcpy(b2.cp, l.cp + k, sizeof(unsigned) * size_t(b2.n));
+    draw_points(cv, f, x, top, max_w, a, r, g, b);
+    draw_points(cv, f, x, top + f.line, max_w, b2, r, g, b);
     return 2;
 }
 

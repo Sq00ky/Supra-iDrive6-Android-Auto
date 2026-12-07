@@ -64,6 +64,7 @@ inline unsigned card_be16(const uint8_t* b) { return unsigned(b[0]) << 8 | b[1];
 inline unsigned card_text_len(const char* s) {
     unsigned n = 0;
     while (s && s[n] && n < CardTextMax) ++n;
+    while (n && s[n] && (uint8_t(s[n]) & 0xC0) == 0x80) --n;   // never cut a UTF-8 character in half (CJK: 3 bytes)
     return n;
 }
 // Writes the payload into out (capacity bytes); returns its length, 0 if it does not fit.
