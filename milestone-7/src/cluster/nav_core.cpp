@@ -514,7 +514,7 @@ bool KombiNav::clockEnabledNow() const {
 std::string KombiNav::clockText() const {
     time_t now = time(NULL);
     struct tm t;
-    if (!localtime_r(&now, &t)) return std::string();
+    if (!carLocalTime(now, &t)) return std::string();
     return clockLine(t, clock_24h_);
 }
 

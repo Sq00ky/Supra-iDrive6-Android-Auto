@@ -132,6 +132,7 @@
 #include "spp_direction.hpp"
 #include "neutral_resume.hpp"
 #include "tile_process.hpp"
+#include "cluster/clock_line.hpp"   // car local time for the cluster day/time line
 #include "cluster/nav_core.hpp"
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
@@ -220,6 +221,18 @@ static void onFavouriteProbe(const nbt::most::View& m, nbt::most::MsgClass, void
     printf("[FavProbe] inst=0x%02x fkt=0x%03x op=0x%x len=%u data=%s\n",
            (unsigned)m.inst, (unsigned)m.fkt, (unsigned)m.op, (unsigned)m.len, buf);
 }
+// The car's local clock (cluster/clock_line.hpp): the day-and-time line uses the car's zone, not UTC.
+static void onCarClock(const nbt::most::View& m, void*) {
+    long wall;
+    if (!nbt::kombinav::parseCarClock(m.data, m.len, &wall)) return;
+    const long off = nbt::kombinav::roundToQuarterHour(wall - long(time(NULL)));
+    const long old = nbt::kombinav::carClockOffset();
+    if (off == old) return;
+    nbt::kombinav::carClockOffset() = off;
+    printf("[CarClock] car local time is UTC%+ld:%02ld (MOST E0/01 fkt 515); the cluster clock follows it\n",
+           off / 3600, (off < 0 ? -off : off) % 3600 / 60);
+}
+
 static void onFavouriteTouch(const nbt::most::View& m, void*) {
     if (favouriteBarOff()) return;
     if (g_favouritePreview.feed(m.fblock, m.inst, m.fkt, m.op, m.data, m.len, m.rxMs)) {
@@ -2981,6 +2994,9 @@ int main(int argc, char* argv[]) {
     if (!g_most.requireConsumer("driver input", g_carInput.attach(g_most, nbt::car::readCcsConfig(), &onCarInput, NULL)))
         printf("[Main] driver input tracking failed to register.\n");
     // The car's volume is followed whether or not the knob is: it drives the overlay, not the phone.
+    if (!g_most.requireConsumer("car clock", g_most.addRoute(nbt::kombinav::kCarClockFBlock, nbt::kombinav::kCarClockInst,
+                                                              nbt::kombinav::kCarClockFkt, nbt::most::kOpStatus, &onCarClock, NULL)))
+        printf("[Main] car clock route failed: the cluster clock uses the system time (UTC).\n");
     if (!g_most.requireConsumer("volume", g_carVolume.attach(g_most, &onCarVolume, NULL)))
         printf("[Main] car volume input failed to start.\n");
     if (nbt::phoneGpsEnabled()) {
