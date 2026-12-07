@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Test independent street and distance updates. / Проверка независимого обновления улицы и расстояния.
 #include "cluster/6wb_display.hpp"
+#include "cluster/6wb_road_shield.hpp"
+#include "cluster/6wb_shield_bitmap.hpp"
+#include "cluster/6wb_street.hpp"
 #include "cluster/nav_core.hpp"
 #include "kombi_nav_test_util.hpp"
 #include <cassert>
@@ -21,9 +24,11 @@ public:
     Batch batch;
     Status state = kReady;
     uint32_t generation = 1;
+    uint32_t failures = 0;
     int width = 0, height = 0;
     Status status() const { return state; }
     uint32_t epoch() const { return generation; }
+    uint32_t bitmapFailures() const { return failures; }
     bool measuredSize(int& w, int& h) const { w = width; h = height; return (w > 0 && h > 0); }
     bool waiting(int) const { return false; }
     bool waitIdle(uint32_t) { return true; }
@@ -48,6 +53,20 @@ public:
         }
         return count;
     }
+    std::vector<uint8_t> streetWrite() const {
+        for (const Call& call : batch.calls)
+            if (call.fkt == kTextareaSetText && call.handle() == 0x1A) return call.payload;
+        return std::vector<uint8_t>();
+    }
+    bool drewShield() const {
+        for (const Call& call : batch.calls)
+            if (call.fkt == kAddBitmap && (call.handle() == wb::ShieldA || call.handle() == wb::ShieldB)) return true;
+        return false;
+    }
+    bool hidShield() const {
+        return sent(kSetVisibility, setVisibility(wb::ShieldA, false)) &&
+               sent(kSetVisibility, setVisibility(wb::ShieldB, false));
+    }
 };
 
 void checkHudProjection() {
@@ -61,13 +80,18 @@ void checkHudProjection() {
     TestPort primary, secondary;
     Display6wb f30(primary, false, readScrollSetting, k6wbHudF30);
     NavView v;
-    v.aa_type = 8; v.road = "First Road"; v.aa_unit = 1; v.dist_text = "700";
+    v.aa_type = 8; v.road = "М-11 First Road"; v.aa_unit = 1; v.dist_text = "700";
     primary.width = 221; primary.height = 158;
     assert(f30.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
     assert(primary.sent(kSetVisibility, setVisibility(0x35, false)));
+    assert(primary.drewShield());
+    assert(primary.streetWrite() == setText(0x1A, "First Road            "));
+    assert(primary.sent(kSetVisibility, setVisibility(0x1A, true)));
     primary.width = 126; primary.height = 77;
     assert(f30.keepUp(v, 1) == ClusterDisplay::kOk);
     assert(!primary.sent(kSetVisibility, setVisibility(0x35, false)));
+    assert(!primary.drewShield());
+    assert(primary.streetWrite() == setText(0x1A, v.road.c_str()));
     assert(primary.polygonsIn(0x1F, 0x20) > 0);
     for (const Call& call : primary.batch.calls) if (call.fkt == kAddPolygon)
         for (size_t i = 6; i < call.payload.size(); i += 4) {
@@ -88,7 +112,8 @@ void checkHudProjection() {
         }
     v.road.clear();
     assert(f11.stepHeld(v, NULL, 0.1) == ClusterDisplay::kOk);
-    assert(primary.sent(kTextareaSetText, setText(0x1A, "")));
+    assert(primary.hidShield());
+    assert(primary.streetWrite() == setText(0x1A, ""));
     assert(secondary.sent(kTextareaSetText, setText(0x1A, "")));
 
     secondary.state = kOffline;
@@ -96,7 +121,7 @@ void checkHudProjection() {
     secondary.batch.calls.clear();
     v.road = "Second Road"; v.dist_text = "90";
     assert(f11.showManeuver(v, 1, true, false) == ClusterDisplay::kOk);
-    assert(primary.sent(kTextareaSetText, setText(0x1A, "Second Road")));
+    assert(!primary.drewShield() && !primary.streetWrite().empty());
     assert(secondary.batch.calls.empty());
     secondary.state = kReady;
     assert(f11.keepUp(v, 2) == ClusterDisplay::kOk);
@@ -160,7 +185,7 @@ void checkTransition(Approach approach) {
     assert(!port.sent(kTextareaSetText, setText(0x1A, "")));
 
     feed(0x8006, navState(8, ""), 0.3);
-    assert(port.sent(kTextareaSetText, setText(0x1A, "")));
+    assert(port.streetWrite() == setText(0x1A, ""));
     assert(port.sent(kSetVisibility, setVisibility(0x1A, false)));
     assert(port.sent(kTextareaSetText, setText(0x1B, "")));
     assert(port.sent(kSetVisibility, setVisibility(0x35, false)));
@@ -196,8 +221,8 @@ void checkStreetScroll() {
     const Bytes step = navState(7, road);
     assert(messages.store(0x8006, &step[0], step.size()));
     tick(0);
-    const std::string first = utf8Prefix(road, 32);
-    assert(port.sent(kTextareaSetText, setText(0x1A, first.c_str())));
+    const std::vector<uint8_t> first = port.streetWrite();
+    assert(!first.empty() && !port.drewShield());
     assert(logs.size() == 2 && logs[0].find(road) != std::string::npos);
     assert(logs[1].find("6WB street set field=0x1A") == 0);
     tick(1.25);
@@ -205,33 +230,31 @@ void checkStreetScroll() {
     const Bytes position = curPos(400, "400", 1, 15);
     assert(messages.store(0x8007, &position[0], position.size()));
     tick(1.5);
-    const size_t second = utf8Prefix(road, 1).size();
-    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(second), 32).c_str())));
+    const std::vector<uint8_t> second = port.streetWrite();
+    assert(!second.empty() && second != first && !port.drewShield());
     assert(port.sent(kTextareaSetText, setText(0x1B, "400")));
     assert(messages.store(0x8006, &step[0], step.size()));
     const size_t logCount = logs.size();
     tick(2);
-    const size_t third = utf8Prefix(road, 2).size();
-    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(third), 32).c_str())));
-    assert(port.batch.calls.size() == 1);
+    assert(!port.streetWrite().empty() && port.streetWrite() != second);
+    assert(!port.sent(kTextareaSetText, setText(0x1B, "400")));
     assert(logs.size() == logCount);
 
     scrollSetting = false;
     tick(3);
-    assert(port.sent(kTextareaSetText, setText(0x1A, first.c_str())));
+    assert(port.streetWrite() == first);
     tick(3.75);
     assert(port.batch.calls.empty());
     scrollSetting = true;
     tick(4);
     assert(port.batch.calls.empty());
     tick(5.5);
-    assert(port.sent(kTextareaSetText, setText(0x1A, utf8Prefix(road.substr(second), 32).c_str())));
+    assert(port.streetWrite() == second);
 
     const Bytes unnamed = navState(8, "");
     assert(messages.store(0x8006, &unnamed[0], unnamed.size()));
     tick(5.75);
-    assert(port.sent(kTextareaSetText, setText(0x1A, "")));
-    assert(port.sent(kSetVisibility, setVisibility(0x1A, false)));
+    assert(port.streetWrite() == setText(0x1A, ""));
     assert(port.sent(kTextareaSetText, setText(0x1B, "")));
     assert(logs.size() == logCount + 2);
     assert(logs.back().find("6WB street clear field=0x1A step_seq=2 pos_seq=1 step_pos_seq=1 type=8") == 0);
@@ -278,6 +301,115 @@ void checkTextWindow() {
     assert(unicode.view(mixed, true, 2.0) == supplementary + "C");
 }
 
+void checkStreetLayout() {
+    nbt::TextWindow window(wb::NativeStreetWidth, 1.5, 0.5, wb::nativeStreetAdvance);
+    size_t width = 0;
+    const std::string narrow(33, 'i');
+    const std::string clipped = window.view(narrow, false, 0, &width);
+    assert(clipped.size() == kMaxTextChars && width == wb::NativeStreetWidth);
+    assert(wb::nativeStreetPadding(width, false) == 0);
+    assert(wb::nativeStreetPadding(0, true) == 0);
+    assert(wb::nativeStreetPadding(48, false) == 12);
+    assert(wb::nativeStreetPadding(48, true) == 22);
+    window.setWidth(wb::nativeStreetLimit(true));
+    assert(window.view(narrow, false, 1, &width).size() == 30 && width == 180);
+
+    const std::string road = "М-11 Нева";
+    const nbt::signs::Shield shield = wb::streetShield(road, "RU");
+    assert(shield.label == "М-11" && wb::streetWithoutShield(road, shield) == "Нева");
+    const std::string namedFirst = "Нева (М-11)";
+    assert(wb::streetWithoutShield(namedFirst, wb::streetShield(namedFirst, "RU")) == "Нева");
+    const Raster image = wb::paintShield(shield);
+    Batch imageBatch;
+    assert(wb::drawRoadShield(imageBatch, 0, shield) == wb::ShieldA);
+    Raster decoded(image.width, image.height);
+    const unsigned originY = (wb::ShieldPlaneHeight - wb::ShieldHeight)/2;
+    for (const Call& call : imageBatch.calls) {
+        if (call.fkt != kAddBitmap) continue;
+        const std::vector<uint8_t>& p = call.payload;
+        const unsigned x = rdBe16(&p[2]), y = rdBe16(&p[4]);
+        const unsigned w = rdBe16(&p[10]), h = rdBe16(&p[12]);
+        assert(p.size() <= 10 + kBitmapDataLimit && x + w <= wb::ShieldWidth);
+        assert(y == originY && h == wb::ShieldHeight);
+        size_t in = 14, out = 0;
+        while (out < w*h) {
+            const uint8_t run = p.at(in++);
+            const unsigned n = run & 127;
+            assert(n != 0 && out + n <= w*h);
+            for (unsigned i = 0; i < n; ++i, ++out) {
+                const size_t j = in + (run & 128 ? 0 : 4*i);
+                const uint32_t color = uint32_t(p.at(j)) << 24 | uint32_t(p.at(j+3)) << 16 |
+                                       uint32_t(p.at(j+2)) << 8 | p.at(j+1);
+                decoded.dot(x + out%w, out/w, color);
+            }
+            in += 4*(run & 128 ? 1 : n);
+        }
+    }
+    assert(image.pixels == decoded.pixels);
+
+    TestPort port;
+    Display6wb display(port, false, readScrollSetting);
+    NavView v;
+    v.aa_type = 8;
+    v.road = road;
+    assert(display.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(port.drewShield());
+    const std::string inlineStreet = std::string("Нева") + std::string(21, ' ');
+    assert(port.streetWrite() == setText(0x1A, inlineStreet.c_str()));
+    assert(port.sent(kSetVisibility, setVisibility(0x1A, true)));
+    v.road = "Нева";
+    assert(display.showManeuver(v, 0.25, true, true) == ClusterDisplay::kOk);
+    assert(port.hidShield() && port.streetWrite() == setText(0x1A, "Нева            "));
+    v.road = road;
+    assert(display.showManeuver(v, 0.5, true, true) == ClusterDisplay::kOk);
+    assert(port.drewShield() && port.streetWrite() == setText(0x1A, inlineStreet.c_str()));
+    v.road = "М-11 Северный обход Твери, съезд на Ленинградское шоссе";
+    assert(display.showManeuver(v, 1, true, true) == ClusterDisplay::kOk);
+    const std::vector<uint8_t> first = port.streetWrite();
+    assert(!first.empty() && !port.drewShield());
+    port.batch.calls.clear();
+    assert(display.keepUp(v, 2.5) == ClusterDisplay::kOk);
+    assert(!port.streetWrite().empty() && port.streetWrite() != first && !port.drewShield() && !port.hidShield());
+    v.road = "М-11";
+    assert(display.showManeuver(v, 3, true, true) == ClusterDisplay::kOk);
+    assert(port.streetWrite() == setText(0x1A, "") && !port.hidShield());
+    assert(port.sent(kSetVisibility, setVisibility(0x1A, false)));
+    port.failures = 1;
+    assert(display.keepUp(v, 4) == ClusterDisplay::kOk);
+    assert(port.hidShield() && !port.drewShield());
+    const std::string native = v.road + std::string(12, ' ');
+    assert(port.streetWrite() == setText(0x1A, native.c_str()));
+}
+
+void checkBitmapRefusal() {
+    nbt::hudterm::Core core(Display6wb::config());
+    const uint16_t host = 0x0102, self = 0x2077;
+    core.setLink(true, self, 0);
+    core.setHost(host, 0);
+    Raster image(2, 1);
+    image.dot(0, 0, 0xFFFFFFFFu);
+    Batch batch;
+    uint8_t id = 0;
+    wb::addShieldBitmap(batch, wb::ShieldA, image, 0, image.width, id);
+    batch.add(kSetVisibility, setVisibility(wb::ShieldA, true), true, true);
+    batch.add(kTextareaSetText, setText(0x1B, "500"));
+    HandleSet textOnly;
+    textOnly.allow(wb::ShieldA);
+    assert(!callOk(batch.calls.front(), textOnly));
+    assert(core.submit(batch, 0) == kQueued);
+
+    nbt::most::Msg sent;
+    assert(core.next(0, sent) && sent.fkt == kAddBitmap);
+    assert(!core.next(1, sent));
+    const uint8_t error[] = {0, wb::ShieldA, 0x41};
+    nbt::most::View ack = {};
+    ack.src = host; ack.dst = self; ack.fblock = kFBlock;
+    ack.fkt = kAddBitmap; ack.op = nbt::most::kOpErrorAck; ack.data = error; ack.len = sizeof(error);
+    core.onMessage(ack, 1);
+    assert(core.status() == kReady && core.bitmapFailures() == 1);
+    assert(core.next(2, sent) && sent.fkt == kTextareaSetText);
+}
+
 // The distance redraws the main picture, and perspective lanes can share its batch.
 // Расстояние переключает вид манёвра, перспективные полосы помещаются в тот же пакет.
 void checkArtwork() {
@@ -322,6 +454,8 @@ int main() {
     checkTransition(kApproachIdrive);
     checkStreetScroll();
     checkTextWindow();
+    checkStreetLayout();
+    checkBitmapRefusal();
     checkHudProjection();
     checkHudInstances();
     checkArtwork();

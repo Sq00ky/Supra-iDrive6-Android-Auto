@@ -58,7 +58,7 @@ Core::Core(const Config& cfg)
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
-      textRefusals_(0), lastRefusedText_(0) {
+      textRefusals_(0), lastRefusedText_(0), bitmapFailures_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     memset(&stats_, 0, sizeof(stats_));
 }
@@ -416,6 +416,16 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
             // its two calls go out below
         } else return false;
     }
+    // Drop unsent work on a rejected optional bitmap surface, except hides.
+    // После отказа необязательного растра пропускаем оставшиеся команды, кроме скрытия.
+    while (bitmapFailures_ && haveCurrent_ && nextCall_ < current_.calls.size()) {
+        const Call& c = current_.calls[nextCall_];
+        if (!c.allowTimeout || !cfg_.handles.hasBitmap(c.handle()) ||
+            (c.fkt == kSetVisibility && c.payload[2] == 0)) break;
+        ++nextCall_;
+        finishIfDone(now);
+    }
+    if (!haveCurrent_ || nextCall_ >= current_.calls.size()) return false;
     const Call& c = current_.calls[nextCall_];
     if (c.afterReplies && !inFlight_.empty()) return false;
     HandleSet allowed = cfg_.handles;
@@ -445,6 +455,13 @@ void Core::sendFailed(uint32_t now) {
         currentNative_ = false;
         sendingRestore_ = false;
         nextCall_ = current_.calls.size();
+        finishIfDone(now);
+        return;
+    }
+    if (!inFlight_.empty() && inFlight_.back().allowTimeout && cfg_.handles.hasBitmap(inFlight_.back().handle)) {
+        ++bitmapFailures_;
+        printf("[HudTerm] MOST client refused optional bitmap surface call\n");
+        inFlight_.pop_back();
         finishIfDone(now);
         return;
     }
@@ -558,6 +575,7 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         (current_.label.compare(0, 11, "6wb street ") == 0 || current_.label == "6wb clear"))
         printf("[HudTerm] 82/%02X street field=0x1A fkt=%03X reply=%s epoch=%u\n",
                cfg_.instance, m.fkt, most::opName(m.op), (unsigned)epoch_);
+    const bool bitmapCall = matched && inFlight_[i].allowTimeout && cfg_.handles.hasBitmap(inFlight_[i].handle);
     if (matched) {
         if (now - inFlight_[i].sentMs > cfg_.copyMs) ++stats_.slow;
         inFlight_.erase(inFlight_.begin() + i);
@@ -582,6 +600,12 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
                          matched ? "" : " (matches no call in flight)");
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
+        if (bitmapCall) {
+            ++bitmapFailures_;
+            printf("[HudTerm] %s: optional bitmap surface refused\n", why);
+            finishIfDone(now);
+            return;
+        }
         if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue)) {
             printf("[HudTerm] %s: %s refused, guidance kept\n", why,
                    m.fkt == kTextareaSetText ? "text" : "distance bar");
@@ -608,7 +632,7 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
 // Clearing up (RemoveAllItems, empty texts, other instances switched off) is not drawing.
 static bool draws(const most::View& m) {
     switch (m.fkt) {
-        case kSwitchVisibility: case kAddPolygon: case kAddCircle: case kAddCircleDiameter: case 0xC05:   // ImageAddBitmap
+        case kSwitchVisibility: case kAddPolygon: case kAddCircle: case kAddCircleDiameter: case kAddBitmap:
             return true;
         case kTextareaSetText:                    // handle, encoding byte, then the text
             for (size_t i = 3; i < m.len; ++i)
@@ -679,16 +703,17 @@ void Core::tick(uint32_t now) {
         printf("[HudTerm] no answer to ImageGetSize in %u ms: still listening, the defaults meanwhile\n",
                (unsigned)cfg_.copyMs);
     }
-    while (status_ == kReady && !inFlight_.empty() && left(inFlight_[0].sentMs, cfg_.replyMs, now) == 0) {
+    while (status_ == kReady && !inFlight_.empty() && left(inFlight_[0].sentMs, replyLimit(inFlight_[0]), now) == 0) {
         InFlight f = inFlight_.front();
         ++stats_.timeouts;
         char why[96];
-        snprintf(why, sizeof(why), "no answer to %03X %s handle %u in %u ms", f.fkt, fktName(f.fkt), f.handle, cfg_.replyMs);
+        snprintf(why, sizeof(why), "no answer to %03X %s handle %u in %u ms", f.fkt, fktName(f.fkt), f.handle, replyLimit(f));
         if (!f.allowTimeout) {
             fail(why, now);
             break;
         }
-        printf("[HudTerm] %s, skipped optional media text\n", why);
+        if (cfg_.handles.hasBitmap(f.handle)) ++bitmapFailures_;
+        printf("[HudTerm] %s, skipped optional call\n", why);
         inFlight_.erase(inFlight_.begin());
         f.sentMs = now;
         expireDropped(now);
@@ -702,10 +727,14 @@ void Core::tick(uint32_t now) {
     }
 }
 
+uint32_t Core::replyLimit(const InFlight& call) const {
+    return call.allowTimeout && cfg_.handles.hasBitmap(call.handle) && cfg_.replyMs > 2000 ? 2000 : cfg_.replyMs;
+}
+
 uint32_t Core::msUntilDeadline(uint32_t now) const {
     uint32_t d = 0xFFFFFFFFu;
     if (status_ == kReady && !inFlight_.empty()) {
-        uint32_t t = left(inFlight_[0].sentMs, cfg_.replyMs, now);
+        uint32_t t = left(inFlight_[0].sentMs, replyLimit(inFlight_[0]), now);
         if (t < d) d = t;
     }
     if (navActive_ && !routeOn_) {
@@ -850,6 +879,13 @@ uint32_t HudTerminal::textRefusals(uint16_t* lastHandle) const {
     uint32_t n = core_.textRefusals(lastHandle);
     pthread_mutex_unlock(&lock_);
     return n;
+}
+
+uint32_t HudTerminal::bitmapFailures() const {
+    pthread_mutex_lock(&lock_);
+    const uint32_t count = core_.bitmapFailures();
+    pthread_mutex_unlock(&lock_);
+    return count;
 }
 
 bool HudTerminal::measuring() const {

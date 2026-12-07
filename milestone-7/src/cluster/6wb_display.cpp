@@ -4,10 +4,14 @@
 #include "cluster/6wb_hud.hpp"
 #include "cluster/6wb_lanes.hpp"
 #include "cluster/6wb_maneuvers.hpp"
+#include "cluster/6wb_road_shield.hpp"
 #include "cluster/6wb_settings.hpp"
+#include "cluster/6wb_shield_bitmap.hpp"
+#include "cluster/6wb_street.hpp"
 #include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 namespace nbt { namespace kombinav {
 using namespace hudterm;
@@ -23,7 +27,7 @@ const Rect kArrowBox = {31, 0, 188, 157};   // 158 px square in the 221 × 158 b
 const uint8_t kGrey = 3, kWhite = 4;
 const int kRangeM = 500;
 const size_t kDistanceChars = 5;
-const size_t kStreetUnits = 255, kStreetWindowUnits = 32;
+const size_t kStreetUnits = 255;
 
 // Keep a street name on one log line. / Сохраняем название улицы в одной строке журнала.
 std::string quotedRoad(const std::string& road) {
@@ -76,6 +80,10 @@ Config Display6wb::config(Hud6wbMode mode, bool separate) {
     for (size_t i = 0; i < sizeof(kHandles)/sizeof(*kHandles); ++i)
         if (!separate || (kHandles[i] != LanesA && kHandles[i] != LanesB && kHandles[i] != Bar))
             cfg.handles.allow(kHandles[i]);
+    if (!separate) {
+        cfg.handles.allowBitmap(wb::ShieldA);
+        cfg.handles.allowBitmap(wb::ShieldB);
+    }
     cfg.navFrame = Frame;
     if (mode == k6wbHudF30 || separate) cfg.measureHandle = ArrowA;
     if (separate) cfg.instance = 2;
@@ -91,8 +99,9 @@ Display6wb::Display6wb(Port& port, bool shadow, bool (*readStreetScroll)(), Hud6
     : port_(port), shadow_(shadow), readStreetScroll_(readStreetScroll ? readStreetScroll : streetScroll6wbEnabled),
       hudMode_(mode), separate_(separate),
       projection_(projection ? new Display6wb(*projection, shadow, readStreetScroll, mode, NULL, true) : NULL),
-      projectionRetry_(0), streetWindow_(kStreetWindowUnits, 1.5, 0.5), hudStreetWindow_(24, 1.5, 0.5),
-      log_(NULL), logUser_(NULL) { resetSurface(); }
+      projectionRetry_(0), streetWindow_(wb::NativeStreetWidth, 1.5, 0.5, wb::nativeStreetAdvance),
+      hudStreetWindow_(24, 1.5, 0.5),
+      log_(NULL), logUser_(NULL), loggedBitmapFailure_(false) { resetSurface(); }
 
 Display6wb::~Display6wb() { delete projection_; }
 
@@ -136,6 +145,8 @@ void Display6wb::resetSurface() {
     bar_ = -1;
     last_ = NavView();
     streetWindow_.reset();
+    shieldBuffer_ = 0;
+    shield_ = signs::Shield();
     hudStreetWindow_.reset();
     scrollStreet_ = true;
     nextScrollCheck_ = 0;
@@ -219,16 +230,31 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
             box.x0, box.y0, box.x1, box.y1, (unsigned)epoch);
     int arrow = arrow_, lanes = lanes_;
     const bool roadChanged = fresh || v.road != last_.road;
-    const std::string streetText = toClusterText(v.road, ".,-/'()", kStreetUnits, false, kTextAll);
     if (now >= nextScrollCheck_) {
         scrollStreet_ = readStreetScroll_();
         nextScrollCheck_ = now + 1;
     }
-    TextWindow& window = projected ? hudStreetWindow_ : streetWindow_;
-    const std::string street = window.view(streetText, scrollStreet_, now);
+    const bool bitmapFailed = !projected && port_.bitmapFailures() != 0;
+    if (bitmapFailed && !loggedBitmapFailure_) {
+        log("6WB road shield unavailable: keeping the route number in native field=0x1A");
+        loggedBitmapFailure_ = true;
+    }
+    signs::Shield shield;
+    if (!projected && !bitmapFailed)
+        shield = roadChanged ? wb::streetShield(v.road, getenv("NBT_ROAD_COUNTRY")) : shield_;
+    const bool hasShield = !shield.label.empty();
+    const std::string streetText = toClusterText(wb::streetWithoutShield(v.road, shield), ".,-/'()",
+                                                kStreetUnits, false, kTextAll);
+    const size_t streetLimit = projected ? 0 : wb::nativeStreetLimit(hasShield);
+    if (!projected) streetWindow_.setWidth(streetLimit);
+    size_t streetWidth = 0;
+    const std::string frame = projected ? hudStreetWindow_.view(streetText, scrollStreet_, now)
+                                        : streetWindow_.view(streetText, scrollStreet_, now, &streetWidth);
+    const size_t padding = wb::nativeStreetPadding(streetWidth, hasShield);
+    const std::string street = frame + std::string(padding, ' ');
     const bool writeStreet = fresh || street != street_;
-    const char* batchLabel = roadChanged && writeStreet
-        ? (street.empty() ? "6wb street clear" : "6wb street set") : "6wb guidance";
+    const char* batchLabel = roadChanged
+        ? (streetText.empty() ? "6wb street clear" : "6wb street set") : "6wb guidance";
     Batch batch(batchLabel);
     if (fresh) {
         batch.add(kSetVisibility, setVisibility(Frame, true));
@@ -236,6 +262,11 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
         batch.add(kSetVisibility, setVisibility(Unit, true));
     }
 
+    int shieldBuffer = projected || fresh ? 0 : shieldBuffer_;
+    if (!projected && !hasShield && (shieldBuffer_ || (fresh && !bitmapFailed))) {
+        wb::hideRoadShield(batch);
+        shieldBuffer = 0;
+    }
     if (writeStreet) batch.add(kTextareaSetText, setText(Street, street.c_str()));
     if (fresh || street.empty() != street_.empty())
         batch.add(kSetVisibility, setVisibility(Street, !street.empty()), true);
@@ -287,23 +318,31 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
         drawLayer(batch, lanes, LanesA, LanesB, wb::lanePicture(currentLanes, kGrey, kWhite), fresh);
     }
 
+    if (hasShield && (!shieldBuffer || !wb::sameShield(shield, shield_))) {
+        shieldBuffer = wb::drawRoadShield(batch, shieldBuffer, shield);
+    }
+
     const bool submit = !shadow_ && !batch.calls.empty();
     const SubmitResult result = submit ? port_.submit(batch) : kQueued;
     // Trace street changes once, without printing each scroll frame.
     // Пишем смену улицы один раз, без записи каждого кадра прокрутки.
-    if (log_ && roadChanged) {
+    if (log_ && (roadChanged || !wb::sameShield(shield, shield_))) {
         const NavView& step = pendingStep ? *pendingStep : v;
-        log("6WB street %s field=0x1A step_seq=%u pos_seq=%u step_pos_seq=%u type=%d "
-            "stage=%s epoch=%u result=%s terminal=82/%02X previous=%s road=%s window=%s",
-            !writeStreet ? "keep" : street.empty() ? "clear" : "set",
+        log("6WB street %s field=0x%02X step_seq=%u pos_seq=%u step_pos_seq=%u type=%d "
+            "stage=%s epoch=%u result=%s terminal=82/%02X previous=%s road=%s window=%s shield=%s "
+            "estimated_text_px=%u estimated_view_px=%u pad_spaces=%u scroll=%d",
+            streetText.empty() ? "clear" : "set", Street,
             (unsigned)step.step_seq, (unsigned)step.pos_seq, (unsigned)step.step_pos_seq, step.aa_type,
             pendingStep ? "waiting_pos" : "active", (unsigned)epoch,
-            !writeStreet ? "unchanged" : shadow_ ? "shadow" : submitResultName(result),
+            batch.calls.empty() ? "unchanged" : shadow_ ? "shadow" : submitResultName(result),
             separate_ ? 2 : 0,
-            quotedRoad(last_.road).c_str(), quotedRoad(step.road).c_str(), quotedRoad(street).c_str());
+            quotedRoad(last_.road).c_str(), quotedRoad(step.road).c_str(), quotedRoad(frame).c_str(),
+            quotedRoad(shield.label).c_str(), (unsigned)streetWidth, (unsigned)streetLimit,
+            (unsigned)padding, (int)scrollStreet_);
     }
     if (batch.calls.empty()) {
         last_.road = v.road;
+        shield_ = shield;
         measuredW_ = w;
         measuredH_ = h;
         return kOk;
@@ -318,6 +357,8 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
     arrow_ = arrow;
     lanes_ = lanes;
     street_ = street;
+    shield_ = shield;
+    shieldBuffer_ = shieldBuffer;
     distance_ = distance;
     unit_ = unit;
     bar_ = bar;
@@ -336,7 +377,10 @@ bool Display6wb::clear(std::string* detail) {
     batch.add(kTextareaSetText, setText(Street, ""));
     batch.add(kTextareaSetText, setText(Distance, ""));
     batch.add(kTextareaSetText, setText(Unit, ""));
-    if (!projected_ && !separate_) batch.add(kSetVisibility, setVisibility(Bar, false));
+    if (!projected_ && !separate_) {
+        batch.add(kSetVisibility, setVisibility(Bar, false));
+        if (shieldBuffer_ || !port_.bitmapFailures()) wb::hideRoadShield(batch);
+    }
     const int pictures[] = {ArrowA, ArrowB, LanesA, LanesB};
     for (size_t i = 0; i < (projected_ || separate_ ? 2 : sizeof(pictures)/sizeof(*pictures)); ++i)
         batch.add(kRemoveAllItems, removeAllItems(pictures[i]));

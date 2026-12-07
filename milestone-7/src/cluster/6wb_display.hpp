@@ -4,6 +4,7 @@
 #include "cluster/display.hpp"
 #include "cluster/6wb_settings.hpp"
 #include "cluster/hud_terminal.hpp"
+#include "cluster/road_shield.hpp"
 #include "cluster/text_window.hpp"
 
 namespace nbt { namespace kombinav {
@@ -43,8 +44,7 @@ private:
     const bool separate_;
     Display6wb* const projection_;
     double projectionRetry_;
-    TextWindow streetWindow_;
-    TextWindow hudStreetWindow_;
+    TextWindow streetWindow_, hudStreetWindow_;
     bool scrollStreet_;
     double nextScrollCheck_;
     LogFn log_;
@@ -55,8 +55,10 @@ private:
     bool sent_, far_, projected_;
     int measuredW_, measuredH_;
     uint32_t epoch_;
-    int arrow_, lanes_, bar_;
+    int arrow_, lanes_, bar_, shieldBuffer_;
     NavView last_;
     std::string street_, distance_, unit_;
+    signs::Shield shield_;
+    bool loggedBitmapFailure_;
 };
 } }
