@@ -34,6 +34,16 @@ inline void encodePipResource(uint8_t (&body)[PipDescriptorBytes], uint32_t hand
     body[27] = profile.packaging;
 }
 
+// The captured route's maneuver arrows (ManeuverDescription, method 10 variant 15, direction at byte 33) are set to
+// 0 = no arrow: the J29 HUD mirrors the cluster's guidance and otherwise showed the capture's right turn for as long
+// as the map ran. keep_arrow (NBT_KOMBI_PIP_ARROW=1) leaves the capture as it was.
+inline bool clearManeuverArrow(unsigned method, uint8_t* body, unsigned size, bool keep_arrow) {
+    if (keep_arrow || method != 10 || size < 34 || body[8] != 15) return true;
+    if (body[21] != 15) return false;   // not the layout we know: refuse rather than write blind
+    body[33] = 0;
+    return true;
+}
+
 // Keep the maneuver geometry/position that selects PiP, but remove the demo
 // road/distance text and distance bar. The vendor capture remains untouched.
 inline bool clearNavigationLabels(unsigned method, uint8_t* body, unsigned& size) {

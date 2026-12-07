@@ -61,6 +61,14 @@ inline bool valid_header(const uint8_t* bytes) {
 // u16 title, artist, album lengths, u16 0, then the three UTF-8 strings and the art bytes (the phone's JPEG/PNG).
 inline unsigned card_put16(uint8_t* b, unsigned v) { b[0] = uint8_t(v >> 8); b[1] = uint8_t(v); return 2; }
 inline unsigned card_be16(const uint8_t* b) { return unsigned(b[0]) << 8 | b[1]; }
+// The media card's grace period: true while a "not playing" gap that began at `since` (0 = no gap yet; set here) is
+// shorter than hold_ms. Signed difference, and `since` is never 0 once set: an earlier (now | 1) start read as a gap
+// about 49 days long whenever the millisecond clock was even, so half of all track skips hid the card at once.
+inline bool card_gap_holds(uint32_t now, uint32_t& since, uint32_t hold_ms) {
+    if (!since) since = now ? now : 1u;
+    return int32_t(now - since) < int32_t(hold_ms);
+}
+
 inline unsigned card_text_len(const char* s) {
     unsigned n = 0;
     while (s && s[n] && n < CardTextMax) ++n;

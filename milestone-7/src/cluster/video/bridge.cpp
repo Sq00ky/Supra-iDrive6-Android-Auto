@@ -282,8 +282,7 @@ static void* worker(void*) {
         if (card_wanted) {
             card_gap_since = 0;
         } else if (card_shown && card_possible && !card_guidance) {
-            if (!card_gap_since) card_gap_since = now | 1u;
-            if (uint32_t(now - card_gap_since) < 2000) card_wanted = true;
+            if (card_gap_holds(now, card_gap_since, 2000)) card_wanted = true;
         }
         if (card_shown && !card_wanted) {
             card_shown = false;
@@ -322,7 +321,10 @@ static void* worker(void*) {
             if (card_feed.version != card_sent_version || card_style != card_sent_style ||
                 uint32_t(now - card_last_sent) >= 1000) {
                 unsigned position = card_feed.position_s * 1000u;
-                if (card_feed.updated) position += now - card_feed.updated;   // playing: it moves on between updates
+                if (card_feed.updated) {   // playing: it moves on between updates (updated is millis() | 1: may be 1 ahead)
+                    const int32_t ahead = int32_t(now - card_feed.updated);
+                    if (ahead > 0) position += unsigned(ahead);
+                }
                 const bool send_art = card_feed.art_id && card_feed.art_id != card_sent_art;
                 length = card_payload(card_buffer, MaxCardPayload, card_style, position, card_feed.duration_s * 1000u,
                                       card_feed.title, card_feed.artist, card_feed.album, card_feed.art_id,

@@ -356,7 +356,9 @@ bool guidance_start(int socket_fd, uint32_t& handle, unsigned& session,
             put32(body + 42, 0);
         }
         unsigned body_size = unsigned(frame.len);
-        if (!clearNavigationLabels(frame.method, body, body_size) ||
+        static const bool keep_arrow = getenv("NBT_KOMBI_PIP_ARROW") && !strcmp(getenv("NBT_KOMBI_PIP_ARROW"), "1");
+        if (!clearManeuverArrow(frame.method, body, body_size, keep_arrow) ||
+            !clearNavigationLabels(frame.method, body, body_size) ||
             !guidance_call(socket_fd, frame.method, body, body_size, session++)) {
             return false;
         }

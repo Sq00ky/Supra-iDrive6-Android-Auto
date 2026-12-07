@@ -172,6 +172,19 @@ int main(int argc, char** argv) {
         }
     }
 
+    {   // the 2 s grace period for "stopped" between tracks, at even and odd clocks and across the wrap
+        const uint32_t starts[] = {1000, 1001, 0, 0xFFFFFFFEu, 0xFFFFF000u};
+        for (unsigned i = 0; i < sizeof(starts) / sizeof(starts[0]); ++i) {
+            uint32_t since = 0;
+            const uint32_t t0 = starts[i];
+            CHECK(aa_cluster::card_gap_holds(t0, since, 2000));          // the gap's first look: kept
+            CHECK(since != 0);
+            CHECK(aa_cluster::card_gap_holds(t0 + 150, since, 2000));    // a skip's 150 ms: kept
+            CHECK(aa_cluster::card_gap_holds(t0 + 1999, since, 2000));
+            CHECK(!aa_cluster::card_gap_holds(t0 + 2001, since, 2000));  // a real stop: card off
+        }
+    }
+
     {   // the card text limit never splits a UTF-8 character
         std::string jp;
         for (int i = 0; i < 60; ++i) jp += "\xE5\xA4\x9C";   // 180 bytes of 夜
