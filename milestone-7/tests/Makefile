@@ -109,6 +109,7 @@ SRC_test_status_hint       :=
 SRC_test_neutral_resume    :=
 SRC_test_ric_list          :=
 SRC_test_ric_list_client   := src/cluster/ric_list_client.cpp
+SRC_test_most_cluster      :=
 SRC_test_f_kombi_list      := src/cluster/f_kombi_list.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_riclist_frames    :=
 SRC_test_ric_media         := src/cluster/ric_media.cpp

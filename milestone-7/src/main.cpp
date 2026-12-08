@@ -2143,7 +2143,7 @@ static void resetMedia(const char* why) {
     g_kombiNav.setNowPlaying(std::string());
     g_kombiMedia.update(std::string(), false);
     g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
-    g_fKombiList.update(std::string());
+    g_fKombiList.update(std::string(), false);
     printf("[Media] cleared (%s)\n", why);
 }
 
@@ -2168,11 +2168,12 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
     const std::string listSong = g_media.song, listArtist = g_media.artist, listAlbum = g_media.album,
                       listSource = g_media.source;
     const bool listPlaying = g_media.state == 2;                  // 2 = playing
+    const bool listSourceActive = g_media.state == 2 || g_media.state == 3;   // playing or paused
     const unsigned cardState = g_media.state, cardPos = g_media.position, cardDur = g_media.duration;
     pthread_mutex_unlock(&g_mediaMutex);
     if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
     g_kombiList.update(listSong, listArtist, listAlbum, listSource, listPlaying);
-    g_fKombiList.update(nbt::mediaClean(listSong));
+    g_fKombiList.update(nbt::mediaClean(listSong), listSourceActive);
 #ifdef NBT_CLUSTER_VIDEO
     // The cluster media card (cluster/video/media_card.hpp): the track, and the album art bytes as the phone sent them.
     idriver_cluster_card_media(listSong.c_str(), listArtist.c_str(), listAlbum.c_str(), cardState, cardPos, cardDur);
@@ -3055,13 +3056,20 @@ int main(int argc, char* argv[]) {
     if ((nbt::envFlag("NBT_MOST_LOG") == 1 || ccsLogCompat) && !g_mostTrace.attach(g_most))
         printf("[Main] NBT_MOST_LOG: could not attach to the MOST client.\n");
     // EXPERIMENTAL (#434): the AA track in the F-series cluster's thumb-wheel pop-up, as MOST CA/00 Status from our own
-    // address. Not in Bluetooth audio mode: there iDrive sends its own list.
+    // address. NBT_F_KOMBI_LIST unset = automatic: it waits for the MOST registry to show a KOMBI on the ring with
+    // iDrive's CA/00 (car/most_cluster.hpp, the same lookup the HUD arrows use), so a J29 or G30 (cluster on Ethernet)
+    // never sends. Never with the J29 list on, and not in Bluetooth audio mode: there iDrive sends its own list.
     bool fKombiList = false;
-    if (nbt::fkombi::FKombiList::enabled()) {
-        if (audio_mode == nbt::AUDIO_MODE_BT)
-            printf("[FKombiList] not started: audio mode is Bluetooth (iDrive sends its own list)\n");
+    {
+        const nbt::fkombi::FKombiList::Mode mode = nbt::fkombi::FKombiList::modeFromEnv();
+        if (mode == nbt::fkombi::FKombiList::kModeOff)
+            printf("[FKombiList] off (NBT_F_KOMBI_LIST=0)\n");
+        else if (nbt::kombiListEnabled())
+            printf("[FKombiList] off: the J29 cluster list (NBT_KOMBI_LIST) is on\n");
+        else if (audio_mode == nbt::AUDIO_MODE_BT)
+            printf("[FKombiList] off: audio mode is Bluetooth (iDrive sends its own list)\n");
         else
-            fKombiList = g_most.requireConsumer("F-series cluster list", g_fKombiList.attach(g_most));
+            fKombiList = g_most.requireConsumer("F-series cluster list", g_fKombiList.attach(g_most, mode));
     }
     g_most.setRawLog(getenv("NBT_KNOB_RAW") != NULL);
     if (!g_most.start("NBTAAD_MOST"))

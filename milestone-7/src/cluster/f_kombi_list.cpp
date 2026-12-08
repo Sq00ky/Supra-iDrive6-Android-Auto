@@ -122,7 +122,7 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 }
 
 FKombiList::FKombiList()
-    : client_(NULL), running_(false), stop_(false), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
+    : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
       showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
     pthread_mutex_init(&mu_, NULL);
@@ -133,15 +133,58 @@ FKombiList::~FKombiList() {
     pthread_mutex_destroy(&mu_);
 }
 
-bool FKombiList::enabled() { return envFlag("NBT_F_KOMBI_LIST") == 1; }
+FKombiList::Mode FKombiList::modeFromEnv() {
+    const int f = envFlag("NBT_F_KOMBI_LIST");
+    return f == 1 ? kModeOn : f == 0 ? kModeOff : kModeAuto;
+}
 
-bool FKombiList::attach(most::Client& client) {
-    if (!client.allowStatus(kFBlock, kInst)) {
-        printf("[FKombiList] the MOST client refused CA/00 sends (too many send blocks, or already started)\n");
+const char* FKombiList::modeName(Mode m) { return m == kModeOn ? "on" : m == kModeOff ? "off" : "auto"; }
+
+bool FKombiList::attach(most::Client& client, Mode mode) {
+    if (mode == kModeOff) return false;
+    if (!client.allowStatus(kFBlock, kInst) || !client.addRegistryListener(&FKombiList::regTramp, this)) {
+        printf("[FKombiList] the MOST client refused CA/00 sends or the registry listener (too many, or already "
+               "started)\n");
         return false;
     }
     client_ = &client;
+    mode_ = mode;
     return true;
+}
+
+void FKombiList::regTramp(const std::vector<most::RegistryEntry>& reg, void* self) {
+    static_cast<FKombiList*>(self)->onRegistry(reg);
+}
+
+void FKombiList::onRegistry(const std::vector<most::RegistryEntry>& reg) {
+    const car::MostCluster c = car::mostCluster(reg);
+    pthread_mutex_lock(&mu_);
+    const bool first = !haveRegistry_;
+    const bool changed = first || c.kombi != cluster_.kombi || c.mediaList != cluster_.mediaList;
+    cluster_ = c;
+    haveRegistry_ = true;
+    if (c.kombi) dst_ = c.kombi;
+    const bool now = activeLocked();
+    const Mode mode = mode_;
+    pthread_mutex_unlock(&mu_);
+    if (!changed) return;
+    char kombi[8] = "none", list[8] = "none";
+    if (c.kombi) snprintf(kombi, sizeof(kombi), "%04X", c.kombi);
+    if (c.mediaList) snprintf(list, sizeof(list), "%04X", c.mediaList);
+    printf("[FKombiList] registry: KOMBI on MOST (82/00) %s, iDrive's cluster list (CA/00) %s -> %s%s\n", kombi, list,
+           now ? "on" : "off",
+           mode == kModeOn ? " (NBT_F_KOMBI_LIST=1)" : now ? " (auto)" : " (auto: not a MOST cluster with this list)");
+}
+
+bool FKombiList::activeLocked() const {
+    return mode_ == kModeOn || (mode_ == kModeAuto && cluster_.hasMediaList());
+}
+
+bool FKombiList::active() const {
+    pthread_mutex_lock(&mu_);
+    const bool a = activeLocked();
+    pthread_mutex_unlock(&mu_);
+    return a;
 }
 
 bool FKombiList::start() {
@@ -167,9 +210,9 @@ bool FKombiList::start() {
         printf("[FKombiList] cannot start the worker\n");
         return false;
     }
-    printf("[FKombiList] started (EXPERIMENTAL, #434): CA/00 Status to KOMBI 0x%04X from our own MOST address, "
-           "pop-up %u ms, first list id %02x, id step %u, title units %u\n", kKombi, (unsigned)showMs_, nextId_,
-           (unsigned)idStep_, titleUnits_);
+    printf("[FKombiList] started (EXPERIMENTAL, #434), mode %s: CA/00 Status to the KOMBI from our own MOST address, "
+           "pop-up %u ms, first list id %02x, id step %u, title units %u\n", modeName(mode_), (unsigned)showMs_,
+           nextId_, (unsigned)idStep_, titleUnits_);
     return true;
 }
 
@@ -182,7 +225,8 @@ void FKombiList::stop() {
     running_ = false;
 }
 
-void FKombiList::update(const std::string& title) {
+void FKombiList::update(const std::string& in, bool sourceActive) {
+    const std::string title = sourceActive ? in : std::string();
     pthread_mutex_lock(&mu_);
     if (title != title_) {
         title_ = title;
@@ -194,7 +238,7 @@ void FKombiList::update(const std::string& title) {
 void FKombiList::wheelTurn(int dir) {
     if (dir == 0) return;
     pthread_mutex_lock(&mu_);
-    if (running_ && !title_.empty()) {
+    if (running_ && activeLocked() && !title_.empty()) {
         const unsigned row = dir > 0 ? kRowPrevious : kRowNext;
         if (!shown_) dirty_ = true;                        // closed: a new list
         else if (row != cursor_) cursorDirty_ = true;      // up: just the cursor
@@ -217,7 +261,7 @@ FKombiList::WheelAction FKombiList::wheelPress() {
 
 bool FKombiList::handlesWheel() const {
     pthread_mutex_lock(&mu_);
-    const bool h = running_ && !title_.empty();
+    const bool h = running_ && activeLocked() && !title_.empty();
     pthread_mutex_unlock(&mu_);
     return h;
 }
@@ -246,7 +290,9 @@ bool FKombiList::sendOne(uint16_t fkt, const Bytes& payload) {
     m.txType = 0;
     m.varTag = 1;
     m.varVal = 0;
-    m.dst = kKombi;
+    pthread_mutex_lock(&mu_);
+    m.dst = dst_;
+    pthread_mutex_unlock(&mu_);
     m.src = 0;   // the client uses its registered address
     m.fblock = kFBlock;
     m.inst = kInst;
@@ -297,7 +343,7 @@ void FKombiList::worker() {
         std::string title;
         unsigned cursor = cursor_;
         uint8_t id = 0;
-        if (stopping || title_.empty()) {
+        if (stopping || title_.empty() || !activeLocked()) {
             clear = shown_;
             dirty_ = cursorDirty_ = false;
         } else if (dirty_) {

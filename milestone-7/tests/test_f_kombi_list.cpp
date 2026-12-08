@@ -103,13 +103,13 @@ static void testWorker() {
     most::Client c;
     FKombiList list;
     assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
-    assert(list.attach(c));
+    assert(list.attach(c, FKombiList::kModeOn));
     most_fixture::startClient(c);
     assert(list.start());
     assert(!list.handlesWheel());              // nothing to show yet
     list.wheelTurn(-1);
     assert(list.wheelPress() == FKombiList::kPressNone);
-    list.update("Song");
+    list.update("Song", true);
     assert(list.handlesWheel());
     usleep(200 * 1000);
     assert(messagesSent() == 0);               // a title alone opens nothing
@@ -129,7 +129,7 @@ static void testWorker() {
     usleep(200 * 1000);
     assert(messagesSent() == 4);
     assert(list.wheelPress() == FKombiList::kPressPrevious);
-    list.update("Next song");                  // a title change while it is up re-sends it as a new list
+    list.update("Next song", true);                  // a title change while it is up re-sends it as a new list
     usleep(200 * 1000);
     assert(messagesSent() == 7);
     sentMessage(4, &fkt, &op, &p); assert(fkt == 0xC02 && p == rowsPayload(0x21, "Next song", FKombiList::kTitleUnits));
@@ -142,14 +142,14 @@ static void testWorker() {
     sentMessage(7, &fkt, &op, &p); assert(fkt == 0xC02 && p == clearedRowsPayload(0x22));
     sentMessage(9, &fkt, &op, &p); assert(fkt == 0xC01 && p == headerPayload(0x22, true));
     assert(list.wheelPress() == FKombiList::kPressNone);
-    list.update("Third");                      // closed: a title change sends nothing
+    list.update("Third", true);                      // closed: a title change sends nothing
     usleep(200 * 1000);
     assert(messagesSent() == 10);
     list.wheelTurn(-1);                        // closed: a new list
     usleep(200 * 1000);
     assert(messagesSent() == 13);
     sentMessage(10, &fkt, &op, &p); assert(p == rowsPayload(0x23, "Third", FKombiList::kTitleUnits));
-    list.update(std::string());                // AA gone: cleared at once
+    list.update(std::string(), true);                // AA gone: cleared at once
     usleep(200 * 1000);
     assert(messagesSent() == 16 && !list.handlesWheel());
     list.stop();
@@ -164,10 +164,10 @@ static void testTitleUnits() {
     most::Client c;
     FKombiList list;
     assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
-    assert(list.attach(c));
+    assert(list.attach(c, FKombiList::kModeOn));
     most_fixture::startClient(c);
     assert(list.start());
-    list.update("Hooked (Addicted You Might Say)");
+    list.update("Hooked (Addicted You Might Say)", true);
     list.wheelTurn(1);
     usleep(200 * 1000);
     assert(messagesSent() == 3);
@@ -185,10 +185,10 @@ static void testFixedId() {
     most::Client c;
     FKombiList list;
     assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
-    assert(list.attach(c));
+    assert(list.attach(c, FKombiList::kModeOn));
     most_fixture::startClient(c);
     assert(list.start());
-    list.update("Song");
+    list.update("Song", true);
     list.wheelTurn(1);
     usleep(800 * 1000);                        // opened, then cleared
     assert(messagesSent() == 6);
@@ -199,6 +199,52 @@ static void testFixedId() {
     unsetenv("NBT_F_KOMBI_LIST_ID_STEP");
 }
 
+// Registry as the server sends it: u32 count, then {u16 address, u16 key} pairs.
+static void sendRegistry(const uint16_t* pairs, size_t n) {
+    std::vector<uint8_t> p;
+    most::putLe32(p, (uint32_t)n);
+    for (size_t i = 0; i < n; ++i) { most::putLe16(p, pairs[2 * i]); most::putLe16(p, pairs[2 * i + 1]); }
+    fake_dsi::data(most::kAttrRegistry, &p[0], (uint32_t)p.size());
+}
+
+static void testAutoMode() {
+    fake_dsi::reset();
+    unsetenv("NBT_F_KOMBI_LIST_ID");
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c, FKombiList::kModeAuto));
+    most_fixture::startClient(c);
+    assert(list.start());
+    list.update("Song", true);
+    assert(!list.active() && !list.handlesWheel());       // no registry yet: nothing
+    list.wheelTurn(1);
+    usleep(200 * 1000);
+    assert(messagesSent() == 0);
+    const uint16_t j29[] = {0x1001, 0x0200, 0x201B, 0xCA00};           // CA/00 but no KOMBI on the ring
+    sendRegistry(j29, 2);
+    assert(!list.active());
+    const uint16_t f30[] = {0x0101, 0x0660, 0x0123, 0x8200, 0x0123, 0xE000, 0x201B, 0xCA00};   // the KOMBI at 0123
+    sendRegistry(f30, 4);
+    assert(list.active() && list.handlesWheel());
+    list.wheelTurn(1);
+    usleep(200 * 1000);
+    assert(messagesSent() == 3);
+    const fake_dsi::Call* last = NULL;
+    for (size_t i = 0; i < fake_dsi::calls.size(); ++i)
+        if (fake_dsi::calls[i].kind == fake_dsi::Call::kRequest && fake_dsi::calls[i].id == most::kReqProcessMessage)
+            last = &fake_dsi::calls[i];
+    assert(last && most::rdLe16(&last->payload[4] + 12) == 0x0123);    // sent to the registry's KOMBI
+    list.update("Song", false);                            // AA stopped: the pop-up closes, the wheel is not ours
+    usleep(200 * 1000);
+    assert(messagesSent() == 6 && !list.handlesWheel());
+    list.update("Song", true);
+    const uint16_t g30[] = {0x201B, 0xCA00};               // the KOMBI left the ring: off again
+    sendRegistry(g30, 1);
+    assert(!list.active() && !list.handlesWheel());
+    list.stop();
+}
+
 int main() {
     testCapturedBytes();
     testUtf16();
@@ -206,6 +252,7 @@ int main() {
     testWorker();
     testFixedId();
     testTitleUnits();
+    testAutoMode();
     printf("test_f_kombi_list OK\n");
     return 0;
 }

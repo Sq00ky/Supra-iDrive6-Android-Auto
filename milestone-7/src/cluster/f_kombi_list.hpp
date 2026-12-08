@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
-// FKombiList: the Android Auto track in the F-series (6WA) cluster's thumb-wheel pop-up, over MOST. EXPERIMENTAL, off
-// unless NBT_F_KOMBI_LIST=1. Issue #434.
+// FKombiList: the Android Auto track in the F-series (6WA / 6WB) cluster's thumb-wheel pop-up, over MOST. EXPERIMENTAL,
+// issue #434. NBT_F_KOMBI_LIST: unset = automatic (on when the MOST registry shows a KOMBI on the ring and iDrive's
+// CA/00, car/most_cluster.hpp), 1 = on whatever the registry says, 0 = off.
 //
 // What iDrive does (car captures 2026-12-07, F30 LCI / 6WA / NBTevo_Y24073J, tcpdump of veom0 TCP 5555):
 //   - The pop-up is MOST FBlock CA, instance 00, sent by iDrive's entertainment app (its address changes per boot:
@@ -24,6 +25,8 @@
 #include <stdint.h>
 #include <string>
 #include <vector>
+
+#include "car/most_cluster.hpp"
 
 namespace nbt {
 namespace most { class Client; }
@@ -64,10 +67,16 @@ public:
     FKombiList();
     ~FKombiList();
 
-    static bool enabled();   // NBT_F_KOMBI_LIST=1
+    enum Mode { kModeOff = 0, kModeAuto, kModeOn };
+    static Mode modeFromEnv();               // NBT_F_KOMBI_LIST: unset / not an on-off word = auto, 1 = on, 0 = off
+    static const char* modeName(Mode m);
 
-    // Before client.start(): asks for CA/00 sends with Status. False (logged) when the client refuses.
-    bool attach(most::Client& client);
+    // Before client.start(): asks for CA/00 sends with Status and follows the registry. False (logged) when the client
+    // refuses. kModeAuto sends only while the registry shows a MOST cluster with the media list
+    // (car::MostCluster::hasMediaList); kModeOn always, to the registry's KOMBI or else 0x0101.
+    bool attach(most::Client& client, Mode mode);
+    // The registry as the MOST client delivers it (also called by attach()'s listener). Never blocks.
+    void onRegistry(const std::vector<most::RegistryEntry>& reg);
     // Starts the worker. Reads NBT_F_KOMBI_LIST_SHOW_MS (default 4000), NBT_F_KOMBI_LIST_ID (first list id, hex,
     // default 01) and NBT_F_KOMBI_LIST_ID_STEP (how much the id goes up per update, default 1; 0 = every update uses
     // the same id, to find out whether the KOMBI cares) and NBT_F_KOMBI_LIST_TITLE_UNITS (the title's length limit in
@@ -76,17 +85,20 @@ public:
     // Sends a cleared list if the pop-up is up, then joins the worker.
     void stop();
 
-    // The phone's track (any thread, never blocks). An empty title = nothing to show: closes the pop-up and stops
-    // answering the wheel. A title change while the pop-up is up re-sends it, as iDrive does after a skip.
-    void update(const std::string& title);
+    // The phone's track (any thread, never blocks). sourceActive: Android Auto reports playing or paused (not stopped /
+    // nothing yet), the closest the daemon has to "Android Auto is the audio source". An empty title or !sourceActive =
+    // nothing to show: closes the pop-up and stops answering the wheel. A title change while the pop-up is up re-sends
+    // it, as iDrive does after a skip.
+    void update(const std::string& title, bool sourceActive);
     // One thumb-wheel event (15/02 C30): dir > 0 = up (cursor on Previous), < 0 = down (cursor on Next). With the
     // pop-up closed it opens a new list; while it is up only a cursor change is sent (C03 alone, same list id, as
     // iDrive does), and every event keeps the pop-up up.
     void wheelTurn(int dir);
     // The thumb-wheel press: the row the cursor is on, kPressNone when the pop-up is not up.
     WheelAction wheelPress();
-    // The wheel belongs to this list: running and a title to show.
+    // The wheel belongs to this list: running, a title to show and a cluster to show it on.
     bool handlesWheel() const;
+    bool active() const;        // mode and registry allow sending
 
     unsigned sent() const;      // lists sent (each C02 + C03 + C01) and cursor moves (C03)
     unsigned refused() const;   // client.send() refusals
@@ -97,10 +109,16 @@ private:
     bool sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared);
     bool sendCursor(uint8_t id, unsigned cursor);
     bool sendOne(uint16_t fkt, const Bytes& payload);
+    static void regTramp(const std::vector<most::RegistryEntry>& reg, void* self);
+    bool activeLocked() const;
 
     mutable pthread_mutex_t mu_;
     pthread_t thread_;
     most::Client* client_;
+    Mode mode_;
+    car::MostCluster cluster_;   // from the last registry
+    bool haveRegistry_;
+    uint16_t dst_;          // where the lists go: the registry's KOMBI, else kKombi
     bool running_, stop_;
     std::string title_;
     bool shown_;            // a list is on the cluster (sent, not yet cleared)
