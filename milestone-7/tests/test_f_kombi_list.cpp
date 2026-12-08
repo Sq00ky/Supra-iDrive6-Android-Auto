@@ -298,7 +298,51 @@ static void testFailedSend() {
     list.stop();
 }
 
+// NBT_F_KOMBI_LIST_TITLE_SETTLE_MS: a new title reaches the cluster only after it has held for the window, so the
+// brief wrong titles the phone streams during a skip (e.g. YT Music sends the title ahead of the artist) never flash.
+static void testTitleSettle() {
+    fake_dsi::reset();
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "4000", 1);        // keep the pop-up up through the test
+    setenv("NBT_F_KOMBI_LIST_ID", "40", 1);
+    setenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS", "300", 1);
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c, FKombiList::kModeOn));
+    most_fixture::startClient(c);
+    assert(list.start());
+    // A title is not usable until it has held for the window.
+    list.update("First", FKombiList::kStatePlaying);
+    usleep(150 * 1000);
+    assert(!list.handlesWheel());                          // < 300 ms: not settled, nothing to show
+    usleep(250 * 1000);
+    assert(list.handlesWheel());                           // > 300 ms: settled
+    // Open the pop-up on the settled title.
+    list.wheelTurn(-1);
+    usleep(150 * 1000);
+    uint16_t fkt; uint8_t op; Bytes p;
+    sentMessage(0, &fkt, &op, &p); assert(fkt == 0xC02 && p == rowsPayload(0x40, "First", FKombiList::kTitleUnits));
+    // A brief wrong title replaced inside the window never reaches the cluster; the settled one that follows does.
+    list.update("WRONG", FKombiList::kStatePlaying);
+    usleep(100 * 1000);                                    // < 300 ms, then replaced
+    list.update("Second", FKombiList::kStatePlaying);
+    usleep(400 * 1000);                                    // > 300 ms since "Second"
+    bool sawWrong = false, sawSecond = false;
+    for (unsigned i = 0; i < messagesSent(); ++i) {
+        uint16_t f; uint8_t o; Bytes pp; sentMessage(i, &f, &o, &pp);
+        if (f != 0xC02) continue;
+        if (pp == rowsPayload(0x41, "Second", FKombiList::kTitleUnits)) sawSecond = true;
+        if (pp == rowsPayload(0x41, "WRONG", FKombiList::kTitleUnits)) sawWrong = true;
+    }
+    assert(sawSecond && !sawWrong);
+    list.stop();
+    setenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS", "0", 1);    // restore for anything after
+}
+
 int main() {
+    // The mechanics tests below expect a title to apply at once; the settle window is exercised on its own in
+    // testTitleSettle(). Off here so the rest stay deterministic without 400 ms waits.
+    setenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS", "0", 1);
     testCapturedBytes();
     testUtf16();
     testClientStatusOptIn();
@@ -308,6 +352,7 @@ int main() {
     testAutoMode();
     testPausedWindow();
     testFailedSend();
+    testTitleSettle();
     printf("test_f_kombi_list OK\n");
     return 0;
 }
