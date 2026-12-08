@@ -131,7 +131,8 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 FKombiList::FKombiList()
     : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false),
       titleSeenAtMs_(0), titleShownAtMs_(0), titleSettleMs_(kDefaultTitleSettleMs), state_(0),
-      pausedAtMs_(0), pausedMs_(kDefaultPausedMs), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
+      pausedAtMs_(0), pausedMs_(kDefaultPausedMs), stoppedAtMs_(0), stoppedMs_(kDefaultStoppedMs), shown_(false),
+      dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
       showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
     pthread_mutex_init(&mu_, NULL);
@@ -220,6 +221,11 @@ bool FKombiList::start() {
         const long v = strtol(e, NULL, 10);
         pausedMs_ = v < 0 ? 0 : v > 3600000 ? 3600000 : (uint32_t)v;
     }
+    e = getenv("NBT_F_KOMBI_LIST_STOPPED_MS");
+    if (e && *e) {
+        const long v = strtol(e, NULL, 10);
+        stoppedMs_ = v < 0 ? 0 : v > 10000 ? 10000 : (uint32_t)v;
+    }
     e = getenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS");
     if (e && *e) {
         const long v = strtol(e, NULL, 10);
@@ -237,9 +243,9 @@ bool FKombiList::start() {
         return false;
     }
     printf("[FKombiList] started (EXPERIMENTAL, #434), mode %s: CA/00 Status to the KOMBI from our own MOST address, "
-           "pop-up %u ms, first list id %02x, id step %u, title units %u, paused for %u ms, title settle %u ms\n",
+           "pop-up %u ms, first list id %02x, id step %u, title units %u, paused for %u ms, title settle %u ms, stop between tracks %u ms\n",
            modeName(mode_), (unsigned)showMs_, nextId_, (unsigned)idStep_, titleUnits_, (unsigned)pausedMs_,
-           (unsigned)titleSettleMs_);
+           (unsigned)titleSettleMs_, (unsigned)stoppedMs_);
     return true;
 }
 
@@ -258,6 +264,8 @@ void FKombiList::stop() {
 void FKombiList::update(const std::string& title, unsigned state) {
     pthread_mutex_lock(&mu_);
     if (state == kStatePaused && state_ != kStatePaused) pausedAtMs_ = nowMs();   // the window starts at the pause
+    if (state == kStateStopped && state_ == kStatePlaying) stoppedAtMs_ = nowMs() | 1u;   // between tracks?
+    else if (state != kStateStopped) stoppedAtMs_ = 0;
     state_ = state;
     if (title != pendingTitle_) {
         pendingTitle_ = title;
@@ -273,6 +281,8 @@ void FKombiList::update(const std::string& title, unsigned state) {
 bool FKombiList::showableLocked(uint32_t now) const {
     if (title_.empty()) return false;
     if (state_ == kStatePlaying) return true;
+    if (state_ == kStateStopped)   // straight after playing: Spotify's stop between tracks, the next one comes
+        return stoppedAtMs_ != 0 && (int32_t)(now - stoppedAtMs_) < (int32_t)stoppedMs_;   // signed: the stamp's | 1u can be 1 ms ahead
     return state_ == kStatePaused && (uint32_t)(now - pausedAtMs_) < pausedMs_;
 }
 // The title settle rules (kDefaultTitleSettleMs). A new title is used at once, except two changes that must hold for

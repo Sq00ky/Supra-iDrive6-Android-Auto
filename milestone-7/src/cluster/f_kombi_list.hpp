@@ -71,6 +71,10 @@ public:
     // old title again for a moment), and an empty title (a gap between tracks). So a skip shows the new title as soon
     // as it comes and the old one never flashes back. NBT_F_KOMBI_LIST_TITLE_SETTLE_MS overrides it; 0 = off.
     enum { kDefaultTitleSettleMs = 400 };
+    // How long a stop straight after playing still counts as playing. Spotify reports stopped between tracks (a skip
+    // or a track end) before the next one plays; without this the pop-up closes on a skip and stays closed.
+    // NBT_F_KOMBI_LIST_STOPPED_MS overrides it; 0 = a stop closes the pop-up at once.
+    enum { kDefaultStoppedMs = 1500 };
 
     FKombiList();
     ~FKombiList();
@@ -140,6 +144,8 @@ private:
     unsigned state_;        // the phone's play state (kState*)
     uint32_t pausedAtMs_;   // when it went to paused
     uint32_t pausedMs_;     // how long a pause still counts (NBT_F_KOMBI_LIST_PAUSED_MS)
+    uint32_t stoppedAtMs_;  // when it went from playing to stopped (0 = not that)
+    uint32_t stoppedMs_;    // how long such a stop still counts as playing (NBT_F_KOMBI_LIST_STOPPED_MS)
     bool shown_;            // a list is on the cluster (sent, not yet cleared)
     bool dirty_;            // a list must go out (wheel step or title change while shown)
     bool cursorDirty_;      // only the cursor changed while shown: C03 with the current id

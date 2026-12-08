@@ -373,10 +373,58 @@ static void testTitleSettle() {
     setenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS", "0", 1);    // restore for anything after
 }
 
+// NBT_F_KOMBI_LIST_STOPPED_MS: Spotify reports stopped between tracks. A stop straight after playing keeps the pop-up
+// up for the window, so a skip from it shows the next title; a stop that lasts, or one after a pause, closes it.
+static void testStoppedBetweenTracks() {
+    fake_dsi::reset();
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "4000", 1);
+    setenv("NBT_F_KOMBI_LIST_ID", "40", 1);
+    setenv("NBT_F_KOMBI_LIST_STOPPED_MS", "300", 1);
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c, FKombiList::kModeOn));
+    most_fixture::startClient(c);
+    assert(list.start());
+    list.update("One", FKombiList::kStatePlaying);
+    list.wheelTurn(-1);
+    usleep(150 * 1000);
+    assert(rowsWithTitle(0, "One") == 1);
+    // A skip: stopped with the old title, stopped with the new one, then playing. The pop-up stays up throughout
+    // and shows the new title.
+    size_t mark = messagesSent();
+    list.update("One", FKombiList::kStateStopped);
+    usleep(100 * 1000);
+    list.update("Two", FKombiList::kStateStopped);
+    assert(list.handlesWheel());                           // the wheel stays ours through the gap
+    usleep(100 * 1000);
+    list.update("Two", FKombiList::kStatePlaying);
+    usleep(100 * 1000);
+    assert(!clearedSince(mark) && rowsWithTitle(mark, "Two") == 1);
+    // A stop that lasts past the window closes it.
+    mark = messagesSent();
+    list.update("Two", FKombiList::kStateStopped);
+    usleep(150 * 1000);
+    assert(!clearedSince(mark));
+    usleep(300 * 1000);
+    assert(clearedSince(mark) && !list.handlesWheel());
+    // A stop after a pause is not between tracks: no window.
+    list.update("Two", FKombiList::kStatePaused);
+    list.wheelTurn(-1);
+    usleep(150 * 1000);
+    mark = messagesSent();
+    list.update("Two", FKombiList::kStateStopped);
+    usleep(100 * 1000);
+    assert(clearedSince(mark));
+    list.stop();
+    setenv("NBT_F_KOMBI_LIST_STOPPED_MS", "0", 1);         // restore for anything after
+}
+
 int main() {
     // The mechanics tests below expect a title to apply at once; the settle window is exercised on its own in
     // testTitleSettle(). Off here so the rest stay deterministic without 400 ms waits.
     setenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS", "0", 1);
+    setenv("NBT_F_KOMBI_LIST_STOPPED_MS", "0", 1);         // likewise the stop between tracks (testStoppedBetweenTracks)
     testCapturedBytes();
     testUtf16();
     testClientStatusOptIn();
@@ -387,6 +435,7 @@ int main() {
     testPausedWindow();
     testFailedSend();
     testTitleSettle();
+    testStoppedBetweenTracks();
     printf("test_f_kombi_list OK\n");
     return 0;
 }
