@@ -87,7 +87,7 @@ always returns to Settings:
 │                      Disable Entertainment source, Show iDrive radio
 ├ 24 Screen & controls MENU key opens iDrive, 2-finger gesture, Disable Favorites Bar,
 │                      Show driving mode changes, Show iDrive warnings
-├ 25 Cluster & HUD     Navigation in cluster/HUD, Directions at any distance, Extended characters,
+├ 25 Cluster & HUD     Navigation in cluster/HUD, Show directions > (27), Extended characters,
 │                      Cluster map profile > (19), HUD profiles > (54), Cluster panel > (20 -> 21)
 └ 26 Diagnostics       Save logs to USB, Disable logging, Install/Check/Uninstall PF Rules, Restart iDrive
 ```

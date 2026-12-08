@@ -624,8 +624,9 @@ bool envNumber(const char* name, double lo, double hi, double& v) {
 
 // NBT_KOMBI_NAV_APPROACH=idrive|time|distance|off, NBT_KOMBI_NAV_WARN_S, _MAIN_S (0 = no reminder), _MWAY_WARN_M,
 // _MWAY_MAIN_M, and NBT_KOMBI_NAV_APPROACH_MI for the distance rule (and time's fallback; 0 = off, as before).
-// Either of the two set keeps the rule it meant before idrive: time unless it says otherwise.
-void approachFromEnv(Settings& s, bool anyDistanceFlag) {
+// Either of the two set keeps the rule it meant before idrive: time unless it says otherwise. Neither set: the Settings
+// page "Show directions" (menuValue), else the older "Show directions at any distance" flag, else idrive.
+void approachFromEnv(Settings& s, const char* menuValue, bool anyDistanceFlag) {
     const char* e = getenv("NBT_KOMBI_NAV_APPROACH");
     const char* mi = getenv("NBT_KOMBI_NAV_APPROACH_MI");
     const bool set = e && *e, miSet = mi && *mi;
@@ -651,12 +652,22 @@ void approachFromEnv(Settings& s, bool anyDistanceFlag) {
             printf("[KombiNav] NBT_KOMBI_NAV_APPROACH_MI=%s is not 0 or 0.1..9.9: keeping %g\n", mi, s.approach_mi);
         }
     }
-    // The Settings checkbox "Show directions at any distance": at once, no distance/time gate - but only while
-    // neither env var above is set (they are the documented overrides).
-    if (nbt::navAnyDistanceWanted(e, mi, anyDistanceFlag)) {
-        s.approach = kApproachOff;
-        s.approach_mi = 0;
-        printf("[KombiNav] \"Show directions at any distance\" on: approach off, shown at once\n");
+    // The Settings page "Show directions" (or the older "at any distance" flag) - only while neither env var above
+    // is set (they are the documented overrides).
+    const char* menu = nbt::navApproachMenuChoice(e, mi, menuValue, anyDistanceFlag);
+    if (menu) {
+        if (!strcmp(menu, "idrive")) s.approach = kApproachIdrive;
+        else if (!strcmp(menu, "time")) s.approach = kApproachTime;
+        else if (!strcmp(menu, "distance")) s.approach = kApproachDistance;
+        else {
+            s.approach = kApproachOff;
+            s.approach_mi = 0;
+        }
+        printf("[KombiNav] Settings \"Show directions\": %s%s\n", menu,
+               menuValue && !strcmp(menuValue, menu) ? "" : " (the older \"at any distance\" checkbox)");
+    } else if (menuValue && *menuValue && !set && !miSet) {
+        printf("[KombiNav] Settings \"Show directions\" file says %s, not idrive, time, distance or off: ignored\n",
+               menuValue);
     }
     envNumber("NBT_KOMBI_NAV_WARN_S", 10, 120, s.warn_s);
     envNumber("NBT_KOMBI_NAV_MAIN_S", 0, 60, s.main_s);
@@ -717,7 +728,9 @@ void KombiNav::start(most::Client* most) {
     if (e && *e) host_ = e;
     e = getenv("NBT_KOMBI_NAV_PORT");
     if (e && *e) port_ = (uint16_t)atoi(e);
-    approachFromEnv(settings_, nbt::flagSet(nbt::kNavAnyDistFlagName));
+    char menuApproach[16];
+    const bool menuSet = nbt::flagText(nbt::kNavApproachFileName, menuApproach, sizeof(menuApproach));
+    approachFromEnv(settings_, menuSet ? menuApproach : NULL, nbt::flagSet(nbt::kNavAnyDistFlagName));
     if (envFlag("NBT_KOMBI_NAV_SHOW_BAR") == 1) settings_.hide_bar = false;
     if (envFlag("NBT_KOMBI_NAV_YIELD") == 0) yield_enabled_ = false;
     if (envFlag("NBT_KOMBI_NAV_LANES") == 0) settings_.lanes = false;

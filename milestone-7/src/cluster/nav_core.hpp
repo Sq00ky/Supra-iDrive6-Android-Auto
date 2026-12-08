@@ -41,9 +41,10 @@
 namespace nbt {
 namespace kombinav {
 
-// NBT_KOMBI_NAV_APPROACH* into s, with the "Show directions at any distance" checkbox's flag (the env wins over it).
-// Logs what it does not take.
-void approachFromEnv(Settings& s, bool anyDistanceFlag);
+// NBT_KOMBI_NAV_APPROACH* into s, with the Settings page "Show directions" (menuValue: the kombi-nav-approach file's
+// word, NULL if none) and the older "Show directions at any distance" flag; the env wins over both
+// (nbt::navApproachMenuChoice). Logs what it does not take.
+void approachFromEnv(Settings& s, const char* menuValue, bool anyDistanceFlag);
 
 // The guidance state machine, the same for every cluster: what to show and when. How it is drawn is the
 // ClusterDisplay's (cluster/display.hpp). Single-threaded: the worker calls it. now = seconds (monotonic).

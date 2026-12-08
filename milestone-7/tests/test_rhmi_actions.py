@@ -57,6 +57,27 @@ for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
     assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 
+# Show directions (NBT_KOMBI_NAV_APPROACH): a page of its own under Cluster & HUD, one radio button per value, in
+# place of the old "Show directions at any distance" checkbox.
+row = next(c for c in main.iter('button') if c.get('text') == 'Show directions')
+link = main.find(f"actions/hmiAction[@id='{row.get('action')}']")
+picker = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
+assert picker.get('parentId') == '25' and picker.get('textModel') == row.get('model')
+assert f"kNavApproachState = {link.get('target')};" in source
+assert english[text_models[row.get('model')]] == row.get('text')
+choices = list(picker.iter('radiobutton'))
+assert [c.get('text') for c in choices] == ['Like iDrive navigation (default)', 'Shortly before the turn',
+                                            'In the last mile', 'At any distance']
+values = re.search(r'kNavApproachValues\[\] = \{([^}]*)\}', source).group(1)
+assert re.findall(r'"(\w+)"', values) == ['idrive', 'time', 'distance', 'off']
+models = re.search(r'kNavApproachModels\[\] = \{([^}]*)\}', source).group(1)
+assert re.findall(r'\d+', models) == [c.get('model') for c in choices]
+for i, choice in enumerate(choices):
+    assert handlers[choice.get('action')] == f'onNavApproachPick<{i}>'
+    assert english[text_models[choice.get('textModel')]] == choice.get('text')
+    assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
+assert not any(c.get('text') == 'Show directions at any distance' for c in main.iter('checkbox'))
+
 # The radio tile checkbox is opt-in: it must exist on the Settings > Audio page, be wired to its own handler and restart
 # nbt-aad on the way out like every other Settings control.
 radio = next(c for c in main.iter('checkbox') if c.get('text') == 'Show iDrive radio in Android Auto')
