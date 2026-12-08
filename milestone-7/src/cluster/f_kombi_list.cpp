@@ -129,7 +129,8 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 }
 
 FKombiList::FKombiList()
-    : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false), state_(0),
+    : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false),
+      titleSeenAtMs_(0), titleSettleMs_(kDefaultTitleSettleMs), state_(0),
       pausedAtMs_(0), pausedMs_(kDefaultPausedMs), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
       showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
@@ -219,6 +220,11 @@ bool FKombiList::start() {
         const long v = strtol(e, NULL, 10);
         pausedMs_ = v < 0 ? 0 : v > 3600000 ? 3600000 : (uint32_t)v;
     }
+    e = getenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS");
+    if (e && *e) {
+        const long v = strtol(e, NULL, 10);
+        titleSettleMs_ = v < 0 ? 0 : v > 5000 ? 5000 : (uint32_t)v;
+    }
     pthread_mutex_lock(&mu_);
     stop_ = false;
     running_ = true;
@@ -231,8 +237,9 @@ bool FKombiList::start() {
         return false;
     }
     printf("[FKombiList] started (EXPERIMENTAL, #434), mode %s: CA/00 Status to the KOMBI from our own MOST address, "
-           "pop-up %u ms, first list id %02x, id step %u, title units %u, paused for %u ms\n", modeName(mode_),
-           (unsigned)showMs_, nextId_, (unsigned)idStep_, titleUnits_, (unsigned)pausedMs_);
+           "pop-up %u ms, first list id %02x, id step %u, title units %u, paused for %u ms, title settle %u ms\n",
+           modeName(mode_), (unsigned)showMs_, nextId_, (unsigned)idStep_, titleUnits_, (unsigned)pausedMs_,
+           (unsigned)titleSettleMs_);
     return true;
 }
 
@@ -252,8 +259,12 @@ void FKombiList::update(const std::string& title, unsigned state) {
     pthread_mutex_lock(&mu_);
     if (state == kStatePaused && state_ != kStatePaused) pausedAtMs_ = nowMs();   // the window starts at the pause
     state_ = state;
-    if (title != title_) {
-        title_ = title;
+    if (title != pendingTitle_) {
+        pendingTitle_ = title;
+        titleSeenAtMs_ = nowMs();   // the settle window restarts; the worker commits it once it holds
+    }
+    if (titleSettleMs_ == 0 && title_ != pendingTitle_) {   // window off: apply at once (the old behaviour)
+        title_ = pendingTitle_;
         if (shown_) dirty_ = true;   // iDrive re-sends the open pop-up with the new title (round 2, step 4)
     }
     pthread_mutex_unlock(&mu_);
@@ -376,6 +387,12 @@ void FKombiList::worker() {
         std::string title;
         unsigned cursor = cursor_;
         uint8_t id = 0;
+        // Commit a new title only once it has held for titleSettleMs_: the brief wrong titles the phone streams during
+        // a skip never reach the cluster, and the last good title stays up meanwhile (showableLocked reads title_).
+        if (title_ != pendingTitle_ && (int32_t)(now - titleSeenAtMs_) >= (int32_t)titleSettleMs_) {
+            title_ = pendingTitle_;
+            if (shown_) dirty_ = true;
+        }
         if (stopping || !showableLocked(now) || !activeLocked()) {
             clear = shown_;
             dirty_ = cursorDirty_ = false;

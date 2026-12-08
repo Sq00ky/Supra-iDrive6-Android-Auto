@@ -66,6 +66,10 @@ public:
     // Android Auto's play state as the phone reports it (audio/media_state.hpp MediaState::state), and how long a pause
     // still counts as "Android Auto is the source" (NBT_F_KOMBI_LIST_PAUSED_MS, 0 = only while playing).
     enum { kStateStopped = 1, kStatePlaying = 2, kStatePaused = 3, kDefaultPausedMs = 30000 };
+    // How long a new title must hold before it reaches the cluster. The phone streams brief wrong titles during a
+    // skip (YT Music sends the title field ahead of the artist/album), and without this the pop-up flashes each one.
+    // NBT_F_KOMBI_LIST_TITLE_SETTLE_MS overrides it; 0 = off (apply at once, the old behaviour).
+    enum { kDefaultTitleSettleMs = 400 };
 
     FKombiList();
     ~FKombiList();
@@ -125,7 +129,10 @@ private:
     bool haveRegistry_;
     uint16_t dst_;          // where the lists go: the registry's KOMBI, else kKombi
     bool running_, stop_;
-    std::string title_;
+    std::string title_;     // the title shown on the cluster (committed once it has settled)
+    std::string pendingTitle_;  // the latest title the phone reported, not yet settled
+    uint32_t titleSeenAtMs_;    // when pendingTitle_ last changed
+    uint32_t titleSettleMs_;    // how long pendingTitle_ must hold before it becomes title_ (0 = at once)
     unsigned state_;        // the phone's play state (kState*)
     uint32_t pausedAtMs_;   // when it went to paused
     uint32_t pausedMs_;     // how long a pause still counts (NBT_F_KOMBI_LIST_PAUSED_MS)
