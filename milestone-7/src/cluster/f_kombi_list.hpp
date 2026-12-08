@@ -63,6 +63,9 @@ public:
     // (Addicted You Might Say)" went out as "Hooked (Addicted You Migh"), which fits both. NBT_F_KOMBI_LIST_TITLE_UNITS
     // overrides it, 1..kMaxTitleUnits.
     enum { kDefaultShowMs = 4000, kDefaultFirstId = 0x01, kTitleUnits = 25, kMaxTitleUnits = 60 };
+    // Android Auto's play state as the phone reports it (audio/media_state.hpp MediaState::state), and how long a pause
+    // still counts as "Android Auto is the source" (NBT_F_KOMBI_LIST_PAUSED_MS, 0 = only while playing).
+    enum { kStateStopped = 1, kStatePlaying = 2, kStatePaused = 3, kDefaultPausedMs = 30000 };
 
     FKombiList();
     ~FKombiList();
@@ -85,11 +88,12 @@ public:
     // Sends a cleared list if the pop-up is up, then joins the worker.
     void stop();
 
-    // The phone's track (any thread, never blocks). sourceActive: Android Auto reports playing or paused (not stopped /
-    // nothing yet), the closest the daemon has to "Android Auto is the audio source". An empty title or !sourceActive =
-    // nothing to show: closes the pop-up and stops answering the wheel. A title change while the pop-up is up re-sends
-    // it, as iDrive does after a skip.
-    void update(const std::string& title, bool sourceActive);
+    // The phone's track and play state (kStatePlaying / kStatePaused / anything else = not playing; any thread, never
+    // blocks). The list answers while Android Auto plays, and for pausedMs_ after a pause: the closest the daemon has
+    // to "Android Auto is the audio source" (a pick of another source in the iDrive menu only shows as a pause).
+    // Nothing to show (no title, stopped, paused too long) closes the pop-up and stops answering the wheel. A title
+    // change while the pop-up is up re-sends it, as iDrive does after a skip.
+    void update(const std::string& title, unsigned state);
     // One thumb-wheel event (15/02 C30): dir > 0 = up (cursor on Previous), < 0 = down (cursor on Next). With the
     // pop-up closed it opens a new list; while it is up only a cursor change is sent (C03 alone, same list id, as
     // iDrive does), and every event keeps the pop-up up.
@@ -111,6 +115,7 @@ private:
     bool sendOne(uint16_t fkt, const Bytes& payload);
     static void regTramp(const std::vector<most::RegistryEntry>& reg, void* self);
     bool activeLocked() const;
+    bool showableLocked(uint32_t now) const;
 
     mutable pthread_mutex_t mu_;
     pthread_t thread_;
@@ -121,6 +126,9 @@ private:
     uint16_t dst_;          // where the lists go: the registry's KOMBI, else kKombi
     bool running_, stop_;
     std::string title_;
+    unsigned state_;        // the phone's play state (kState*)
+    uint32_t pausedAtMs_;   // when it went to paused
+    uint32_t pausedMs_;     // how long a pause still counts (NBT_F_KOMBI_LIST_PAUSED_MS)
     bool shown_;            // a list is on the cluster (sent, not yet cleared)
     bool dirty_;            // a list must go out (wheel step or title change while shown)
     bool cursorDirty_;      // only the cursor changed while shown: C03 with the current id

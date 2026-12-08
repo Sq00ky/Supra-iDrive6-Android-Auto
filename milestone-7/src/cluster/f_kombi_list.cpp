@@ -63,10 +63,17 @@ Bytes utf16be(const std::string& s, unsigned maxUnits) {
         else if ((c & 0xF8) == 0xF0) { n = 4; cp = c & 0x07; }
         if (n > 1) {
             if (i + n > s.size()) { cp = 0xFFFD; n = 1; }
-            else for (size_t k = 1; k < n; ++k) {
-                const uint8_t d = (uint8_t)s[i + k];
-                if ((d & 0xC0) != 0x80) { cp = 0xFFFD; n = 1; break; }
-                cp = (cp << 6) | (d & 0x3F);
+            else {
+                for (size_t k = 1; k < n; ++k) {
+                    const uint8_t d = (uint8_t)s[i + k];
+                    if ((d & 0xC0) != 0x80) { cp = 0xFFFD; n = 1; break; }
+                    cp = (cp << 6) | (d & 0x3F);
+                }
+                // Only Unicode scalar values: no overlong forms, no UTF-8-encoded surrogates, nothing above
+                // U+10FFFF. Anything else would come out as a lone or bogus surrogate, and the KOMBI drops a list
+                // it does not like without a word.
+                static const uint32_t kMin[5] = {0, 0, 0x80, 0x800, 0x10000};
+                if (n > 1 && (cp < kMin[n] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) cp = 0xFFFD;
             }
         }
         i += n;
@@ -122,7 +129,8 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 }
 
 FKombiList::FKombiList()
-    : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
+    : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false), state_(0),
+      pausedAtMs_(0), pausedMs_(kDefaultPausedMs), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
       showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
     pthread_mutex_init(&mu_, NULL);
@@ -188,7 +196,10 @@ bool FKombiList::active() const {
 }
 
 bool FKombiList::start() {
-    if (!client_ || running_) return false;
+    pthread_mutex_lock(&mu_);
+    const bool already = running_;
+    pthread_mutex_unlock(&mu_);
+    if (!client_ || already) return false;
     const char* e = getenv("NBT_F_KOMBI_LIST_SHOW_MS");
     if (e && *e) {
         const long v = strtol(e, NULL, 10);
@@ -203,31 +214,44 @@ bool FKombiList::start() {
         const long v = strtol(e, NULL, 10);
         titleUnits_ = v < 1 ? 1 : v > kMaxTitleUnits ? kMaxTitleUnits : (unsigned)v;
     }
+    e = getenv("NBT_F_KOMBI_LIST_PAUSED_MS");
+    if (e && *e) {
+        const long v = strtol(e, NULL, 10);
+        pausedMs_ = v < 0 ? 0 : v > 3600000 ? 3600000 : (uint32_t)v;
+    }
+    pthread_mutex_lock(&mu_);
     stop_ = false;
     running_ = true;
+    pthread_mutex_unlock(&mu_);
     if (pthread_create(&thread_, NULL, &FKombiList::workerStub, this) != 0) {
+        pthread_mutex_lock(&mu_);
         running_ = false;
+        pthread_mutex_unlock(&mu_);
         printf("[FKombiList] cannot start the worker\n");
         return false;
     }
     printf("[FKombiList] started (EXPERIMENTAL, #434), mode %s: CA/00 Status to the KOMBI from our own MOST address, "
-           "pop-up %u ms, first list id %02x, id step %u, title units %u\n", modeName(mode_), (unsigned)showMs_,
-           nextId_, (unsigned)idStep_, titleUnits_);
+           "pop-up %u ms, first list id %02x, id step %u, title units %u, paused for %u ms\n", modeName(mode_),
+           (unsigned)showMs_, nextId_, (unsigned)idStep_, titleUnits_, (unsigned)pausedMs_);
     return true;
 }
 
 void FKombiList::stop() {
-    if (!running_) return;
     pthread_mutex_lock(&mu_);
+    const bool running = running_;
     stop_ = true;
     pthread_mutex_unlock(&mu_);
+    if (!running) return;
     pthread_join(thread_, NULL);
+    pthread_mutex_lock(&mu_);
     running_ = false;
+    pthread_mutex_unlock(&mu_);
 }
 
-void FKombiList::update(const std::string& in, bool sourceActive) {
-    const std::string title = sourceActive ? in : std::string();
+void FKombiList::update(const std::string& title, unsigned state) {
     pthread_mutex_lock(&mu_);
+    if (state == kStatePaused && state_ != kStatePaused) pausedAtMs_ = nowMs();   // the window starts at the pause
+    state_ = state;
     if (title != title_) {
         title_ = title;
         if (shown_) dirty_ = true;   // iDrive re-sends the open pop-up with the new title (round 2, step 4)
@@ -235,10 +259,19 @@ void FKombiList::update(const std::string& in, bool sourceActive) {
     pthread_mutex_unlock(&mu_);
 }
 
+// Something to show: a title, and Android Auto playing - or paused for less than pausedMs_. Nothing tells the daemon
+// that the driver picked another source in the iDrive menu, and the phone then just reports paused, so a pause only
+// counts for a while.
+bool FKombiList::showableLocked(uint32_t now) const {
+    if (title_.empty()) return false;
+    if (state_ == kStatePlaying) return true;
+    return state_ == kStatePaused && (uint32_t)(now - pausedAtMs_) < pausedMs_;
+}
+
 void FKombiList::wheelTurn(int dir) {
     if (dir == 0) return;
     pthread_mutex_lock(&mu_);
-    if (running_ && activeLocked() && !title_.empty()) {
+    if (running_ && activeLocked() && showableLocked(nowMs())) {
         const unsigned row = dir > 0 ? kRowPrevious : kRowNext;
         if (!shown_) dirty_ = true;                        // closed: a new list
         else if (row != cursor_) cursorDirty_ = true;      // up: just the cursor
@@ -261,7 +294,7 @@ FKombiList::WheelAction FKombiList::wheelPress() {
 
 bool FKombiList::handlesWheel() const {
     pthread_mutex_lock(&mu_);
-    const bool h = running_ && activeLocked() && !title_.empty();
+    const bool h = running_ && activeLocked() && showableLocked(nowMs());
     pthread_mutex_unlock(&mu_);
     return h;
 }
@@ -343,7 +376,7 @@ void FKombiList::worker() {
         std::string title;
         unsigned cursor = cursor_;
         uint8_t id = 0;
-        if (stopping || title_.empty() || !activeLocked()) {
+        if (stopping || !showableLocked(now) || !activeLocked()) {
             clear = shown_;
             dirty_ = cursorDirty_ = false;
         } else if (dirty_) {
@@ -360,12 +393,26 @@ void FKombiList::worker() {
         if (send || clear) {
             id = nextId_;
             nextId_ = (uint8_t)(nextId_ + idStep_);
-            shown_ = send;
-            shownId_ = id;
         }
+        if (clear) shown_ = false;   // closing: whatever happens to the send, nothing of ours is up afterwards
         pthread_mutex_unlock(&mu_);
-        if (send || clear) sendList(id, title, cursor, clear);
-        else if (move) sendCursor(id, cursor);
+        if (send) {
+            // Up only once all three went out. A partial list (C02 without C03 / C01, e.g. the link dropped
+            // half-way) is followed by a cleared one, so the KOMBI is not left with half a list and a press does not
+            // act on a pop-up the driver never saw.
+            const bool ok = sendList(id, title, cursor, false);
+            pthread_mutex_lock(&mu_);
+            shown_ = ok;
+            if (ok) shownId_ = id;
+            const uint8_t clearId = nextId_;
+            if (!ok) nextId_ = (uint8_t)(nextId_ + idStep_);
+            pthread_mutex_unlock(&mu_);
+            if (!ok) sendList(clearId, std::string(), 0, true);
+        } else if (clear) {
+            sendList(id, title, cursor, true);
+        } else if (move) {
+            sendCursor(id, cursor);
+        }
         if (stopping) break;
         usleep(50 * 1000);
     }

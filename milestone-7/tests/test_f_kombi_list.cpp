@@ -49,6 +49,13 @@ static void testUtf16() {
     assert(utf16be("\xf0\x9f\x8e\xb5x", 2) == hex("d83cdfb5"));         // the limit counts units
     assert(utf16be("a\xf0\x9f\x8e\xb5", 2) == hex("0061"));             // and never splits a pair
     assert(utf16be(std::string("a\0b", 3), 0) == hex("0061fffd0062"));  // no NUL inside a row's text
+    // Not Unicode scalar values -> U+FFFD, never a lone or bogus surrogate (the KOMBI drops such a list silently).
+    assert(utf16be("\xf7\xbf\xbf\xbf", 0) == hex("fffd"));             // above U+10FFFF (lead byte F7)
+    assert(utf16be("\xf4\x90\x80\x80", 0) == hex("fffd"));             // U+110000
+    assert(utf16be("\xed\xa0\x80x", 0) == hex("fffd0078"));            // a UTF-8-encoded surrogate (U+D800)
+    assert(utf16be("\xc0\x80", 0) == hex("fffd"));                     // overlong NUL
+    assert(utf16be("\xe0\x80\xaf", 0) == hex("fffd"));                 // overlong '/'
+    assert(utf16be("\xf4\x8f\xbf\xbf", 0) == hex("dbffdfff"));        // U+10FFFF itself is fine
 }
 
 static void handler(const most::View&, void*) {}
@@ -109,7 +116,7 @@ static void testWorker() {
     assert(!list.handlesWheel());              // nothing to show yet
     list.wheelTurn(-1);
     assert(list.wheelPress() == FKombiList::kPressNone);
-    list.update("Song", true);
+    list.update("Song", FKombiList::kStatePlaying);
     assert(list.handlesWheel());
     usleep(200 * 1000);
     assert(messagesSent() == 0);               // a title alone opens nothing
@@ -129,7 +136,7 @@ static void testWorker() {
     usleep(200 * 1000);
     assert(messagesSent() == 4);
     assert(list.wheelPress() == FKombiList::kPressPrevious);
-    list.update("Next song", true);                  // a title change while it is up re-sends it as a new list
+    list.update("Next song", FKombiList::kStatePlaying);                  // a title change while it is up re-sends it as a new list
     usleep(200 * 1000);
     assert(messagesSent() == 7);
     sentMessage(4, &fkt, &op, &p); assert(fkt == 0xC02 && p == rowsPayload(0x21, "Next song", FKombiList::kTitleUnits));
@@ -142,14 +149,14 @@ static void testWorker() {
     sentMessage(7, &fkt, &op, &p); assert(fkt == 0xC02 && p == clearedRowsPayload(0x22));
     sentMessage(9, &fkt, &op, &p); assert(fkt == 0xC01 && p == headerPayload(0x22, true));
     assert(list.wheelPress() == FKombiList::kPressNone);
-    list.update("Third", true);                      // closed: a title change sends nothing
+    list.update("Third", FKombiList::kStatePlaying);                      // closed: a title change sends nothing
     usleep(200 * 1000);
     assert(messagesSent() == 10);
     list.wheelTurn(-1);                        // closed: a new list
     usleep(200 * 1000);
     assert(messagesSent() == 13);
     sentMessage(10, &fkt, &op, &p); assert(p == rowsPayload(0x23, "Third", FKombiList::kTitleUnits));
-    list.update(std::string(), true);                // AA gone: cleared at once
+    list.update(std::string(), FKombiList::kStatePlaying);                // AA gone: cleared at once
     usleep(200 * 1000);
     assert(messagesSent() == 16 && !list.handlesWheel());
     list.stop();
@@ -167,7 +174,7 @@ static void testTitleUnits() {
     assert(list.attach(c, FKombiList::kModeOn));
     most_fixture::startClient(c);
     assert(list.start());
-    list.update("Hooked (Addicted You Might Say)", true);
+    list.update("Hooked (Addicted You Might Say)", FKombiList::kStatePlaying);
     list.wheelTurn(1);
     usleep(200 * 1000);
     assert(messagesSent() == 3);
@@ -188,7 +195,7 @@ static void testFixedId() {
     assert(list.attach(c, FKombiList::kModeOn));
     most_fixture::startClient(c);
     assert(list.start());
-    list.update("Song", true);
+    list.update("Song", FKombiList::kStatePlaying);
     list.wheelTurn(1);
     usleep(800 * 1000);                        // opened, then cleared
     assert(messagesSent() == 6);
@@ -216,7 +223,7 @@ static void testAutoMode() {
     assert(list.attach(c, FKombiList::kModeAuto));
     most_fixture::startClient(c);
     assert(list.start());
-    list.update("Song", true);
+    list.update("Song", FKombiList::kStatePlaying);
     assert(!list.active() && !list.handlesWheel());       // no registry yet: nothing
     list.wheelTurn(1);
     usleep(200 * 1000);
@@ -235,13 +242,59 @@ static void testAutoMode() {
         if (fake_dsi::calls[i].kind == fake_dsi::Call::kRequest && fake_dsi::calls[i].id == most::kReqProcessMessage)
             last = &fake_dsi::calls[i];
     assert(last && most::rdLe16(&last->payload[4] + 12) == 0x0123);    // sent to the registry's KOMBI
-    list.update("Song", false);                            // AA stopped: the pop-up closes, the wheel is not ours
+    list.update("Song", FKombiList::kStateStopped);       // AA stopped: the pop-up closes, the wheel is not ours
     usleep(200 * 1000);
     assert(messagesSent() == 6 && !list.handlesWheel());
-    list.update("Song", true);
+    list.update("Song", FKombiList::kStatePlaying);
     const uint16_t g30[] = {0x201B, 0xCA00};               // the KOMBI left the ring: off again
     sendRegistry(g30, 1);
     assert(!list.active() && !list.handlesWheel());
+    list.stop();
+}
+
+static void testPausedWindow() {
+    fake_dsi::reset();
+    unsetenv("NBT_F_KOMBI_LIST_ID");
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "5000", 1);
+    setenv("NBT_F_KOMBI_LIST_PAUSED_MS", "300", 1);
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c, FKombiList::kModeOn));
+    most_fixture::startClient(c);
+    assert(list.start());
+    list.update("Song", FKombiList::kStatePaused);       // paused: still the source for a while
+    assert(list.handlesWheel());
+    list.wheelTurn(1);
+    usleep(150 * 1000);
+    assert(messagesSent() == 3);
+    usleep(300 * 1000);                                    // the pause outlived the window: closed, wheel not ours
+    assert(messagesSent() == 6 && !list.handlesWheel());
+    list.update("Song", FKombiList::kStatePlaying);        // playing again
+    assert(list.handlesWheel());
+    list.update("Song", FKombiList::kStatePaused);         // a new pause starts a new window
+    assert(list.handlesWheel());
+    usleep(400 * 1000);
+    assert(!list.handlesWheel());
+    list.stop();
+    unsetenv("NBT_F_KOMBI_LIST_PAUSED_MS");
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "500", 1);
+}
+
+static void testFailedSend() {
+    fake_dsi::reset();
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c, FKombiList::kModeOn));
+    most_fixture::startClient(c);
+    assert(list.start());
+    list.update("Song", FKombiList::kStatePlaying);
+    fake_dsi::detach();                                    // the MOST link is gone: the client refuses every send
+    list.wheelTurn(1);
+    usleep(200 * 1000);
+    assert(messagesSent() == 0 && list.refused() == 2);    // the list and the clear after it, both refused
+    assert(list.wheelPress() == FKombiList::kPressNone);   // nothing was shown, so a press does nothing
     list.stop();
 }
 
@@ -253,6 +306,8 @@ int main() {
     testFixedId();
     testTitleUnits();
     testAutoMode();
+    testPausedWindow();
+    testFailedSend();
     printf("test_f_kombi_list OK\n");
     return 0;
 }

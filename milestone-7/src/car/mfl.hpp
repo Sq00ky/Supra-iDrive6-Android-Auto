@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "aa_keys.hpp"
+#include "audio/config.hpp"
 #include "nbt_env.hpp"
 
 namespace nbt {
@@ -118,8 +119,11 @@ inline MflConfig readMflConfig() {
     // NBT_KOMBI_TRACKS_PRESS=<fkt[:value]> names another function, =0 turns it off.
     // Also when NBT_KOMBI_LIST is on: that feature owns the pop-up, so its press must arrive whether or not the
     // "Native Functionality Media Controls Restore" checkbox is ticked.
-    if (kombiTracksEnabled() || kombiListEnabled() || envFlag("NBT_F_KOMBI_LIST") == 1) {   // F list forced on; in auto mode native audio
-        // (the only mode it runs in) already binds the press through kombiTracksEnabled()
+    // Also whenever the F-series list (cluster/f_kombi_list.hpp) can run: not turned off (NBT_F_KOMBI_LIST=0) and an
+    // Android Auto audio mode (browser or a2i; main() never starts it in Bluetooth mode). Its press still obeys the
+    // Media Controls Restore setting in main(): the binding only makes sure the press arrives.
+    if (kombiTracksEnabled() || kombiListEnabled() ||
+        (envFlag("NBT_F_KOMBI_LIST") != 0 && audioMode() != AUDIO_MODE_BT)) {
         const char* p = getenv("NBT_KOMBI_TRACKS_PRESS");
         mflParseBindings(p ? p : "C31", c.b, kMflBindings, &c.n, kMflWheelKey, "MFL_WHEEL");
     }

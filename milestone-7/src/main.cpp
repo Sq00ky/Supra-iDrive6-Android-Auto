@@ -2143,7 +2143,7 @@ static void resetMedia(const char* why) {
     g_kombiNav.setNowPlaying(std::string());
     g_kombiMedia.update(std::string(), false);
     g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
-    g_fKombiList.update(std::string(), false);
+    g_fKombiList.update(std::string(), 0);
     printf("[Media] cleared (%s)\n", why);
 }
 
@@ -2168,12 +2168,11 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
     const std::string listSong = g_media.song, listArtist = g_media.artist, listAlbum = g_media.album,
                       listSource = g_media.source;
     const bool listPlaying = g_media.state == 2;                  // 2 = playing
-    const bool listSourceActive = g_media.state == 2 || g_media.state == 3;   // playing or paused
     const unsigned cardState = g_media.state, cardPos = g_media.position, cardDur = g_media.duration;
     pthread_mutex_unlock(&g_mediaMutex);
     if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
     g_kombiList.update(listSong, listArtist, listAlbum, listSource, listPlaying);
-    g_fKombiList.update(nbt::mediaClean(listSong), listSourceActive);
+    g_fKombiList.update(nbt::mediaClean(listSong), cardState);   // the phone's play state
 #ifdef NBT_CLUSTER_VIDEO
     // The cluster media card (cluster/video/media_card.hpp): the track, and the album art bytes as the phone sent them.
     idriver_cluster_card_media(listSong.c_str(), listArtist.c_str(), listAlbum.c_str(), cardState, cardPos, cardDur);
@@ -2360,6 +2359,10 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
             return;
         }
         if (g_fKombiList.handlesWheel()) {            // EXPERIMENTAL F-series pop-up: its cursor row decides
+            if (!g_wheelMediaKeys) {                  // the driver turned media keys off: no key, as on every other path
+                printf("[FKombiList] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
+                return;
+            }
             const nbt::fkombi::FKombiList::WheelAction a = g_fKombiList.wheelPress();
             if (a == nbt::fkombi::FKombiList::kPressPrevious)
                 sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "F-series cluster list: Previous");
