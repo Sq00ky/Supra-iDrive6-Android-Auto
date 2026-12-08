@@ -63,6 +63,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_Y24073J|BMW 1 Series|F20|2017|
 |NBTevo_Y24073J|BMW X5|F15|2016|
 |NBTevo_Y21432J|BMW 3 Series|F30|2016|
+|NBTevo_Y23236I|BMW X3|G01|2018|
 
 ### Confirmed Non Compatible Versions
 **If you have tested a version and confirmed that it is NOT working, please submit a PR on this file!**
