@@ -158,7 +158,7 @@ bool FKombiList::start() {
     e = getenv("NBT_F_KOMBI_LIST_TITLE_UNITS");
     if (e && *e) {
         const long v = strtol(e, NULL, 10);
-        titleUnits_ = v < 1 ? 1 : v > 60 ? 60 : (unsigned)v;
+        titleUnits_ = v < 1 ? 1 : v > kMaxTitleUnits ? kMaxTitleUnits : (unsigned)v;
     }
     stop_ = false;
     running_ = true;

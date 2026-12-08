@@ -55,7 +55,11 @@ Bytes headerPayload(uint8_t id, bool cleared);
 class FKombiList {
 public:
     enum WheelAction { kPressNone = 0, kPressPrevious = 1, kPressNext = 2 };
-    enum { kDefaultShowMs = 4000, kDefaultFirstId = 0x01, kTitleUnits = 60 };
+    // kTitleUnits: the KOMBI silently drops a list whose title is too long: 6WA 18 works, 31 does not; 6WB 20 works, 26
+    // does not. iDrive itself cuts a Bluetooth title to 25 UTF-16 units with no "..." (6WA capture 2026-12-08: "Hooked
+    // (Addicted You Might Say)" went out as "Hooked (Addicted You Migh"), which fits both. NBT_F_KOMBI_LIST_TITLE_UNITS
+    // overrides it, 1..kMaxTitleUnits.
+    enum { kDefaultShowMs = 4000, kDefaultFirstId = 0x01, kTitleUnits = 25, kMaxTitleUnits = 60 };
 
     FKombiList();
     ~FKombiList();
@@ -66,7 +70,8 @@ public:
     bool attach(most::Client& client);
     // Starts the worker. Reads NBT_F_KOMBI_LIST_SHOW_MS (default 4000), NBT_F_KOMBI_LIST_ID (first list id, hex,
     // default 01) and NBT_F_KOMBI_LIST_ID_STEP (how much the id goes up per update, default 1; 0 = every update uses
-    // the same id, to find out whether the KOMBI cares). False when not attached or the thread cannot start.
+    // the same id, to find out whether the KOMBI cares) and NBT_F_KOMBI_LIST_TITLE_UNITS (the title's length limit in
+    // UTF-16 units, default kTitleUnits). False when not attached or the thread cannot start.
     bool start();
     // Sends a cleared list if the pop-up is up, then joins the worker.
     void stop();
