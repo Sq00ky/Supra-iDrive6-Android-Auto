@@ -22,7 +22,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          20: "Show driving mode changes",   # 20 = driving mode checkbox (rhmiapp-21)
          21: "Show navigation in HUD/gauge cluster",   # 21 = cluster/HUD arrows checkbox (kombi_nav); renamed in
          45: "Version",                               # rhmiapp-55 to say what it does across cluster + HUD
-         46: "Show directions at any distance",       # 45 = Version row/page title, 46 = the "at any distance" box
+         46: "Show directions at any distance",       # 45 = Version row/page title, 46 = the old "at any distance" box
+                                                      # (replaced by the Show directions page, 100020..100024)
          47: "Disable logging (performance test)",     # 47 = no-log checkbox (rhmiapp-56); env NBT_NO_LOG wins
          100004: "Cluster map profile", 100005: "Off", 100006: "Automatic", 100007: "Toyota Supra (J29)", 100008: "BMW G30",
          100001: "Rolls-Royce IC High HUD", 100002: "BMW F-series 6WB HUD",
@@ -31,6 +32,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100011: "Media card style", 100012: "Media card instead of map (needs Cluster map profile)", 100013: "Minimal", 100014: "Square art",   # media card style page (state 21)
          100015: "Connection", 100016: "Audio", 100017: "Screen & controls", 100018: "Cluster & HUD",
          100019: "Diagnostics",   # 100015-100019 = the five Settings submenu rows / page titles (rhmiapp-107)
+         100020: "Show directions", 100021: "Like iDrive navigation (default)", 100022: "Shortly before the turn",
+         100023: "In the last mile", 100024: "At any distance",   # Show directions page (state 27): row/title + choices
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -281,6 +284,27 @@ SUBMENU_LANGS = ("de", "es-ES", "fr-FR", "it", "pt", "ru", "pl", "hu", "tr")
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in SUBMENU_TEXTS.items():
         LANG_TEXTS.setdefault(_lang, {})[_id] = _row[_i]
+# Show directions page (state 27): the row / page title and its four choices (NBT_KOMBI_NAV_APPROACH idrive, time,
+# distance, off). Same order and ASCII rule as SUBMENU_TEXTS.
+NAV_APPROACH_TEXTS = {
+    100020: ("Abbiegehinweise anzeigen", "Mostrar indicaciones", "Afficher les directions", "Mostra indicazioni",
+             "Mostrar indicacoes", "Показ подсказок", "Pokazuj wskazowki", "Navigacios utasitasok",
+             "Yonlendirmeleri goster"),
+    100021: ("Wie iDrive-Navigation (Standard)", "Como navegacion iDrive (estandar)", "Comme la nav. iDrive (par defaut)",
+             "Come navigazione iDrive (default)", "Como a navegacao iDrive (padrao)", "Как в навигации iDrive (по умолч.)",
+             "Jak nawigacja iDrive (domyslnie)", "Mint az iDrive navigacio (alap)", "iDrive navigasyonu gibi (varsayilan)"),
+    100022: ("Kurz vor dem Abbiegen", "Poco antes del giro", "Peu avant le virage", "Poco prima della svolta",
+             "Pouco antes da curva", "Незадолго до поворота", "Krotko przed skretem", "Rovid idovel a kanyar elott",
+             "Donusten kisa sure once"),
+    100023: ("Auf der letzten Meile", "En la ultima milla", "Dans le dernier mile", "Nell'ultimo miglio",
+             "Na ultima milha", "На последней миле", "Na ostatniej mili", "Az utolso merfoldon", "Son milde"),
+    100024: ("Ohne Entfernungslimit", "A cualquier distancia", "A toute distance", "A qualsiasi distanza",
+             "A qualquer distancia", "На любом расстоянии", "Niezaleznie od odleglosci", "Tavolsagtol fuggetlenul",
+             "Her mesafede"),
+}
+for _i, _lang in enumerate(SUBMENU_LANGS):
+    for _id, _row in NAV_APPROACH_TEXTS.items():
+        LANG_TEXTS[_lang][_id] = _row[_i]
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",
               "fr-FR": "Carte media sans itineraire (profil de carte requis)",

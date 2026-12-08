@@ -76,6 +76,7 @@
 #include "overlay_watch.hpp"
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
+#include "../src/nbt_env.hpp"       // navApproachMenuChoice: what the Show directions page shows = what nbt-aad applies
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
 #include "idrive_reboot.hpp"    // "Restart iDrive" row: confirmation + guard logic (host-tested)
 #include "../src/favourite_colour.hpp"
@@ -449,16 +450,23 @@ const unsigned    kActPfCheck      = 136;
 const unsigned    kActPfUninstall  = 137;
 const unsigned    kPfRowModel[3]   = { 134, 138, 139 };   // textIdModels: install, check, uninstall
 
-// Version page (hmiState 15) and the "Show directions at any distance" checkbox (rhmiapp-55-navset)
+// Version page (hmiState 15)
 const unsigned    kVersionState     = 15;
 const unsigned    kVersionRowAction = 81;    // hmiAction 81 -> state 15
 const unsigned    kVersionRowModel  = 165;   // textIdModel "Version"
 const unsigned    kDaemonVerModel   = 163;   // raDataModel Richtext: daemon build tag
 const unsigned    kAppVerModel      = 164;   // raDataModel Richtext: this app
-const unsigned    kActAnyDist       = 167;   // checkbox raAction
-const unsigned    kAnyDistModel     = 170;   // raBoolModel (checkbox state)
-const unsigned    kAnyDistTextModel = 168;   // textIdModel (checkbox label)
-const char* const kAnyDistFlag      = "kombi-nav-anydist";
+// "Show directions" page (state 27, from Cluster & HUD by hmiAction 1610): when the next maneuver shows in the
+// cluster and the HUD, NBT_KOMBI_NAV_APPROACH's four values as radio buttons (actions 1614..1617, models
+// 1618..1621). The choice is one word in the data dir file kombi-nav-approach (nbt_env.hpp kNavApproachFileName),
+// read by nbt-aad at start (cluster/nav_core.cpp approachFromEnv); NBT_KOMBI_NAV_APPROACH / _MI in nbt-aad.env win.
+// It replaces the checkbox "Show directions at any distance" (rhmiapp-55-navset): that one's flag still means
+// "At any distance" until a choice is made here, and every pick removes it.
+const unsigned    kNavApproachState = 27;
+const char* const kNavApproachValues[] = { "idrive", "time", "distance", "off" };
+const unsigned    kNavApproachModels[] = { 1618, 1619, 1620, 1621 };
+const int         kNavApproachCount = sizeof(kNavApproachValues) / sizeof(kNavApproachValues[0]);
+const char* const kAnyDistFlag      = nbt::kNavAnyDistFlagName;
 // "Song title in gauge cluster", off by default: <checkbox action="470" id="473" model="471" textModel="472">. Flag
 // read by nbt-aad once a second (kombi_nav, cluster/nav_core.hpp mediaEnabledNow()): the song the phone plays is
 // the cluster's idle text (the 6WA's street line) while no turn is up. NBT_KOMBI_MEDIA in nbt-aad.env wins.
@@ -3056,8 +3064,8 @@ bool serviceAutostartHandoff(bmw::PluginApp* app, const DaemonState& d, bool con
     return false;
 }
 
-// ---- Version page + "Show directions at any distance" (rhmiapp-55-navset) -------------------------------------
-bool g_anyDistShown = false;
+// ---- Version page, Cluster map profile and Show directions pages ------------------------------------------------
+bool g_navApproachShown = false;
 bool g_kombiVideoShown = false;
 void showKombiVideo(bmw::PluginApp* app) {
 #ifdef NBT_CLUSTER_VIDEO
@@ -3092,8 +3100,21 @@ bool onMapProfileFocus(void*, const bmw::Parcel& p) {
     if (focused && g_app) showKombiVideo(g_app);
     return true;
 }
-bool anyDistOn() { return nbt::flagSet(kAnyDistFlag); }
-void showAnyDist(bmw::PluginApp* app) { app->updateModel(kAnyDistModel, anyDistOn()); g_anyDistShown = true; }
+// The Show directions choice as an index into kNavApproachValues: the page's word, else the older checkbox's flag
+// as "At any distance", else idrive (nbt-aad's default). nbt-aad.env is not looked at: it wins in nbt-aad, as it
+// does over every row on these pages.
+int navApproachChoice() {
+    char v[16];
+    const bool fileSet = nbt::flagText(nbt::kNavApproachFileName, v, sizeof(v));
+    const char* w = nbt::navApproachMenuChoice(NULL, NULL, fileSet ? v : NULL, nbt::flagSet(kAnyDistFlag));
+    for (int i = 0; w && i < kNavApproachCount; ++i) if (!strcmp(w, kNavApproachValues[i])) return i;
+    return 0;
+}
+void showNavApproach(bmw::PluginApp* app) {
+    const int sel = navApproachChoice();
+    for (int i = 0; i < kNavApproachCount; ++i) app->updateModel(kNavApproachModels[i], i == sel);
+    g_navApproachShown = true;
+}
 bool g_noLogShown = false;
 bool noLogOn() { return nbt::flagSet(kNoLogFlag) || loggingOff(); }
 void showNoLog(bmw::PluginApp* app) { app->updateModel(kNoLogModel, noLogOn()); g_noLogShown = true; }
@@ -3236,10 +3257,30 @@ bool onRadioTileToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
-bool onAnyDistToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    toggleFlagFile(kAnyDistFlag,
-                   "Show directions at any distance (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)");
-    if (g_runApp) showAnyDist(g_runApp);
+template <int Which>
+bool onNavApproachPick(void*, const bmw::Parcel&) {
+    const nbt::FilePath file = nbt::dataFile(nbt::kNavApproachFileName);
+    nbt::makeDataDir();
+    FILE* f = fopen(file.c_str(), "w");
+    if (!f) {
+        alog("show directions: cannot write %s (errno %d)", file.c_str(), errno);
+    } else {
+        fprintf(f, "%s\n", kNavApproachValues[Which]);
+        fclose(f);
+        alog("show directions: %s (NBT_KOMBI_NAV_APPROACH/_MI in nbt-aad.env win)", kNavApproachValues[Which]);
+        // The page's word wins over the older checkbox's flag anyway; removing it keeps one place that says off.
+        // Only once the word is saved, so a failed write does not lose an "At any distance" that was ticked.
+        const nbt::FilePath anyDist = nbt::dataFile(kAnyDistFlag);
+        if (fileExists(anyDist.c_str()) && unlink(anyDist.c_str()) != 0)
+            alog("show directions: cannot remove %s (errno %d)", anyDist.c_str(), errno);
+    }
+    if (g_app) showNavApproach(g_app);      // the tick must move on the press, not on re-entry
+    return true;
+}
+bool onNavApproachFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) showNavApproach(g_app);
     return true;
 }
 
@@ -3308,7 +3349,7 @@ void statusRun(void* /*self*/) {
 }
 
 void statusRunBody(bmw::PluginApp* app) {
-    if (!g_anyDistShown) showAnyDist(app);
+    if (!g_navApproachShown) showNavApproach(app);
     if (!g_kombiVideoShown) showKombiVideo(app);
     if (!g_kombiMediaShown) showKombiMedia(app);
     if (!g_kombiClockShown) showKombiClock(app);
@@ -3508,13 +3549,14 @@ bool onRestartRow(void*, const bmw::Parcel&) {
 // keeps the pending snapshot) and closing one does not compare, so a change made on any page under Settings still
 // restarts nbt-aad exactly once, on the way out to the menu.
 const char* const kSettingsFlags[] = {
-    kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kAnyDistFlag, kNoLogFlag,
+    kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kNoLogFlag,
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
     kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
 };
-// Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus three choices
-// that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar.
+// Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus four choices
+// that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar,
+// Show directions.
 const size_t kSettingsFlagCount = sizeof(kSettingsFlags) / sizeof(kSettingsFlags[0]);
 bool settingFlagSet(const char* name) { return nbt::flagSet(name); }
 std::string g_setSnap;
@@ -3523,6 +3565,7 @@ time_t g_setSnapTime = 0;
 
 int g_clusterAtEntry = -1;
 bool g_favOffAtEntry = false;
+int g_navApproachAtEntry = 0;
 
 void settingsPageEntered() {
     if (g_setSnapPending) return;                        // keep the snapshot of the first visit since the last check
@@ -3530,6 +3573,7 @@ void settingsPageEntered() {
     g_vehicleAtEntry = readVehicleChoice();
     g_clusterAtEntry = clusterChoice();
     g_favOffAtEntry = fileExists(nbt::favouriteDisabledPath().c_str());
+    g_navApproachAtEntry = navApproachChoice();
     g_setSnapPending = true;
     g_setSnapTime = time(NULL);
 }
@@ -3554,6 +3598,12 @@ void settingsBackOnMainPage() {
     if (favOffNow != g_favOffAtEntry) {
         if (!diff.empty()) diff += ", ";
         diff += favOffNow ? "favourites bar off" : "favourites bar on";
+    }
+    const int navApproachNow = navApproachChoice();
+    if (navApproachNow != g_navApproachAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        diff += std::string("show directions ") + kNavApproachValues[g_navApproachAtEntry] + " -> " +
+                kNavApproachValues[navApproachNow];
     }
     DaemonState d = readDaemonState();
     nbt::SettingsRestart r = nbt::settingsRestartDecide(
@@ -3683,7 +3733,7 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
         break;
     case kSettingsClusterState:   // Cluster & HUD
         showKombiNav(app);
-        showAnyDist(app);
+        showNavApproach(app);
         showHudCyrillic(app);
         break;
     case kSettingsDiagState:      // Diagnostics
@@ -3735,7 +3785,7 @@ bool onSettingsFocus(void*, const bmw::Parcel& p) {
         showDriveMode(g_app);
         showKombiNav(g_app);
         showKombiVideo(g_app);
-        showAnyDist(g_app);
+        showNavApproach(g_app);
         showNoLog(g_app);
         showHudCyrillic(g_app);
         showClusterType(g_app);
@@ -3809,7 +3859,10 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActNativeAudio, &onNativeAudioToggle);
     addAction(self, kActLciMedia, &onLciMediaToggle);
     addAction(self, kActCpCompat, &onCpCompatToggle);
-    addAction(self, kActAnyDist, &onAnyDistToggle);
+    addAction(self, 1614, &onNavApproachPick<0>);
+    addAction(self, 1615, &onNavApproachPick<1>);
+    addAction(self, 1616, &onNavApproachPick<2>);
+    addAction(self, 1617, &onNavApproachPick<3>);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActKombiClock, &onKombiClockToggle);
     addAction(self, kActKombiCard, &onKombiCardToggle);
@@ -3867,6 +3920,10 @@ bool appOnInit(bmw::PluginApp* self) {
         cardStyle.object = self;
         cardStyle.stub = &onCardStyleFocus;
         self->addHandler(kMediaCardStyleState, kHandlerFocus, cardStyle);
+        bmw::ActionDelegate navApproach;
+        navApproach.object = self;
+        navApproach.stub = &onNavApproachFocus;
+        self->addHandler(kNavApproachState, kHandlerFocus, navApproach);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;

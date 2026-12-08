@@ -17,13 +17,17 @@
       <raAction id="28"/>
       <raAction id="29"/>
       <raAction id="30"/>
-      <raAction id="167"/>
       <raAction id="470"/>
       <raAction id="173"/>
       <hmiAction id="1490" target="19"/>
       <hmiAction id="1530" target="20"/>
       <raAction id="1533"/>
       <hmiAction id="1540" target="21"/>
+      <hmiAction id="1610" target="27"/>
+      <raAction id="1614"/>
+      <raAction id="1615"/>
+      <raAction id="1616"/>
+      <raAction id="1617"/>
       <raAction id="1543"/>
       <raAction id="1547"/>
       <raAction id="1548"/>
@@ -149,10 +153,6 @@
       <raBoolModel id="453"/>
       <raBoolModel id="454"/>
       <textIdModel id="165" textId="45">
-        <synonyms/>
-      </textIdModel>
-      <raBoolModel id="170"/>
-      <textIdModel id="168" textId="46">
         <synonyms/>
       </textIdModel>
       <textIdModel id="1493" textId="100004"><synonyms/></textIdModel>
@@ -307,6 +307,17 @@
       <textIdModel id="1602" textId="100017"><synonyms/></textIdModel>
       <textIdModel id="1603" textId="100018"><synonyms/></textIdModel>
       <textIdModel id="1604" textId="100019"><synonyms/></textIdModel>
+      <!-- Show directions page (state 27): when the next maneuver shows in the cluster and the HUD
+           (NBT_KOMBI_NAV_APPROACH idrive / time / distance / off). The row label is also the page title. -->
+      <textIdModel id="1612" textId="100020"><synonyms/></textIdModel>
+      <raBoolModel id="1618"/>
+      <raBoolModel id="1619"/>
+      <raBoolModel id="1620"/>
+      <raBoolModel id="1621"/>
+      <textIdModel id="1622" textId="100021"><synonyms/></textIdModel>
+      <textIdModel id="1623" textId="100022"><synonyms/></textIdModel>
+      <textIdModel id="1624" textId="100023"><synonyms/></textIdModel>
+      <textIdModel id="1625" textId="100024"><synonyms/></textIdModel>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -500,9 +511,10 @@
         <properties><property id="24" value="3"/></properties>
         <components>
           <checkbox action="29" id="72" model="46" text="Show navigation in HUD/gauge cluster" textModel="47"/>
-          <checkbox action="167" id="169" model="170" text="Show directions at any distance" textModel="168"/>
+          <button action="1610" id="1611" model="1612" text="Show directions"/>
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
-          <!-- Three pages of their own: Cluster map profile (19), HUD profiles (54), Cluster panel (20). -->
+          <!-- Four pages of their own: Show directions (27), Cluster map profile (19), HUD profiles (54),
+               Cluster panel (20). -->
           <button action="1490" id="1491" model="1493" text="Cluster map profile"/>
           <button action="414" id="407" model="400" text="HUD profiles"/>
           <button action="1530" id="1531" model="1532" text="Cluster panel"/>
@@ -520,6 +532,18 @@
           <separator id="495"/>
           <!-- Reboots the head unit (OnOffDSICommander ecureset). Two presses, refused while moving. -->
           <button action="490" id="492" model="491" text="Restart iDrive"/>
+        </components>
+      </hmiState>
+      <!-- Appended after every existing state (plugin state ids are 50000 + XML order). -->
+      <hmiState id="27" parentId="25" text="Show directions" textModel="1612">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <radiobutton action="1614" id="1626" model="1618" text="Like iDrive navigation (default)" textModel="1622"/>
+          <radiobutton action="1615" id="1627" model="1619" text="Shortly before the turn" textModel="1623"/>
+          <radiobutton action="1616" id="1628" model="1620" text="In the last mile" textModel="1624"/>
+          <radiobutton action="1617" id="1629" model="1621" text="At any distance" textModel="1625"/>
         </components>
       </hmiState>
     </hmiStates>
