@@ -124,7 +124,7 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 FKombiList::FKombiList()
     : client_(NULL), running_(false), stop_(false), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
-      showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), sent_(0), refused_(0), tag_(0) {
+      showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
     pthread_mutex_init(&mu_, NULL);
 }
 
@@ -155,6 +155,11 @@ bool FKombiList::start() {
     if (e && *e) nextId_ = (uint8_t)strtoul(e, NULL, 16);
     e = getenv("NBT_F_KOMBI_LIST_ID_STEP");
     if (e && *e) idStep_ = (uint8_t)strtoul(e, NULL, 10);
+    e = getenv("NBT_F_KOMBI_LIST_TITLE_UNITS");
+    if (e && *e) {
+        const long v = strtol(e, NULL, 10);
+        titleUnits_ = v < 1 ? 1 : v > 60 ? 60 : (unsigned)v;
+    }
     stop_ = false;
     running_ = true;
     if (pthread_create(&thread_, NULL, &FKombiList::workerStub, this) != 0) {
@@ -163,7 +168,8 @@ bool FKombiList::start() {
         return false;
     }
     printf("[FKombiList] started (EXPERIMENTAL, #434): CA/00 Status to KOMBI 0x%04X from our own MOST address, "
-           "pop-up %u ms, first list id %02x, id step %u\n", kKombi, (unsigned)showMs_, nextId_, (unsigned)idStep_);
+           "pop-up %u ms, first list id %02x, id step %u, title units %u\n", kKombi, (unsigned)showMs_, nextId_,
+           (unsigned)idStep_, titleUnits_);
     return true;
 }
 
@@ -266,7 +272,7 @@ bool FKombiList::sendCursor(uint8_t id, unsigned cursor) {
 
 // One update the way iDrive sends it: C02, C03, C01, same id.
 bool FKombiList::sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared) {
-    const bool ok = sendOne(kFktRows, cleared ? clearedRowsPayload(id) : rowsPayload(id, title, kTitleUnits)) &&
+    const bool ok = sendOne(kFktRows, cleared ? clearedRowsPayload(id) : rowsPayload(id, title, titleUnits_)) &&
                     sendOne(kFktCursor, cursorPayload(id, cleared ? 0 : cursor)) &&
                     sendOne(kFktHeader, headerPayload(id, cleared));
     pthread_mutex_lock(&mu_);

@@ -107,6 +107,7 @@ private:
     uint32_t showMs_;
     uint8_t nextId_;
     uint8_t idStep_;
+    unsigned titleUnits_;   // max title length in UTF-16 units (NBT_F_KOMBI_LIST_TITLE_UNITS, default kTitleUnits)
     unsigned sent_, refused_;
     uint32_t tag_;
 };
