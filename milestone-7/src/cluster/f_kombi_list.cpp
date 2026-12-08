@@ -130,7 +130,7 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 
 FKombiList::FKombiList()
     : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false),
-      titleSeenAtMs_(0), titleSettleMs_(kDefaultTitleSettleMs), state_(0),
+      titleSeenAtMs_(0), titleShownAtMs_(0), titleSettleMs_(kDefaultTitleSettleMs), state_(0),
       pausedAtMs_(0), pausedMs_(kDefaultPausedMs), shown_(false), dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
       showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
@@ -261,12 +261,9 @@ void FKombiList::update(const std::string& title, unsigned state) {
     state_ = state;
     if (title != pendingTitle_) {
         pendingTitle_ = title;
-        titleSeenAtMs_ = nowMs();   // the settle window restarts; the worker commits it once it holds
+        titleSeenAtMs_ = nowMs();   // a held change waits from here; the worker takes it once it has held
     }
-    if (titleSettleMs_ == 0 && title_ != pendingTitle_) {   // window off: apply at once (the old behaviour)
-        title_ = pendingTitle_;
-        if (shown_) dirty_ = true;   // iDrive re-sends the open pop-up with the new title (round 2, step 4)
-    }
+    settleTitleLocked(nowMs());     // a new title goes up now, not at the worker's next tick
     pthread_mutex_unlock(&mu_);
 }
 
@@ -277,6 +274,21 @@ bool FKombiList::showableLocked(uint32_t now) const {
     if (title_.empty()) return false;
     if (state_ == kStatePlaying) return true;
     return state_ == kStatePaused && (uint32_t)(now - pausedAtMs_) < pausedMs_;
+}
+// The title settle rules (kDefaultTitleSettleMs). A new title is used at once, except two changes that must hold for
+// the window first: an empty title (a gap between tracks; the last title stays up through it) and a return to the
+// title shown just before, within the window after it went away (the phone sends the old title again for a moment
+// during a skip). Neither waits longer than the window.
+void FKombiList::settleTitleLocked(uint32_t now) {
+    if (title_ == pendingTitle_) return;
+    const bool held = titleSettleMs_ > 0 &&
+                      (pendingTitle_.empty() ||
+                       (pendingTitle_ == prevTitle_ && (uint32_t)(now - titleShownAtMs_) < titleSettleMs_));
+    if (held && (uint32_t)(now - titleSeenAtMs_) < titleSettleMs_) return;
+    prevTitle_ = title_;
+    title_ = pendingTitle_;
+    titleShownAtMs_ = now;
+    if (shown_) dirty_ = true;   // iDrive re-sends the open pop-up with the new title (round 2, step 4)
 }
 
 void FKombiList::wheelTurn(int dir) {
@@ -387,12 +399,7 @@ void FKombiList::worker() {
         std::string title;
         unsigned cursor = cursor_;
         uint8_t id = 0;
-        // Commit a new title only once it has held for titleSettleMs_: the brief wrong titles the phone streams during
-        // a skip never reach the cluster, and the last good title stays up meanwhile (showableLocked reads title_).
-        if (title_ != pendingTitle_ && (int32_t)(now - titleSeenAtMs_) >= (int32_t)titleSettleMs_) {
-            title_ = pendingTitle_;
-            if (shown_) dirty_ = true;
-        }
+        settleTitleLocked(now);     // a held change (old title back, empty title) goes up once it has held
         if (stopping || !showableLocked(now) || !activeLocked()) {
             clear = shown_;
             dirty_ = cursorDirty_ = false;

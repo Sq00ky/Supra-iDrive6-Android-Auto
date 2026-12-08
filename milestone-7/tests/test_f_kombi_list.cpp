@@ -298,8 +298,27 @@ static void testFailedSend() {
     list.stop();
 }
 
-// NBT_F_KOMBI_LIST_TITLE_SETTLE_MS: a new title reaches the cluster only after it has held for the window, so the
-// brief wrong titles the phone streams during a skip (e.g. YT Music sends the title ahead of the artist) never flash.
+// C02 rows sent since message `from` that carry `title` (any list id), and whether a cleared list went out.
+static unsigned rowsWithTitle(size_t from, const char* title) {
+    unsigned n = 0;
+    for (size_t i = from; i < messagesSent(); ++i) {
+        uint16_t f; uint8_t o; Bytes p; sentMessage(i, &f, &o, &p);
+        for (unsigned id = 0x40; id < 0x60; ++id)
+            if (f == 0xC02 && p == rowsPayload((uint8_t)id, title, FKombiList::kTitleUnits)) ++n;
+    }
+    return n;
+}
+static bool clearedSince(size_t from) {
+    for (size_t i = from; i < messagesSent(); ++i) {
+        uint16_t f; uint8_t o; Bytes p; sentMessage(i, &f, &o, &p);
+        for (unsigned id = 0x40; id < 0x60; ++id)
+            if (f == 0xC02 && p == clearedRowsPayload((uint8_t)id)) return true;
+    }
+    return false;
+}
+
+// NBT_F_KOMBI_LIST_TITLE_SETTLE_MS: a new title goes up at once; only a quick return to the title shown before it
+// (the phone sends the old title again for a moment during a skip) and an empty title wait for the window.
 static void testTitleSettle() {
     fake_dsi::reset();
     setenv("NBT_F_KOMBI_LIST_SHOW_MS", "4000", 1);        // keep the pop-up up through the test
@@ -311,30 +330,45 @@ static void testTitleSettle() {
     assert(list.attach(c, FKombiList::kModeOn));
     most_fixture::startClient(c);
     assert(list.start());
-    // A title is not usable until it has held for the window.
+    // The first title is usable at once: a wheel turn right after the music starts opens the pop-up.
     list.update("First", FKombiList::kStatePlaying);
-    usleep(150 * 1000);
-    assert(!list.handlesWheel());                          // < 300 ms: not settled, nothing to show
-    usleep(250 * 1000);
-    assert(list.handlesWheel());                           // > 300 ms: settled
-    // Open the pop-up on the settled title.
+    assert(list.handlesWheel());
     list.wheelTurn(-1);
     usleep(150 * 1000);
-    uint16_t fkt; uint8_t op; Bytes p;
-    sentMessage(0, &fkt, &op, &p); assert(fkt == 0xC02 && p == rowsPayload(0x40, "First", FKombiList::kTitleUnits));
-    // A brief wrong title replaced inside the window never reaches the cluster; the settled one that follows does.
-    list.update("WRONG", FKombiList::kStatePlaying);
-    usleep(100 * 1000);                                    // < 300 ms, then replaced
+    assert(rowsWithTitle(0, "First") == 1);
+    // A skip: the new title goes up at the worker's next tick, not after the window.
+    size_t mark = messagesSent();
     list.update("Second", FKombiList::kStatePlaying);
-    usleep(400 * 1000);                                    // > 300 ms since "Second"
-    bool sawWrong = false, sawSecond = false;
-    for (unsigned i = 0; i < messagesSent(); ++i) {
-        uint16_t f; uint8_t o; Bytes pp; sentMessage(i, &f, &o, &pp);
-        if (f != 0xC02) continue;
-        if (pp == rowsPayload(0x41, "Second", FKombiList::kTitleUnits)) sawSecond = true;
-        if (pp == rowsPayload(0x41, "WRONG", FKombiList::kTitleUnits)) sawWrong = true;
-    }
-    assert(sawSecond && !sawWrong);
+    usleep(100 * 1000);
+    assert(rowsWithTitle(mark, "Second") == 1);
+    // The old title comes back for a moment and the new one returns: the old one never reaches the cluster.
+    mark = messagesSent();
+    list.update("First", FKombiList::kStatePlaying);
+    usleep(100 * 1000);
+    list.update("Second", FKombiList::kStatePlaying);
+    usleep(400 * 1000);
+    assert(rowsWithTitle(mark, "First") == 0 && rowsWithTitle(mark, "Second") == 0);   // nothing changed on screen
+    // An empty title in a gap between tracks does not close the pop-up; the next title goes up at once.
+    mark = messagesSent();
+    list.update("", FKombiList::kStatePlaying);
+    usleep(100 * 1000);
+    list.update("Third", FKombiList::kStatePlaying);
+    usleep(100 * 1000);
+    assert(!clearedSince(mark) && rowsWithTitle(mark, "Third") == 1);
+    // A real return to the previous title (the driver went back a track) shows, at most a window late.
+    mark = messagesSent();
+    list.update("Second", FKombiList::kStatePlaying);
+    usleep(150 * 1000);
+    assert(rowsWithTitle(mark, "Second") == 0);            // held: < 300 ms after "Third" went up
+    usleep(300 * 1000);
+    assert(rowsWithTitle(mark, "Second") == 1);
+    // An empty title that stays closes the pop-up once the window has passed.
+    mark = messagesSent();
+    list.update("", FKombiList::kStatePlaying);
+    usleep(150 * 1000);
+    assert(!clearedSince(mark));
+    usleep(300 * 1000);
+    assert(clearedSince(mark));
     list.stop();
     setenv("NBT_F_KOMBI_LIST_TITLE_SETTLE_MS", "0", 1);    // restore for anything after
 }

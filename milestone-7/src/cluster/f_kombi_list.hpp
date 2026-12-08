@@ -66,9 +66,10 @@ public:
     // Android Auto's play state as the phone reports it (audio/media_state.hpp MediaState::state), and how long a pause
     // still counts as "Android Auto is the source" (NBT_F_KOMBI_LIST_PAUSED_MS, 0 = only while playing).
     enum { kStateStopped = 1, kStatePlaying = 2, kStatePaused = 3, kDefaultPausedMs = 30000 };
-    // How long a new title must hold before it reaches the cluster. The phone streams brief wrong titles during a
-    // skip (YT Music sends the title field ahead of the artist/album), and without this the pop-up flashes each one.
-    // NBT_F_KOMBI_LIST_TITLE_SETTLE_MS overrides it; 0 = off (apply at once, the old behaviour).
+    // Title settle window. A new title goes up at once, but two kinds of change must hold for this long first: a
+    // return to the title shown just before, within the window after it changed (during a skip the phone can send the
+    // old title again for a moment), and an empty title (a gap between tracks). So a skip shows the new title as soon
+    // as it comes and the old one never flashes back. NBT_F_KOMBI_LIST_TITLE_SETTLE_MS overrides it; 0 = off.
     enum { kDefaultTitleSettleMs = 400 };
 
     FKombiList();
@@ -120,6 +121,7 @@ private:
     static void regTramp(const std::vector<most::RegistryEntry>& reg, void* self);
     bool activeLocked() const;
     bool showableLocked(uint32_t now) const;
+    void settleTitleLocked(uint32_t now);   // pendingTitle_ -> title_ when the settle rules allow it
 
     mutable pthread_mutex_t mu_;
     pthread_t thread_;
@@ -130,9 +132,11 @@ private:
     uint16_t dst_;          // where the lists go: the registry's KOMBI, else kKombi
     bool running_, stop_;
     std::string title_;     // the title shown on the cluster (committed once it has settled)
-    std::string pendingTitle_;  // the latest title the phone reported, not yet settled
+    std::string pendingTitle_;  // the latest title the phone reported (equal to title_ once it is used)
+    std::string prevTitle_;     // the title shown before title_: a quick return to it waits for the window
     uint32_t titleSeenAtMs_;    // when pendingTitle_ last changed
-    uint32_t titleSettleMs_;    // how long pendingTitle_ must hold before it becomes title_ (0 = at once)
+    uint32_t titleShownAtMs_;   // when title_ last changed
+    uint32_t titleSettleMs_;    // the settle window (0 = every title at once)
     unsigned state_;        // the phone's play state (kState*)
     uint32_t pausedAtMs_;   // when it went to paused
     uint32_t pausedMs_;     // how long a pause still counts (NBT_F_KOMBI_LIST_PAUSED_MS)
