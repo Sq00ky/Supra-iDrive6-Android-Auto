@@ -85,6 +85,9 @@ void farPicture(const hudterm::ShapeSpec& next, const hudterm::HudProfile& p, co
 // BMW's lanes on field f's lane buffers; false (nothing drawn) as for hud_bmw.hpp bmwLanes.
 bool hudLanes(const std::vector<AaLane>& lanes, const hudterm::HudFarField& f, hudterm::Picture& pic);
 
+// The calls that take the far view off the HUD (empty without a complete far panel).
+std::vector<hudterm::Call> farLeaveCalls(const hudterm::HudProfile& p);
+
 class Hud6waDisplay : public ClusterDisplay {
 public:
     enum { kClearWaitMs = 3000 };
