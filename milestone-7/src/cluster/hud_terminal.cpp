@@ -703,10 +703,9 @@ void Core::onNav(const most::View& m, uint32_t now) {
         snprintf(why, sizeof(why), "factory navigation: %04X->%04X %03X %s %s(%X) len %u", m.src, m.dst, m.fkt,
                  fktName(m.fkt), most::opName(m.op), m.op, (unsigned)m.len);
         refresh(why, now);
-        if (status_ == kNavActive && warning() && ourFar_ && !cfg_.farLeave.empty()) {
-            leave_ = kLeaveHeld;
-            farTouched_ = false;
-        }
+        if (leave_ == kLeaveHeld) leave_ = kLeaveNone;   // a hold never outlasts its yield
+        farTouched_ = false;
+        if (status_ == kNavActive && warning() && ourFar_ && !cfg_.farLeave.empty()) leave_ = kLeaveHeld;
     }
     if (leave_ == kLeaveHeld && touchesFar(m)) farTouched_ = true;
 }
