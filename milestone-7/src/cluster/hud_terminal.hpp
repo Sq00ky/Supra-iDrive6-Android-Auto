@@ -68,6 +68,9 @@ namespace hudterm {
 enum Status { kOffline, kReady, kNavActive, kFailed };
 const char* statusName(Status s);
 
+enum FactoryRoute { kRouteUnknown = 0, kRouteNone, kRouteActive };
+const char* factoryRouteName(FactoryRoute r);
+
 struct Config {
     HandleSet handles;       // the only handles calls may use
     int navFrame;            // the factory navigation's frame instance: SetVisibility(navFrame, 0) ends a route
