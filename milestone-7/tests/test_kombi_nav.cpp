@@ -1200,6 +1200,34 @@ int main() {
         w.release();                                                  // a new Android Auto route takes over
         assert(!w.active());
     }
+    // release() hides the route from active() only; the raw state follows the log
+    {
+        FactoryRouteWatch w(0.5);
+        w.line("backlog", 0.0);
+        w.line("MARKER RouteGuidanceStarted", 1.0);
+        w.line("MARKER NaviRouteVisibleInMap sourceHandle = 2182", 1.0);
+        w.release();
+        assert(!w.active() && w.routeActive());
+        w.line("MapViewer: API call --> disable route: routeId 2182", 2.0);
+        assert(!w.active() && !w.routeActive());
+        w.line("MARKER RouteGuidanceStarted", 3.0);
+        w.release();
+        w.line("MARKER RouteGuidanceStarted", 4.0);
+        assert(w.active() && w.routeActive());
+    }
+    {
+        FactoryRouteWatch w(0.5);
+        assert(!w.settled(10.0));
+        w.line("x", 10.0);
+        assert(!w.settled(10.4) && w.settled(10.5));
+        w.restartSettle();
+        assert(!w.settled(11.0));
+    }
+    assert(factoryRouteState(false, true, true, true) == nbt::hudterm::kRouteUnknown);
+    assert(factoryRouteState(true, false, true, false) == nbt::hudterm::kRouteUnknown);
+    assert(factoryRouteState(true, true, false, false) == nbt::hudterm::kRouteUnknown);
+    assert(factoryRouteState(true, true, true, false) == nbt::hudterm::kRouteNone);
+    assert(factoryRouteState(true, true, true, true) == nbt::hudterm::kRouteActive);
     // the daemon runtime end to end: menu flag on, messages in, session end and unticking both clear, exit clears
     {
         FakeKombi k;

@@ -366,6 +366,7 @@ void FactoryRouteWatch::line(const char* s, double now) {
     if (now - t_first_ < settle_) return;             // the log's backlog dump, not live events
     if (strstr(s, "RouteGuidanceStarted")) {
         active_ = true;
+        released_ = false;
         route_[0] = 0;
         return;
     }
@@ -383,9 +384,15 @@ void FactoryRouteWatch::line(const char* s, double now) {
         size_t n = strlen(route_);
         if (!strncmp(p, route_, n) && !(p[n] >= '0' && p[n] <= '9')) {
             active_ = false;
+            released_ = false;
             route_[0] = 0;
         }
     }
+}
+
+hudterm::FactoryRoute factoryRouteState(bool yieldOn, bool watchRunning, bool settled, bool routeActive) {
+    if (!yieldOn || !watchRunning || !settled) return hudterm::kRouteUnknown;
+    return routeActive ? hudterm::kRouteActive : hudterm::kRouteNone;
 }
 
 // ---- KombiNav -----------------------------------------------------------------------------------------------------
