@@ -1045,7 +1045,7 @@ int main() {
     {
         Rig r;
         r.feed(oneL(7, "TEST ST", demoLanes(0), curPos(320, "0.2", 5)), 0.0);
-        r.core.yieldToFactory();
+        r.core.yieldToFactory("iDrive route active");
         size_t n = r.k.count();
         r.core.step(NULL, 5.0);
         assert(r.k.count() == n);
@@ -1104,8 +1104,8 @@ int main() {
         Rig r;
         r.feed(one(7, "TEST ST", curPos(800, "0.5", 5)), 0.0);
         assert(r.k.count() == 97);
-        r.core.yieldToFactory();
-        assert(!r.core.shown() && r.k.count() == 97);
+        r.core.yieldToFactory("iDrive route active");
+        assert(!r.core.shown() && r.k.count() == 97 && hasLog("YIELD (iDrive route active): stop writing, no cancel"));
         r.core.clear("exit");
         assert(r.k.count() == 97);
         r.feed(one(7, "TEST ST", curPos(700, "0.4", 5)), 3.0);
@@ -1199,6 +1199,28 @@ int main() {
         assert(w.active());
         w.release();                                                  // a new Android Auto route takes over
         assert(!w.active());
+    }
+    // release() hides the route from active() only; state() follows the log
+    {
+        using nbt::hudterm::kRouteUnknown; using nbt::hudterm::kRouteNone; using nbt::hudterm::kRouteActive;
+        FactoryRouteWatch w(0.5);
+        assert(w.state(10.0) == kRouteUnknown);
+        w.line("backlog", 10.0);
+        assert(w.state(10.4) == kRouteUnknown);
+        assert(w.state(10.5) == kRouteNone);
+        w.line("MARKER RouteGuidanceStarted", 11.0);
+        w.line("MARKER NaviRouteVisibleInMap sourceHandle = 2182", 11.0);
+        assert(w.state(11.0) == kRouteActive && w.active());
+        w.release();
+        assert(!w.active() && w.state(11.5) == kRouteActive);
+        w.line("MapViewer: API call --> disable route: routeId 2182", 12.0);
+        assert(!w.active() && w.state(12.0) == kRouteNone);
+        w.line("MARKER RouteGuidanceStarted", 13.0);
+        w.release();
+        w.line("MARKER RouteGuidanceStarted", 14.0);
+        assert(w.active() && w.state(14.0) == kRouteActive);
+        w.restartSettle();
+        assert(w.state(15.0) == kRouteUnknown);
     }
     // the daemon runtime end to end: menu flag on, messages in, session end and unticking both clear, exit clears
     {

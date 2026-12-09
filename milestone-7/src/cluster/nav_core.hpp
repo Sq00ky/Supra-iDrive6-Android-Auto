@@ -64,7 +64,7 @@ public:
     // Clears the arrow if we drew anything.
     void clear(const char* why);
     // An iDrive route is active: forget our state WITHOUT a cancel (the factory graph replaces ours).
-    void yieldToFactory();
+    void yieldToFactory(const char* why);
 
     bool shown() const { return has_shown_; }
     bool sentAny() const { return d_.sentAny(); }
@@ -141,14 +141,21 @@ private:
 class FactoryRouteWatch {
 public:
     explicit FactoryRouteWatch(double settle_s = 3.0) : settle_(settle_s) { reset(); }
-    void reset() { active_ = false; have_first_ = false; route_[0] = 0; }
+    void reset() { active_ = false; released_ = false; have_first_ = false; route_[0] = 0; }
     void restartSettle() { have_first_ = false; }        // the log was reopened: skip its backlog again
     void line(const char* s, double now);
-    bool active() const { return active_; }
-    void release() { active_ = false; route_[0] = 0; }   // a new Android Auto route takes over
+    bool active() const { return active_ && !released_; }
+    // The log's view (unaffected by release()); unknown until the backlog has settled.
+    hudterm::FactoryRoute state(double now) const {
+        if (!settled(now)) return hudterm::kRouteUnknown;
+        return active_ ? hudterm::kRouteActive : hudterm::kRouteNone;
+    }
+    void release() { released_ = true; }                 // a new Android Auto route takes over
 private:
+    bool settled(double now) const { return have_first_ && now - t_first_ >= settle_; }
     double settle_;
     bool active_;
+    bool released_;
     bool have_first_;
     double t_first_;
     char route_[24];

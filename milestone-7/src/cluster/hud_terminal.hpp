@@ -14,7 +14,8 @@
 // Status:
 //   kOffline    no MOST link, no registered address, or no host of 82/00 in the registry
 //   kReady      batches are sent
-//   kNavActive  the factory navigation is using the terminal: nothing is sent, and queued work is dropped
+//   kNavActive  the factory navigation is using the terminal: queued work is dropped, and nothing is sent but the
+//               native bars back and the far-view teardown
 //   kFailed     a call got no answer within the reply timeout, or an error answer: nothing is sent until reset(), the
 //               link comes back, or the host changes
 // Leaving kReady drops the batch in progress and the one queued, so on the way back to kReady the driver redraws its
@@ -42,6 +43,12 @@
 //   - quiet alone does not end a route: the navigation only sends on a change, so a parked car on a route is quiet too.
 //     So the navigation is over once no route is on screen and the terminal has been quiet for navQuietMs. Traffic that
 //     never draws (a set-up, a status) ends that way too.
+//   - a warning without a route (a speed camera: no route on iDrive, per KombiNav's route state) sends about every 6 s,
+//     so it counts as over after warnQuietMs (15 s) of quiet, when the profile has a far-view leave call. With our far
+//     view on top, farLeave goes out farLeaveHoldMs after the warning began, unless the navigation touched the far
+//     panel or an iDrive route started meanwhile; it is never waited for and never fails the terminal. A status
+//     notification (op Status, like the cluster's C01) is a plain yield: it neither makes a warning nor, with a far-view
+//     leave call, counts for a warning's quiet.
 //   - at start-up the navigation is taken to be idle: whether a route that is already running can be seen without
 //     traffic is a car test still to do. Its state is kept when the link drops (a route that ended meanwhile leaves us
 //     yielded until the next one ends, the safe side) and reset when the host changes.
@@ -60,6 +67,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nbt {
@@ -67,6 +75,9 @@ namespace hudterm {
 
 enum Status { kOffline, kReady, kNavActive, kFailed };
 const char* statusName(Status s);
+
+enum FactoryRoute { kRouteUnknown = 0, kRouteNone, kRouteActive };
+const char* factoryRouteName(FactoryRoute r);
 
 struct Config {
     HandleSet handles;       // the only handles calls may use
@@ -81,8 +92,16 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    uint16_t farFrame;       // the far-view panel's handle (0 = the profile has none)
+    std::vector<Call> farLeave;  // calls that take the far view off the HUD (empty = never)
+    uint32_t farLeaveHoldMs; // farLeave waits this long after the warning began; dropped if the far panel is touched
+                             // or a route is reported
+    uint32_t warnQuietMs;    // quiet before a factory warning without a route counts as finished
+    uint32_t warnLogMax;     // factory messages logged per warning
+    bool logCopies;          // also log the cluster's copies of our answers
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false), farFrame(0), farLeaveHoldMs(1000),
+               warnQuietMs(15000), warnLogMax(40), logCopies(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -114,6 +133,8 @@ struct TerminalStats {
     uint32_t calls, answers, copies, strays, navMsgs, timeouts, errors, lateErrors;
     uint32_t remeasures;     // the guidance moved (kGuidanceMovedFkt): the picture buffer asked again
     uint32_t slow;           // answers later than copyMs
+    uint32_t farLeaves, farLeavesSkipped;   // far-view teardowns sent, and held ones that did not go out
+    uint32_t warnings;       // factory warnings logged
 };
 
 class Core {
@@ -128,6 +149,8 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
+    void setFactoryRoute(FactoryRoute r, uint32_t now);
+    FactoryRoute factoryRoute() const { return factoryRoute_; }
 
     SubmitResult submit(const Batch& b, uint32_t now);
 
@@ -166,6 +189,7 @@ public:
 
 private:
     struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
+    enum LeaveState { kLeaveNone, kLeaveHeld, kLeaveSending };
 
     bool nativeReady() const;
     bool wantsNativeBars();
@@ -175,12 +199,23 @@ private:
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
     bool installNativeRestore();
+    void installBatch(const Batch& b);
+    void installFarLeave(uint32_t now);
+    void noteSent(const Call& c);
+    bool touchesFar(const most::View& m) const;
     bool nativeBarsHeld() const { return barsHidden_; }
     void dropWork(uint32_t now);
     void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
     void finishIfDone(uint32_t now);
+    void endLeave(const char* outcome, uint32_t now);
+    void warnBegin(uint32_t now);
+    void warnMessage(const most::View& m, uint32_t now);
+    void warnEnd(const char* why);
+    std::string warnPrefix(uint32_t now) const;
+    bool warning() const { return navActive_ && warnSeen_ && factoryRoute_ == kRouteNone && !yieldRoute_; }
+    uint32_t quietLeft(uint32_t now) const;   // until the yield counts as quiet, once no route is on screen
 
     Config cfg_;
     bool linkUp_;
@@ -188,6 +223,10 @@ private:
     bool failed_, navActive_, routeOn_;
     bool frameOff_;          // the navigation switched its frame off: only frame-on draws again until the release
     uint32_t lastNavMs_;
+    uint32_t navStartMs_;    // when the navigation took the terminal
+    FactoryRoute factoryRoute_;
+    bool yieldRoute_;        // an iDrive route was on at, or came during, this yield
+    bool warnSeen_;          // this yield had a message other than a status notification
     Status status_;
     bool changed_;
 
@@ -224,6 +263,16 @@ private:
     uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
+    bool ourFar_;            // our far view is on top, by the calls we sent
+    bool ourPanel1_;         // our panel 1 is on, by the calls we sent
+    LeaveState leave_;       // the far-view teardown: held until farLeaveHoldMs, then sending
+    bool farTouched_;        // the navigation used the far panel while the teardown was held
+    bool warnLog_;           // a factory warning is being logged
+    uint32_t warnStartMs_;   // when the warning began: the hold and the log count from it
+    uint32_t warnLastMs_;    // this yield's last message other than a status notification: a warning is quiet from it
+    uint32_t warnMsgs_, warnLongestGap_;
+    std::string leaveOutcome_;   // why the teardown in progress ended other than answered
+    std::vector<std::pair<uint16_t, uint32_t> > warnFkts_;   // messages per function, in order of first appearance
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.
@@ -274,6 +323,7 @@ public:
 
     SubmitResult submit(const Batch& b);
     void reset();
+    void setFactoryRoute(FactoryRoute r);
     Status status() const;
     uint32_t epoch() const;
     bool waiting(int slot) const;

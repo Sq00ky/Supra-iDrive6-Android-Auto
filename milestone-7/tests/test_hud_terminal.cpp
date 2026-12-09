@@ -591,6 +591,671 @@ static void testNavFinishes() {
     assert(k.status() == kNavActive);
 }
 
+// A factory warning without a route (no iDrive route, far-view leave call in the profile) sends about every 6 s: it is
+// over after warnQuietMs, not navQuietMs.
+static const uint16_t kFarFrame = 11;
+
+static Config warnConfig() {
+    Config c = config();
+    for (int h = kFarFrame; h <= 15; ++h) c.handles.allow(h);
+    c.farFrame = kFarFrame;
+    c.farLeave.push_back(Call(kSwitchVisibility, switchVisibility(kFarFrame, kFrame)));
+    c.farLeave.push_back(Call(kRemoveAllItems, removeAllItems(14)));
+    c.farLeave.push_back(Call(kRemoveAllItems, removeAllItems(15)));
+    c.farLeave.push_back(Call(kTextareaSetText, setText(12, "")));
+    c.farLeave.push_back(Call(kTextareaSetText, setText(13, "")));
+    return c;
+}
+
+static void startWarning(Core& k, uint32_t now) {
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire w = navTextAnswer(2, "");
+    k.onMessage(w.v, now);
+}
+
+// Our far view on top: SwitchVisibility(1 -> 11), sent and answered.
+static void showFar(Core& k, uint32_t now) {
+    Batch b("far");
+    b.add(kSwitchVisibility, switchVisibility(kFrame, kFarFrame));
+    assert(k.submit(b, now) == kQueued && pumpAnswered(k, now) == 1);
+}
+
+// Everything next() gives at `now`, after tick(now) as the send thread does it, unanswered.
+static std::vector<most::Msg> sendAll(Core& k, uint32_t now) {
+    std::vector<most::Msg> out;
+    most::Msg m;
+    k.tick(now);
+    while (k.next(now, m)) out.push_back(m);
+    return out;
+}
+
+static bool isFarLeave(const std::vector<most::Msg>& ms, const Config& c) {
+    if (ms.size() != c.farLeave.size()) return false;
+    for (size_t i = 0; i < ms.size(); ++i)
+        if (ms[i].fkt != c.farLeave[i].fkt || ms[i].data != c.farLeave[i].payload) return false;
+    return true;
+}
+
+static void answerAll(Core& k, const std::vector<most::Msg>& sent, uint32_t now) {
+    for (size_t i = 0; i < sent.size(); ++i) {
+        Wire a = answer(sent[i]);
+        k.onMessage(a.v, now);
+    }
+}
+
+static void copyAll(Core& k, const std::vector<most::Msg>& sent, uint32_t now) {
+    for (size_t i = 0; i < sent.size(); ++i) {
+        Wire cp = copyOf(sent[i]);
+        k.onMessage(cp.v, now);
+    }
+}
+
+// Ready, our far view up at 500, a warning from 1000: the teardown is due at 2000.
+static Core farWarningCore(const Config& c) {
+    Core k = readyCore(c);
+    showFar(k, 500);
+    startWarning(k, 1000);
+    return k;
+}
+
+static void testWarningQuiet() {
+    Core k = readyCore(warnConfig());
+    startWarning(k, 1000);
+    assert(k.status() == kNavActive);
+    k.tick(15999);
+    assert(k.status() == kNavActive);
+    assert(k.msUntilDeadline(1000) == 15000);
+    k.tick(16000);
+    assert(k.status() == kReady);
+
+    Wire a = navTextAnswer(2, ""), b = navTextAnswer(3, "");
+    k.onMessage(a.v, 20000);
+    k.onMessage(b.v, 26000);
+    k.tick(31000);
+    assert(k.status() == kNavActive);
+    k.tick(41000);
+    assert(k.status() == kReady);
+}
+
+static void testWarningWithFrameOnOff() {
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    k.onMessage(on.v, 1000);
+    k.tick(100000);
+    assert(k.status() == kNavActive);
+    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    k.onMessage(off.v, 100000);
+    k.tick(114999);
+    assert(k.status() == kNavActive);
+    k.tick(115000);
+    assert(k.status() == kReady);
+}
+
+static void testRouteKeepsFiveSeconds() {
+    const FactoryRoute routes[] = { kRouteActive, kRouteUnknown, kRouteNone };
+    for (int i = 0; i < 3; ++i) {
+        Config c = warnConfig();
+        if (routes[i] == kRouteNone) c.farLeave.clear();
+        Core k = readyCore(c);
+        k.setFactoryRoute(routes[i], 0);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000);
+        assert(k.status() == kNavActive);
+        k.tick(5999);
+        assert(k.status() == kNavActive);
+        assert(k.msUntilDeadline(1000) == 5000);
+        k.tick(6000);
+        assert(k.status() == kReady);
+    }
+}
+
+static void testKnownRouteEndKeepsFiveSeconds() {
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteActive, 0);
+    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    k.onMessage(on.v, 1000);
+    k.setFactoryRoute(kRouteNone, 1500);
+    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    k.onMessage(off.v, 2000);
+    k.tick(6999);
+    assert(k.status() == kNavActive);
+    k.tick(7000);
+    assert(k.status() == kReady);
+}
+
+static void testRouteSeenInWarningStaysFiveSeconds() {
+    Core k = readyCore(warnConfig());
+    startWarning(k, 1000);
+    k.setFactoryRoute(kRouteActive, 2000);
+    Wire w = navTextAnswer(3, "");
+    k.onMessage(w.v, 2500);
+    k.setFactoryRoute(kRouteNone, 3000);
+    k.tick(7499);
+    assert(k.status() == kNavActive);
+    k.tick(7500);
+    assert(k.status() == kReady);
+}
+
+static void testRouteDuringWarning() {
+    Core k = readyCore(warnConfig());
+    startWarning(k, 1000);
+    k.setFactoryRoute(kRouteActive, 2000);
+    k.tick(5999);
+    assert(k.status() == kNavActive);
+    k.tick(6000);
+    assert(k.status() == kReady);
+}
+
+// Captures what the code under test prints to stdout.
+struct Stdout {
+    int saved;
+    FILE* tmp;
+    Stdout() : saved(-1), tmp(NULL) {}
+    void start() {
+        fflush(stdout);
+        tmp = tmpfile();
+        saved = dup(fileno(stdout));
+        dup2(fileno(tmp), fileno(stdout));
+    }
+    std::string stop() {
+        fflush(stdout);
+        dup2(saved, fileno(stdout));
+        close(saved);
+        std::string s;
+        char buf[512];
+        rewind(tmp);
+        size_t r;
+        while ((r = fread(buf, 1, sizeof(buf), tmp)) > 0) s.append(buf, r);
+        fclose(tmp);
+        return s;
+    }
+};
+
+static bool has(const std::string& s, const char* t) { return s.find(t) != std::string::npos; }
+
+static int countOf(const std::string& s, const char* t) {
+    int n = 0;
+    for (size_t p = s.find(t); p != std::string::npos; p = s.find(t, p + 1)) ++n;
+    return n;
+}
+
+struct Capture {
+    Stdout out;
+    Capture() { out.start(); }
+    std::string end() { return out.stop(); }
+};
+
+static void testWarningLog() {
+    Config c = warnConfig();
+    Capture cap;
+    Core k = readyCore(c);
+    showFar(k, 500);
+    startWarning(k, 1000);
+    std::vector<most::Msg> sent = sendAll(k, 2000);
+    assert(isFarLeave(sent, c));
+    answerAll(k, sent, 2210);
+    std::vector<uint8_t> pot(7, 0);
+    pot[1] = 22;
+    Wire a = navTextAnswer(2, ""), b = navAnswer(kPotentiometerSetValue, pot);
+    k.onMessage(a.v, 7000);
+    k.onMessage(b.v, 13000);
+    k.tick(28000);
+    std::string s = cap.end();
+    assert(has(s, "(210 x2, 227 x1)"));
+    assert(has(s, "factory warning at "));
+    assert(has(s, "(car time), no iDrive route, ours: far view -> yield"));
+    assert(has(s, "+0 ms 0123->2033 210 TextareaSetText"));
+    assert(has(s, "+6000 ms "));
+    assert(has(s, "+1000 ms far view teardown sent (5 calls)"));
+    assert(has(s, "+1210 ms far view teardown answered"));
+    assert(countOf(s, "far view teardown ") == 2);
+    assert(has(s, "factory warning over at "));
+    assert(has(s, ": 12 s, 3 msgs"));
+    assert(has(s, "longest gap 6.0 s"));
+    assert(has(s, "end: quiet 15 s"));
+    assert(k.stats().warnings == 1);
+}
+
+static void testWarningLogCapsTextPayload() {
+    Capture cap;
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire w = navTextAnswer(2, "Secret");
+    k.onMessage(w.v, 1000);
+    std::string s = cap.end();
+    const size_t p = s.find("h2 len ");
+    assert(p != std::string::npos);
+    const std::string line = s.substr(p, s.find('\n', p) - p);
+    assert(has(line, ": 00 02 "));
+    assert(line.substr(line.find(':') + 1).size() == 3 * 3 + 4 && has(line, " \xE2\x80\xA6"));
+}
+
+static void testWarningLogCap() {
+    Config c = warnConfig();
+    c.warnLogMax = 2;
+    Capture cap;
+    Core k = readyCore(c);
+    startWarning(k, 1000);
+    for (int i = 1; i < 5; ++i) {
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000 + 1000 * i);
+    }
+    k.tick(20000);
+    std::string s = cap.end();
+    assert(countOf(s, " ms 0123->2033") == 2);
+    assert(countOf(s, "more messages counted, not logged") == 1);
+    assert(has(s, "5 msgs"));
+}
+
+static void testNoWarningLogForRoutes() {
+    const FactoryRoute routes[] = { kRouteActive, kRouteUnknown };
+    for (int i = 0; i < 2; ++i) {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        k.setFactoryRoute(routes[i], 0);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000);
+        k.tick(7000);
+        std::string s = cap.end();
+        assert(!has(s, "factory warning") && k.stats().warnings == 0);
+    }
+}
+
+static void testWarningLogEndsOnRoute() {
+    Capture cap;
+    Core k = readyCore(warnConfig());
+    startWarning(k, 1000);
+    k.setFactoryRoute(kRouteActive, 2000);
+    Wire w = navTextAnswer(3, "");
+    k.onMessage(w.v, 3000);
+    k.tick(8000);
+    std::string s = cap.end();
+    assert(has(s, "factory warning over at ") && has(s, "end: iDrive route"));
+    assert(countOf(s, " ms 0123->2033") == 1);
+    assert(countOf(s, "factory warning over") == 1);
+}
+
+static void testWarningLogEnds() {
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        startWarning(k, 1000);
+        k.setLink(false, 0, 2000);
+        k.setLink(true, kSelf, 3000);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 4000);
+        std::string s = cap.end();
+        assert(countOf(s, "factory warning at ") == 1 && k.stats().warnings == 1);
+    }
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        startWarning(k, 1000);
+        assert(k.claim(6000));
+        k.tick(7000);
+        std::string s = cap.end();
+        assert(has(s, "end: claimed by our guidance"));
+    }
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        startWarning(k, 1000);
+        k.setLink(false, 0, 2000);
+        std::string s = cap.end();
+        assert(has(s, "end: link") && countOf(s, "factory warning over") == 1);
+    }
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        k.setFactoryRoute(kRouteNone, 0);
+        Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+        Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+        k.onMessage(on.v, 1000);
+        k.onMessage(off.v, 2000);
+        k.tick(17000);
+        std::string s = cap.end();
+        assert(has(s, "end: quiet 15 s after frame off"));
+    }
+}
+
+static void testWarningLogTeardownOutcomes() {
+    Config c = warnConfig();
+    {
+        Capture cap;
+        Core k = readyCore(c);
+        showFar(k, 0);
+        startWarning(k, 2000);
+        Wire w = navAnswer(kRemoveAllItems, removeAllItems(14));
+        k.onMessage(w.v, 2500);
+        assert(sendAll(k, 3000).empty());
+        std::string s = cap.end();
+        assert(has(s, "+1000 ms far view teardown skipped: the navigation drew on the far panel"));
+    }
+    {
+        Capture cap;
+        Core k = farWarningCore(c);
+        std::vector<most::Msg> sent = sendAll(k, 2000);
+        std::vector<uint8_t> err;
+        putBe16(err, kFarFrame);
+        err.push_back(0x07);
+        Wire e(kHost, kSelf, sent[0].fkt, most::kOpErrorAck, err);
+        k.onMessage(e.v, 2100);
+        answerAll(k, std::vector<most::Msg>(sent.begin() + 1, sent.end()), 2100);
+        std::string s = cap.end();
+        assert(has(s, "far view teardown refused: ErrorAck(9) to 20E SwitchVisibility h11, not a failure"));
+        assert(countOf(s, "far view teardown ") == 2);
+    }
+    {
+        Capture cap;
+        Core k = farWarningCore(c);
+        assert(isFarLeave(sendAll(k, 2000), c));
+        k.tick(16000);
+        k.tick(16000 + c.replyMs);
+        std::string s = cap.end();
+        assert(has(s, "far view teardown timed out"));
+        assert(countOf(s, "far view teardown timed out") == 1 && !has(s, "teardown answered"));
+    }
+}
+
+static void testCopyLog() {
+    for (int on = 0; on < 2; ++on) {
+        Config c = config();
+        c.logCopies = on != 0;
+        Capture cap;
+        Core k = readyCore(c);
+        Batch b = batchOf(1);
+        assert(k.submit(b, 100) == kQueued);
+        most::Msg m;
+        assert(k.next(100, m));
+        Wire a = answer(m), cp = copyOf(m);
+        k.onMessage(a.v, 110);
+        k.onMessage(cp.v, 120);
+        std::string s = cap.end();
+        assert(has(s, "copy? ready ") == (on != 0));
+    }
+}
+
+// A warning with our far view on top: farLeave goes out after farLeaveHoldMs although the terminal yields.
+static void testFarLeaveOnWarning() {
+    Config c = warnConfig();
+    Core k = farWarningCore(c);
+    assert(k.status() == kNavActive);
+    assert(k.msUntilDeadline(1000) == 1000);
+    assert(sendAll(k, 1999).empty());
+    std::vector<most::Msg> sent = sendAll(k, 2000);
+    assert(isFarLeave(sent, c) && k.status() == kNavActive);
+    answerAll(k, sent, 2100);
+    copyAll(k, sent, 2100);
+    assert(k.stats().farLeaves == 1 && k.stats().farLeavesSkipped == 0 && !k.busy());
+    assert(k.status() == kNavActive && sendAll(k, 3000).empty());
+    k.tick(16000);
+    assert(k.status() == kReady);
+}
+
+// SetVisibility on the far panel counts like a switch: on puts our far view up, off takes it down.
+static void testFarLeaveFollowsSetVisibility() {
+    Config c = warnConfig();
+    for (int on = 0; on < 2; ++on) {
+        Core k = readyCore(c);
+        if (!on) showFar(k, 0);
+        Batch b("far panel");
+        b.add(kSetVisibility, setVisibility(kFarFrame, on != 0));
+        assert(k.submit(b, 0) == kQueued && pumpAnswered(k, 0) == 1);
+        startWarning(k, 2000);
+        assert(sendAll(k, 3000).size() == (on ? c.farLeave.size() : 0u));
+    }
+}
+
+// No teardown with an iDrive route, an unknown route state, our far view not on top, or no farLeave.
+static void testFarLeaveNotWhen() {
+    for (int i = 0; i < 4; ++i) {
+        Config c = warnConfig();
+        if (i == 3) c.farLeave.clear();
+        Core k = readyCore(c);
+        if (i != 2) showFar(k, 500);
+        k.setFactoryRoute(i == 0 ? kRouteActive : i == 1 ? kRouteUnknown : kRouteNone, 0);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000);
+        assert(k.status() == kNavActive);
+        assert(sendAll(k, 2000).empty() && sendAll(k, 5000).empty());
+        assert(k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 0);
+    }
+}
+
+// The navigation touching the far panel, or an iDrive route, within the hold: no teardown. Our far view goes up more
+// than copyMs before, so the navigation's SwitchVisibility(1, 11) is not taken for the copy of ours.
+static void testFarLeaveSkippedWhenNavUsesPanel11() {
+    for (int i = 0; i < 3; ++i) {
+        Config c = warnConfig();
+        Core k = readyCore(c);
+        showFar(k, 0);
+        startWarning(k, 2000);
+        if (i == 0) {
+            Wire w = navAnswer(kRemoveAllItems, removeAllItems(14));
+            k.onMessage(w.v, 2500);
+        } else if (i == 1) {
+            Wire w = navAnswer(kSwitchVisibility, switchVisibility(kFrame, kFarFrame));
+            k.onMessage(w.v, 2500);
+        } else {
+            k.setFactoryRoute(kRouteActive, 2500);
+        }
+        assert(sendAll(k, 3000).empty() && sendAll(k, 4000).empty());
+        assert(k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 1 && k.status() == kNavActive);
+    }
+    Config c = warnConfig();
+    c.farLeaveHoldMs = c.warnQuietMs + 1000;                  // the yield ends within the hold
+    Core k = readyCore(c);
+    showFar(k, 0);
+    startWarning(k, 2000);
+    k.tick(2000 + c.warnQuietMs);
+    assert(k.status() == kReady);
+    assert(sendAll(k, 2000 + c.farLeaveHoldMs).empty());
+    assert(k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 1);
+}
+
+// A hold that outlasts its yield ends with it: a later warning without our far view up tears nothing down.
+static void testFarLeaveHoldEndsWithYield() {
+    Config c = warnConfig();
+    c.farLeaveHoldMs = c.warnQuietMs + 5000;
+    Core k = readyCore(c);
+    showFar(k, 0);
+    startWarning(k, 2000);
+    k.tick(2000 + c.warnQuietMs);
+    assert(k.status() == kReady);
+    Batch near("near");
+    near.add(kSwitchVisibility, switchVisibility(kFarFrame, kFrame));
+    assert(k.submit(near, 17500) == kQueued && pumpAnswered(k, 17500) == 1);
+    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    k.onMessage(on.v, 19500);                                 // a warning that draws: it holds the HUD
+    assert(k.status() == kNavActive);
+    assert(sendAll(k, 2000 + c.farLeaveHoldMs).empty() && sendAll(k, 19500 + c.farLeaveHoldMs).empty());
+    assert(k.status() == kNavActive && k.stats().farLeaves == 0);
+}
+
+// An error answer, or none at all, to the teardown never fails the terminal, also once the yield is over.
+static void testFarLeaveNeverFails() {
+    Config c = warnConfig();
+    {
+        Core k = farWarningCore(c);
+        std::vector<most::Msg> sent = sendAll(k, 2000);
+        assert(isFarLeave(sent, c));
+        std::vector<uint8_t> err;
+        putBe16(err, kFarFrame);
+        err.push_back(0x07);
+        Wire e(kHost, kSelf, sent[0].fkt, most::kOpErrorAck, err);
+        k.onMessage(e.v, 2100);
+        assert(k.status() == kNavActive);
+        answerAll(k, std::vector<most::Msg>(sent.begin() + 1, sent.end()), 2100);
+        assert(k.status() == kNavActive && !k.busy() && k.stats().farLeaves == 1);
+        k.tick(16000);
+        assert(k.status() == kReady);
+    }
+    {
+        Core k = farWarningCore(c);
+        assert(isFarLeave(sendAll(k, 2000), c));
+        k.tick(12000);
+        assert(k.status() == kNavActive);
+        k.tick(16000);
+        assert(k.status() == kReady);
+        k.tick(16000 + c.replyMs);
+        assert(k.status() == kReady && k.stats().timeouts == 5 && !k.busy());
+    }
+    {
+        Core k = farWarningCore(c);
+        k.tick(2000);
+        most::Msg m;
+        assert(k.next(2000, m) && m.fkt == kSwitchVisibility);
+        k.sendFailed(2000);                                   // the client refused it: the teardown is given up
+        assert(k.status() == kNavActive && !k.busy() && !k.next(2000, m));
+    }
+}
+
+// The buffer measurement waits for the teardown, so a refused send of it is never taken for the teardown's.
+static void testFarLeaveBeforeMeasurement() {
+    Config c = warnConfig();
+    c.measureHandle = 5;
+    Core k = readyCore(c);
+    most::Msg m;
+    assert(k.next(0, m) && m.fkt == kGetSize);
+    Wire size = answer(m);
+    k.onMessage(size.v, 0);
+    showFar(k, 500);
+    startWarning(k, 1000);
+    assert(isFarLeave(sendAll(k, 2000), c));
+    k.tick(16000);
+    assert(k.status() == kReady && k.measuring() && !k.next(16000, m));
+    k.tick(16001);                                            // the unanswered teardown times out
+    assert(k.next(16001, m) && m.fkt == kGetSize);
+}
+
+// A link drop or a host change drops the teardown, held or sending; the next warning tears down as usual.
+static void testFarLeaveDroppedOnLinkOrHost() {
+    Config c = warnConfig();
+    for (int i = 0; i < 4; ++i) {
+        const bool sending = (i & 1) != 0, host = (i & 2) != 0;
+        Core k = farWarningCore(c);
+        if (sending) assert(isFarLeave(sendAll(k, 2000), c));
+        const uint32_t t = sending ? 2100 : 1500;
+        if (host) {
+            k.setHost(0x0124, t);
+            k.setHost(kHost, t + 100);
+        } else {
+            k.setLink(false, 0, t);
+            k.setLink(true, kSelf, t + 100);
+        }
+        assert(k.status() == (host ? kReady : kNavActive));
+        assert(sendAll(k, 2500).empty() && !k.busy() && k.stats().farLeaves == (sending ? 1u : 0u));
+        k.tick(16000);
+        assert(k.status() == kReady);
+        showFar(k, 17000);
+        startWarning(k, 18000);
+        assert(isFarLeave(sendAll(k, 19000), c) && k.stats().farLeaves == (sending ? 2u : 1u));
+    }
+}
+
+// The cluster's copies of the answers to our teardown are ours: the warning's quiet runs from its last own message.
+static void testFarLeaveCopiesAreOurs() {
+    Config c = warnConfig();
+    Core k = farWarningCore(c);
+    std::vector<most::Msg> sent = sendAll(k, 2000);
+    assert(isFarLeave(sent, c));
+    const TerminalStats before = k.stats();
+    copyAll(k, sent, 2100);
+    answerAll(k, sent, 2100);
+    assert(k.stats().navMsgs == before.navMsgs && k.stats().copies == before.copies + 5 && !k.busy());
+    k.tick(15999);
+    assert(k.status() == kNavActive);
+    k.tick(16000);
+    assert(k.status() == kReady);
+}
+
+// Our switch to the far view went out, its batch was dropped unfinished: the next warning still takes it down.
+static void testFarLeaveAfterDroppedEntry() {
+    Config c = warnConfig();
+    c.maxInFlight = 3;
+    Core k = readyCore(c);
+    Batch b("far enter");
+    b.add(kSwitchVisibility, switchVisibility(kFrame, kFarFrame));
+    for (int i = 0; i < 20; ++i) b.add(kSetFillColor, setFillColor(5, (uint8_t)i));
+    assert(k.submit(b, 500) == kQueued);
+    most::Msg m;
+    for (int i = 0; i < 3; ++i) assert(k.next(500, m));
+    assert(!k.next(500, m));
+    startWarning(k, 1000);
+    assert(k.status() == kNavActive && !k.busy());
+    std::vector<most::Msg> sent;
+    for (uint32_t t = 2000; t < 2010; ++t) {
+        std::vector<most::Msg> now = sendAll(k, t);
+        answerAll(k, now, t);
+        sent.insert(sent.end(), now.begin(), now.end());
+    }
+    assert(isFarLeave(sent, c) && k.stats().farLeaves == 1 && k.status() == kNavActive && !k.busy());
+}
+
+// The cluster's status notification to the navigation (C01, about every 9 s on some drives).
+static Wire navStatus() {
+    std::vector<uint8_t> p;
+    p.push_back(0x5c);
+    p.push_back(0x68);
+    return Wire(kHost, kNav, 0xC01, most::kOpStatus, p);
+}
+
+// Status notifications alone are a plain yield: 5 s each, no teardown, no warning log.
+static void testStatusIsNoWarning() {
+    Config c = warnConfig();
+    Capture cap;
+    Core k = readyCore(c);
+    showFar(k, 500);
+    k.setFactoryRoute(kRouteNone, 0);
+    const uint32_t at[] = { 1000, 10000, 19000 };
+    for (int i = 0; i < 3; ++i) {
+        Wire w = navStatus();
+        k.onMessage(w.v, at[i]);
+        assert(k.status() == kNavActive && k.msUntilDeadline(at[i]) == c.navQuietMs);
+        assert(sendAll(k, at[i] + c.navQuietMs - 1).empty() && k.status() == kNavActive);
+        assert(sendAll(k, at[i] + c.navQuietMs).empty() && k.status() == kReady);
+    }
+    std::string s = cap.end();
+    assert(!has(s, "factory warning") && !has(s, "teardown"));
+    assert(k.stats().warnings == 0 && k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 0);
+}
+
+// A status yield turns into a warning at the first other message: hold, log and quiet count from it, and later status
+// notifications are logged but neither move the release nor count for the duration or the gaps.
+static void testStatusThenWarning() {
+    Config c = warnConfig();
+    Capture cap;
+    Core k = readyCore(c);
+    showFar(k, 500);
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire st = navStatus();
+    k.onMessage(st.v, 1000);
+    assert(sendAll(k, 2999).empty() && k.status() == kNavActive);
+    Wire w = navTextAnswer(2, "");
+    k.onMessage(w.v, 3000);
+    assert(k.msUntilDeadline(3000) == c.farLeaveHoldMs);
+    assert(sendAll(k, 3999).empty());
+    std::vector<most::Msg> sent = sendAll(k, 4000);
+    assert(isFarLeave(sent, c));
+    answerAll(k, sent, 4100);
+    copyAll(k, sent, 4100);
+    k.onMessage(st.v, 10000);
+    assert(k.msUntilDeadline(10000) == 8000);
+    k.onMessage(st.v, 16000);
+    assert(k.msUntilDeadline(16000) == 2000);
+    k.tick(17999);
+    assert(k.status() == kNavActive);
+    k.tick(18000);
+    assert(k.status() == kReady);
+    std::string s = cap.end();
+    assert(countOf(s, "factory warning at ") == 1 && k.stats().warnings == 1 && k.stats().farLeaves == 1);
+    assert(has(s, "+0 ms 0123->2033 210 TextareaSetText"));
+    assert(has(s, "+1000 ms far view teardown sent (5 calls)"));
+    assert(has(s, "+7000 ms 0123->2033 C01 ") && has(s, "+13000 ms 0123->2033 C01 "));
+    assert(has(s, ": 0 s, 3 msgs (210 x1, C01 x2), longest gap 0.0 s, end: quiet 15 s"));
+}
+
 // A navigation gone quiet with its route still on screen (CarPlay Advanced after its session ended mid-route) holds the
 // HUD for good on its own; a new guidance of ours may take it once it has been quiet for navQuietMs. One still drawing
 // keeps it, and drawing again takes it back.
@@ -1112,6 +1777,32 @@ int main() {
     testNavTakeoverMidBatch();
     testNavFinishes();
     testNavClaim();
+    testWarningQuiet();
+    testWarningWithFrameOnOff();
+    testRouteKeepsFiveSeconds();
+    testRouteDuringWarning();
+    testKnownRouteEndKeepsFiveSeconds();
+    testRouteSeenInWarningStaysFiveSeconds();
+    testWarningLog();
+    testWarningLogCapsTextPayload();
+    testWarningLogCap();
+    testNoWarningLogForRoutes();
+    testWarningLogEndsOnRoute();
+    testWarningLogEnds();
+    testWarningLogTeardownOutcomes();
+    testCopyLog();
+    testFarLeaveOnWarning();
+    testFarLeaveFollowsSetVisibility();
+    testFarLeaveNotWhen();
+    testFarLeaveSkippedWhenNavUsesPanel11();
+    testFarLeaveHoldEndsWithYield();
+    testFarLeaveNeverFails();
+    testFarLeaveBeforeMeasurement();
+    testFarLeaveDroppedOnLinkOrHost();
+    testFarLeaveCopiesAreOurs();
+    testFarLeaveAfterDroppedEntry();
+    testStatusIsNoWarning();
+    testStatusThenWarning();
     testNavWithoutRoute();
     testCleanUpAfterFrameOff();
     testLateErrorAfterTakeover();

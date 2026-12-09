@@ -211,12 +211,20 @@ JunctionColours Hud6waDisplay::colours() const {
     return c;
 }
 
+std::vector<Call> farLeaveCalls(const HudProfile& p) {
+    std::vector<Call> v;
+    if (!hasFarPanel(p)) return v;
+    v.push_back(Call(kSwitchVisibility, switchVisibility(p.farFrame, p.frame)));
+    v.push_back(Call(kRemoveAllItems, removeAllItems(p.farA)));
+    v.push_back(Call(kRemoveAllItems, removeAllItems(p.farB)));
+    v.push_back(Call(kTextareaSetText, setText(p.farDistance, "")));
+    v.push_back(Call(kTextareaSetText, setText(p.farUnit, "")));
+    return v;
+}
+
 void Hud6waDisplay::appendFarLeave(Batch& b) const {
-    b.add(kSwitchVisibility, switchVisibility(p_.farFrame, p_.frame));
-    b.add(kRemoveAllItems, removeAllItems(p_.farA));
-    b.add(kRemoveAllItems, removeAllItems(p_.farB));
-    b.add(kTextareaSetText, setText(p_.farDistance, ""));
-    b.add(kTextareaSetText, setText(p_.farUnit, ""));
+    const std::vector<Call> v = farLeaveCalls(p_);
+    for (size_t i = 0; i < v.size(); ++i) b.add(v[i].fkt, v[i].payload);
 }
 
 Batch Hud6waDisplay::pictureBatch(const char* label, const Picture& pic, const HudTexts& t, bool emptyRoute,
