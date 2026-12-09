@@ -233,6 +233,37 @@ static void testLeaveReadyRestoresBars() {
     assert(c.status()==kNavActive&&!c.busy());
     puts("  leaving ready: the strips go back, and a refused restore is dropped instead of failing the terminal");
 }
+// A warning with the strips hidden and our far view on top: the strips go back first, then the far-view teardown,
+// neither cutting into the other.
+static void testFarLeaveWithNativeRestore() {
+    Config cfg=config();cfg.farFrame=11;
+    cfg.farLeave.push_back(Call(kSwitchVisibility,switchVisibility(11,1)));
+    cfg.farLeave.push_back(Call(kRemoveAllItems,removeAllItems(14)));
+    cfg.farLeave.push_back(Call(kRemoveAllItems,removeAllItems(15)));
+    cfg.farLeave.push_back(Call(kTextareaSetText,setText(12,"")));
+    cfg.farLeave.push_back(Call(kTextareaSetText,setText(13,"")));
+    Core c(cfg);ready(c);ask(c);feed(c,size(),1);assert(draw(c)==2);
+    Batch far("far");far.add(kSwitchVisibility,switchVisibility(1,11));
+    assert(c.submit(far,30)==kQueued);assert(drain(c,30)==0);
+    c.setFactoryRoute(kRouteNone,0);
+    std::vector<uint8_t> warn=setText(2,"");warn.resize(3);
+    feed(c,incoming(kTextareaSetText,most::kOpResultAck,warn,nav),1000);assert(c.status()==kNavActive);
+    most::Msg m,restore[2];bool native;
+    c.tick(1000);
+    for(int i=0;i<2;++i) {
+        assert(c.next(1000,restore[i],&native)&&native&&restore[i].data==setVisibility(21+i,true));
+        restore[i].src=self;assert(c.nativeSendAllowed(restore[i],c.nativeGeneration(),1000));
+    }
+    assert(!c.next(1000,m));
+    c.tick(2000);assert(!c.next(2000,m)); // the hold is over, but the restore waits for its answers
+    for(int i=0;i<2;++i)feed(c,incoming(kSetVisibility,most::kOpResultAck,restore[i].data),2500);
+    c.tick(2500);
+    for(size_t i=0;i<cfg.farLeave.size();++i) {
+        assert(c.next(2500,m,&native)&&!native&&m.fkt==cfg.farLeave[i].fkt&&m.data==cfg.farLeave[i].payload);
+    }
+    assert(!c.next(2500,m)&&c.status()==kNavActive&&c.stats().farLeaves==1);
+    puts("  far view teardown: the strips go back first, then the teardown, neither cutting into the other");
+}
 static void testPinnedRedraw() {
     for(int pinned=0;pinned<2;++pinned)for(int media=0;media<2;++media) {
         if(pinned){setenv("NBT_HUD_CANVAS","0 0 125 76",1);setenv("NBT_HUD_GLYPH","37 23 82 68",1);}
@@ -367,4 +398,4 @@ static void testStopRestoresBars() {
     fake_dsi::setRequestHook(0,0);
     puts("  stop: the hidden native strips are put back before the send thread goes");
 }
-int main(){testProof();testResetAndWhitelist();testNewIdentityNeedsFrame();testSendWaitClock();testLateNativeCopies();testReplyBarrierWithNativeBars();testF15DoesNotEnableNativeBars();testPinnedRedraw();testClearRestoresBars();testFrameOffRestoresBars();testLeaveReadyRestoresBars();testStopRestoresBars();testLockedSend();testRegistrationProof();puts("native HUD bars: PASS");}
+int main(){testProof();testResetAndWhitelist();testNewIdentityNeedsFrame();testSendWaitClock();testLateNativeCopies();testReplyBarrierWithNativeBars();testF15DoesNotEnableNativeBars();testPinnedRedraw();testClearRestoresBars();testFrameOffRestoresBars();testLeaveReadyRestoresBars();testFarLeaveWithNativeRestore();testStopRestoresBars();testLockedSend();testRegistrationProof();puts("native HUD bars: PASS");}

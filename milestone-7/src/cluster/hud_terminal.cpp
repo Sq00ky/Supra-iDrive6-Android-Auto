@@ -67,8 +67,15 @@ Core::Core(const Config& cfg)
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
-      textRefusals_(0), lastRefusedText_(0) {
+      textRefusals_(0), lastRefusedText_(0), ourFar_(false), ourPanel1_(false), leave_(kLeaveNone), farTouched_(false) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
+    for (size_t i = 0; i < cfg_.farLeave.size(); ++i)
+        if (!callOk(cfg_.farLeave[i], cfg_.handles)) {
+            printf("[HudTerm] far view teardown call %s breaks a limit: no teardown\n",
+                   describeCall(cfg_.farLeave[i]).c_str());
+            cfg_.farLeave.clear();
+            break;
+        }
     memset(&stats_, 0, sizeof(stats_));
 }
 
@@ -122,6 +129,58 @@ void Core::requestNativeRestore(uint32_t now) {
     if (!barsHidden_) return;
     restoreDue_ = true;
     if (!haveCurrent_ && inFlight_.empty() && pending_.empty()) installNativeRestore();
+}
+
+// Once the hold is over: the teardown, unless the navigation used the far panel meanwhile; never into a batch under way.
+void Core::installFarLeave(uint32_t now) {
+    if (leave_ != kLeaveHeld || left(navStartMs_, cfg_.farLeaveHoldMs, now) > 0) return;
+    if (farTouched_) {
+        skipFarLeave();
+        return;
+    }
+    if (haveCurrent_ || !inFlight_.empty()) return;
+    Batch b("far view leave");
+    for (size_t i = 0; i < cfg_.farLeave.size(); ++i)
+        b.add(cfg_.farLeave[i].fkt, cfg_.farLeave[i].payload, cfg_.farLeave[i].afterReplies, true);
+    current_ = b;
+    haveCurrent_ = true;
+    nextCall_ = 0;
+    batchStartMs_ = 0;
+    leave_ = kLeaveSending;
+    ++stats_.batches;
+    ++stats_.farLeaves;
+}
+
+void Core::skipFarLeave() {
+    leave_ = kLeaveNone;
+    ++stats_.farLeavesSkipped;
+}
+
+// What our sent calls leave on show. The teardown gives panel 1 back to the navigation, not to us.
+void Core::noteSent(const Call& c) {
+    const int frame = cfg_.navFrame;
+    if (c.fkt == kSwitchVisibility) {
+        const uint16_t from = c.handle(), to = rdBe16(&c.payload[2]);
+        if (cfg_.farFrame && to == cfg_.farFrame) {
+            ourFar_ = true;
+            ourPanel1_ = false;
+        }
+        if (cfg_.farFrame && from == cfg_.farFrame) ourFar_ = false;
+        if (frame > 0 && to == frame) ourPanel1_ = leave_ != kLeaveSending;
+    } else if (c.fkt == kSetVisibility && frame > 0 && c.handle() == frame) {
+        ourPanel1_ = c.payload[2] != 0;
+    }
+}
+
+// A navigation message on the far panel: its frame, a handle of the teardown, or a switch to the far panel.
+bool Core::touchesFar(const most::View& m) const {
+    if (m.len < 2) return false;
+    const uint16_t h = rdBe16(m.data);
+    if (h == cfg_.farFrame || (m.fkt == kSwitchVisibility && m.len >= 4 && rdBe16(m.data + 2) == cfg_.farFrame))
+        return true;
+    for (size_t i = 0; i < cfg_.farLeave.size(); ++i)
+        if (cfg_.farLeave[i].handle() == h) return true;
+    return false;
 }
 
 // Reads the batch that just finished: was our panel switched on (hide the strips again) and was it switched off (give
@@ -183,6 +242,7 @@ void Core::dropWork(uint32_t now) {
     current_ = Batch();
     currentNative_ = false;
     sendingRestore_ = false;
+    leave_ = kLeaveNone;
     ownFrameOn_ = false;
     pending_.clear();
     nextCall_ = 0;
@@ -233,6 +293,7 @@ void Core::refresh(const char* why, uint32_t now) {
     if (status_ == kReady) ++epoch_;          // what we drew may be gone or overdrawn: the driver redraws
     if (s != kReady) dropWork(now);
     if (s == kReady && cfg_.measureHandle && !haveSize_) measureDue_ = true;   // ask the buffer size once we can send
+    if (s == kReady && leave_ == kLeaveHeld) skipFarLeave();   // the yield ended within the hold
     if (status_ == kReady && s != kReady) {
         measureInFlight_ = measureLate_ = false;   // a pending measure is dropped; re-ask later
         if (barsHidden_ && s != kFailed) restoreDue_ = true;   // leaving ready with the strips hidden: give them back
@@ -289,6 +350,7 @@ void Core::setHost(uint16_t host, uint32_t now) {
     navActive_ = false;
     routeOn_ = false;
     frameOff_ = false;
+    ourFar_ = ourPanel1_ = false;
     recent_.clear();
     dropWork(now);
     dropped_.clear();                          // answers from the old host are not ours to match
@@ -302,6 +364,12 @@ void Core::reset(uint32_t now) {
     if (!failed_) return;
     failed_ = false;
     refresh("reset", now);
+}
+
+void Core::setFactoryRoute(FactoryRoute r, uint32_t now) {
+    (void)now;
+    factoryRoute_ = r;
+    if (r == kRouteActive && leave_ == kLeaveHeld) skipFarLeave();
 }
 
 SubmitResult Core::submit(const Batch& b, uint32_t) {
@@ -390,12 +458,13 @@ bool Core::merge(Batch& into, const Batch& b) {
 
 bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (native) *native = false;
-    // A restore we owe (a frame-off, a detach, stop()) is the one batch that also goes out while the terminal is not
-    // ready. It never displaces drawing or the buffer measurement, is never waited for, and a refused send is not a
-    // failure (#346 review).
+    // A restore we owe (a frame-off, a detach, stop()) and the far-view teardown are the batches that also go out while
+    // the terminal is not ready, one after the other. Neither displaces drawing or the buffer measurement, is waited
+    // for, or fails the terminal on a refused send (#346 review).
     if (status_ != kReady && restoreDue_ && !haveCurrent_ && inFlight_.empty()) installNativeRestore();
+    installFarLeave(now);
     const bool restoring = currentNative_ && sendingRestore_;
-    if (status_ != kReady && !restoring) return false;
+    if (status_ != kReady && !restoring && leave_ != kLeaveSending) return false;
     if (inFlight_.size() >= cfg_.maxInFlight) return false;
     // The one-shot buffer measurement goes first, ahead of any drawing and outside inFlight_: its answer is captured in
     // onAnswer, also a late one (tick() only notes the timeout), and no answer never fails the terminal. recent_.add so
@@ -441,7 +510,10 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     f.sentMs = now;
     f.allowTimeout = c.allowTimeout;
     inFlight_.push_back(f);
-    if (!currentNative_) recent_.add(c.fkt, f.handle, now);
+    if (!currentNative_) {
+        recent_.add(c.fkt, f.handle, now);
+        noteSent(c);
+    }
     if (native) *native = currentNative_;
     ++stats_.calls;
     return true;
@@ -451,6 +523,12 @@ void Core::sendFailed(uint32_t now) {
     if (sendingRestore_) {                      // a restore the client refused: give up on it, never fail the terminal
         currentNative_ = false;
         sendingRestore_ = false;
+        nextCall_ = current_.calls.size();
+        finishIfDone(now);
+        return;
+    }
+    if (leave_ == kLeaveSending) {              // a teardown call the client refused: give up on the teardown
+        if (!inFlight_.empty()) inFlight_.pop_back();
         nextCall_ = current_.calls.size();
         finishIfDone(now);
         return;
@@ -465,13 +543,15 @@ void Core::finishIfDone(uint32_t now) {
         printf("[HudTerm] batch '%s': %u calls answered in %u ms\n", current_.label.c_str(),
                (unsigned)current_.calls.size(), now - batchStartMs_);
     const bool wasRestore = sendingRestore_;
+    const bool wasLeave = leave_ == kLeaveSending;
+    if (wasLeave) leave_ = kLeaveNone;
     sendingHide_ = false;
-    bool wantsBars = !currentNative_ && !wasRestore && wantsNativeBars();
+    bool wantsBars = !currentNative_ && !wasRestore && !wasLeave && wantsNativeBars();
     bool bars = nativeReady() && wantsBars;
     currentNative_ = false;
     sendingRestore_ = false;
     // Our own frame went off in the batch that just finished: the cluster's strips are its own again (#346 review).
-    if (!wasRestore && barsHidden_ && frameOffSeen_) restoreDue_ = true;
+    if (!wasRestore && !wasLeave && barsHidden_ && frameOffSeen_) restoreDue_ = true;
     if (bars) {
         Batch b("native bars");
         // Manual hide permissions retain their original path; do not duplicate them.
@@ -575,6 +655,11 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
                          matched ? "" : " (matches no call in flight)");
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
+        if (matched && leave_ == kLeaveSending) {      // every call in flight is the teardown's
+            printf("[HudTerm] %s: far view teardown, not a failure\n", why);
+            finishIfDone(now);
+            return;
+        }
         if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue)) {
             printf("[HudTerm] %s: %s refused, guidance kept\n", why,
                    m.fkt == kTextareaSetText ? "text" : "distance bar");
@@ -621,13 +706,19 @@ void Core::onNav(const most::View& m, uint32_t now) {
     } else if (draws(m) && !frameOff_) {
         routeOn_ = true;
     }
-    if (navActive_) return;
-    navActive_ = true;
-    navStartMs_ = now;
-    char why[96];
-    snprintf(why, sizeof(why), "factory navigation: %04X->%04X %03X %s %s(%X) len %u", m.src, m.dst, m.fkt, fktName(m.fkt),
-             most::opName(m.op), m.op, (unsigned)m.len);
-    refresh(why, now);
+    if (!navActive_) {
+        navActive_ = true;
+        navStartMs_ = now;
+        char why[96];
+        snprintf(why, sizeof(why), "factory navigation: %04X->%04X %03X %s %s(%X) len %u", m.src, m.dst, m.fkt,
+                 fktName(m.fkt), most::opName(m.op), m.op, (unsigned)m.len);
+        refresh(why, now);
+        if (status_ == kNavActive && warning() && ourFar_ && !cfg_.farLeave.empty()) {
+            leave_ = kLeaveHeld;
+            farTouched_ = false;
+        }
+    }
+    if (leave_ == kLeaveHeld && touchesFar(m)) farTouched_ = true;
 }
 
 // The guidance moved between the HUD and the cluster, whose picture buffers differ: ask ImageGetSize again, ahead of
@@ -680,13 +771,15 @@ void Core::tick(uint32_t now) {
             fail(why, now);
             break;
         }
-        printf("[HudTerm] %s, skipped optional media text\n", why);
+        printf("[HudTerm] %s, skipped %s\n", why,
+               leave_ == kLeaveSending ? "far view teardown call" : "optional media text");
         inFlight_.erase(inFlight_.begin());
         f.sentMs = now;
         expireDropped(now);
         dropped_.push_back(f);
         finishIfDone(now);
     }
+    installFarLeave(now);
     if (navActive_ && !routeOn_ && left(lastNavMs_, navQuiet(), now) == 0) {
         navActive_ = false;
         frameOff_ = false;                     // the next drawing, frame-on seen or not, is a route again
@@ -703,6 +796,10 @@ uint32_t Core::msUntilDeadline(uint32_t now) const {
     if (navActive_ && !routeOn_) {
         uint32_t t = left(lastNavMs_, navQuiet(), now);
         if (t < d) d = t;
+    }
+    if (leave_ == kLeaveHeld) {   // past the hold it waits for a batch's answers, which wake the thread
+        uint32_t t = left(navStartMs_, cfg_.farLeaveHoldMs, now);
+        if (t > 0 && t < d) d = t;
     }
     return d;
 }

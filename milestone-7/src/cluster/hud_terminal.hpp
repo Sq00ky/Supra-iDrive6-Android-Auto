@@ -14,7 +14,8 @@
 // Status:
 //   kOffline    no MOST link, no registered address, or no host of 82/00 in the registry
 //   kReady      batches are sent
-//   kNavActive  the factory navigation is using the terminal: nothing is sent, and queued work is dropped
+//   kNavActive  the factory navigation is using the terminal: queued work is dropped, and nothing is sent but the
+//               native bars back and the far-view teardown
 //   kFailed     a call got no answer within the reply timeout, or an error answer: nothing is sent until reset(), the
 //               link comes back, or the host changes
 // Leaving kReady drops the batch in progress and the one queued, so on the way back to kReady the driver redraws its
@@ -43,7 +44,9 @@
 //     So the navigation is over once no route is on screen and the terminal has been quiet for navQuietMs. Traffic that
 //     never draws (a set-up, a status) ends that way too.
 //   - a warning without a route (a speed camera: no route on iDrive, per KombiNav's route state) sends about every 6 s,
-//     so it counts as over after warnQuietMs (15 s) of quiet, when the profile has a far-view leave call.
+//     so it counts as over after warnQuietMs (15 s) of quiet, when the profile has a far-view leave call. With our far
+//     view on top, farLeave goes out farLeaveHoldMs after the yield began, unless the navigation touched the far panel
+//     or an iDrive route started meanwhile; it is never waited for and never fails the terminal.
 //   - at start-up the navigation is taken to be idle: whether a route that is already running can be seen without
 //     traffic is a car test still to do. Its state is kept when the link drops (a route that ended meanwhile leaves us
 //     yielded until the next one ends, the safe side) and reset when the host changes.
@@ -126,6 +129,7 @@ struct TerminalStats {
     uint32_t calls, answers, copies, strays, navMsgs, timeouts, errors, lateErrors;
     uint32_t remeasures;     // the guidance moved (kGuidanceMovedFkt): the picture buffer asked again
     uint32_t slow;           // answers later than copyMs
+    uint32_t farLeaves, farLeavesSkipped;   // far-view teardowns sent, and held ones that did not go out
 };
 
 class Core {
@@ -140,7 +144,7 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
-    void setFactoryRoute(FactoryRoute r, uint32_t now) { (void)now; factoryRoute_ = r; }
+    void setFactoryRoute(FactoryRoute r, uint32_t now);
     FactoryRoute factoryRoute() const { return factoryRoute_; }
 
     SubmitResult submit(const Batch& b, uint32_t now);
@@ -180,6 +184,7 @@ public:
 
 private:
     struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
+    enum LeaveState { kLeaveNone, kLeaveHeld, kLeaveSending };
 
     bool nativeReady() const;
     bool wantsNativeBars();
@@ -189,6 +194,10 @@ private:
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
     bool installNativeRestore();
+    void installFarLeave(uint32_t now);
+    void skipFarLeave();
+    void noteSent(const Call& c);
+    bool touchesFar(const most::View& m) const;
     bool nativeBarsHeld() const { return barsHidden_; }
     void dropWork(uint32_t now);
     void expireDropped(uint32_t now);
@@ -242,6 +251,10 @@ private:
     uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
+    bool ourFar_;            // our far view is on top, by the calls we sent
+    bool ourPanel1_;         // our panel 1 is on, by the calls we sent
+    LeaveState leave_;       // the far-view teardown: held until farLeaveHoldMs, then sending
+    bool farTouched_;        // the navigation used the far panel while the teardown was held
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.
