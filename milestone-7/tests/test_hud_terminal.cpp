@@ -798,6 +798,25 @@ static void testFarLeaveSkippedWhenNavUsesPanel11() {
     assert(k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 1);
 }
 
+// A hold that outlasts its yield ends with it: a later warning without our far view up tears nothing down.
+static void testFarLeaveHoldEndsWithYield() {
+    Config c = warnConfig();
+    c.farLeaveHoldMs = c.warnQuietMs + 5000;
+    Core k = readyCore(c);
+    showFar(k, 0);
+    startWarning(k, 2000);
+    k.tick(2000 + c.warnQuietMs);
+    assert(k.status() == kReady);
+    Batch near("near");
+    near.add(kSwitchVisibility, switchVisibility(kFarFrame, kFrame));
+    assert(k.submit(near, 17500) == kQueued && pumpAnswered(k, 17500) == 1);
+    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    k.onMessage(on.v, 19500);                                 // a warning that draws: it holds the HUD
+    assert(k.status() == kNavActive);
+    assert(sendAll(k, 2000 + c.farLeaveHoldMs).empty() && sendAll(k, 19500 + c.farLeaveHoldMs).empty());
+    assert(k.status() == kNavActive && k.stats().farLeaves == 0);
+}
+
 // An error answer, or none at all, to the teardown never fails the terminal, also once the yield is over.
 static void testFarLeaveNeverFails() {
     Config c = warnConfig();
@@ -1447,6 +1466,7 @@ int main() {
     testFarLeaveFollowsSetVisibility();
     testFarLeaveNotWhen();
     testFarLeaveSkippedWhenNavUsesPanel11();
+    testFarLeaveHoldEndsWithYield();
     testFarLeaveNeverFails();
     testFarLeaveBeforeMeasurement();
     testFarLeaveDroppedOnLinkOrHost();
