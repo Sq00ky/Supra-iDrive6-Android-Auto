@@ -36,6 +36,15 @@ const char* statusName(Status s) {
     return "?";
 }
 
+const char* factoryRouteName(FactoryRoute r) {
+    switch (r) {
+        case kRouteUnknown: return "route unknown";
+        case kRouteNone: return "no iDrive route";
+        case kRouteActive: return "iDrive route";
+    }
+    return "?";
+}
+
 const char* submitResultName(SubmitResult r) {
     switch (r) {
         case kQueued: return "queued";
