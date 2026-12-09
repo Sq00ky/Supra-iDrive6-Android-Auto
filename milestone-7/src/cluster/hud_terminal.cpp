@@ -385,6 +385,7 @@ void Core::refresh(const char* why, uint32_t now) {
     Status s = (!linkUp_ || !self_ || !host_) ? kOffline : failed_ ? kFailed
              : navActive_ ? kNavActive : kReady;
     if (s == status_) return;
+    const bool wasReady = status_ == kReady;
     printf("[HudTerm] %s -> %s (%s)\n", statusName(status_), statusName(s), why);
     if (status_ == kNavActive && warnLog_) {
         char end[32];
@@ -401,7 +402,7 @@ void Core::refresh(const char* why, uint32_t now) {
     }
     status_ = s;
     changed_ = true;
-    if (s == kNavActive && warning()) warnBegin(now);
+    if (s == kNavActive && wasReady && warning()) warnBegin(now);
 }
 
 void Core::fail(const char* why, uint32_t now) {
@@ -623,7 +624,7 @@ void Core::sendFailed(uint32_t now) {
         currentNative_ = false;
         sendingRestore_ = false;
         nextCall_ = current_.calls.size();
-        if (leave_ == kLeaveSending) leaveOutcome_ = "send refused";
+        if (leave_ == kLeaveSending && leaveOutcome_.empty()) leaveOutcome_ = "send refused";
         finishIfDone(now);
         return;
     }
@@ -848,6 +849,7 @@ void Core::guidanceMoved(const most::View& m) {
 // screen or not. One still drawing keeps it, and drawing again takes it back.
 bool Core::claim(uint32_t now) {
     if (navActive_ && left(lastNavMs_, cfg_.navQuietMs, now) == 0) {
+        warnEnd("claimed by our guidance");
         navActive_ = false;
         routeOn_ = false;
         refresh("factory navigation quiet with its route on screen: our new guidance takes the HUD", now);

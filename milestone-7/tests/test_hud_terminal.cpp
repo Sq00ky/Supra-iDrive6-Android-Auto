@@ -838,6 +838,26 @@ static void testWarningLogEnds() {
         Core k = readyCore(warnConfig());
         startWarning(k, 1000);
         k.setLink(false, 0, 2000);
+        k.setLink(true, kSelf, 3000);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 4000);
+        std::string s = cap.end();
+        assert(countOf(s, "factory warning at ") == 1 && k.stats().warnings == 1);
+    }
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        startWarning(k, 1000);
+        assert(k.claim(6000));
+        k.tick(7000);
+        std::string s = cap.end();
+        assert(has(s, "end: claimed by our guidance"));
+    }
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        startWarning(k, 1000);
+        k.setLink(false, 0, 2000);
         std::string s = cap.end();
         assert(has(s, "end: link") && countOf(s, "factory warning over") == 1);
     }
