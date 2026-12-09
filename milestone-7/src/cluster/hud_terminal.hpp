@@ -92,7 +92,8 @@ struct Config {
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
     uint16_t farFrame;       // the far-view panel's handle (0 = the profile has none)
     std::vector<Call> farLeave;  // calls that take the far view off the HUD (empty = never)
-    uint32_t farLeaveHoldMs; // farLeave waits this long after the yield began; dropped if far panel touched or route on
+    uint32_t farLeaveHoldMs; // farLeave waits this long after the yield began; dropped if the far panel is touched or a
+                             // route is reported
     uint32_t warnQuietMs;    // quiet before a factory warning without a route counts as finished
     uint32_t warnLogMax;     // factory messages logged per warning
     bool logCopies;          // also log the cluster's copies of our answers
