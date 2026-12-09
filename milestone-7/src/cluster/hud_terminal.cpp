@@ -37,7 +37,7 @@ std::string describeMsg(const most::View& m) {
     }
     snprintf(b, sizeof(b), " len %u:", (unsigned)m.len);
     s += b;
-    const size_t cap = m.fkt == 0x210 ? 3 : 24;
+    const size_t cap = m.fkt == kTextareaSetText ? 3 : 24;
     for (size_t i = 0; i < m.len && i < cap; ++i) {
         snprintf(b, sizeof(b), " %02x", m.data[i]);
         s += b;
