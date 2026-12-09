@@ -144,7 +144,7 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
-    void setFactoryRoute(FactoryRoute r, uint32_t now);
+    void setFactoryRoute(FactoryRoute r, uint32_t now) { (void)now; factoryRoute_ = r; }
     FactoryRoute factoryRoute() const { return factoryRoute_; }
 
     SubmitResult submit(const Batch& b, uint32_t now);
@@ -194,8 +194,8 @@ private:
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
     bool installNativeRestore();
+    void installBatch(const Batch& b);
     void installFarLeave(uint32_t now);
-    void skipFarLeave();
     void noteSent(const Call& c);
     bool touchesFar(const most::View& m) const;
     bool nativeBarsHeld() const { return barsHidden_; }

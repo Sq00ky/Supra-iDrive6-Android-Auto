@@ -636,6 +636,28 @@ static bool isFarLeave(const std::vector<most::Msg>& ms, const Config& c) {
     return true;
 }
 
+static void answerAll(Core& k, const std::vector<most::Msg>& sent, uint32_t now) {
+    for (size_t i = 0; i < sent.size(); ++i) {
+        Wire a = answer(sent[i]);
+        k.onMessage(a.v, now);
+    }
+}
+
+static void copyAll(Core& k, const std::vector<most::Msg>& sent, uint32_t now) {
+    for (size_t i = 0; i < sent.size(); ++i) {
+        Wire cp = copyOf(sent[i]);
+        k.onMessage(cp.v, now);
+    }
+}
+
+// Ready, our far view up at 500, a warning from 1000: the teardown is due at 2000.
+static Core farWarningCore(const Config& c) {
+    Core k = readyCore(c);
+    showFar(k, 500);
+    startWarning(k, 1000);
+    return k;
+}
+
 static void testWarningQuiet() {
     Core k = readyCore(warnConfig());
     startWarning(k, 1000);
@@ -701,23 +723,32 @@ static void testRouteDuringWarning() {
 // A warning with our far view on top: farLeave goes out after farLeaveHoldMs although the terminal yields.
 static void testFarLeaveOnWarning() {
     Config c = warnConfig();
-    Core k = readyCore(c);
-    showFar(k, 500);
-    startWarning(k, 1000);
+    Core k = farWarningCore(c);
     assert(k.status() == kNavActive);
     assert(k.msUntilDeadline(1000) == 1000);
     assert(sendAll(k, 1999).empty());
     std::vector<most::Msg> sent = sendAll(k, 2000);
     assert(isFarLeave(sent, c) && k.status() == kNavActive);
-    for (size_t i = 0; i < sent.size(); ++i) {
-        Wire a = answer(sent[i]), cp = copyOf(sent[i]);
-        k.onMessage(a.v, 2100);
-        k.onMessage(cp.v, 2100);
-    }
+    answerAll(k, sent, 2100);
+    copyAll(k, sent, 2100);
     assert(k.stats().farLeaves == 1 && k.stats().farLeavesSkipped == 0 && !k.busy());
     assert(k.status() == kNavActive && sendAll(k, 3000).empty());
     k.tick(16000);
     assert(k.status() == kReady);
+}
+
+// SetVisibility on the far panel counts like a switch: on puts our far view up, off takes it down.
+static void testFarLeaveFollowsSetVisibility() {
+    Config c = warnConfig();
+    for (int on = 0; on < 2; ++on) {
+        Core k = readyCore(c);
+        if (!on) showFar(k, 0);
+        Batch b("far panel");
+        b.add(kSetVisibility, setVisibility(kFarFrame, on != 0));
+        assert(k.submit(b, 0) == kQueued && pumpAnswered(k, 0) == 1);
+        startWarning(k, 2000);
+        assert(sendAll(k, 3000).size() == (on ? c.farLeave.size() : 0u));
+    }
 }
 
 // No teardown with an iDrive route, an unknown route state, our far view not on top, or no farLeave.
@@ -762,17 +793,16 @@ static void testFarLeaveSkippedWhenNavUsesPanel11() {
     showFar(k, 0);
     startWarning(k, 2000);
     k.tick(2000 + c.warnQuietMs);
-    assert(k.status() == kReady && k.stats().farLeavesSkipped == 1);
-    assert(sendAll(k, 2000 + c.farLeaveHoldMs).empty() && k.stats().farLeaves == 0);
+    assert(k.status() == kReady);
+    assert(sendAll(k, 2000 + c.farLeaveHoldMs).empty());
+    assert(k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 1);
 }
 
 // An error answer, or none at all, to the teardown never fails the terminal, also once the yield is over.
 static void testFarLeaveNeverFails() {
     Config c = warnConfig();
     {
-        Core k = readyCore(c);
-        showFar(k, 500);
-        startWarning(k, 1000);
+        Core k = farWarningCore(c);
         std::vector<most::Msg> sent = sendAll(k, 2000);
         assert(isFarLeave(sent, c));
         std::vector<uint8_t> err;
@@ -781,15 +811,13 @@ static void testFarLeaveNeverFails() {
         Wire e(kHost, kSelf, sent[0].fkt, most::kOpErrorAck, err);
         k.onMessage(e.v, 2100);
         assert(k.status() == kNavActive);
-        for (size_t i = 1; i < sent.size(); ++i) k.onMessage(answer(sent[i]).v, 2100);
+        answerAll(k, std::vector<most::Msg>(sent.begin() + 1, sent.end()), 2100);
         assert(k.status() == kNavActive && !k.busy() && k.stats().farLeaves == 1);
         k.tick(16000);
         assert(k.status() == kReady);
     }
     {
-        Core k = readyCore(c);
-        showFar(k, 500);
-        startWarning(k, 1000);
+        Core k = farWarningCore(c);
         assert(isFarLeave(sendAll(k, 2000), c));
         k.tick(12000);
         assert(k.status() == kNavActive);
@@ -799,9 +827,7 @@ static void testFarLeaveNeverFails() {
         assert(k.status() == kReady && k.stats().timeouts == 5 && !k.busy());
     }
     {
-        Core k = readyCore(c);
-        showFar(k, 500);
-        startWarning(k, 1000);
+        Core k = farWarningCore(c);
         k.tick(2000);
         most::Msg m;
         assert(k.next(2000, m) && m.fkt == kSwitchVisibility);
@@ -810,17 +836,58 @@ static void testFarLeaveNeverFails() {
     }
 }
 
+// The buffer measurement waits for the teardown, so a refused send of it is never taken for the teardown's.
+static void testFarLeaveBeforeMeasurement() {
+    Config c = warnConfig();
+    c.measureHandle = 5;
+    Core k = readyCore(c);
+    most::Msg m;
+    assert(k.next(0, m) && m.fkt == kGetSize);
+    Wire size = answer(m);
+    k.onMessage(size.v, 0);
+    showFar(k, 500);
+    startWarning(k, 1000);
+    assert(isFarLeave(sendAll(k, 2000), c));
+    k.tick(16000);
+    assert(k.status() == kReady && k.measuring() && !k.next(16000, m));
+    k.tick(16001);                                            // the unanswered teardown times out
+    assert(k.next(16001, m) && m.fkt == kGetSize);
+}
+
+// A link drop or a host change drops the teardown, held or sending; the next warning tears down as usual.
+static void testFarLeaveDroppedOnLinkOrHost() {
+    Config c = warnConfig();
+    for (int i = 0; i < 4; ++i) {
+        const bool sending = (i & 1) != 0, host = (i & 2) != 0;
+        Core k = farWarningCore(c);
+        if (sending) assert(isFarLeave(sendAll(k, 2000), c));
+        const uint32_t t = sending ? 2100 : 1500;
+        if (host) {
+            k.setHost(0x0124, t);
+            k.setHost(kHost, t + 100);
+        } else {
+            k.setLink(false, 0, t);
+            k.setLink(true, kSelf, t + 100);
+        }
+        assert(k.status() == (host ? kReady : kNavActive));
+        assert(sendAll(k, 2500).empty() && !k.busy() && k.stats().farLeaves == (sending ? 1u : 0u));
+        k.tick(16000);
+        assert(k.status() == kReady);
+        showFar(k, 17000);
+        startWarning(k, 18000);
+        assert(isFarLeave(sendAll(k, 19000), c) && k.stats().farLeaves == (sending ? 2u : 1u));
+    }
+}
+
 // The cluster's copies of the answers to our teardown are ours: the warning's quiet runs from its last own message.
 static void testFarLeaveCopiesAreOurs() {
     Config c = warnConfig();
-    Core k = readyCore(c);
-    showFar(k, 500);
-    startWarning(k, 1000);
+    Core k = farWarningCore(c);
     std::vector<most::Msg> sent = sendAll(k, 2000);
     assert(isFarLeave(sent, c));
     const TerminalStats before = k.stats();
-    for (size_t i = 0; i < sent.size(); ++i) k.onMessage(copyOf(sent[i]).v, 2100);
-    for (size_t i = 0; i < sent.size(); ++i) k.onMessage(answer(sent[i]).v, 2100);
+    copyAll(k, sent, 2100);
+    answerAll(k, sent, 2100);
     assert(k.stats().navMsgs == before.navMsgs && k.stats().copies == before.copies + 5 && !k.busy());
     k.tick(15999);
     assert(k.status() == kNavActive);
@@ -845,12 +912,10 @@ static void testFarLeaveAfterDroppedEntry() {
     std::vector<most::Msg> sent;
     for (uint32_t t = 2000; t < 2010; ++t) {
         std::vector<most::Msg> now = sendAll(k, t);
-        for (size_t i = 0; i < now.size(); ++i) {
-            sent.push_back(now[i]);
-            k.onMessage(answer(now[i]).v, t);
-        }
+        answerAll(k, now, t);
+        sent.insert(sent.end(), now.begin(), now.end());
     }
-    assert(isFarLeave(sent, c) && k.stats().farLeaves == 1 && k.status() == kNavActive);
+    assert(isFarLeave(sent, c) && k.stats().farLeaves == 1 && k.status() == kNavActive && !k.busy());
 }
 
 // A navigation gone quiet with its route still on screen (CarPlay Advanced after its session ended mid-route) holds the
@@ -1379,9 +1444,12 @@ int main() {
     testRouteKeepsFiveSeconds();
     testRouteDuringWarning();
     testFarLeaveOnWarning();
+    testFarLeaveFollowsSetVisibility();
     testFarLeaveNotWhen();
     testFarLeaveSkippedWhenNavUsesPanel11();
     testFarLeaveNeverFails();
+    testFarLeaveBeforeMeasurement();
+    testFarLeaveDroppedOnLinkOrHost();
     testFarLeaveCopiesAreOurs();
     testFarLeaveAfterDroppedEntry();
     testNavWithoutRoute();
