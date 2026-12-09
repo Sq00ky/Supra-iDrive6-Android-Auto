@@ -2215,8 +2215,8 @@ static void onConnectionTable(const nbt::most::View& m, void*) {
     const bool playing = g_media.state == 2;   // 2 = playing
     pthread_mutex_unlock(&g_mediaMutex);
     if (nbt::sourceWatchOnC03(g_srcWatch, m.len ? m.data : NULL, m.len, playing)) {
-        printf("[Source] another audio source took the speakers (ConnId 0x%X) while Android Auto was playing -> "
-               "pausing the phone\n", (unsigned)nbt::audibleConnId(m.len ? m.data : NULL, m.len));
+        printf("[Source] Android Auto (ConnId 0x%X) left the audio connection table while it was playing -> "
+               "pausing the phone\n", (unsigned)nbt::kBrowserEntConn);
         sendMediaKey(nbt::AAK_MEDIA_PAUSE, "source switch away from Android Auto");
     }
 }
