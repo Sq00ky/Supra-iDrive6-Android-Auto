@@ -1013,6 +1013,10 @@ void HudTerminal::reset() {
 
 void HudTerminal::setFactoryRoute(FactoryRoute r) {
     pthread_mutex_lock(&lock_);
+    if (core_.factoryRoute() == r) {
+        pthread_mutex_unlock(&lock_);
+        return;
+    }
     core_.setFactoryRoute(r, nowMs());
     wake();
     pthread_mutex_unlock(&lock_);

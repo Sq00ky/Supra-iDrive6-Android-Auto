@@ -213,7 +213,7 @@ JunctionColours Hud6waDisplay::colours() const {
 
 std::vector<Call> farLeaveCalls(const HudProfile& p) {
     std::vector<Call> v;
-    if (!(p.farFrame && p.farA && p.farB && p.farDistance && p.farUnit)) return v;
+    if (!hasFarPanel(p)) return v;
     v.push_back(Call(kSwitchVisibility, switchVisibility(p.farFrame, p.frame)));
     v.push_back(Call(kRemoveAllItems, removeAllItems(p.farA)));
     v.push_back(Call(kRemoveAllItems, removeAllItems(p.farB)));
