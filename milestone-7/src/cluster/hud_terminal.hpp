@@ -92,7 +92,7 @@ struct Config {
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
     uint16_t farFrame;       // the far-view panel's handle (0 = the profile has none)
     std::vector<Call> farLeave;  // calls that take the far view off the HUD (empty = never)
-    uint32_t farLeaveHoldMs; // the factory's frame must stay off this long before farLeave is sent
+    uint32_t farLeaveHoldMs; // farLeave waits this long after the yield began; dropped if far panel touched or route on
     uint32_t warnQuietMs;    // quiet before a factory warning without a route counts as finished
     uint32_t warnLogMax;     // factory messages logged per warning
     bool logCopies;          // also log the cluster's copies of our answers
@@ -211,7 +211,7 @@ private:
     void warnMessage(const most::View& m, uint32_t now);
     void warnEnd(const char* why);
     std::string warnPrefix(uint32_t now) const;
-    bool warning() const { return navActive_ && factoryRoute_ == kRouteNone; }
+    bool warning() const { return navActive_ && factoryRoute_ == kRouteNone && !yieldRoute_; }
     uint32_t navQuiet() const { return warning() && !cfg_.farLeave.empty() ? cfg_.warnQuietMs : cfg_.navQuietMs; }
 
     Config cfg_;
@@ -222,6 +222,7 @@ private:
     uint32_t lastNavMs_;
     uint32_t navStartMs_;    // when the navigation took the terminal
     FactoryRoute factoryRoute_;
+    bool yieldRoute_;        // an iDrive route was on at, or came during, this yield
     Status status_;
     bool changed_;
 

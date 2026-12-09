@@ -85,8 +85,12 @@ void farPicture(const hudterm::ShapeSpec& next, const hudterm::HudProfile& p, co
 // BMW's lanes on field f's lane buffers; false (nothing drawn) as for hud_bmw.hpp bmwLanes.
 bool hudLanes(const std::vector<AaLane>& lanes, const hudterm::HudFarField& f, hudterm::Picture& pic);
 
+// Whether the profile has a complete far panel.
+inline bool hasFarPanel(const hudterm::HudProfile& p) {
+    return p.farFrame && p.farA && p.farB && p.farDistance && p.farUnit;
+}
+
 // The calls that take the far view off the HUD (empty without a complete far panel).
-inline bool hasFarPanel(const hudterm::HudProfile& p) { return p.farFrame && p.farA && p.farB && p.farDistance && p.farUnit; }
 std::vector<hudterm::Call> farLeaveCalls(const hudterm::HudProfile& p);
 
 class Hud6waDisplay : public ClusterDisplay {
