@@ -64,7 +64,7 @@ public:
     // Clears the arrow if we drew anything.
     void clear(const char* why);
     // An iDrive route is active: forget our state WITHOUT a cancel (the factory graph replaces ours).
-    void yieldToFactory();
+    void yieldToFactory(const char* why);
 
     bool shown() const { return has_shown_; }
     bool sentAny() const { return d_.sentAny(); }

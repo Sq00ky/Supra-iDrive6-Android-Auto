@@ -136,7 +136,7 @@ struct Golden {
     }
     void yield() {
         out.push_back("yield to factory");
-        core.yieldToFactory();
+        core.yieldToFactory("iDrive route active");
         after();
     }
     void resetStop() {

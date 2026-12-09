@@ -2977,7 +2977,7 @@ static void testCoreIdle() {
 
     core.idle("Other Song", 22);                                  // the factory navigation takes the panel
     assert(core.idleShown() && port.batches.size() == 6);
-    core.yieldToFactory();
+    core.yieldToFactory("iDrive route active");
     assert(!core.idleShown() && !core.sentAny() && port.batches.size() == 6);
 
     port.st = kFailed;                                            // a failed terminal stops it, as for a maneuver
@@ -4215,6 +4215,17 @@ static void testFarCore() {
     a.step_s = 45;
     ct.step(&a, 1);
     assert(ct.shown() && !t.farShown());
+}
+
+static void testFarLeaveCalls() {
+    std::vector<Call> v = kombinav::farLeaveCalls(k6wa);
+    assert(v.size() == 5);
+    assert(v[0].fkt == kSwitchVisibility && v[0].payload == switchVisibility(11, 1));
+    assert(v[1].fkt == kRemoveAllItems && v[1].payload == removeAllItems(14));
+    assert(v[2].fkt == kRemoveAllItems && v[2].payload == removeAllItems(15));
+    assert(v[3].fkt == kTextareaSetText && v[3].payload == setText(12, ""));
+    assert(v[4].fkt == kTextareaSetText && v[4].payload == setText(13, ""));
+    assert(kombinav::farLeaveCalls(k6waF15).empty() && kombinav::farLeaveCalls(k6waF30).empty());
 }
 
 static void testFarPanel11() {
@@ -5510,6 +5521,7 @@ int main() {
     testFarDriver();
     testJunctionTiming();
     testFarCore();
+    testFarLeaveCalls();
     testFarPanel11();
     testBmwRoundabout();
     testBmwNearTurns();

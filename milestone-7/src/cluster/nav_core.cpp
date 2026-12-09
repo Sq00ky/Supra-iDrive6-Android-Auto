@@ -354,8 +354,8 @@ void Core::clear(const char* why) {
     forget();
 }
 
-void Core::yieldToFactory() {
-    if (has_shown_ || d_.sentAny()) log("YIELD (iDrive route active): stop writing, no cancel");
+void Core::yieldToFactory(const char* why) {
+    if (has_shown_ || d_.sentAny()) log("YIELD (%s): stop writing, no cancel", why);
     forget();
 }
 
@@ -584,6 +584,8 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         c.logBatches = !shadow_;
         // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
         c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
+        c.farFrame = p.farFrame;
+        if (!shadow_) c.farLeave = farLeaveCalls(p);
         c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
         if (p.panelBeforeText) {
             settings_.show_departure = true;
@@ -894,7 +896,10 @@ void KombiNav::tick(double now) {
         }
     }
     markShown(core_->shown() || core_->sentAny());
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
+    if (!enabled_ && !media_enabled_ && !clock_enabled_) {
+        if (terminal_) terminal_->setFactoryRoute(hudterm::kRouteUnknown);
+        return;
+    }
     if (yield_enabled_) startWatch(now);
 
     NavMessages m;
@@ -932,22 +937,26 @@ void KombiNav::tick(double now) {
 
     bool guidance = enabled_ && m.guidanceActive();   // with the arrows off, only the idle text is ours
     bool factory = false;
+    bool idriveRoute = false;
+    hudterm::FactoryRoute route = hudterm::kRouteUnknown;
     if (yield_enabled_) {
         pthread_mutex_lock(&watch_mu_);
-        factory = watch_.active();
+        if (watch_pid_ > 0) route = watch_.state(now);
+        factory = idriveRoute = watch_.active();
         if (factory && guidance && m.has_status && !prev_guidance_) {
             watch_.release();
-            factory = false;
+            factory = idriveRoute = false;
             printf("[KombiNav] iDrive-route yield released: new Android Auto route\n");
         }
         pthread_mutex_unlock(&watch_mu_);
     }
     if (m.has_status) prev_guidance_ = guidance;
+    if (terminal_) terminal_->setFactoryRoute(route);
     // The cluster's own transport sees the factory navigation drawing (the 6WA): never optional, and released only by
     // the navigation finishing, not by a new Android Auto route.
     if (display_->factoryActive()) factory = true;
     if (factory) {
-        core_->yieldToFactory();
+        core_->yieldToFactory(idriveRoute ? "iDrive route active" : "factory navigation on the HUD");
         markShown(false, true);
         return;
     }

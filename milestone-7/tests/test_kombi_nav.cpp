@@ -1045,7 +1045,7 @@ int main() {
     {
         Rig r;
         r.feed(oneL(7, "TEST ST", demoLanes(0), curPos(320, "0.2", 5)), 0.0);
-        r.core.yieldToFactory();
+        r.core.yieldToFactory("iDrive route active");
         size_t n = r.k.count();
         r.core.step(NULL, 5.0);
         assert(r.k.count() == n);
@@ -1104,12 +1104,19 @@ int main() {
         Rig r;
         r.feed(one(7, "TEST ST", curPos(800, "0.5", 5)), 0.0);
         assert(r.k.count() == 97);
-        r.core.yieldToFactory();
+        r.core.yieldToFactory("iDrive route active");
         assert(!r.core.shown() && r.k.count() == 97);
         r.core.clear("exit");
         assert(r.k.count() == 97);
         r.feed(one(7, "TEST ST", curPos(700, "0.4", 5)), 3.0);
         assert(r.k.count() == 97 + 97);
+    }
+    // a factory navigation on the HUD: the yield line names its source
+    {
+        Rig r;
+        r.feed(one(7, "TEST ST", curPos(800, "0.5", 5)), 0.0);
+        r.core.yieldToFactory("factory navigation on the HUD");
+        assert(hasLog("YIELD (factory navigation on the HUD): stop writing, no cancel") && !r.core.shown());
     }
     // approach by distance: a far maneuver is hidden until within the limit; distance text <= 3 characters
     {
