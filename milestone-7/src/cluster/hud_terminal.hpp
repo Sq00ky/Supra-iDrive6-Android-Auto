@@ -140,8 +140,8 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
-    void setFactoryRoute(FactoryRoute r, uint32_t now) { (void)now; route_ = r; }
-    FactoryRoute factoryRoute() const { return route_; }
+    void setFactoryRoute(FactoryRoute r, uint32_t now) { (void)now; factoryRoute_ = r; }
+    FactoryRoute factoryRoute() const { return factoryRoute_; }
 
     SubmitResult submit(const Batch& b, uint32_t now);
 
@@ -195,7 +195,7 @@ private:
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
     void finishIfDone(uint32_t now);
-    bool warning() const { return navActive_ && route_ == kRouteNone; }
+    bool warning() const { return navActive_ && factoryRoute_ == kRouteNone; }
     uint32_t navQuiet() const { return warning() && !cfg_.farLeave.empty() ? cfg_.warnQuietMs : cfg_.navQuietMs; }
 
     Config cfg_;
@@ -205,7 +205,7 @@ private:
     bool frameOff_;          // the navigation switched its frame off: only frame-on draws again until the release
     uint32_t lastNavMs_;
     uint32_t navStartMs_;    // when the navigation took the terminal
-    FactoryRoute route_;
+    FactoryRoute factoryRoute_;
     Status status_;
     bool changed_;
 
