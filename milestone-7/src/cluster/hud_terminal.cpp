@@ -61,7 +61,7 @@ const char* submitResultName(SubmitResult r) {
 Core::Core(const Config& cfg)
     : cfg_(cfg), linkUp_(false), self_(0), host_(0), failed_(false), navActive_(false), routeOn_(false),
       frameOff_(false),
-      lastNavMs_(0), status_(kOffline), changed_(false), haveCurrent_(false),
+      lastNavMs_(0), navStartMs_(0), route_(kRouteUnknown), status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
@@ -623,6 +623,7 @@ void Core::onNav(const most::View& m, uint32_t now) {
     }
     if (navActive_) return;
     navActive_ = true;
+    navStartMs_ = now;
     char why[96];
     snprintf(why, sizeof(why), "factory navigation: %04X->%04X %03X %s %s(%X) len %u", m.src, m.dst, m.fkt, fktName(m.fkt),
              most::opName(m.op), m.op, (unsigned)m.len);
@@ -686,7 +687,7 @@ void Core::tick(uint32_t now) {
         dropped_.push_back(f);
         finishIfDone(now);
     }
-    if (navActive_ && !routeOn_ && left(lastNavMs_, cfg_.navQuietMs, now) == 0) {
+    if (navActive_ && !routeOn_ && left(lastNavMs_, navQuiet(), now) == 0) {
         navActive_ = false;
         frameOff_ = false;                     // the next drawing, frame-on seen or not, is a route again
         refresh("factory navigation finished: no route on screen, then quiet", now);
@@ -700,7 +701,7 @@ uint32_t Core::msUntilDeadline(uint32_t now) const {
         if (t < d) d = t;
     }
     if (navActive_ && !routeOn_) {
-        uint32_t t = left(lastNavMs_, cfg_.navQuietMs, now);
+        uint32_t t = left(lastNavMs_, navQuiet(), now);
         if (t < d) d = t;
     }
     return d;
@@ -804,6 +805,13 @@ SubmitResult HudTerminal::submit(const Batch& b) {
 void HudTerminal::reset() {
     pthread_mutex_lock(&lock_);
     core_.reset(nowMs());
+    wake();
+    pthread_mutex_unlock(&lock_);
+}
+
+void HudTerminal::setFactoryRoute(FactoryRoute r) {
+    pthread_mutex_lock(&lock_);
+    core_.setFactoryRoute(r, nowMs());
     wake();
     pthread_mutex_unlock(&lock_);
 }
