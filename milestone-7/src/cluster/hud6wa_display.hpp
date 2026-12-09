@@ -86,6 +86,7 @@ void farPicture(const hudterm::ShapeSpec& next, const hudterm::HudProfile& p, co
 bool hudLanes(const std::vector<AaLane>& lanes, const hudterm::HudFarField& f, hudterm::Picture& pic);
 
 // The calls that take the far view off the HUD (empty without a complete far panel).
+inline bool hasFarPanel(const hudterm::HudProfile& p) { return p.farFrame && p.farA && p.farB && p.farDistance && p.farUnit; }
 std::vector<hudterm::Call> farLeaveCalls(const hudterm::HudProfile& p);
 
 class Hud6waDisplay : public ClusterDisplay {
@@ -160,7 +161,7 @@ private:
     // The far view is due for v with BMW's lanes to draw, and the far view with lanes (into pic) fits one batch.
     bool farLanesDue(const NavView& v, hudterm::Picture& pic) const;
     bool farPlainShown() const { return far_shown_ && !far_lanes_; }   // a far view without lanes is queued
-    bool hasFarPanel() const { return p_.farFrame && p_.farA && p_.farB && p_.farDistance && p_.farUnit; }
+    bool hasFarPanel() const { return kombinav::hasFarPanel(p_); }
     void appendFarLeave(hudterm::Batch& b) const;
     bool submit(const hudterm::Batch& b, hudterm::SubmitResult* r);
     // The look's own handles in b: the far view's, or the HUD field's lanes.

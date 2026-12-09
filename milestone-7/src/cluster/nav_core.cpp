@@ -896,11 +896,18 @@ void KombiNav::tick(double now) {
         }
     }
     markShown(core_->shown() || core_->sentAny());
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) {
-        if (terminal_) terminal_->setFactoryRoute(hudterm::kRouteUnknown);
-        return;
+    const bool active = enabled_ || media_enabled_ || clock_enabled_;
+    if (active && yield_enabled_) startWatch(now);
+    if (terminal_) {
+        hudterm::FactoryRoute route = hudterm::kRouteUnknown;
+        if (active && yield_enabled_ && watch_pid_ > 0) {
+            pthread_mutex_lock(&watch_mu_);
+            route = watch_.state(now);
+            pthread_mutex_unlock(&watch_mu_);
+        }
+        terminal_->setFactoryRoute(route);
     }
-    if (yield_enabled_) startWatch(now);
+    if (!active) return;
 
     NavMessages m;
     double last_msg;
@@ -937,26 +944,26 @@ void KombiNav::tick(double now) {
 
     bool guidance = enabled_ && m.guidanceActive();   // with the arrows off, only the idle text is ours
     bool factory = false;
-    bool idriveRoute = false;
-    hudterm::FactoryRoute route = hudterm::kRouteUnknown;
     if (yield_enabled_) {
         pthread_mutex_lock(&watch_mu_);
-        if (watch_pid_ > 0) route = watch_.state(now);
-        factory = idriveRoute = watch_.active();
+        factory = watch_.active();
         if (factory && guidance && m.has_status && !prev_guidance_) {
             watch_.release();
-            factory = idriveRoute = false;
+            factory = false;
             printf("[KombiNav] iDrive-route yield released: new Android Auto route\n");
         }
         pthread_mutex_unlock(&watch_mu_);
     }
     if (m.has_status) prev_guidance_ = guidance;
-    if (terminal_) terminal_->setFactoryRoute(route);
     // The cluster's own transport sees the factory navigation drawing (the 6WA): never optional, and released only by
     // the navigation finishing, not by a new Android Auto route.
-    if (display_->factoryActive()) factory = true;
+    const char* yieldWhy = "iDrive route active";
+    if (!factory && display_->factoryActive()) {
+        factory = true;
+        yieldWhy = "factory navigation on the HUD";
+    }
     if (factory) {
-        core_->yieldToFactory(idriveRoute ? "iDrive route active" : "factory navigation on the HUD");
+        core_->yieldToFactory(yieldWhy);
         markShown(false, true);
         return;
     }
