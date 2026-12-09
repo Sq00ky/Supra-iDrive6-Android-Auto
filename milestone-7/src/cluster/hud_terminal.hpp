@@ -42,6 +42,8 @@
 //   - quiet alone does not end a route: the navigation only sends on a change, so a parked car on a route is quiet too.
 //     So the navigation is over once no route is on screen and the terminal has been quiet for navQuietMs. Traffic that
 //     never draws (a set-up, a status) ends that way too.
+//   - a warning without a route (a speed camera: no route on iDrive, per KombiNav's route state) sends about every 6 s,
+//     so it counts as over after warnQuietMs (15 s) of quiet, when the profile has a far-view leave call.
 //   - at start-up the navigation is taken to be idle: whether a route that is already running can be seen without
 //     traffic is a car test still to do. Its state is kept when the link drops (a route that ended meanwhile leaves us
 //     yielded until the next one ends, the safe side) and reset when the host changes.
@@ -84,8 +86,15 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    uint16_t farFrame;       // the far-view panel's handle (0 = the profile has none)
+    std::vector<Call> farLeave;  // calls that take the far view off the HUD (empty = never)
+    uint32_t farLeaveHoldMs; // the factory's frame must stay off this long before farLeave is sent
+    uint32_t warnQuietMs;    // quiet before a factory warning without a route counts as finished
+    uint32_t warnLogMax;     // factory messages logged per warning
+    bool logCopies;          // also log the cluster's copies of our answers
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false), farFrame(0), farLeaveHoldMs(1000),
+               warnQuietMs(15000), warnLogMax(40), logCopies(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -131,6 +140,8 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
+    void setFactoryRoute(FactoryRoute r, uint32_t now) { (void)now; route_ = r; }
+    FactoryRoute factoryRoute() const { return route_; }
 
     SubmitResult submit(const Batch& b, uint32_t now);
 
@@ -184,6 +195,8 @@ private:
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
     void finishIfDone(uint32_t now);
+    bool warning() const { return navActive_ && route_ == kRouteNone; }
+    uint32_t navQuiet() const { return warning() && !cfg_.farLeave.empty() ? cfg_.warnQuietMs : cfg_.navQuietMs; }
 
     Config cfg_;
     bool linkUp_;
@@ -191,6 +204,8 @@ private:
     bool failed_, navActive_, routeOn_;
     bool frameOff_;          // the navigation switched its frame off: only frame-on draws again until the release
     uint32_t lastNavMs_;
+    uint32_t navStartMs_;    // when the navigation took the terminal
+    FactoryRoute route_;
     Status status_;
     bool changed_;
 
@@ -277,6 +292,7 @@ public:
 
     SubmitResult submit(const Batch& b);
     void reset();
+    void setFactoryRoute(FactoryRoute r);
     Status status() const;
     uint32_t epoch() const;
     bool waiting(int slot) const;

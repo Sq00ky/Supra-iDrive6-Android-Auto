@@ -591,6 +591,80 @@ static void testNavFinishes() {
     assert(k.status() == kNavActive);
 }
 
+// A factory warning without a route (no iDrive route, far-view leave call in the profile) sends about every 6 s: it is
+// over after warnQuietMs, not navQuietMs.
+static Config warnConfig() {
+    Config c = config();
+    c.handles.allow(11);
+    c.farFrame = 11;
+    c.farLeave.push_back(Call(kSwitchVisibility, switchVisibility(11, 1)));
+    return c;
+}
+
+static void testWarningQuiet() {
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire w = navTextAnswer(2, "");
+    k.onMessage(w.v, 1000);
+    assert(k.status() == kNavActive);
+    k.tick(15999);
+    assert(k.status() == kNavActive);
+    assert(k.msUntilDeadline(1000) == 15000);
+    k.tick(16000);
+    assert(k.status() == kReady);
+
+    Wire a = navTextAnswer(2, ""), b = navTextAnswer(3, "");
+    k.onMessage(a.v, 20000);
+    k.onMessage(b.v, 26000);
+    k.tick(31000);
+    assert(k.status() == kNavActive);
+    k.tick(41000);
+    assert(k.status() == kReady);
+}
+
+static void testWarningWithFrameOnOff() {
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    k.onMessage(on.v, 1000);
+    k.tick(100000);
+    assert(k.status() == kNavActive);
+    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    k.onMessage(off.v, 100000);
+    k.tick(114999);
+    assert(k.status() == kNavActive);
+    k.tick(115000);
+    assert(k.status() == kReady);
+}
+
+static void testRouteKeepsFiveSeconds() {
+    const FactoryRoute routes[] = { kRouteActive, kRouteUnknown, kRouteNone };
+    for (int i = 0; i < 3; ++i) {
+        Config c = warnConfig();
+        if (routes[i] == kRouteNone) c.farLeave.clear();
+        Core k = readyCore(c);
+        k.setFactoryRoute(routes[i], 0);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000);
+        assert(k.status() == kNavActive);
+        k.tick(5999);
+        assert(k.status() == kNavActive);
+        assert(k.msUntilDeadline(1000) == 5000);
+        k.tick(6000);
+        assert(k.status() == kReady);
+    }
+}
+
+static void testRouteDuringWarning() {
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire w = navTextAnswer(2, "");
+    k.onMessage(w.v, 1000);
+    k.setFactoryRoute(kRouteActive, 2000);
+    k.tick(6000);
+    assert(k.status() == kReady);
+}
+
 // A navigation gone quiet with its route still on screen (CarPlay Advanced after its session ended mid-route) holds the
 // HUD for good on its own; a new guidance of ours may take it once it has been quiet for navQuietMs. One still drawing
 // keeps it, and drawing again takes it back.
@@ -1112,6 +1186,10 @@ int main() {
     testNavTakeoverMidBatch();
     testNavFinishes();
     testNavClaim();
+    testWarningQuiet();
+    testWarningWithFrameOnOff();
+    testRouteKeepsFiveSeconds();
+    testRouteDuringWarning();
     testNavWithoutRoute();
     testCleanUpAfterFrameOff();
     testLateErrorAfterTakeover();
