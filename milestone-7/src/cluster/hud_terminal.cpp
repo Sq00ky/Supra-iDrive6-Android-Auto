@@ -61,7 +61,7 @@ const char* submitResultName(SubmitResult r) {
 Core::Core(const Config& cfg)
     : cfg_(cfg), linkUp_(false), self_(0), host_(0), failed_(false), navActive_(false), routeOn_(false),
       frameOff_(false),
-      lastNavMs_(0), navStartMs_(0), route_(kRouteUnknown), status_(kOffline), changed_(false), haveCurrent_(false),
+      lastNavMs_(0), navStartMs_(0), factoryRoute_(kRouteUnknown), status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),

@@ -593,19 +593,25 @@ static void testNavFinishes() {
 
 // A factory warning without a route (no iDrive route, far-view leave call in the profile) sends about every 6 s: it is
 // over after warnQuietMs, not navQuietMs.
+static const uint16_t kFarFrame = 11;
+
 static Config warnConfig() {
     Config c = config();
-    c.handles.allow(11);
-    c.farFrame = 11;
-    c.farLeave.push_back(Call(kSwitchVisibility, switchVisibility(11, 1)));
+    c.handles.allow(kFarFrame);
+    c.farFrame = kFarFrame;
+    c.farLeave.push_back(Call(kSwitchVisibility, switchVisibility(kFarFrame, kFrame)));
     return c;
+}
+
+static void startWarning(Core& k, uint32_t now) {
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire w = navTextAnswer(2, "");
+    k.onMessage(w.v, now);
 }
 
 static void testWarningQuiet() {
     Core k = readyCore(warnConfig());
-    k.setFactoryRoute(kRouteNone, 0);
-    Wire w = navTextAnswer(2, "");
-    k.onMessage(w.v, 1000);
+    startWarning(k, 1000);
     assert(k.status() == kNavActive);
     k.tick(15999);
     assert(k.status() == kNavActive);
@@ -657,10 +663,10 @@ static void testRouteKeepsFiveSeconds() {
 
 static void testRouteDuringWarning() {
     Core k = readyCore(warnConfig());
-    k.setFactoryRoute(kRouteNone, 0);
-    Wire w = navTextAnswer(2, "");
-    k.onMessage(w.v, 1000);
+    startWarning(k, 1000);
     k.setFactoryRoute(kRouteActive, 2000);
+    k.tick(5999);
+    assert(k.status() == kNavActive);
     k.tick(6000);
     assert(k.status() == kReady);
 }
