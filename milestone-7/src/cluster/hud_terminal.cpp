@@ -37,11 +37,12 @@ std::string describeMsg(const most::View& m) {
     }
     snprintf(b, sizeof(b), " len %u:", (unsigned)m.len);
     s += b;
-    for (size_t i = 0; i < m.len && i < 24; ++i) {
+    const size_t cap = m.fkt == 0x210 ? 3 : 24;
+    for (size_t i = 0; i < m.len && i < cap; ++i) {
         snprintf(b, sizeof(b), " %02x", m.data[i]);
         s += b;
     }
-    if (m.len > 24) s += " \xE2\x80\xA6";
+    if (m.len > cap) s += " \xE2\x80\xA6";
     return s;
 }
 
@@ -88,7 +89,7 @@ const char* submitResultName(SubmitResult r) {
 Core::Core(const Config& cfg)
     : cfg_(cfg), linkUp_(false), self_(0), host_(0), failed_(false), navActive_(false), routeOn_(false),
       frameOff_(false),
-      lastNavMs_(0), navStartMs_(0), factoryRoute_(kRouteUnknown), status_(kOffline), changed_(false), haveCurrent_(false),
+      lastNavMs_(0), navStartMs_(0), factoryRoute_(kRouteUnknown), yieldRoute_(false), status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
@@ -171,7 +172,7 @@ void Core::requestNativeRestore(uint32_t now) {
 void Core::installFarLeave(uint32_t now) {
     if (leave_ != kLeaveHeld || left(navStartMs_, cfg_.farLeaveHoldMs, now) > 0) return;
     const char* skip = status_ != kNavActive ? "the yield ended"
-                     : factoryRoute_ != kRouteNone ? "iDrive route"
+                     : !warning() ? (yieldRoute_ ? "iDrive route" : factoryRouteName(factoryRoute_))
                      : farTouched_ ? "the navigation drew on the far panel" : NULL;
     if (skip) {
         leave_ = kLeaveNone;
@@ -247,6 +248,7 @@ void Core::warnEnd(const char* why) {
 
 void Core::setFactoryRoute(FactoryRoute r, uint32_t) {
     factoryRoute_ = r;
+    if (navActive_ && r == kRouteActive) yieldRoute_ = true;
     if (r != kRouteNone) warnEnd(factoryRouteName(r));
 }
 
@@ -453,6 +455,7 @@ void Core::setHost(uint16_t host, uint32_t now) {
     host_ = host;
     failed_ = false;
     navActive_ = false;
+    yieldRoute_ = false;
     routeOn_ = false;
     frameOff_ = false;
     ourFar_ = ourPanel1_ = false;
@@ -754,7 +757,7 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
                          matched ? "" : " (matches no call in flight)");
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
-        if (matched && leave_ == kLeaveSending) {      // every call in flight is the teardown's
+        if (matched && leave_ == kLeaveSending) {      // a teardown is in flight (a native restore may queue behind it)
             char o[96], hs[16] = "";
             if (byHandle) snprintf(hs, sizeof(hs), " h%u", h);
             snprintf(o, sizeof(o), "refused: %s(%X) to %03X %s%s, not a failure", most::opName(m.op), m.op, m.fkt,
@@ -811,6 +814,7 @@ void Core::onNav(const most::View& m, uint32_t now) {
     }
     if (!navActive_) {
         navActive_ = true;
+        yieldRoute_ = factoryRoute_ == kRouteActive;
         navStartMs_ = now;
         char why[96];
         snprintf(why, sizeof(why), "factory navigation: %04X->%04X %03X %s %s(%X) len %u", m.src, m.dst, m.fkt,
