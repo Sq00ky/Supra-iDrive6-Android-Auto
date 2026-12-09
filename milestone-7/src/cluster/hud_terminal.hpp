@@ -45,8 +45,10 @@
 //     never draws (a set-up, a status) ends that way too.
 //   - a warning without a route (a speed camera: no route on iDrive, per KombiNav's route state) sends about every 6 s,
 //     so it counts as over after warnQuietMs (15 s) of quiet, when the profile has a far-view leave call. With our far
-//     view on top, farLeave goes out farLeaveHoldMs after the yield began, unless the navigation touched the far panel
-//     or an iDrive route started meanwhile; it is never waited for and never fails the terminal.
+//     view on top, farLeave goes out farLeaveHoldMs after the warning began, unless the navigation touched the far
+//     panel or an iDrive route started meanwhile; it is never waited for and never fails the terminal. A status
+//     notification (op Status, like the cluster's C01) is a plain yield: it neither makes a warning nor counts for a
+//     warning's quiet.
 //   - at start-up the navigation is taken to be idle: whether a route that is already running can be seen without
 //     traffic is a car test still to do. Its state is kept when the link drops (a route that ended meanwhile leaves us
 //     yielded until the next one ends, the safe side) and reset when the host changes.
@@ -92,8 +94,8 @@ struct Config {
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
     uint16_t farFrame;       // the far-view panel's handle (0 = the profile has none)
     std::vector<Call> farLeave;  // calls that take the far view off the HUD (empty = never)
-    uint32_t farLeaveHoldMs; // farLeave waits this long after the yield began; dropped if the far panel is touched or a
-                             // route is reported
+    uint32_t farLeaveHoldMs; // farLeave waits this long after the warning began; dropped if the far panel is touched
+                             // or a route is reported
     uint32_t warnQuietMs;    // quiet before a factory warning without a route counts as finished
     uint32_t warnLogMax;     // factory messages logged per warning
     bool logCopies;          // also log the cluster's copies of our answers
@@ -212,8 +214,8 @@ private:
     void warnMessage(const most::View& m, uint32_t now);
     void warnEnd(const char* why);
     std::string warnPrefix(uint32_t now) const;
-    bool warning() const { return navActive_ && factoryRoute_ == kRouteNone && !yieldRoute_; }
-    uint32_t navQuiet() const { return warning() && !cfg_.farLeave.empty() ? cfg_.warnQuietMs : cfg_.navQuietMs; }
+    bool warning() const { return navActive_ && warnSeen_ && factoryRoute_ == kRouteNone && !yieldRoute_; }
+    uint32_t quietLeft(uint32_t now) const;   // until the yield counts as quiet, once no route is on screen
 
     Config cfg_;
     bool linkUp_;
@@ -224,6 +226,7 @@ private:
     uint32_t navStartMs_;    // when the navigation took the terminal
     FactoryRoute factoryRoute_;
     bool yieldRoute_;        // an iDrive route was on at, or came during, this yield
+    bool warnSeen_;          // this yield had a message other than a status notification
     Status status_;
     bool changed_;
 
@@ -265,7 +268,9 @@ private:
     LeaveState leave_;       // the far-view teardown: held until farLeaveHoldMs, then sending
     bool farTouched_;        // the navigation used the far panel while the teardown was held
     bool warnLog_;           // a factory warning is being logged
-    uint32_t warnMsgs_, warnLastMs_, warnLongestGap_;
+    uint32_t warnStartMs_;   // when the warning began: the hold and the log count from it
+    uint32_t warnLastMs_;    // this yield's last message other than a status notification: a warning is quiet from it
+    uint32_t warnMsgs_, warnLongestGap_;
     std::string leaveOutcome_;   // why the teardown in progress ended other than answered
     std::vector<std::pair<uint16_t, uint32_t> > warnFkts_;   // messages per function, in order of first appearance
 };

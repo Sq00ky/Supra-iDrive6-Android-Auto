@@ -89,14 +89,15 @@ const char* submitResultName(SubmitResult r) {
 Core::Core(const Config& cfg)
     : cfg_(cfg), linkUp_(false), self_(0), host_(0), failed_(false), navActive_(false), routeOn_(false),
       frameOff_(false),
-      lastNavMs_(0), navStartMs_(0), factoryRoute_(kRouteUnknown), yieldRoute_(false), status_(kOffline), changed_(false), haveCurrent_(false),
+      lastNavMs_(0), navStartMs_(0), factoryRoute_(kRouteUnknown), yieldRoute_(false), warnSeen_(false),
+      status_(kOffline), changed_(false), haveCurrent_(false),
       nextCall_(0), batchStartMs_(0), recent_(cfg.copyMs), tag_(1), epoch_(0),
       measureDue_(false), measureInFlight_(false), measureLate_(false), measureSentMs_(0), haveSize_(false), sizeW_(0), sizeH_(0),
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
       textRefusals_(0), lastRefusedText_(0), ourFar_(false), ourPanel1_(false), leave_(kLeaveNone), farTouched_(false),
-      warnLog_(false), warnMsgs_(0), warnLastMs_(0), warnLongestGap_(0) {
+      warnLog_(false), warnStartMs_(0), warnLastMs_(0), warnMsgs_(0), warnLongestGap_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     for (size_t i = 0; i < cfg_.farLeave.size(); ++i) {
         if (!callOk(cfg_.farLeave[i], cfg_.handles)) {
@@ -170,7 +171,7 @@ void Core::requestNativeRestore(uint32_t now) {
 
 // Once the hold is over: the teardown if it is still wanted, never into a batch under way.
 void Core::installFarLeave(uint32_t now) {
-    if (leave_ != kLeaveHeld || left(navStartMs_, cfg_.farLeaveHoldMs, now) > 0) return;
+    if (leave_ != kLeaveHeld || left(warnStartMs_, cfg_.farLeaveHoldMs, now) > 0) return;
     const char* skip = status_ != kNavActive ? "the yield ended"
                      : !warning() ? (yieldRoute_ ? "iDrive route" : factoryRouteName(factoryRoute_))
                      : farTouched_ ? "the navigation drew on the far panel" : NULL;
@@ -200,14 +201,14 @@ void Core::endLeave(const char* outcome, uint32_t now) {
 std::string Core::warnPrefix(uint32_t now) const {
     if (!warnLog_) return "[HudTerm] ";
     char b[40];
-    snprintf(b, sizeof(b), "[HudTerm]   +%u ms ", (unsigned)(now - navStartMs_));
+    snprintf(b, sizeof(b), "[HudTerm]   +%u ms ", (unsigned)(now - warnStartMs_));
     return b;
 }
 
 void Core::warnBegin(uint32_t now) {
     warnLog_ = true;
     warnMsgs_ = warnLongestGap_ = 0;
-    warnLastMs_ = now;
+    warnStartMs_ = warnLastMs_ = now;
     warnFkts_.clear();
     ++stats_.warnings;
     char clk[16];
@@ -218,8 +219,7 @@ void Core::warnBegin(uint32_t now) {
 
 void Core::warnMessage(const most::View& m, uint32_t now) {
     ++warnMsgs_;
-    if (now - warnLastMs_ > warnLongestGap_) warnLongestGap_ = now - warnLastMs_;
-    warnLastMs_ = now;
+    if (m.op != most::kOpStatus && now - warnLastMs_ > warnLongestGap_) warnLongestGap_ = now - warnLastMs_;
     size_t i = 0;
     while (i < warnFkts_.size() && warnFkts_[i].first != m.fkt) ++i;
     if (i == warnFkts_.size()) warnFkts_.push_back(std::make_pair(m.fkt, (uint32_t)0));
@@ -242,7 +242,7 @@ void Core::warnEnd(const char* why) {
         fkts += b;
     }
     printf("[HudTerm] factory warning over at %s: %u s, %u msgs (%s), longest gap %u.%u s, end: %s\n", clk,
-           (unsigned)((warnLastMs_ - navStartMs_) / 1000), (unsigned)warnMsgs_, fkts.c_str(),
+           (unsigned)((warnLastMs_ - warnStartMs_) / 1000), (unsigned)warnMsgs_, fkts.c_str(),
            (unsigned)(warnLongestGap_ / 1000), (unsigned)(warnLongestGap_ % 1000 / 100), why);
 }
 
@@ -387,7 +387,6 @@ void Core::refresh(const char* why, uint32_t now) {
     Status s = (!linkUp_ || !self_ || !host_) ? kOffline : failed_ ? kFailed
              : navActive_ ? kNavActive : kReady;
     if (s == status_) return;
-    const bool wasReady = status_ == kReady;
     printf("[HudTerm] %s -> %s (%s)\n", statusName(status_), statusName(s), why);
     if (status_ == kNavActive && warnLog_) {
         char end[32];
@@ -404,7 +403,6 @@ void Core::refresh(const char* why, uint32_t now) {
     }
     status_ = s;
     changed_ = true;
-    if (s == kNavActive && wasReady && warning()) warnBegin(now);
 }
 
 void Core::fail(const char* why, uint32_t now) {
@@ -815,6 +813,7 @@ void Core::onNav(const most::View& m, uint32_t now) {
     if (!navActive_) {
         navActive_ = true;
         yieldRoute_ = factoryRoute_ == kRouteActive;
+        warnSeen_ = false;
         navStartMs_ = now;
         char why[96];
         snprintf(why, sizeof(why), "factory navigation: %04X->%04X %03X %s %s(%X) len %u", m.src, m.dst, m.fkt,
@@ -822,9 +821,17 @@ void Core::onNav(const most::View& m, uint32_t now) {
         refresh(why, now);
         if (leave_ == kLeaveHeld) leave_ = kLeaveNone;   // a hold never outlasts its yield
         farTouched_ = false;
-        if (status_ == kNavActive && warning() && ourFar_ && !cfg_.farLeave.empty()) leave_ = kLeaveHeld;
+    }
+    const bool counts = m.op != most::kOpStatus;   // a status notification neither makes nor prolongs a warning
+    if (counts && !warnSeen_) {
+        warnSeen_ = true;
+        if (status_ == kNavActive && warning()) {
+            warnBegin(now);
+            if (ourFar_ && !cfg_.farLeave.empty()) leave_ = kLeaveHeld;
+        }
     }
     if (warnLog_) warnMessage(m, now);
+    if (counts) warnLastMs_ = now;
     if (leave_ == kLeaveHeld && touchesFar(m)) farTouched_ = true;
 }
 
@@ -889,11 +896,16 @@ void Core::tick(uint32_t now) {
         finishIfDone(now);
     }
     installFarLeave(now);
-    if (navActive_ && !routeOn_ && left(lastNavMs_, navQuiet(), now) == 0) {
+    if (navActive_ && !routeOn_ && quietLeft(now) == 0) {
         navActive_ = false;
         refresh("factory navigation finished: no route on screen, then quiet", now);
         frameOff_ = false;                     // the next drawing, frame-on seen or not, is a route again
     }
+}
+
+uint32_t Core::quietLeft(uint32_t now) const {
+    if (warning() && !cfg_.farLeave.empty()) return left(warnLastMs_, cfg_.warnQuietMs, now);
+    return left(lastNavMs_, cfg_.navQuietMs, now);
 }
 
 uint32_t Core::msUntilDeadline(uint32_t now) const {
@@ -903,11 +915,11 @@ uint32_t Core::msUntilDeadline(uint32_t now) const {
         if (t < d) d = t;
     }
     if (navActive_ && !routeOn_) {
-        uint32_t t = left(lastNavMs_, navQuiet(), now);
+        uint32_t t = quietLeft(now);
         if (t < d) d = t;
     }
     if (leave_ == kLeaveHeld) {   // past the hold it waits for a batch's answers, which wake the thread
-        uint32_t t = left(navStartMs_, cfg_.farLeaveHoldMs, now);
+        uint32_t t = left(warnStartMs_, cfg_.farLeaveHoldMs, now);
         if (t > 0 && t < d) d = t;
     }
     return d;
