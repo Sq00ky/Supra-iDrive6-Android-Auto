@@ -1193,6 +1193,69 @@ static void testFarLeaveAfterDroppedEntry() {
     assert(isFarLeave(sent, c) && k.stats().farLeaves == 1 && k.status() == kNavActive && !k.busy());
 }
 
+// The cluster's status notification to the navigation (C01, about every 9 s on some drives).
+static Wire navStatus() {
+    std::vector<uint8_t> p;
+    p.push_back(0x5c);
+    p.push_back(0x68);
+    return Wire(kHost, kNav, 0xC01, most::kOpStatus, p);
+}
+
+// Status notifications alone are a plain yield: 5 s each, no teardown, no warning log.
+static void testStatusIsNoWarning() {
+    Config c = warnConfig();
+    Capture cap;
+    Core k = readyCore(c);
+    showFar(k, 500);
+    k.setFactoryRoute(kRouteNone, 0);
+    const uint32_t at[] = { 1000, 10000, 19000 };
+    for (int i = 0; i < 3; ++i) {
+        Wire w = navStatus();
+        k.onMessage(w.v, at[i]);
+        assert(k.status() == kNavActive && k.msUntilDeadline(at[i]) == c.navQuietMs);
+        assert(sendAll(k, at[i] + c.navQuietMs - 1).empty() && k.status() == kNavActive);
+        assert(sendAll(k, at[i] + c.navQuietMs).empty() && k.status() == kReady);
+    }
+    std::string s = cap.end();
+    assert(!has(s, "factory warning") && !has(s, "teardown"));
+    assert(k.stats().warnings == 0 && k.stats().farLeaves == 0 && k.stats().farLeavesSkipped == 0);
+}
+
+// A status yield turns into a warning at the first other message: hold, log and quiet count from it, and later status
+// notifications are logged but neither move the release nor count for the duration or the gaps.
+static void testStatusThenWarning() {
+    Config c = warnConfig();
+    Capture cap;
+    Core k = readyCore(c);
+    showFar(k, 500);
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire st = navStatus();
+    k.onMessage(st.v, 1000);
+    assert(sendAll(k, 2999).empty() && k.status() == kNavActive);
+    Wire w = navTextAnswer(2, "");
+    k.onMessage(w.v, 3000);
+    assert(k.msUntilDeadline(3000) == c.farLeaveHoldMs);
+    assert(sendAll(k, 3999).empty());
+    std::vector<most::Msg> sent = sendAll(k, 4000);
+    assert(isFarLeave(sent, c));
+    answerAll(k, sent, 4100);
+    copyAll(k, sent, 4100);
+    k.onMessage(st.v, 10000);
+    assert(k.msUntilDeadline(10000) == 8000);
+    k.onMessage(st.v, 16000);
+    assert(k.msUntilDeadline(16000) == 2000);
+    k.tick(17999);
+    assert(k.status() == kNavActive);
+    k.tick(18000);
+    assert(k.status() == kReady);
+    std::string s = cap.end();
+    assert(countOf(s, "factory warning at ") == 1 && k.stats().warnings == 1 && k.stats().farLeaves == 1);
+    assert(has(s, "+0 ms 0123->2033 210 TextareaSetText"));
+    assert(has(s, "+1000 ms far view teardown sent (5 calls)"));
+    assert(has(s, "+7000 ms 0123->2033 C01 ") && has(s, "+13000 ms 0123->2033 C01 "));
+    assert(has(s, ": 0 s, 3 msgs (210 x1, C01 x2), longest gap 0.0 s, end: quiet 15 s"));
+}
+
 // A navigation gone quiet with its route still on screen (CarPlay Advanced after its session ended mid-route) holds the
 // HUD for good on its own; a new guidance of ours may take it once it has been quiet for navQuietMs. One still drawing
 // keeps it, and drawing again takes it back.
@@ -1738,6 +1801,8 @@ int main() {
     testFarLeaveDroppedOnLinkOrHost();
     testFarLeaveCopiesAreOurs();
     testFarLeaveAfterDroppedEntry();
+    testStatusIsNoWarning();
+    testStatusThenWarning();
     testNavWithoutRoute();
     testCleanUpAfterFrameOff();
     testLateErrorAfterTakeover();
