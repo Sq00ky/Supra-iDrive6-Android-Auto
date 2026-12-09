@@ -35,6 +35,13 @@ static void send3(int s0, int x0, int y0, int s1, int x1, int y1) {
     s_seq = (unsigned char)(s_seq + 12);
     sendFrame(s_last);
 }
+// A message that is not a touch frame (no touch marker, no contacts), as the F30 retrofit interleaves them.
+static void sendOther(unsigned v) {
+    unsigned char f[112];
+    buildOtherFrame(f, s_seq, v);
+    s_seq = (unsigned char)(s_seq + 12);
+    sendFrame(f);
+}
 static void loseMessage() { s_ctr = (unsigned char)(s_ctr + 0x40); s_seq = (unsigned char)(s_seq + 12); }
 static void resendLast() { sendFrame(s_last); }
 static void sendFrame(const unsigned char* f) {
@@ -153,6 +160,33 @@ int main() {
     usleep(100000);
     countTaps(base, &downs, &ups);
     assert(downs == 1 && ups == 1);
+
+    printf("drag with non-touch messages in between (F30 retrofit):\n");
+    base = evCount();
+    send3(1, 203, 227, 0, 0, 0);
+    sendOther(0x5ec0);                            // must not release the finger
+    send3(2, 203, 227, 0, 0, 0);
+    sendOther(0x5e80); sendOther(0x5e40);
+    send3(2, 230, 227, 0, 0, 0);
+    sendOther(0x5e80);
+    send3(2, 260, 228, 0, 0, 0);
+    send3(3, 260, 228, 0, 0, 0);
+    usleep(100000);
+    countTaps(base, &downs, &ups);
+    assert(downs == 1 && ups == 1);
+    {
+        int drags = 0, lastX = -1;
+        pthread_mutex_lock(&g_mx);
+        for (size_t i = base; i < g_ev.size(); ++i) if (g_ev[i].action == 2) { ++drags; lastX = g_ev[i].p[0].x; }
+        assert(g_ev.back().action == 1);
+        pthread_mutex_unlock(&g_mx);
+        assert(drags == 2 && lastX == 260);       // the moves reach the phone
+    }
+    printf("non-touch messages alone press nothing:\n");
+    base = evCount();
+    sendOther(0x6000); sendOther(0x5fc0);
+    usleep(100000);
+    assert(evCount() == base);
 
     printf("a new touch after a released one still works:\n");
     base = evCount();

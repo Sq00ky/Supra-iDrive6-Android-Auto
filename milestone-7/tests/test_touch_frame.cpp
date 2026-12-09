@@ -3,8 +3,10 @@
 // Host test for the touch PDU parser with real captures from two head units:
 //   Supra (1280x480), whole message per 112-byte datagram: two-finger pinch (w9.log, 2026-10-23)
 //   F-series NBT Evo (1440x540), message split over 24..64-byte datagrams: corner touches (touch.log, 2026-10-26)
+//   F30 NBT Evo with a retrofitted touch display: touch messages interleaved with non-touch ones (2026-12-08)
 // g++ -std=gnu++98 -Wall -Wextra -Iinclude -Isrc -o /tmp/test_touch_frame tests/test_touch_frame.cpp
 // /tmp/test_touch_frame tests/fixtures/touch_multi_2026-10-23_pinch.txt tests/fixtures/touch_fseries_2026-10-26_corners.txt
+//     tests/fixtures/touch_f30_retrofit_2026-12-08_drag.txt   (third argument)
 #include "touch_frame.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +53,7 @@ static void testSupraPinch(const char* path) {
         // the streaming reassembler (what the forwarder uses) gives the same result
         TouchMsg m[kTouchMaxMsgs];
         assert(r.feed(g_buf[i], g_len[i], m, kTouchMaxMsgs) == 1 && m[0].recs == 12);
+        assert(hasTouchMarker(m[0]) && !isNonTouchMessage(m[0]));
         TouchContact c2[kTouchMaxContacts];
         int d2 = 0;
         assert(parseTouchStream(m[0], c2, kTouchMaxContacts, &d2) == 2 && d2 == 2);
@@ -72,7 +75,7 @@ static void testFSeriesCorners(const char* path) {
     const int nf = loadFixture(path);
     assert(nf == 200);
     TouchReassembler r;
-    int msgs = 0, withContact = 0, ndown = 0, nup = 0, maxX = 0, maxY = 0;
+    int msgs = 0, withContact = 0, ndown = 0, nup = 0, maxX = 0, maxY = 0, other = 0;
     int downX[8], downY[8];
     for (int i = 0; i < nf; ++i) {
         assert(g_len[i] >= 24 && g_len[i] <= 64);                // never a whole message per datagram here
@@ -87,6 +90,8 @@ static void testFSeriesCorners(const char* path) {
             int declared = 0;
             const int nc = parseTouchStream(m[k], c, kTouchMaxContacts, &declared);
             assert(nc == declared && nc <= 1);
+            assert(isNonTouchMessage(m[k]) == !hasTouchMarker(m[k]));
+            if (!hasTouchMarker(m[k])) { ++other; assert(nc == 0); }
             if (nc == 0) continue;
             ++withContact;
             assert(c[0].id == 1);
@@ -100,6 +105,7 @@ static void testFSeriesCorners(const char* path) {
     printf("f-series: datagrams=%d messages=%d with-contact=%d downs=%d ups=%d max %d,%d dropped=%u\n",
            nf, msgs, withContact, ndown, nup, maxX, maxY, r.dropped());
     assert(msgs == 65 && withContact == 64 && ndown == 4 && nup == 1);
+    assert(other == 1);                              // the one message without contacts has no touch marker either
     assert(downX[0] == 28 && downY[0] == 533);      // bottom-left
     assert(downX[1] == 40 && downY[1] == 25);       // top-left
     assert(downX[2] == 1419 && downY[2] == 8);      // top-right
@@ -109,6 +115,37 @@ static void testFSeriesCorners(const char* path) {
     TouchContact c[kTouchMaxContacts];
     int d = 0;
     assert(parseTouchFrame(g_buf[0], g_len[0], c, kTouchMaxContacts, &d) == -1);
+}
+
+// Touch messages interleaved with messages that are not touch frames (no marker, no contacts).
+static void testF30RetrofitDrag(const char* path) {
+    const int nf = loadFixture(path);
+    assert(nf == 23);
+    TouchReassembler r;
+    int touch = 0, other = 0, downs = 0, moves = 0, firstTouch = -1;
+    for (int i = 0; i < nf; ++i) {
+        assert(g_len[i] == 112);
+        TouchMsg m[kTouchMaxMsgs];
+        assert(r.feed(g_buf[i], g_len[i], m, kTouchMaxMsgs) == 1);
+        TouchContact c[kTouchMaxContacts];
+        int d = 0;
+        const int nc = parseTouchStream(m[0], c, kTouchMaxContacts, &d);
+        if (isNonTouchMessage(m[0])) {
+            ++other;
+            assert(nc == 0 && d == 0 && !hasTouchMarker(m[0]));
+            continue;
+        }
+        ++touch;
+        if (firstTouch < 0) firstTouch = i;
+        assert(hasTouchMarker(m[0]) && nc == 1 && c[0].id == 0);
+        assert(c[0].x == 203 && c[0].y == 227);
+        if (c[0].state == 1) ++downs;
+        if (c[0].state == 2) ++moves;
+    }
+    printf("f30 retrofit: messages=%d touch=%d other=%d downs=%d moves=%d dropped=%u\n", nf, touch, other, downs, moves,
+           r.dropped());
+    assert(firstTouch == 5 && downs == 1 && moves == touch - 1 && touch == 9 && other == 14);
+    assert(r.dropped() == 0);
 }
 
 static void testSplitAndLoss() {
@@ -152,6 +189,7 @@ static void testSplitAndLoss() {
 int main(int argc, char** argv) {
     testSupraPinch(argc > 1 ? argv[1] : "tests/fixtures/touch_multi_2026-10-23_pinch.txt");
     testFSeriesCorners(argc > 2 ? argv[2] : "tests/fixtures/touch_fseries_2026-10-26_corners.txt");
+    testF30RetrofitDrag(argc > 3 ? argv[3] : "tests/fixtures/touch_f30_retrofit_2026-12-08_drag.txt");
     testSplitAndLoss();
     printf("test_touch_frame OK\n");
     return 0;
