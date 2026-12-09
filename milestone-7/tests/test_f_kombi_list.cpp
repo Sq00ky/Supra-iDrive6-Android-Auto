@@ -4,6 +4,7 @@
 // in the F30 capture of 2026-12-07 (most-spy-car round 2, list 02 and the cleared list 03), the client's Status opt-in,
 // and the worker end to end against the fake DsiClient: a wheel step sends C02 + C03 + C01, the timeout clears.
 #include "cluster/f_kombi_list.hpp"
+#include "car/source_watch.hpp"
 #include "most/client.hpp"
 #include "fake_dsi_client.hpp"
 #include "most_fixture.hpp"
@@ -420,6 +421,60 @@ static void testStoppedBetweenTracks() {
     setenv("NBT_F_KOMBI_LIST_STOPPED_MS", "0", 1);         // restore for anything after
 }
 
+// Feed a real C03 ConnectionMaster frame the way main.cpp's onConnectionTable does: our AA ConnId (0x1d0) in the table
+// means Android Auto owns the source; an empty/transitional table leaves ownership as it was.
+static void feedC03(FKombiList& list, const uint8_t* p, size_t n) {
+    if (nbt::tableHasConn(p, n, (uint16_t)0x1d0)) list.setSourceOwned(true);   // 0x1d0 = kBrowserEntConn (our AA audio)
+    else if (nbt::tableHasAudible(p, n)) list.setSourceOwned(false);
+}
+
+// The C03 source signal (setSourceOwned) replaces the pausedMs_ guess: the pop-up follows the real audio source.
+// Driven by the actual G30 C03 frames (ivo1bg, #454), where 0x1c1 (TEL_REF) is always present, and the exact user bug:
+// after FM -> back to AA while paused, the wheel must show the AA track again, not iDrive's stale FM list.
+static void testSourceOwned() {
+    fake_dsi::reset();
+    setenv("NBT_F_KOMBI_LIST_SHOW_MS", "5000", 1);   // long, so nothing times out mid-test
+    setenv("NBT_F_KOMBI_LIST_ID", "50", 1);
+    setenv("NBT_F_KOMBI_LIST_PAUSED_MS", "0", 1);    // old crutch = 0: proves the C03 signal, not the timeout, shows it
+    most::Client c;
+    FKombiList list;
+    assert(c.addRoute(0x82, 0, most::kAny, most::kAny, &handler, NULL));
+    assert(list.attach(c, FKombiList::kModeOn));
+    most_fixture::startClient(c);
+    assert(list.start());
+
+    const uint8_t aa[] = {0x00, 0x00, 0x01, 0xc1, 0x00, 0x01, 0xd0, 0x00};   // TEL_REF + AA
+    const uint8_t fm[] = {0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0xc1, 0x00};   // FM + TEL_REF, AA gone
+
+    // AA owns the source and is playing: the wheel opens our pop-up.
+    feedC03(list, aa, sizeof(aa));
+    list.update("Song", FKombiList::kStatePlaying);
+    assert(list.handlesWheel());
+    list.wheelTurn(-1);
+    usleep(200 * 1000);
+    assert(messagesSent() == 3);
+
+    // Pick FM: 0x1d0 leaves the table and the phone reports paused. Our open pop-up is cleared and the wheel is no
+    // longer ours, so iDrive's FM station list is left alone.
+    feedC03(list, fm, sizeof(fm));
+    list.update("Song", FKombiList::kStatePaused);
+    usleep(200 * 1000);
+    assert(messagesSent() == 6);                 // the list was cleared (C02 + C03 + C01)
+    assert(!list.handlesWheel());
+    list.wheelTurn(-1);                          // a wheel step while FM owns the source opens nothing of ours
+    usleep(200 * 1000);
+    assert(messagesSent() == 6);
+
+    // Back to AA, still paused (no auto-resume): 0x1d0 is in the table again, so the wheel is ours and the pop-up
+    // shows the AA track again - even with PAUSED_MS=0, which under the old play-state path would have hidden it.
+    feedC03(list, aa, sizeof(aa));
+    assert(list.handlesWheel());
+    list.wheelTurn(-1);
+    usleep(200 * 1000);
+    assert(messagesSent() == 9);                 // our AA pop-up opens again
+    list.stop();
+}
+
 int main() {
     // The mechanics tests below expect a title to apply at once; the settle window is exercised on its own in
     // testTitleSettle(). Off here so the rest stay deterministic without 400 ms waits.
@@ -436,6 +491,7 @@ int main() {
     testFailedSend();
     testTitleSettle();
     testStoppedBetweenTracks();
+    testSourceOwned();
     printf("test_f_kombi_list OK\n");
     return 0;
 }
