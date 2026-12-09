@@ -710,6 +710,33 @@ static void testRouteKeepsFiveSeconds() {
     }
 }
 
+static void testKnownRouteEndKeepsFiveSeconds() {
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteActive, 0);
+    Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+    k.onMessage(on.v, 1000);
+    k.setFactoryRoute(kRouteNone, 1500);
+    Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+    k.onMessage(off.v, 2000);
+    k.tick(6999);
+    assert(k.status() == kNavActive);
+    k.tick(7000);
+    assert(k.status() == kReady);
+}
+
+static void testRouteSeenInWarningStaysFiveSeconds() {
+    Core k = readyCore(warnConfig());
+    startWarning(k, 1000);
+    k.setFactoryRoute(kRouteActive, 2000);
+    Wire w = navTextAnswer(3, "");
+    k.onMessage(w.v, 2500);
+    k.setFactoryRoute(kRouteNone, 3000);
+    k.tick(7499);
+    assert(k.status() == kNavActive);
+    k.tick(7500);
+    assert(k.status() == kReady);
+}
+
 static void testRouteDuringWarning() {
     Core k = readyCore(warnConfig());
     startWarning(k, 1000);
@@ -768,11 +795,14 @@ static void testWarningLog() {
     std::vector<most::Msg> sent = sendAll(k, 2000);
     assert(isFarLeave(sent, c));
     answerAll(k, sent, 2210);
-    Wire a = navTextAnswer(2, ""), b = navTextAnswer(2, "");
+    std::vector<uint8_t> pot(7, 0);
+    pot[1] = 22;
+    Wire a = navTextAnswer(2, ""), b = navAnswer(kPotentiometerSetValue, pot);
     k.onMessage(a.v, 7000);
     k.onMessage(b.v, 13000);
     k.tick(28000);
     std::string s = cap.end();
+    assert(has(s, "(210 x2, 227 x1)"));
     assert(has(s, "factory warning at "));
     assert(has(s, "(car time), no iDrive route, ours: far view -> yield"));
     assert(has(s, "+0 ms 0123->2033 210 TextareaSetText"));
@@ -781,10 +811,24 @@ static void testWarningLog() {
     assert(has(s, "+1210 ms far view teardown answered"));
     assert(countOf(s, "far view teardown ") == 2);
     assert(has(s, "factory warning over at "));
-    assert(has(s, ": 12 s, 3 msgs (210 x3)"));
+    assert(has(s, ": 12 s, 3 msgs"));
     assert(has(s, "longest gap 6.0 s"));
     assert(has(s, "end: quiet 15 s"));
     assert(k.stats().warnings == 1);
+}
+
+static void testWarningLogCapsTextPayload() {
+    Capture cap;
+    Core k = readyCore(warnConfig());
+    k.setFactoryRoute(kRouteNone, 0);
+    Wire w = navTextAnswer(2, "Secret");
+    k.onMessage(w.v, 1000);
+    std::string s = cap.end();
+    const size_t p = s.find("h2 len ");
+    assert(p != std::string::npos);
+    const std::string line = s.substr(p, s.find('\n', p) - p);
+    assert(has(line, ": 00 02 "));
+    assert(line.substr(line.find(':') + 1).size() == 3 * 3 + 4 && has(line, " \xE2\x80\xA6"));
 }
 
 static void testWarningLogCap() {
@@ -1674,7 +1718,10 @@ int main() {
     testWarningWithFrameOnOff();
     testRouteKeepsFiveSeconds();
     testRouteDuringWarning();
+    testKnownRouteEndKeepsFiveSeconds();
+    testRouteSeenInWarningStaysFiveSeconds();
     testWarningLog();
+    testWarningLogCapsTextPayload();
     testWarningLogCap();
     testNoWarningLogForRoutes();
     testWarningLogEndsOnRoute();
