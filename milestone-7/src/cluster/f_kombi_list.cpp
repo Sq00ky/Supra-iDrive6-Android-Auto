@@ -131,6 +131,7 @@ Bytes headerPayload(uint8_t id, bool cleared) {
 FKombiList::FKombiList()
     : client_(NULL), mode_(kModeOff), haveRegistry_(false), dst_(kKombi), running_(false), stop_(false),
       titleSeenAtMs_(0), titleShownAtMs_(0), titleSettleMs_(kDefaultTitleSettleMs), state_(0),
+      sourceOwned_(false), haveSourceSignal_(false),
       pausedAtMs_(0), pausedMs_(kDefaultPausedMs), stoppedAtMs_(0), stoppedMs_(kDefaultStoppedMs), shown_(false),
       dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
@@ -275,11 +276,27 @@ void FKombiList::update(const std::string& title, unsigned state) {
     pthread_mutex_unlock(&mu_);
 }
 
-// Something to show: a title, and Android Auto playing - or paused for less than pausedMs_. Nothing tells the daemon
-// that the driver picked another source in the iDrive menu, and the phone then just reports paused, so a pause only
-// counts for a while.
+void FKombiList::setSourceOwned(bool owned) {
+    pthread_mutex_lock(&mu_);
+    sourceOwned_ = owned;
+    haveSourceSignal_ = true;
+    pthread_mutex_unlock(&mu_);
+}
+
+// Something to show: a title, and Android Auto is the source. With the C03 source signal (setSourceOwned) we know that
+// for real: show whenever Android Auto owns the source, even paused, and never while another source has it. Without
+// it (no C03 route) the daemon can only guess from the phone's play-state - playing, or paused for less than
+// pausedMs_ - because a pick of another source in the iDrive menu just shows up as a pause.
 bool FKombiList::showableLocked(uint32_t now) const {
     if (title_.empty()) return false;
+    if (haveSourceSignal_) {
+        if (!sourceOwned_) return false;              // another source owns the speakers: leave the list to iDrive
+        if (state_ == kStatePlaying) return true;
+        if (state_ == kStatePaused) return true;      // owned + paused: still show on the wheel, no pausedMs_ timeout
+        if (state_ == kStateStopped)                  // Spotify's stop between tracks, the next one comes
+            return stoppedAtMs_ != 0 && (int32_t)(now - stoppedAtMs_) < (int32_t)stoppedMs_;
+        return false;                                 // owned but nothing playing yet
+    }
     if (state_ == kStatePlaying) return true;
     if (state_ == kStateStopped)   // straight after playing: Spotify's stop between tracks, the next one comes
         return stoppedAtMs_ != 0 && (int32_t)(now - stoppedAtMs_) < (int32_t)stoppedMs_;   // signed: the stamp's | 1u can be 1 ms ahead

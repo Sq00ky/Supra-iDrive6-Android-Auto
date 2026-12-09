@@ -116,6 +116,7 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
+#include "car/source_watch.hpp"
 #include "radio/radio_tap.hpp"
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
@@ -2291,6 +2292,16 @@ static void onCarSatellites(const nbt::SatelliteStatus& status, void* user) {
 // Radio change (DSI callback, app control thread, main at start): only queues the update for the session thread.
 static void onRadioChange(void* user) { static_cast<nbt::AASession*>(user)->postRadioUpdate(); }
 
+// The ConnectionMaster table (MOST 0x03/C03, broadcast to every screen after each source change) tells the cluster
+// pop-up whether Android Auto is the real audio source: our AA audio connection (0x1d0) present in the table = AA owns
+// the speakers. This is the signal the pop-up could only guess at from the phone's play-state (car/source_watch.hpp).
+// An empty/transitional table is ignored so a momentary gap mid-switch does not flip ownership.
+static void onConnectionTable(const nbt::most::View& m, void*) {
+    const uint8_t* p = m.len ? m.data : NULL;
+    if (nbt::tableHasConn(p, m.len, (uint16_t)nbt::kBrowserEntConn)) g_fKombiList.setSourceOwned(true);
+    else if (nbt::tableHasAudible(p, m.len)) g_fKombiList.setSourceOwned(false);
+}
+
 // The car's heading (DSI callback thread, about 1 Hz) -> AA COMPASS sensor. Kept between sessions.
 static void onCarCompass(int32_t bearing_e6, void* user) {
     static_cast<nbt::AASession*>(user)->postCarCompass(bearing_e6);
@@ -3073,6 +3084,13 @@ int main(int argc, char* argv[]) {
             printf("[FKombiList] off: audio mode is Bluetooth (iDrive sends its own list)\n");
         else
             fKombiList = g_most.requireConsumer("F-series cluster list", g_fKombiList.attach(g_most, mode));
+    }
+    // The pop-up follows the real audio source: subscribe to the ConnectionMaster table (0x03/C03) so a source switch
+    // takes effect at once, instead of the play-state pausedMs_ guess. Before g_most.start(), only when the list runs.
+    if (fKombiList) {
+        if (!g_most.requireConsumer("connection table (0x03/C03)",
+                                    g_most.addRoute(0x03, nbt::most::kAny, 0xC03, nbt::most::kOpStatus, &onConnectionTable, NULL)))
+            printf("[FKombiList] could not register the ConnectionMaster (0x03/C03) route; the pop-up falls back to play-state.\n");
     }
     g_most.setRawLog(getenv("NBT_KNOB_RAW") != NULL);
     if (!g_most.start("NBTAAD_MOST"))

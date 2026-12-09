@@ -103,6 +103,13 @@ public:
     // Nothing to show (no title, stopped, paused too long) closes the pop-up and stops answering the wheel. A title
     // change while the pop-up is up re-sends it, as iDrive does after a skip.
     void update(const std::string& title, unsigned state);
+    // The real audio-source signal from the ConnectionMaster (MOST 0x03/C03, see car/source_watch.hpp): owned = our
+    // Android Auto audio connection (0x1d0) is in the car's connection table. This is the "is Android Auto the source"
+    // answer the play-state could only guess at. While it is fed, the pop-up shows whenever Android Auto owns the
+    // source (even paused) and stays out of the cluster the instant another source takes it, instead of the pausedMs_
+    // timeout that left iDrive's old FM/station list on the wheel. Not fed (no C03 route) -> the old play-state
+    // behaviour, unchanged. Any thread, never blocks.
+    void setSourceOwned(bool owned);
     // One thumb-wheel event (15/02 C30): dir > 0 = up (cursor on Previous), < 0 = down (cursor on Next). With the
     // pop-up closed it opens a new list; while it is up only a cursor change is sent (C03 alone, same list id, as
     // iDrive does), and every event keeps the pop-up up.
@@ -142,6 +149,8 @@ private:
     uint32_t titleShownAtMs_;   // when title_ last changed
     uint32_t titleSettleMs_;    // the settle window (0 = every title at once)
     unsigned state_;        // the phone's play state (kState*)
+    bool sourceOwned_;      // C03 ConnectionMaster: Android Auto (0x1d0) is in the car's connection table
+    bool haveSourceSignal_; // setSourceOwned() has been called at least once (else fall back to play-state only)
     uint32_t pausedAtMs_;   // when it went to paused
     uint32_t pausedMs_;     // how long a pause still counts (NBT_F_KOMBI_LIST_PAUSED_MS)
     uint32_t stoppedAtMs_;  // when it went from playing to stopped (0 = not that)
