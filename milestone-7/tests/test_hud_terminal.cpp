@@ -720,6 +720,134 @@ static void testRouteDuringWarning() {
     assert(k.status() == kReady);
 }
 
+// Captures what the code under test prints to stdout.
+struct Stdout {
+    int saved;
+    FILE* tmp;
+    Stdout() : saved(-1), tmp(NULL) {}
+    void start() {
+        fflush(stdout);
+        tmp = tmpfile();
+        saved = dup(fileno(stdout));
+        dup2(fileno(tmp), fileno(stdout));
+    }
+    std::string stop() {
+        fflush(stdout);
+        dup2(saved, fileno(stdout));
+        close(saved);
+        std::string s;
+        char buf[512];
+        rewind(tmp);
+        size_t r;
+        while ((r = fread(buf, 1, sizeof(buf), tmp)) > 0) s.append(buf, r);
+        fclose(tmp);
+        return s;
+    }
+};
+
+static bool has(const std::string& s, const char* t) { return s.find(t) != std::string::npos; }
+
+static int countOf(const std::string& s, const char* t) {
+    int n = 0;
+    for (size_t p = s.find(t); p != std::string::npos; p = s.find(t, p + 1)) ++n;
+    return n;
+}
+
+static void testWarningLog() {
+    Config c = warnConfig();
+    Stdout out;
+    out.start();
+    Core k = readyCore(c);
+    showFar(k, 500);
+    startWarning(k, 1000);
+    std::vector<most::Msg> sent = sendAll(k, 2000);
+    assert(isFarLeave(sent, c));
+    answerAll(k, sent, 2210);
+    Wire a = navTextAnswer(2, ""), b = navTextAnswer(2, "");
+    k.onMessage(a.v, 7000);
+    k.onMessage(b.v, 13000);
+    k.tick(28000);
+    std::string s = out.stop();
+    assert(has(s, "factory warning at "));
+    assert(has(s, "(car time), no iDrive route, ours: far view -> yield"));
+    assert(has(s, "+0 ms 0123->2033 210 TextareaSetText"));
+    assert(has(s, "+6000 ms "));
+    assert(has(s, "far view teardown sent (5 calls)"));
+    assert(has(s, "far view teardown answered"));
+    assert(has(s, "factory warning over at "));
+    assert(has(s, "3 msgs (210 x3)"));
+    assert(has(s, "longest gap 6.0 s"));
+    assert(has(s, "end: quiet 15 s"));
+    assert(k.stats().warnings == 1);
+}
+
+static void testWarningLogCap() {
+    Config c = warnConfig();
+    c.warnLogMax = 2;
+    Stdout out;
+    out.start();
+    Core k = readyCore(c);
+    startWarning(k, 1000);
+    for (int i = 1; i < 5; ++i) {
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000 + 1000 * i);
+    }
+    k.tick(20000);
+    std::string s = out.stop();
+    assert(countOf(s, " ms 0123->2033") == 2);
+    assert(countOf(s, "more messages counted, not logged") == 1);
+    assert(has(s, "5 msgs"));
+}
+
+static void testNoWarningLogForRoutes() {
+    const FactoryRoute routes[] = { kRouteActive, kRouteUnknown };
+    for (int i = 0; i < 2; ++i) {
+        Stdout out;
+        out.start();
+        Core k = readyCore(warnConfig());
+        k.setFactoryRoute(routes[i], 0);
+        Wire w = navTextAnswer(2, "");
+        k.onMessage(w.v, 1000);
+        k.tick(7000);
+        std::string s = out.stop();
+        assert(!has(s, "factory warning") && k.stats().warnings == 0);
+    }
+}
+
+static void testWarningLogEndsOnRoute() {
+    Stdout out;
+    out.start();
+    Core k = readyCore(warnConfig());
+    startWarning(k, 1000);
+    k.setFactoryRoute(kRouteActive, 2000);
+    Wire w = navTextAnswer(3, "");
+    k.onMessage(w.v, 3000);
+    k.tick(8000);
+    std::string s = out.stop();
+    assert(has(s, "factory warning over at ") && has(s, "end: iDrive route"));
+    assert(countOf(s, " ms 0123->2033") == 1);
+    assert(countOf(s, "factory warning over") == 1);
+}
+
+static void testCopyLog() {
+    for (int on = 0; on < 2; ++on) {
+        Config c = config();
+        c.logCopies = on != 0;
+        Stdout out;
+        out.start();
+        Core k = readyCore(c);
+        Batch b = batchOf(1);
+        assert(k.submit(b, 100) == kQueued);
+        most::Msg m;
+        assert(k.next(100, m));
+        Wire a = answer(m), cp = copyOf(m);
+        k.onMessage(a.v, 110);
+        k.onMessage(cp.v, 120);
+        std::string s = out.stop();
+        assert(has(s, "copy? ready ") == (on != 0));
+    }
+}
+
 // A warning with our far view on top: farLeave goes out after farLeaveHoldMs although the terminal yields.
 static void testFarLeaveOnWarning() {
     Config c = warnConfig();
@@ -1462,6 +1590,11 @@ int main() {
     testWarningWithFrameOnOff();
     testRouteKeepsFiveSeconds();
     testRouteDuringWarning();
+    testWarningLog();
+    testWarningLogCap();
+    testNoWarningLogForRoutes();
+    testWarningLogEndsOnRoute();
+    testCopyLog();
     testFarLeaveOnWarning();
     testFarLeaveFollowsSetVisibility();
     testFarLeaveNotWhen();
