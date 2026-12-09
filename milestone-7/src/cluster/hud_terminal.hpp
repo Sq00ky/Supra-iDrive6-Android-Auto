@@ -47,8 +47,8 @@
 //     so it counts as over after warnQuietMs (15 s) of quiet, when the profile has a far-view leave call. With our far
 //     view on top, farLeave goes out farLeaveHoldMs after the warning began, unless the navigation touched the far
 //     panel or an iDrive route started meanwhile; it is never waited for and never fails the terminal. A status
-//     notification (op Status, like the cluster's C01) is a plain yield: it neither makes a warning nor counts for a
-//     warning's quiet.
+//     notification (op Status, like the cluster's C01) is a plain yield: it neither makes a warning nor, with a far-view
+//     leave call, counts for a warning's quiet.
 //   - at start-up the navigation is taken to be idle: whether a route that is already running can be seen without
 //     traffic is a car test still to do. Its state is kept when the link drops (a route that ended meanwhile leaves us
 //     yielded until the next one ends, the safe side) and reset when the host changes.
