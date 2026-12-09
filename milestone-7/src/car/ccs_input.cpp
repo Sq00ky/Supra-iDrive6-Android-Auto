@@ -124,13 +124,18 @@ void CcsInput::onMfl(const most::View& m) {
         printf("%s\n", m.len ? "" : "-");
     }
     if (m.fkt == kFktPttButton1) return;   // pttTramp owns it
-    // Thumb-wheel rotation (fkt C30, rest 7f): each new value goes out as "MFL_ROTARY", delta = value - 7f. Never a key
+    // Thumb-wheel rotation (fkt C30, rest 7f): every message goes out as "MFL_ROTARY", delta = value - 7f. Never a key
     // for the phone: the daemon uses it to tell which row of the cluster's track list a press means (issue #299).
-    if (m.fkt == 0xC30 && m.len >= 1 && (int)m.data[0] != lastRotary_) {
+    // down = 1 marks a repeat of the last value. On the F30 (car log 2026-12-07) each message is one wheel event whose
+    // value is the movement since the last one (80 = one notch up, 7e = one down, 7b = four down) and the value does not
+    // go back to 7f between notches, so a repeat is another notch the same way; on the J29 a notch is 7f -> 83 -> 80 -> 7f.
+    if (m.fkt == 0xC30 && m.len >= 1) {
+        const bool repeat = (int)m.data[0] == lastRotary_;
         lastRotary_ = m.data[0];
         if (cb_) {
             CcsEvent r;
-            r.kind = 2; r.keycode = 0; r.down = 0; r.delta = (int)m.data[0] - 0x7F; r.what = "MFL_ROTARY"; r.cancel = 0;
+            r.kind = 2; r.keycode = 0; r.down = repeat ? 1 : 0; r.delta = (int)m.data[0] - 0x7F; r.what = "MFL_ROTARY";
+            r.cancel = 0;
             cb_(r, user_);
         }
     }

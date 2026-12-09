@@ -208,6 +208,23 @@ int main() {
         CHECK(!kombiListEnabled() && readMflConfig().n == 4);
         unsetenv("NBT_KOMBI_LIST");
     }
+    // ---- F-series list (NBT_F_KOMBI_LIST, cluster/f_kombi_list.hpp): the press is bound whenever the list can run (an
+    // Android Auto audio mode, not turned off), even with the track-title setting off, so its pop-up's press arrives.
+    {
+        unsetenv("NBT_KOMBI_TRACKS_PRESS"); setenv("NBT_KOMBI_LIST", "0", 1);
+        setenv("NBT_KOMBI_TRACKS", "0", 1);
+        unsetenv("NBT_F_KOMBI_LIST");
+        setenv("NBT_AUDIO_MODE", "bt", 1);
+        CHECK(readMflConfig().n == 4);                         // Bluetooth audio: the list never runs
+        setenv("NBT_AUDIO_MODE", "browser", 1);
+        MflConfig c = readMflConfig();
+        CHECK(c.n == 5 && c.b[4].fkt == 0xC31 && c.b[4].key == kMflWheelKey);   // auto, browser
+        setenv("NBT_AUDIO_MODE", "a2i", 1);
+        CHECK(readMflConfig().n == 5);                         // auto, a2i
+        setenv("NBT_F_KOMBI_LIST", "0", 1);
+        CHECK(readMflConfig().n == 4);                         // turned off
+        unsetenv("NBT_F_KOMBI_LIST"); unsetenv("NBT_AUDIO_MODE"); unsetenv("NBT_KOMBI_TRACKS");
+    }
     // #431: without NBT_KOMBI_LIST the list is on for a J29 Supra only (Toyota head unit and profile j29); a BMW with no
     // NBT_CLUSTER also reports "j29", so the make decides. An explicit value always wins and is left alone.
     {

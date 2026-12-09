@@ -116,6 +116,7 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
+#include "car/source_watch.hpp"
 #include "radio/radio_tap.hpp"
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
@@ -136,6 +137,7 @@
 #include "cluster/nav_core.hpp"
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
+#include "cluster/f_kombi_list.hpp"
 #ifdef NBT_CLUSTER_VIDEO
 #include "cluster/video/bridge.hpp"
 #endif
@@ -178,6 +180,7 @@ static nbt::riclist::KombiMedia g_kombiMedia;
 static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (J29 default; NBT_KOMBI_LIST)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
+static nbt::fkombi::FKombiList g_fKombiList;   // EXPERIMENTAL #434: the AA track in the F-series cluster pop-up (MOST CA/00)
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
 static nbt::car::CcsInput g_ccs;             // iDrive controller and voice button: a consumer of g_most
 static nbt::car::VolumeInput g_carVolume;    // the car's master volume for the overlay: a consumer of g_most
@@ -2141,6 +2144,7 @@ static void resetMedia(const char* why) {
     g_kombiNav.setNowPlaying(std::string());
     g_kombiMedia.update(std::string(), false);
     g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
+    g_fKombiList.update(std::string(), 0);
     printf("[Media] cleared (%s)\n", why);
 }
 
@@ -2169,6 +2173,7 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
     pthread_mutex_unlock(&g_mediaMutex);
     if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
     g_kombiList.update(listSong, listArtist, listAlbum, listSource, listPlaying);
+    g_fKombiList.update(nbt::mediaClean(listSong), cardState);   // the phone's play state
 #ifdef NBT_CLUSTER_VIDEO
     // The cluster media card (cluster/video/media_card.hpp): the track, and the album art bytes as the phone sent them.
     idriver_cluster_card_media(listSong.c_str(), listArtist.c_str(), listAlbum.c_str(), cardState, cardPos, cardDur);
@@ -2287,6 +2292,16 @@ static void onCarSatellites(const nbt::SatelliteStatus& status, void* user) {
 // Radio change (DSI callback, app control thread, main at start): only queues the update for the session thread.
 static void onRadioChange(void* user) { static_cast<nbt::AASession*>(user)->postRadioUpdate(); }
 
+// The ConnectionMaster table (MOST 0x03/C03, broadcast to every screen after each source change) tells the cluster
+// pop-up whether Android Auto is the real audio source: our AA audio connection (0x1d0) present in the table = AA owns
+// the speakers. This is the signal the pop-up could only guess at from the phone's play-state (car/source_watch.hpp).
+// An empty/transitional table is ignored so a momentary gap mid-switch does not flip ownership.
+static void onConnectionTable(const nbt::most::View& m, void*) {
+    const uint8_t* p = m.len ? m.data : NULL;
+    if (nbt::tableHasConn(p, m.len, (uint16_t)nbt::kBrowserEntConn)) g_fKombiList.setSourceOwned(true);
+    else if (nbt::tableHasAudible(p, m.len)) g_fKombiList.setSourceOwned(false);
+}
+
 // The car's heading (DSI callback thread, about 1 Hz) -> AA COMPASS sensor. Kept between sessions.
 static void onCarCompass(int32_t bearing_e6, void* user) {
     static_cast<nbt::AASession*>(user)->postCarCompass(bearing_e6);
@@ -2327,15 +2342,20 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         }
         return;                                   // st == 2: the hold already minimized AA, swallow the release
     }
-    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn (fkt C30, rest 7f)
+    if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn (fkt C30, rest 7f; down = repeated value)
         g_wheelTurns.turn((uint8_t)(ev.delta + 0x7F), monoMs());
         if (g_kombiList.handlesWheel()) {
-            // One step per excursion away from 7f: a single notch arrives as 7f -> 83 -> 80 -> 7f (or 7c -> 7d), so only
-            // the frame that LEAVES 7f counts; the way back is the same notch, not a second one.
+            // J29: one step per excursion away from 7f: a single notch arrives as 7f -> 83 -> 80 -> 7f (or 7c -> 7d), so
+            // only the frame that LEAVES 7f counts; the way back is the same notch, not a second one.
             static int s_lastDelta = 0;
             const int prev = s_lastDelta;
+            if (ev.down) return;                      // a repeated value: not a new excursion
             s_lastDelta = ev.delta;
             if (ev.delta != 0 && prev == 0) g_kombiList.wheelTurn(ev.delta);
+        } else if (g_fKombiList.handlesWheel() && ev.delta != 0) {
+            // F30: every message is a wheel event, its value the movement since the last one (repeats included).
+            printf("[FKombiList] wheel %s %d\n", ev.delta > 0 ? "up" : "down", ev.delta > 0 ? ev.delta : -ev.delta);
+            g_fKombiList.wheelTurn(ev.delta);
         }
         return;
     }
@@ -2347,6 +2367,20 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
                 sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "cluster list: Previous");
             else if (a == nbt::ricown::KombiListClient::kPressNext)
                 sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list: Next");
+            return;
+        }
+        if (g_fKombiList.handlesWheel()) {            // EXPERIMENTAL F-series pop-up: its cursor row decides
+            if (!g_wheelMediaKeys) {                  // the driver turned media keys off: no key, as on every other path
+                printf("[FKombiList] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
+                return;
+            }
+            const nbt::fkombi::FKombiList::WheelAction a = g_fKombiList.wheelPress();
+            if (a == nbt::fkombi::FKombiList::kPressPrevious)
+                sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "F-series cluster list: Previous");
+            else if (a == nbt::fkombi::FKombiList::kPressNext)
+                sendMediaKey(nbt::AAK_MEDIA_NEXT, "F-series cluster list: Next");
+            else
+                printf("[FKombiList] thumb-wheel press with no pop-up up: nothing sent\n");
             return;
         }
         if (!g_wheelMediaKeys) {
@@ -3035,9 +3069,33 @@ int main(int argc, char* argv[]) {
         printf("[Main] NBT_CCS_DEBUG / NBT_CCS_ALL are replaced by NBT_MOST_LOG=1: turning that on.\n");
     if ((nbt::envFlag("NBT_MOST_LOG") == 1 || ccsLogCompat) && !g_mostTrace.attach(g_most))
         printf("[Main] NBT_MOST_LOG: could not attach to the MOST client.\n");
+    // EXPERIMENTAL (#434): the AA track in the F-series cluster's thumb-wheel pop-up, as MOST CA/00 Status from our own
+    // address. NBT_F_KOMBI_LIST unset = automatic: it waits for the MOST registry to show a KOMBI on the ring with
+    // iDrive's CA/00 (car/most_cluster.hpp, the same lookup the HUD arrows use), so a J29 or G30 (cluster on Ethernet)
+    // never sends. Never with the J29 list on, and not in Bluetooth audio mode: there iDrive sends its own list.
+    bool fKombiList = false;
+    {
+        const nbt::fkombi::FKombiList::Mode mode = nbt::fkombi::FKombiList::modeFromEnv();
+        if (mode == nbt::fkombi::FKombiList::kModeOff)
+            printf("[FKombiList] off (NBT_F_KOMBI_LIST=0)\n");
+        else if (nbt::kombiListEnabled())
+            printf("[FKombiList] off: the J29 cluster list (NBT_KOMBI_LIST) is on\n");
+        else if (audio_mode == nbt::AUDIO_MODE_BT)
+            printf("[FKombiList] off: audio mode is Bluetooth (iDrive sends its own list)\n");
+        else
+            fKombiList = g_most.requireConsumer("F-series cluster list", g_fKombiList.attach(g_most, mode));
+    }
+    // The pop-up follows the real audio source: subscribe to the ConnectionMaster table (0x03/C03) so a source switch
+    // takes effect at once, instead of the play-state pausedMs_ guess. Before g_most.start(), only when the list runs.
+    if (fKombiList) {
+        if (!g_most.requireConsumer("connection table (0x03/C03)",
+                                    g_most.addRoute(0x03, nbt::most::kAny, 0xC03, nbt::most::kOpStatus, &onConnectionTable, NULL)))
+            printf("[FKombiList] could not register the ConnectionMaster (0x03/C03) route; the pop-up falls back to play-state.\n");
+    }
     g_most.setRawLog(getenv("NBT_KNOB_RAW") != NULL);
     if (!g_most.start("NBTAAD_MOST"))
         printf("[Main] MOST unavailable: continuing Android Auto without MOST features.\n");
+    if (fKombiList) g_fKombiList.start();
 
     if (nbt::wirelessEnabledForTransport()) {
         pthread_t wt;
@@ -3464,6 +3522,7 @@ int main(int argc, char* argv[]) {
     g_gestureSniff.stop();
     g_kombiMedia.stop();
     g_kombiList.stop();             // closes our pop-up and disposes the list instance
+    g_fKombiList.stop();            // clears the F-series pop-up if it is up
     g_kombiNav.stop();              // clears a cluster/HUD arrow (one quick attempt)
     printf("[Main] [+%.2f s] cluster/HUD arrows stopped\n", upSec() - t0);
     tcp_server.stop();         // no more onClientConnected -> no session can start behind our back
