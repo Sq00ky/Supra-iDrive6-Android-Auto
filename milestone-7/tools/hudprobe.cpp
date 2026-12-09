@@ -29,6 +29,10 @@ const unsigned kMaxFactoryEntries = 96;
 const unsigned kMaxGuidanceEntries = 64;
 const unsigned kMaxVisualLayouts = 16;
 volatile sig_atomic_t interrupted = 0;
+uint32_t probeTxType = 0;   // --visual ... --tx: MOST transmission type of the probe's HUDTerminal calls
+
+// --yes --hold-seconds: no keyboard. Stop with SIGTERM (kill) or by creating this file.
+const char* const kStopFile = "/tmp/hudprobe.stop";
 
 enum ProbeReply { kAccepted, kRefused, kUnconfirmed, kNotSent };
 
@@ -55,6 +59,25 @@ bool inputLine(std::string& line, uint32_t start, uint32_t timeout) {
         if (c != '\r' && line.size() < 80) line += c;
     }
     return false;
+}
+
+bool stopRequested() { return access(kStopFile, F_OK) == 0; }
+
+// Wall clock and seconds since start, so a parked tester knows when the next picture is due.
+uint32_t runStart = 0;
+void stamp() {
+    char clock[16] = "--:--:--";
+    const time_t now = time(NULL);
+    struct tm parts;
+    if (localtime_r(&now, &parts)) strftime(clock, sizeof(clock), "%H:%M:%S", &parts);
+    printf("[%s t+%us] ", clock, (unsigned)((milliseconds() - runStart) / 1000u));
+}
+
+// Keeps the picture up holdMs. "photo" when the time ran out, "q" when stopped.
+std::string holdPicture(uint32_t holdMs) {
+    const uint32_t start = milliseconds();
+    while (!interrupted && !stopRequested() && (uint32_t)(milliseconds() - start) < holdMs) usleep(200000);
+    return interrupted || stopRequested() ? "q" : "photo";
 }
 
 std::string screenAnswer(const char* screen, uint32_t start, uint32_t timeout) {
@@ -173,20 +196,32 @@ public:
         usleep(750000);
     }
 
-    bool visual(const std::vector<VisualLayout>& layouts, uint32_t answerMs) {
+    bool visual(const std::vector<VisualLayout>& layouts, uint32_t answerMs, uint32_t holdMs) {
         puts("\nVisual test requires the car parked, all navigation routes ended and other HUD apps stopped.");
-        printf("Type YES to start: ");
-        fflush(stdout);
-        std::string confirm;
-        if (!inputLine(confirm, milliseconds(), 45000) || confirm != "YES") return false;
+        if (holdMs) {
+            stamp();
+            printf("Started with --yes: no keyboard input. Each picture stays up %u s, then it is cleared. "
+                   "Stop: kill hudprobe (SIGTERM) or create %s.\n", (unsigned)(holdMs / 1000u), kStopFile);
+            if (stopRequested()) {
+                printf("%s already exists: nothing drawn. Remove it and start again.\n", kStopFile);
+                return false;
+            }
+        } else {
+            printf("Type YES to start: ");
+            fflush(stdout);
+            std::string confirm;
+            if (!inputLine(confirm, milliseconds(), 45000) || confirm != "YES") return false;
+        }
 
         bool tested = false;
-        for (size_t i = 0; i < layouts.size() && !interrupted; ++i) {
+        for (size_t i = 0; i < layouts.size() && !interrupted && !(holdMs && stopRequested()); ++i) {
             const VisualLayout& l = layouts[i];
             pthread_mutex_lock(&mu_);
             const uint16_t host = terminals_[l.terminal == 2 ? 1 : 0].host;
             pthread_mutex_unlock(&mu_);
-            printf("\nTest %s 82/%02X panel=0x%02X buffer=0x%02X bounds=(%d,%d)-(%d,%d) colour=%u\n",
+            putchar('\n');
+            if (holdMs) stamp();
+            printf("Test %s 82/%02X panel=0x%02X buffer=0x%02X bounds=(%d,%d)-(%d,%d) colour=%u\n",
                    l.name.c_str(), l.terminal, l.panel, l.buffer, l.left, l.top, l.right, l.bottom, l.colour);
             if (!host) {
                 puts("Result: skipped (terminal missing from MOST registry)");
@@ -210,15 +245,23 @@ public:
             std::string cluster = "unanswered", hud = "unanswered";
             if (drawn) {
                 puts("Look for a rectangle with a centre cross and a dot near the top-left corner.");
-                const uint32_t start = milliseconds();
-                cluster = screenAnswer("Instrument cluster", start, answerMs);
-                if (cluster != "q" && cluster != "unanswered") hud = screenAnswer("Windshield HUD", start, answerMs);
+                if (holdMs) {
+                    stamp();
+                    printf("SHOWING %s now for %u s: photograph the instrument cluster and the windshield HUD.\n",
+                           l.name.c_str(), (unsigned)(holdMs / 1000u));
+                    cluster = hud = holdPicture(holdMs);
+                } else {
+                    const uint32_t start = milliseconds();
+                    cluster = screenAnswer("Instrument cluster", start, answerMs);
+                    if (cluster != "q" && cluster != "unanswered") hud = screenAnswer("Windshield HUD", start, answerMs);
+                }
             }
             const std::vector<hudterm::Call> clear = clearVisualPattern(l, panelAttempted);
             bool cleared = true;
             for (size_t j = 0; j < clear.size(); ++j) {
                 if (!visualCall(l, host, clear[j], true)) cleared = false;
             }
+            if (holdMs) stamp();
             printf("Result: draw=%s; cluster=%s; windshield=%s; cleanup=%s\n",
                    drawn ? "acknowledged" : "incomplete", cluster.c_str(), hud.c_str(),
                    cleared ? "acknowledged" : "unconfirmed");
@@ -326,8 +369,13 @@ private:
         handles.allow(layout.buffer);
         if (layout.swapFrom) handles.allow(layout.swapFrom);
         most::Msg request;
-        if (!hudterm::buildCall(host, call, ++tag_, handles, request)) return false;
+        if (!hudterm::buildCall(host, call, ++tag_, handles, request)) {
+            printf("  %s handle 0x%02X: not sent (refused by the probe itself: handle not in this layout or bad payload)\n",
+                   hudterm::fktName(call.fkt), call.handle());
+            return false;
+        }
         request.inst = layout.terminal;
+        request.txType = probeTxType;
         return probeCall(request, call.handle(), clearing) == kAccepted;
     }
 
@@ -336,13 +384,18 @@ private:
         handles.allow(handle);
         const hudterm::Call call(hudterm::kSetVisibility, hudterm::setVisibility(handle, visible));
         most::Msg request;
-        return hudterm::buildCall(host, call, ++tag_, handles, request) &&
-               probeCall(request, handle, clearing) == kAccepted;
+        if (!hudterm::buildCall(host, call, ++tag_, handles, request)) {
+            printf("  %s handle 0x%02X: not sent (refused by the probe itself)\n", hudterm::fktName(call.fkt), handle);
+            return false;
+        }
+        request.txType = probeTxType;
+        return probeCall(request, handle, clearing) == kAccepted;
     }
 
     ProbeReply sendText(uint16_t host, uint16_t handle, TextEncoding encoding, const char* text, bool clearing) {
         most::Msg request;
         if (!textProbeMessage(host, handle, encoding, text, ++tag_, request)) return kNotSent;
+        request.txType = probeTxType;
         return probeCall(request, handle, clearing);
     }
 
@@ -352,6 +405,8 @@ private:
         const Terminal& terminal = terminals_[request.inst == 2 ? 1 : 0];
         if (terminal.host != request.dst) {
             pthread_mutex_unlock(&mu_);
+            printf("  %s handle 0x%02X: not sent (terminal address changed in the MOST registry)\n",
+                   hudterm::fktName(request.fkt), handle);
             return kNotSent;
         }
         activeHost_ = request.dst;
@@ -363,7 +418,8 @@ private:
 
         const bool sent = client_.send(request);
         uint8_t reply = 0;
-        for (unsigned i = 0; sent && i < 75 && (clearing || !interrupted); ++i) {
+        const unsigned ticks = ackWaitTicks(request.txType);
+        for (unsigned i = 0; sent && i < ticks && (clearing || !interrupted); ++i) {
             pthread_mutex_lock(&mu_);
             reply = replyOp_;
             pthread_mutex_unlock(&mu_);
@@ -582,7 +638,9 @@ void usage() {
     puts("Usage: hudprobe [--observe SECONDS | --visual LAYOUT_FILE | --text]\n"
          "Query HUDTerminal 82/00 and 82/02 and check Ethernet KOMBI reachability.\n"
          "--observe 1..120  Listen for factory navigation setup and drawing before querying sizes.\n"
-         "--visual FILE [--answer-seconds 15..120]   Draw temporary patterns and record visible/clipped edges on each screen.\n"
+         "--visual FILE [--answer-seconds 15..120] [--tx 0|4]   Draw temporary patterns and record visible/clipped edges on each screen.\n"
+         "--visual FILE --yes --hold-seconds 15..120 [--tx 0|4]   No keyboard (e.g. a shell from on -f): each pattern stays up, then it is cleared.\n"
+         "--tx 4   MOST transmission type of the drawing calls; the MINI F5x/F60 digital cluster takes 4 only.\n"
          "--text [--answer-seconds 15..120] [--markers A B C]   Test ASCII on 82/00 handles 0x0C, 0x0D and 0x10.\n"
          "NBT_KOMBI_NAV_HOST and NBT_KOMBI_NAV_PORT override 160.48.199.96:30502.");
 }
@@ -593,6 +651,7 @@ int main(int argc, char** argv) {
     long observe = 0;
     const char* visualPath = NULL;
     long answerSeconds = 45;
+    long holdSeconds = 0;
     bool textMode = false;
     const char* markers[] = {"11", "22", "33"};
     if (argc == 2 && !strcmp(argv[1], "--help")) {
@@ -603,8 +662,14 @@ int main(int argc, char** argv) {
         if (argc == 3 && !strcmp(argv[1], "--observe")) observe = number(argv[2], 1, 120);
         else if (argc >= 3 && !strcmp(argv[1], "--visual")) {
             visualPath = argv[2];
-            if (argc == 5 && !strcmp(argv[3], "--answer-seconds")) answerSeconds = number(argv[4], 15, 120);
-            else if (argc != 3) answerSeconds = -1;
+            VisualOptions options;
+            if (parseVisualOptions(argc, argv, 3, options)) {
+                answerSeconds = options.answerSeconds;
+                holdSeconds = options.holdSeconds;
+                probeTxType = options.txType;
+            } else {
+                answerSeconds = -1;
+            }
         }
         else if (!strcmp(argv[1], "--text")) {
             textMode = true;
@@ -631,7 +696,7 @@ int main(int argc, char** argv) {
 
     std::vector<VisualLayout> layouts;
     if (visualPath || textMode) {
-        if (!isatty(STDIN_FILENO)) {
+        if (!holdSeconds && !isatty(STDIN_FILENO)) {
             fputs("Visual mode needs an interactive terminal. Use ssh -t.\n", stderr);
             return 2;
         }
@@ -646,6 +711,7 @@ int main(int argc, char** argv) {
         signal(SIGPIPE, SIG_IGN);
         setvbuf(stdout, NULL, _IOLBF, 0);
     }
+    runStart = milliseconds();
     puts("NBT-AAD HUD probe. Reports surface queries and factory layout observations.");
     const char* host = getenv("NBT_KOMBI_NAV_HOST");
     const char* portText = getenv("NBT_KOMBI_NAV_PORT");
@@ -665,7 +731,8 @@ int main(int argc, char** argv) {
         probe->scan();
     }
     probe->report(ethernetReached);
-    if (visualPath) return started && probe->visual(layouts, (uint32_t)answerSeconds * 1000u) ? 0 : 1;
+    if (visualPath)
+        return started && probe->visual(layouts, (uint32_t)answerSeconds * 1000u, (uint32_t)holdSeconds * 1000u) ? 0 : 1;
     if (textMode) return started && probe->textTest(markers, (uint32_t)answerSeconds * 1000u) ? 0 : 1;
     return started || ethernetReached ? 0 : 1;
 }

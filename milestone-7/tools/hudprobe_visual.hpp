@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <sstream>
 #include <stdlib.h>
+#include <string.h>
 
 namespace nbt {
 namespace hudprobe {
@@ -97,6 +98,60 @@ inline std::vector<hudterm::Call> clearVisualPattern(const VisualLayout& layout,
     calls.push_back(Call(kRemoveAllItems, removeAllItems(layout.buffer)));
     return calls;
 }
+
+// Options after "--visual FILE" (index first .. argc-1), each at most once:
+//   --answer-seconds 15..120   time to answer the questions on the terminal (default 45)
+//   --yes --hold-seconds 15..120   no keyboard: start without the YES prompt, keep each picture up that long, then clear it.
+//                              A shell started with "on -f /net/hu-omap/ /bin/sh" has no controlling tty, so the
+//                              questions cannot be answered there (MINI F60, 2026-12-09).
+//   --tx 0|4                   MOST transmission type of the drawing calls. 0 by default; the MINI F5x/F60 digital
+//                              cluster answers ErrorAck 0x41 to type 0 and takes type 4, as its factory navigation sends.
+// --answer-seconds and --hold-seconds exclude each other; --yes and --hold-seconds go together.
+struct VisualOptions {
+    long answerSeconds;
+    long holdSeconds;
+    uint32_t txType;
+    VisualOptions() : answerSeconds(45), holdSeconds(0), txType(0) {}
+};
+
+inline long visualOptionNumber(const char* arg, long min, long max) {
+    char* end = NULL;
+    const long value = strtol(arg, &end, 10);
+    return *arg && !*end && value >= min && value <= max ? value : -1;
+}
+
+inline bool parseVisualOptions(int argc, char** argv, int first, VisualOptions& out) {
+    VisualOptions o;
+    bool answer = false, yes = false, hold = false, tx = false;
+    for (int i = first; i < argc; ++i) {
+        const char* a = argv[i];
+        if (!strcmp(a, "--yes") && !yes) {
+            yes = true;
+        } else if (!strcmp(a, "--answer-seconds") && !answer && i + 1 < argc) {
+            answer = true;
+            o.answerSeconds = visualOptionNumber(argv[++i], 15, 120);
+            if (o.answerSeconds < 0) return false;
+        } else if (!strcmp(a, "--hold-seconds") && !hold && i + 1 < argc) {
+            hold = true;
+            o.holdSeconds = visualOptionNumber(argv[++i], 15, 120);
+            if (o.holdSeconds < 0) return false;
+        } else if (!strcmp(a, "--tx") && !tx && i + 1 < argc) {
+            tx = true;
+            const long t = visualOptionNumber(argv[++i], 0, 4);
+            if (t != 0 && t != 4) return false;
+            o.txType = (uint32_t)t;
+        } else {
+            return false;
+        }
+    }
+    if (yes != hold || (hold && answer)) return false;
+    out = o;
+    return true;
+}
+
+// Polls of 10 ms while a call waits for its acknowledgement: 0.75 s on type 0 as before; 12 s on type 4, where the
+// MINI digital cluster answers one call in flight after about 6 s (car logs 2026-12-07 and 2026-12-09).
+inline unsigned ackWaitTicks(uint32_t txType) { return txType == 4 ? 1200u : 75u; }
 
 inline bool visualAnswer(const std::string& answer) {
     if (answer == "full" || answer == "none" || answer == "?" || answer == "q") return true;

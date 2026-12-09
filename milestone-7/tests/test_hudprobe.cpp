@@ -86,6 +86,33 @@ int main() {
     assert(swap[swap.size() - 2].payload == hudterm::switchVisibility(4, 5));
     assert(clearVisualPattern(layout, true).size() == 3);
     assert(!parseVisualLayout("bad 0 1 5 35 20 136 110 4 5", layout));
+    {
+        // --visual FILE options: --answer-seconds, --yes --hold-seconds (no keyboard), --tx 0|4
+        VisualOptions o;
+        char a0[] = "hudprobe", a1[] = "--visual", a2[] = "f.txt", y[] = "--yes", h[] = "--hold-seconds",
+             s60[] = "60", t[] = "--tx", t4[] = "4", t2[] = "2", as[] = "--answer-seconds", s10[] = "10", s90[] = "90";
+        char* none[] = {a0, a1, a2};
+        assert(parseVisualOptions(3, none, 3, o) && o.answerSeconds == 45 && o.holdSeconds == 0 && o.txType == 0);
+        char* mini[] = {a0, a1, a2, y, h, s60, t, t4};
+        assert(parseVisualOptions(8, mini, 3, o) && o.holdSeconds == 60 && o.txType == 4);
+        char* answer[] = {a0, a1, a2, as, s90, t, t4};
+        assert(parseVisualOptions(7, answer, 3, o) && o.answerSeconds == 90 && o.holdSeconds == 0 && o.txType == 4);
+        char* noYes[] = {a0, a1, a2, h, s60};
+        assert(!parseVisualOptions(5, noYes, 3, o));
+        char* noHold[] = {a0, a1, a2, y};
+        assert(!parseVisualOptions(4, noHold, 3, o));
+        char* both[] = {a0, a1, a2, y, h, s60, as, s90};
+        assert(!parseVisualOptions(8, both, 3, o));
+        char* badTx[] = {a0, a1, a2, t, t2};
+        assert(!parseVisualOptions(5, badTx, 3, o));
+        char* shortHold[] = {a0, a1, a2, y, h, s10};
+        assert(!parseVisualOptions(6, shortHold, 3, o));
+        char* twice[] = {a0, a1, a2, t, t4, t, t4};
+        assert(!parseVisualOptions(7, twice, 3, o));
+        char* missing[] = {a0, a1, a2, t};
+        assert(!parseVisualOptions(4, missing, 3, o));
+        assert(ackWaitTicks(0) == 75 && ackWaitTicks(4) == 1200);
+    }
     assert(visualAnswer("full") && visualAnswer("none") && visualAnswer("rt") && visualAnswer("q"));
     assert(!visualAnswer("") && !visualAnswer("other"));
     most::Msg label;
