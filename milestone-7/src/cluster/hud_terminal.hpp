@@ -65,6 +65,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nbt {
@@ -130,6 +131,7 @@ struct TerminalStats {
     uint32_t remeasures;     // the guidance moved (kGuidanceMovedFkt): the picture buffer asked again
     uint32_t slow;           // answers later than copyMs
     uint32_t farLeaves, farLeavesSkipped;   // far-view teardowns sent, and held ones that did not go out
+    uint32_t warnings;       // factory warnings logged
 };
 
 class Core {
@@ -144,7 +146,7 @@ public:
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
-    void setFactoryRoute(FactoryRoute r, uint32_t now) { (void)now; factoryRoute_ = r; }
+    void setFactoryRoute(FactoryRoute r, uint32_t now);
     FactoryRoute factoryRoute() const { return factoryRoute_; }
 
     SubmitResult submit(const Batch& b, uint32_t now);
@@ -203,7 +205,11 @@ private:
     void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
-    void finishIfDone(uint32_t now);
+    void finishIfDone(uint32_t now, const char* leaveEnd = "answered");
+    void warnBegin(uint32_t now);
+    void warnMessage(const most::View& m, uint32_t now);
+    void warnEnd(const char* why, uint32_t now);
+    const char* warnPrefix(uint32_t now, char* buf, size_t size) const;
     bool warning() const { return navActive_ && factoryRoute_ == kRouteNone; }
     uint32_t navQuiet() const { return warning() && !cfg_.farLeave.empty() ? cfg_.warnQuietMs : cfg_.navQuietMs; }
 
@@ -255,6 +261,9 @@ private:
     bool ourPanel1_;         // our panel 1 is on, by the calls we sent
     LeaveState leave_;       // the far-view teardown: held until farLeaveHoldMs, then sending
     bool farTouched_;        // the navigation used the far panel while the teardown was held
+    bool warnLog_;           // a factory warning is being logged
+    uint32_t warnMsgs_, warnLogged_, warnLastMs_, warnLongestGap_;
+    std::vector<std::pair<uint16_t, uint32_t> > warnFkts_;   // messages per function, in order of first appearance
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.

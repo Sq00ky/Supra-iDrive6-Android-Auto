@@ -2,6 +2,8 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/hud_terminal.hpp"
 
+#include "cluster/clock_line.hpp"
+
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,6 +24,28 @@ uint32_t nowMs() {
 uint32_t left(uint32_t from, uint32_t span, uint32_t now) {
     uint32_t gone = now - from;
     return gone >= span ? 0 : span - gone;
+}
+
+// "0101->200D 210 TextareaSetText ResultAck(D) h2 len 3: 00 02 00"
+std::string describeMsg(const most::View& m) {
+    char b[160];
+    int n = snprintf(b, sizeof(b), "%04X->%04X %03X %s %s(%X)", m.src, m.dst, m.fkt, fktName(m.fkt), most::opName(m.op),
+                     m.op);
+    if (m.len >= 2) n += snprintf(b + n, sizeof(b) - n, " h%u", rdBe16(m.data));
+    n += snprintf(b + n, sizeof(b) - n, " len %u:", (unsigned)m.len);
+    std::string s(b);
+    for (size_t i = 0; i < m.len && i < 24; ++i) {
+        snprintf(b, sizeof(b), " %02x", m.data[i]);
+        s += b;
+    }
+    if (m.len > 24) s += " \xE2\x80\xA6";
+    return s;
+}
+
+void carClock(char* buf, size_t size) {
+    struct tm t;
+    if (!nbt::kombinav::carLocalTime(time(NULL), &t)) memset(&t, 0, sizeof(t));
+    snprintf(buf, size, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
 }
 
 } // namespace
@@ -67,7 +91,8 @@ Core::Core(const Config& cfg)
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
-      textRefusals_(0), lastRefusedText_(0), ourFar_(false), ourPanel1_(false), leave_(kLeaveNone), farTouched_(false) {
+      textRefusals_(0), lastRefusedText_(0), ourFar_(false), ourPanel1_(false), leave_(kLeaveNone), farTouched_(false),
+      warnLog_(false), warnMsgs_(0), warnLogged_(0), warnLastMs_(0), warnLongestGap_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     for (size_t i = 0; i < cfg_.farLeave.size(); ++i) {
         if (!callOk(cfg_.farLeave[i], cfg_.handles)) {
@@ -145,9 +170,11 @@ void Core::installFarLeave(uint32_t now) {
     const char* skip = status_ != kNavActive ? "the yield ended"
                      : factoryRoute_ != kRouteNone ? "iDrive route"
                      : farTouched_ ? "the navigation drew on the far panel" : NULL;
+    char pre[48];
     if (skip) {
         leave_ = kLeaveNone;
         ++stats_.farLeavesSkipped;
+        printf("%sfar view teardown skipped: %s\n", warnPrefix(now, pre, sizeof(pre)), skip);
         return;
     }
     if (haveCurrent_ || !inFlight_.empty()) return;
@@ -155,6 +182,63 @@ void Core::installFarLeave(uint32_t now) {
     current_.calls = cfg_.farLeave;
     leave_ = kLeaveSending;
     ++stats_.farLeaves;
+    printf("%sfar view teardown sent (%u calls)\n", warnPrefix(now, pre, sizeof(pre)), (unsigned)current_.calls.size());
+}
+
+// The prefix of a line of the warning being logged, "+N ms" since it began; plain otherwise.
+const char* Core::warnPrefix(uint32_t now, char* buf, size_t size) const {
+    if (warnLog_) snprintf(buf, size, "[HudTerm]   +%u ms ", (unsigned)(now - navStartMs_));
+    else snprintf(buf, size, "[HudTerm] ");
+    return buf;
+}
+
+void Core::warnBegin(uint32_t now) {
+    warnLog_ = true;
+    warnMsgs_ = warnLogged_ = warnLongestGap_ = 0;
+    warnLastMs_ = now;
+    warnFkts_.clear();
+    ++stats_.warnings;
+    char clk[16];
+    carClock(clk, sizeof(clk));
+    printf("[HudTerm] factory warning at %s (car time), %s, ours: %s -> yield\n", clk, factoryRouteName(factoryRoute_),
+           ourFar_ ? "far view" : ourPanel1_ ? "panel 1" : "nothing");
+}
+
+void Core::warnMessage(const most::View& m, uint32_t now) {
+    ++warnMsgs_;
+    if (warnMsgs_ > 1 && now - warnLastMs_ > warnLongestGap_) warnLongestGap_ = now - warnLastMs_;
+    warnLastMs_ = now;
+    size_t i = 0;
+    while (i < warnFkts_.size() && warnFkts_[i].first != m.fkt) ++i;
+    if (i == warnFkts_.size()) warnFkts_.push_back(std::make_pair(m.fkt, (uint32_t)0));
+    ++warnFkts_[i].second;
+    char pre[48];
+    if (warnLogged_ < cfg_.warnLogMax)
+        printf("%s%s\n", warnPrefix(now, pre, sizeof(pre)), describeMsg(m).c_str());
+    else if (warnLogged_ == cfg_.warnLogMax)
+        printf("[HudTerm]   ... more messages counted, not logged\n");
+    ++warnLogged_;
+}
+
+void Core::warnEnd(const char* why, uint32_t now) {
+    if (!warnLog_) return;
+    warnLog_ = false;
+    char clk[16];
+    carClock(clk, sizeof(clk));
+    std::string fkts;
+    for (size_t i = 0; i < warnFkts_.size(); ++i) {
+        char b[24];
+        snprintf(b, sizeof(b), "%s%X x%u", i ? ", " : "", warnFkts_[i].first, (unsigned)warnFkts_[i].second);
+        fkts += b;
+    }
+    printf("[HudTerm] factory warning over at %s: %u s, %u msgs (%s), longest gap %u.%u s, end: %s\n", clk,
+           (unsigned)((now - navStartMs_) / 1000), (unsigned)warnMsgs_, fkts.c_str(),
+           (unsigned)(warnLongestGap_ / 1000), (unsigned)(warnLongestGap_ % 1000 / 100), why);
+}
+
+void Core::setFactoryRoute(FactoryRoute r, uint32_t now) {
+    factoryRoute_ = r;
+    if (r != kRouteNone) warnEnd(factoryRouteName(r), now);
 }
 
 // What our sent calls leave on show. The teardown gives panel 1 back to the navigation, not to us.
@@ -318,6 +402,7 @@ void Core::setLink(bool up, uint16_t self, uint32_t now) {
     if (!up) {
         if (!linkUp_) return;
         identityChanged();
+        warnEnd("link", now);
         linkUp_ = false;          // self_ stays, so late answers to our old address are not taken for the navigation
         refresh("link down", now);
         return;
@@ -330,6 +415,7 @@ void Core::setLink(bool up, uint16_t self, uint32_t now) {
     }
     if (linkUp_ && self == self_) return;
     identityChanged();
+    warnEnd("link", now);
     linkUp_ = true;
     self_ = self;
     failed_ = false;
@@ -346,6 +432,7 @@ void Core::setHost(uint16_t host, uint32_t now) {
     if (host) snprintf(why, sizeof(why), "82/00 host %04X%s", host, host_ ? " (changed)" : "");
     else snprintf(why, sizeof(why), "no 82/00 host on a ring node in the registry");
     identityChanged();
+    warnEnd("link", now);
     host_ = host;
     failed_ = false;
     navActive_ = false;
@@ -520,13 +607,13 @@ void Core::sendFailed(uint32_t now) {
         currentNative_ = false;
         sendingRestore_ = false;
         nextCall_ = current_.calls.size();
-        finishIfDone(now);
+        finishIfDone(now, "given up, a call was not sent");
         return;
     }
     fail("the MOST client did not send a call", now);
 }
 
-void Core::finishIfDone(uint32_t now) {
+void Core::finishIfDone(uint32_t now, const char* leaveEnd) {
     if (!haveCurrent_ || nextCall_ < current_.calls.size() || !inFlight_.empty()) return;
     ++stats_.batchesDone;
     if (cfg_.logBatches)
@@ -534,7 +621,11 @@ void Core::finishIfDone(uint32_t now) {
                (unsigned)current_.calls.size(), now - batchStartMs_);
     const bool wasRestore = sendingRestore_;
     const bool wasLeave = leave_ == kLeaveSending;
-    if (wasLeave) leave_ = kLeaveNone;
+    if (wasLeave) {
+        char pre[48];
+        printf("%sfar view teardown %s\n", warnPrefix(now, pre, sizeof(pre)), leaveEnd);
+        leave_ = kLeaveNone;
+    }
     sendingHide_ = false;
     bool wantsBars = !currentNative_ && !wasRestore && !wasLeave && wantsNativeBars();
     bool bars = nativeReady() && wantsBars;
@@ -577,6 +668,10 @@ void Core::onMessage(const most::View& m, uint32_t now) {
     bool measureCopy = (measureInFlight_ || proofPending_) && m.fkt == kGetSize && m.len >= 2 && rdBe16(m.data) == cfg_.measureHandle;
     if (m.src == host_ && (measureCopy || recent_.isCopy(m.fkt, m.data, m.len, now) || awaited(m, now))) {
         ++stats_.copies;
+        if (cfg_.logCopies) {
+            if (navActive_) printf("[HudTerm]   copy? +%u ms %s\n", (unsigned)(now - navStartMs_), describeMsg(m).c_str());
+            else printf("[HudTerm]   copy? %s %s\n", statusName(status_), describeMsg(m).c_str());
+        }
         return;
     }
     onNav(m, now);
@@ -646,7 +741,10 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
         if (matched && leave_ == kLeaveSending) {      // every call in flight is the teardown's
-            printf("[HudTerm] %s: far view teardown, not a failure\n", why);
+            char pre[48], hs[16] = "";
+            if (byHandle) snprintf(hs, sizeof(hs), " h%u", h);
+            printf("%sfar view teardown: %s(%X) to %03X %s%s, not a failure\n", warnPrefix(now, pre, sizeof(pre)),
+                   most::opName(m.op), m.op, m.fkt, fktName(m.fkt), hs);
             finishIfDone(now);
             return;
         }
@@ -706,7 +804,9 @@ void Core::onNav(const most::View& m, uint32_t now) {
         if (leave_ == kLeaveHeld) leave_ = kLeaveNone;   // a hold never outlasts its yield
         farTouched_ = false;
         if (status_ == kNavActive && warning() && ourFar_ && !cfg_.farLeave.empty()) leave_ = kLeaveHeld;
+        if (status_ == kNavActive && warning()) warnBegin(now);
     }
+    if (warnLog_) warnMessage(m, now);
     if (leave_ == kLeaveHeld && touchesFar(m)) farTouched_ = true;
 }
 
@@ -735,6 +835,7 @@ void Core::guidanceMoved(const most::View& m) {
 // screen or not. One still drawing keeps it, and drawing again takes it back.
 bool Core::claim(uint32_t now) {
     if (navActive_ && left(lastNavMs_, cfg_.navQuietMs, now) == 0) {
+        warnEnd("claimed by our guidance", now);
         navActive_ = false;
         routeOn_ = false;
         frameOff_ = false;
@@ -770,6 +871,9 @@ void Core::tick(uint32_t now) {
     }
     installFarLeave(now);
     if (navActive_ && !routeOn_ && left(lastNavMs_, navQuiet(), now) == 0) {
+        char end[32];
+        snprintf(end, sizeof(end), "quiet %u s%s", (unsigned)(navQuiet() / 1000), frameOff_ ? " after frame off" : "");
+        warnEnd(end, now);
         navActive_ = false;
         frameOff_ = false;                     // the next drawing, frame-on seen or not, is a route again
         refresh("factory navigation finished: no route on screen, then quiet", now);
