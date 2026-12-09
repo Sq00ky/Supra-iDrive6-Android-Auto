@@ -145,10 +145,14 @@ public:
     void restartSettle() { have_first_ = false; }        // the log was reopened: skip its backlog again
     void line(const char* s, double now);
     bool active() const { return active_ && !released_; }
-    bool routeActive() const { return active_; }         // the log's view, unaffected by release()
-    bool settled(double now) const { return have_first_ && now - t_first_ >= settle_; }
+    // The log's view (unaffected by release()); unknown until the backlog has settled.
+    hudterm::FactoryRoute state(double now) const {
+        if (!settled(now)) return hudterm::kRouteUnknown;
+        return active_ ? hudterm::kRouteActive : hudterm::kRouteNone;
+    }
     void release() { released_ = true; }                 // a new Android Auto route takes over
 private:
+    bool settled(double now) const { return have_first_ && now - t_first_ >= settle_; }
     double settle_;
     bool active_;
     bool released_;
@@ -156,9 +160,6 @@ private:
     double t_first_;
     char route_[24];
 };
-
-// The iDrive route as the HUD terminal sees it: unknown until the watch runs and has settled.
-hudterm::FactoryRoute factoryRouteState(bool yieldOn, bool watchRunning, bool settled, bool routeActive);
 
 // The daemon-side runtime: worker thread, setting, system-log watch, session hooks. One instance (g_kombiNav).
 //
