@@ -205,11 +205,12 @@ private:
     void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
     bool awaited(const most::View& m, uint32_t now) const;
-    void finishIfDone(uint32_t now, const char* leaveEnd = "answered");
+    void finishIfDone(uint32_t now);
+    void endLeave(const char* outcome, uint32_t now);
     void warnBegin(uint32_t now);
     void warnMessage(const most::View& m, uint32_t now);
-    void warnEnd(const char* why, uint32_t now);
-    const char* warnPrefix(uint32_t now, char* buf, size_t size) const;
+    void warnEnd(const char* why);
+    std::string warnPrefix(uint32_t now) const;
     bool warning() const { return navActive_ && factoryRoute_ == kRouteNone; }
     uint32_t navQuiet() const { return warning() && !cfg_.farLeave.empty() ? cfg_.warnQuietMs : cfg_.navQuietMs; }
 
@@ -262,7 +263,8 @@ private:
     LeaveState leave_;       // the far-view teardown: held until farLeaveHoldMs, then sending
     bool farTouched_;        // the navigation used the far panel while the teardown was held
     bool warnLog_;           // a factory warning is being logged
-    uint32_t warnMsgs_, warnLogged_, warnLastMs_, warnLongestGap_;
+    uint32_t warnMsgs_, warnLastMs_, warnLongestGap_;
+    std::string leaveOutcome_;   // why the teardown in progress ended other than answered
     std::vector<std::pair<uint16_t, uint32_t> > warnFkts_;   // messages per function, in order of first appearance
 };
 

@@ -753,10 +753,15 @@ static int countOf(const std::string& s, const char* t) {
     return n;
 }
 
+struct Capture {
+    Stdout out;
+    Capture() { out.start(); }
+    std::string end() { return out.stop(); }
+};
+
 static void testWarningLog() {
     Config c = warnConfig();
-    Stdout out;
-    out.start();
+    Capture cap;
     Core k = readyCore(c);
     showFar(k, 500);
     startWarning(k, 1000);
@@ -767,15 +772,16 @@ static void testWarningLog() {
     k.onMessage(a.v, 7000);
     k.onMessage(b.v, 13000);
     k.tick(28000);
-    std::string s = out.stop();
+    std::string s = cap.end();
     assert(has(s, "factory warning at "));
     assert(has(s, "(car time), no iDrive route, ours: far view -> yield"));
     assert(has(s, "+0 ms 0123->2033 210 TextareaSetText"));
     assert(has(s, "+6000 ms "));
-    assert(has(s, "far view teardown sent (5 calls)"));
-    assert(has(s, "far view teardown answered"));
+    assert(has(s, "+1000 ms far view teardown sent (5 calls)"));
+    assert(has(s, "+1210 ms far view teardown answered"));
+    assert(countOf(s, "far view teardown ") == 2);
     assert(has(s, "factory warning over at "));
-    assert(has(s, "3 msgs (210 x3)"));
+    assert(has(s, ": 12 s, 3 msgs (210 x3)"));
     assert(has(s, "longest gap 6.0 s"));
     assert(has(s, "end: quiet 15 s"));
     assert(k.stats().warnings == 1);
@@ -784,8 +790,7 @@ static void testWarningLog() {
 static void testWarningLogCap() {
     Config c = warnConfig();
     c.warnLogMax = 2;
-    Stdout out;
-    out.start();
+    Capture cap;
     Core k = readyCore(c);
     startWarning(k, 1000);
     for (int i = 1; i < 5; ++i) {
@@ -793,7 +798,7 @@ static void testWarningLogCap() {
         k.onMessage(w.v, 1000 + 1000 * i);
     }
     k.tick(20000);
-    std::string s = out.stop();
+    std::string s = cap.end();
     assert(countOf(s, " ms 0123->2033") == 2);
     assert(countOf(s, "more messages counted, not logged") == 1);
     assert(has(s, "5 msgs"));
@@ -802,39 +807,98 @@ static void testWarningLogCap() {
 static void testNoWarningLogForRoutes() {
     const FactoryRoute routes[] = { kRouteActive, kRouteUnknown };
     for (int i = 0; i < 2; ++i) {
-        Stdout out;
-        out.start();
+        Capture cap;
         Core k = readyCore(warnConfig());
         k.setFactoryRoute(routes[i], 0);
         Wire w = navTextAnswer(2, "");
         k.onMessage(w.v, 1000);
         k.tick(7000);
-        std::string s = out.stop();
+        std::string s = cap.end();
         assert(!has(s, "factory warning") && k.stats().warnings == 0);
     }
 }
 
 static void testWarningLogEndsOnRoute() {
-    Stdout out;
-    out.start();
+    Capture cap;
     Core k = readyCore(warnConfig());
     startWarning(k, 1000);
     k.setFactoryRoute(kRouteActive, 2000);
     Wire w = navTextAnswer(3, "");
     k.onMessage(w.v, 3000);
     k.tick(8000);
-    std::string s = out.stop();
+    std::string s = cap.end();
     assert(has(s, "factory warning over at ") && has(s, "end: iDrive route"));
     assert(countOf(s, " ms 0123->2033") == 1);
     assert(countOf(s, "factory warning over") == 1);
+}
+
+static void testWarningLogEnds() {
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        startWarning(k, 1000);
+        k.setLink(false, 0, 2000);
+        std::string s = cap.end();
+        assert(has(s, "end: link") && countOf(s, "factory warning over") == 1);
+    }
+    {
+        Capture cap;
+        Core k = readyCore(warnConfig());
+        k.setFactoryRoute(kRouteNone, 0);
+        Wire on = navAnswer(kSetVisibility, setVisibility(kFrame, true));
+        Wire off = navAnswer(kSetVisibility, setVisibility(kFrame, false));
+        k.onMessage(on.v, 1000);
+        k.onMessage(off.v, 2000);
+        k.tick(17000);
+        std::string s = cap.end();
+        assert(has(s, "end: quiet 15 s after frame off"));
+    }
+}
+
+static void testWarningLogTeardownOutcomes() {
+    Config c = warnConfig();
+    {
+        Capture cap;
+        Core k = readyCore(c);
+        showFar(k, 0);
+        startWarning(k, 2000);
+        Wire w = navAnswer(kRemoveAllItems, removeAllItems(14));
+        k.onMessage(w.v, 2500);
+        assert(sendAll(k, 3000).empty());
+        std::string s = cap.end();
+        assert(has(s, "+1000 ms far view teardown skipped: the navigation drew on the far panel"));
+    }
+    {
+        Capture cap;
+        Core k = farWarningCore(c);
+        std::vector<most::Msg> sent = sendAll(k, 2000);
+        std::vector<uint8_t> err;
+        putBe16(err, kFarFrame);
+        err.push_back(0x07);
+        Wire e(kHost, kSelf, sent[0].fkt, most::kOpErrorAck, err);
+        k.onMessage(e.v, 2100);
+        answerAll(k, std::vector<most::Msg>(sent.begin() + 1, sent.end()), 2100);
+        std::string s = cap.end();
+        assert(has(s, "far view teardown refused: ErrorAck(9) to 20E SwitchVisibility h11, not a failure"));
+        assert(countOf(s, "far view teardown ") == 2);
+    }
+    {
+        Capture cap;
+        Core k = farWarningCore(c);
+        assert(isFarLeave(sendAll(k, 2000), c));
+        k.tick(16000);
+        k.tick(16000 + c.replyMs);
+        std::string s = cap.end();
+        assert(has(s, "far view teardown timed out"));
+        assert(countOf(s, "far view teardown timed out") == 1 && !has(s, "teardown answered"));
+    }
 }
 
 static void testCopyLog() {
     for (int on = 0; on < 2; ++on) {
         Config c = config();
         c.logCopies = on != 0;
-        Stdout out;
-        out.start();
+        Capture cap;
         Core k = readyCore(c);
         Batch b = batchOf(1);
         assert(k.submit(b, 100) == kQueued);
@@ -843,7 +907,7 @@ static void testCopyLog() {
         Wire a = answer(m), cp = copyOf(m);
         k.onMessage(a.v, 110);
         k.onMessage(cp.v, 120);
-        std::string s = out.stop();
+        std::string s = cap.end();
         assert(has(s, "copy? ready ") == (on != 0));
     }
 }
@@ -1594,6 +1658,8 @@ int main() {
     testWarningLogCap();
     testNoWarningLogForRoutes();
     testWarningLogEndsOnRoute();
+    testWarningLogEnds();
+    testWarningLogTeardownOutcomes();
     testCopyLog();
     testFarLeaveOnWarning();
     testFarLeaveFollowsSetVisibility();
