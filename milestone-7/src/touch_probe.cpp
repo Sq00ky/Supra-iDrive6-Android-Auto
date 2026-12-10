@@ -274,6 +274,7 @@ void* forwardMain(void* p) {
     int cx[NS], cy[NS];        // last calibrated position per finger id
     for (int j = 0; j < NS; ++j) { active[j] = needDown[j] = false; cx[j] = cy[j] = 0; }
     int logged = 0, loggedMoves = 0, rawLogged = 0, multiFrames = 0, quirkLogged = 0;
+    unsigned otherMsgs = 0;   // messages without the touch marker (isNonTouchMessage), skipped
     TouchReassembler reasm;
     bool haveMsg = false;      // prevSeq0/1: first / last record seq of the previous message
     unsigned char prevSeq0 = 0, prevSeq1 = 0;
@@ -407,6 +408,16 @@ void* forwardMain(void* p) {
                 int declared = 0;
                 const int nc = parseTouchStream(msgs[mi], c, kTouchMaxContacts, &declared);
                 if (nc < 0) continue;
+                // Not a touch frame (no touch marker, no contacts): it says nothing about the fingers. Before this
+                // check every touch was released right after its "down" on a car that interleaves these messages.
+                if (isNonTouchMessage(msgs[mi])) {
+                    if (otherMsgs++ < 3)
+                        printf("[TouchFwd] message without the touch marker (records 1-3: %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x): not a touch frame, skipped%s\n",
+                               msgs[mi].d[4], msgs[mi].d[5], msgs[mi].d[6], msgs[mi].d[7], msgs[mi].d[8], msgs[mi].d[9],
+                               msgs[mi].d[10], msgs[mi].d[11], msgs[mi].d[12], msgs[mi].d[13], msgs[mi].d[14], msgs[mi].d[15],
+                               otherMsgs == 3 ? " (not logged again)" : "");
+                    continue;
+                }
 
                 if (declared >= 2) {
                     ++multiFrames;

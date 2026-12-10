@@ -1817,9 +1817,14 @@ nbt-aad logs the first 40 C10/C20 messages raw (`[Knob] ... (CCS protocol)`).
   from a gap: a duplicated message is skipped, a repeated "down" with no message lost in between is a move, and a
   finger it released itself (stuck for `NBT_TOUCH_IDLE_MS`, or missing from a message) is ignored while it is still
   reported, until the hardware sends its "up" or a new "down". Before, each of these reached the phone as an extra tap.
+- Touch messages carry a marker in record 3: data bytes `00 00 40 xx`. Some head units send other messages in the same
+  PDU: no marker (record 3 all zero), a slowly changing value in records 1-2, contact count 0. An F30 with a retrofitted
+  touch display sends one between almost every two touch messages; the F-series capture has one. The forwarder skips
+  them (`[TouchFwd] message without the touch marker ... skipped`, logged 3 times). Read as "no finger on the screen",
+  they released every touch right after its "down", so a drag reached the phone as a tap and maps could not be panned.
 
-Parser: `src/touch_frame.hpp`; test `tests/test_touch_frame.cpp` runs against real captures from both layouts
-(Supra pinch, F-series corner touches).
+Parser: `src/touch_frame.hpp`; test `tests/test_touch_frame.cpp` runs against real captures from three head units
+(Supra pinch, F-series corner touches, F30 retrofit drag).
 
 ### Controller messages (CCS35up, `tests/fixtures/controls_2026-10-22_e5.txt`)
 

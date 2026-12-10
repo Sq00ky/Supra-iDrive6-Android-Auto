@@ -19,6 +19,10 @@
 //     stream[0]   flags / rolling counter (top 2 bits count 00,40,80,c0)
 //     stream[1]   number of contacts N
 //     then N contacts of 6 bytes: x_hi x_lo y_hi y_lo size (state << 4 | id)
+// Message record 3 carries the touch marker: its data bytes are 00 00 40 xx in every touch message (Supra, F-series,
+// F30 retrofit captures). Some head units interleave other messages in the same PDU: no marker (record 3 all zero), a
+// slowly changing value in records 1-2 and a contact count of 0. They are not touch frames: reading them as "no finger
+// on the screen" released every touch right after its "down" (F30 with a retrofitted touch display, 2026-12-08).
 //   state: 1 down, 2 move, 3 up. id: stable finger id. x/y in panel pixels (0..1279 x 0..479 on the Supra,
 //   0..1439 x 0..539 on a 1440x540 panel). A second finger straddles record boundaries (finger 1 = records 6 and 7).
 // Plain C++98, no allocation, so it is host-testable (tests/test_touch_frame.cpp).
@@ -78,6 +82,19 @@ inline int parseTouchStream(const TouchMsg& m, TouchContact* out, int max, int* 
         ++k;
     }
     return k;
+}
+
+// True if the message carries the touch marker (record 3 data byte 2 == 0x40). See the layout notes above.
+inline bool hasTouchMarker(const TouchMsg& m) {
+    return m.recs > 3 && m.d[3 * 4 + 2] == 0x40;
+}
+
+// True for a message that is not a touch frame: no touch marker and no contacts. A message that has the marker but no
+// contacts is still a touch frame ("no finger down").
+inline bool isNonTouchMessage(const TouchMsg& m) {
+    if (hasTouchMarker(m)) return false;
+    const int base = kTouchStreamRec * 4;
+    return m.recs * 4 - base < 2 || m.d[base + 1] == 0;
 }
 
 // Joins the records of one message across datagrams. UDP: a lost datagram drops that message; the next start
@@ -169,6 +186,17 @@ inline void buildTouchFrame(unsigned char* f, const TouchContact* c, int nc, uns
         s[i0 + 5] = (unsigned char)((c[k].state << 4) | (c[k].id & 0x0F));
     }
     for (int i = 0; i < 32; ++i) f[16 + 8 * (kTouchStreamRec + i / 4) + 4 + (i % 4)] = s[i];
+    f[16 + 8 * 3 + 4 + 2] = 0x40;   // touch marker (record 3), as in the real captures
+}
+
+// Test helper: a message that is NOT a touch frame, as an F30 with a retrofitted touch display interleaves them:
+// no touch marker, a value in records 1-2, contact count 0.
+inline void buildOtherFrame(unsigned char* f, unsigned char seq0, unsigned v) {
+    TouchContact none[1] = { { 0, 0, 0, 0, 0 } };
+    buildTouchFrame(f, none, 0, 0, seq0);
+    f[16 + 8 * 3 + 4 + 2] = 0;
+    f[16 + 8 * 1 + 4 + 2] = (unsigned char)(v >> 8); f[16 + 8 * 1 + 4 + 3] = (unsigned char)(v & 255);
+    f[16 + 8 * 2 + 4 + 0] = 0x48; f[16 + 8 * 2 + 4 + 1] = 0x40;
 }
 
 // Test helper: splits a 12-record PDU (as built above) into datagrams of recsPer[k] records each, like the
