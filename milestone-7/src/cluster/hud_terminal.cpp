@@ -60,6 +60,7 @@ Core::Core(const Config& cfg)
       nativeGeneration_(0),
       textRefusals_(0), lastRefusedText_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
+    if (!knownInst(cfg_.inst)) cfg_.inst = kInst;   // never an instance nobody has looked at
     memset(&stats_, 0, sizeof(stats_));
 }
 
@@ -137,7 +138,7 @@ bool Core::nativeSendAllowed(const most::Msg& m, uint32_t generation, uint32_t n
     bool payload = m.data == setVisibility(21,false) || m.data == setVisibility(22,false) ||
                    (sendingRestore_ && (m.data == setVisibility(21,true) || m.data == setVisibility(22,true)));
     if (!currentNative_ || !(sendingRestore_ || nativeReady()) || generation != nativeGeneration_ || m.src != self_ ||
-        m.dst != host_ || m.fblock != kFBlock || m.inst != kInst || m.fkt != kSetVisibility || !payload) return false;
+        m.dst != host_ || m.fblock != kFBlock || m.inst != cfg_.inst || m.fkt != kSetVisibility || !payload) return false;
     bool pending = false;
     for (size_t i = 0; i < inFlight_.size(); ++i)
         if (inFlight_[i].fkt == m.fkt && inFlight_[i].handle == rdBe16(&m.data[0])) {
@@ -272,8 +273,8 @@ void Core::setHost(uint16_t host, uint32_t now) {
     if (!isRingNode(host)) host = 0;
     if (host == host_) return;
     char why[64];
-    if (host) snprintf(why, sizeof(why), "82/00 host %04X%s", host, host_ ? " (changed)" : "");
-    else snprintf(why, sizeof(why), "no 82/00 host on a ring node in the registry");
+    if (host) snprintf(why, sizeof(why), "82/%02X host %04X%s", cfg_.inst, host, host_ ? " (changed)" : "");
+    else snprintf(why, sizeof(why), "no 82/%02X host on a ring node in the registry", cfg_.inst);
     identityChanged();
     host_ = host;
     failed_ = false;
@@ -393,7 +394,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     // the cluster's copy to the navigation is known as ours.
     if (status_ == kReady && !restoring && cfg_.measureHandle && measureDue_ && !measureInFlight_) {
         Call mc(kGetSize, getSize(cfg_.measureHandle));
-        if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
+        if (buildCall(host_, mc, tag_, cfg_.handles, out, cfg_.inst)) {
             ++tag_;
             measureDue_ = false;
             measureInFlight_ = true;
@@ -419,7 +420,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (c.afterReplies && !inFlight_.empty()) return false;
     HandleSet allowed = cfg_.handles;
     if (currentNative_) { allowed.allow(21); allowed.allow(22); }
-    if (!buildCall(host_, c, tag_, allowed, out)) {   // checked at submit: only a host change could do this
+    if (!buildCall(host_, c, tag_, allowed, out, cfg_.inst)) {   // checked at submit: only a host change could do this
         fail("a queued call no longer builds", now);
         return false;
     }
@@ -486,7 +487,7 @@ void Core::finishIfDone(uint32_t now) {
 }
 
 void Core::onMessage(const most::View& m, uint32_t now) {
-    if (m.fblock != kFBlock || m.inst != kInst || !host_) return;
+    if (m.fblock != kFBlock || m.inst != cfg_.inst || !host_) return;
     if (self_ && m.src == self_) return;                      // our own, if the server shows them to us
     if (self_ && m.dst == self_) {
         if (m.src == host_) onAnswer(m, now);
@@ -730,8 +731,9 @@ bool HudTerminal::attach(most::Client& c, bool sending) {
         send_ = &HudTerminal::clientSend;
         sendUser_ = this;
     }
-    if (sending && !c.allowSend(kFBlock, kInst)) return false;
-    return c.addRoute(kFBlock, kInst, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
+    const uint8_t inst = core_.inst();
+    if (sending && !c.allowSend(kFBlock, inst)) return false;
+    return c.addRoute(kFBlock, inst, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
            c.addRoute(kGuidanceFBlock, kGuidanceInst, kGuidanceMovedFkt, most::kAny, &HudTerminal::movedTramp, this) &&
            c.addLinkListener(&HudTerminal::linkTramp, this) && c.addRegistryListener(&HudTerminal::regTramp, this);
 }
@@ -913,7 +915,7 @@ void HudTerminal::onLink(bool up, uint16_t self) {
 }
 
 void HudTerminal::onRegistry(const std::vector<most::RegistryEntry>& reg) {
-    uint16_t host = terminalHost(reg);
+    uint16_t host = terminalHost(reg, core_.inst());
     pthread_mutex_lock(&lock_);
     core_.setHost(host, nowMs());
     wake();

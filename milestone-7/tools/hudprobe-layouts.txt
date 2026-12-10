@@ -9,3 +9,7 @@ mini            0        1     6       35   15  85    65     4
 6wa-bounds      2        1     6       0    0   199   129    4
 mini            2        1     6       35   15  85    65     4
 6wb-bounds      2        0x17  0x1F    0    0   220   157    4
+# 6WB + windscreen HUD (NBT_CLUSTER=6wb-hud): the HUD's picture cell is 120 x 72 on 82/02 (F33 LCI, PirouetteFlip findings)
+6wb-hud-pic     2        0x17  0x1F    0    0   119   71     4
+6wb-hud-glyph   2        0x17  0x1F    36   12  83    59     4
+6wb-hud-swap    2        0x17  0x1F    36   12  83    59     4      0x20

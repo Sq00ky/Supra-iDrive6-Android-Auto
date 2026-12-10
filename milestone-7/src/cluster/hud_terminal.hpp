@@ -3,7 +3,7 @@
 #ifndef CLUSTER_HUD_TERMINAL_HPP
 #define CLUSTER_HUD_TERMINAL_HPP
 
-// The MOST transport for the cluster's HUDTerminal (FB 82/00, cluster/hudterm.hpp). A cluster driver hands it batches
+// The MOST transport for the cluster's HUDTerminal (FB 82/00, or 82/02 with Config::inst, cluster/hudterm.hpp). A cluster driver hands it batches
 // of calls; it sends them to the registry's host of 82/00, matches the cluster's answers, and steps aside whenever the
 // factory navigation uses the terminal. It knows nothing of what is drawn: the handles it may use and the factory's
 // frame instance come from the driver's profile.
@@ -81,8 +81,11 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    uint8_t inst;            // the HUDTerminal instance: kInst (82/00) or kInstHud6wb (82/02, a 6WB's HUD). Calls, the
+                             // route, the registry host and the factory navigation's traffic are all on this one only
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false),
+               inst(kInst) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -151,6 +154,7 @@ public:
     bool waiting(int slot) const;
     uint32_t epoch() const { return epoch_; }      // changes whenever submitted work was dropped
     uint16_t host() const { return host_; }
+    uint8_t inst() const { return cfg_.inst; }
     uint16_t selfAddress() const { return self_; }
     // The cluster's answer to the measureHandle ImageGetSize, once it has arrived; false until then.
     bool measuredSize(int& w, int& h) const;

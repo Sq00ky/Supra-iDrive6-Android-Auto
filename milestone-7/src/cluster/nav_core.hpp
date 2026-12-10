@@ -160,6 +160,8 @@ private:
 //   j29 / g30      the shared SOME/IP Guidance driver; default selected by CLUSTER_PROFILE
 //   6wa            an F-series 6WA's MOST HUDTerminal (cluster/hud6wa_display.hpp), through the MOST client passed to
 //                  start(); NBT_HUDTERM=log runs it in shadow mode: worked out and logged, nothing sent
+//   6wb-hud        the same driver on a 6WB's HUD terminal 82/02 (hud6wa_profile.hpp k6wbHud); shadow mode unless
+//                  NBT_HUDTERM=on
 // The 6WA's own transport also sees the factory navigation drawing, and the worker yields to that as it does to an
 // iDrive route in the system log.
 class KombiNav {
