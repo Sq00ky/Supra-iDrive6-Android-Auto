@@ -152,6 +152,33 @@ static void testTerminalHost() {
     reg[1].address = 0x0123;
     reg[1].key = most::registryKey(0x82, 0x01);                           // another instance
     assert(terminalHost(reg) == 0);
+    assert(terminalHost(reg, 0x01) == 0);                                 // not a known terminal: never looked up
+    // A 6WB with a HUD: 82/00 the cluster screen and 82/02 the HUD, both in the cluster (device 0101).
+    reg[1].key = most::registryKey(0x82, 0x00);
+    reg[1].address = 0x0101;
+    e.address = 0x0101; e.key = most::registryKey(0x82, kInstHud6wb); reg.push_back(e);
+    assert(terminalHost(reg) == 0x0101 && terminalHost(reg, kInstHud6wb) == 0x0101);
+    reg.erase(reg.begin() + 1);                                           // only 82/02 left
+    assert(terminalHost(reg) == 0 && terminalHost(reg, kInstHud6wb) == 0x0101);
+}
+
+// 82/02, the 6WB's HUD: the same checks, on the other instance; nothing but 00 and 02 is ever built.
+static void testBuildCallInstance() {
+    HandleSet hs;
+    hs.allow(0x17);
+    hs.allow(0x1F);
+    hs.allow(0x20);
+    most::Msg m;
+    assert(knownInst(0) && knownInst(2) && !knownInst(1) && !knownInst(3));
+    assert(buildCall(0x0101, Call(kSwitchVisibility, switchVisibility(0x20, 0x1F)), 7, hs, m, kInstHud6wb));
+    assert(m.fblock == 0x82 && m.inst == 0x02 && m.dst == 0x0101 && bytesAre(m.data, "00 20 00 1F"));
+    m.fkt = 0xABC;
+    assert(!buildCall(0x0101, Call(kSetVisibility, setVisibility(0x17, true)), 7, hs, m, 0x01));
+    assert(!buildCall(0x0101, Call(kSetVisibility, setVisibility(0x17, true)), 7, hs, m, 0x03));
+    assert(!buildCall(0x0101, Call(kSetVisibility, setVisibility(0x21, true)), 7, hs, m, kInstHud6wb));  // 0x21: not ours
+    assert(m.fkt == 0xABC);
+    assert(buildCall(0x0101, Call(kSetVisibility, setVisibility(0x17, true)), 7, hs, m));      // default: 82/00
+    assert(m.inst == 0x00);
 }
 
 static void testRecentCalls() {
@@ -184,6 +211,7 @@ int main() {
     testShapes();
     testBuildCall();
     testTerminalHost();
+    testBuildCallInstance();
     testRecentCalls();
     printf("test_hudterm: all passed\n");
     return 0;

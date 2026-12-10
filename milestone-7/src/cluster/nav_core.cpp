@@ -558,18 +558,35 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "unsupported Guidance endpoint, or a changed instance handle: NBT_KOMBI_NAV_HANDLE";
         return true;
     }
-    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15") || !strcmp(id, "6wa-f30")) {
+    const bool sixwbHud = !strcmp(id, "6wb-hud");
+    if (!strcmp(id, "6wa") || !strcmp(id, "6wa-f15") || !strcmp(id, "6wa-f30") || sixwbHud) {
         if (!most) {
             printf("[KombiNav] NBT_CLUSTER=%s: no MOST client to send through: cluster arrows disabled\n", id);
             return false;
         }
         const char* h = getenv("NBT_HUDTERM");
-        shadow_ = h && *h && strcmp(h, "on") != 0;
-        if (shadow_ && strcmp(h, "log") != 0)
+        // 6wb-hud has not been driven with this daemon: it only sends with an explicit NBT_HUDTERM=on.
+        shadow_ = sixwbHud ? !(h && !strcmp(h, "on")) : (h && *h && strcmp(h, "on") != 0);
+        if (shadow_ && h && *h && strcmp(h, "log") != 0 && strcmp(h, "on") != 0)
             printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
+        else if (shadow_ && sixwbHud && !(h && *h))
+            printf("[KombiNav] NBT_CLUSTER=6wb-hud: shadow mode by default, nothing is sent (NBT_HUDTERM=on sends)\n");
         hudterm::HudProfile p = hudterm::k6wa;
         if (!strcmp(id, "6wa-f15")) p = hudterm::k6waF15;
         if (!strcmp(id, "6wa-f30")) p = hudterm::k6waF30;
+        uint8_t inst = hudterm::kInst;
+        if (sixwbHud) {
+            p = hudterm::k6wbHud;
+            inst = hudterm::kInstHud6wb;
+            // NBT_HUD_INST=0 draws the same layout on the 6WB's cluster screen (82/00) instead: a test aid only.
+            const char* ie = getenv("NBT_HUD_INST");
+            if (ie && *ie) {
+                if (!strcmp(ie, "0")) inst = hudterm::kInst;
+                else if (strcmp(ie, "2") != 0) printf("[KombiNav] NBT_HUD_INST=%s unknown (0, 2): 82/02 kept\n", ie);
+            }
+            // Junction views need dark road edges a HUD cannot show and have not been seen on a 6WB: on only by request.
+            if (envFlag("NBT_HUD_JUNCTION") != 1) settings_.junction = false;
+        }
         hudterm::applyHudEnv(p);
         printf("[KombiNav] HUD %s: start canvas %d,%d-%d,%d glyph %d,%d-%d,%d fill %u (fitted to the cluster's own "
                "picture buffer at start; NBT_HUD_CANVAS/GLYPH/FILL pin it)\n",
@@ -582,7 +599,10 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         c.logBatches = !shadow_;
         // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
         c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
-        c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
+        c.inst = inst;
+        // ask the buffer's real size once ready; the display fits the box to it. Not on a 6WB: it wants another request
+        // form (hud6wa_profile.hpp k6wbHud), so its measured 120 x 72 is fixed in the profile.
+        c.measureHandle = (shadow_ || hudterm::is6wbHud(p)) ? 0 : (p.singlePicture ? p.bufB : p.bufA);
         if (p.panelBeforeText) {
             settings_.show_departure = true;
             settings_.clear_route_end = true;
@@ -594,11 +614,11 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
             return false;
         }
         display_ = new Hud6waDisplay(*terminal_, p, shadow_);
-        target_ = "HUDTerminal 82/00 on MOST";
+        target_ = inst == hudterm::kInstHud6wb ? "HUDTerminal 82/02 (6WB HUD) on MOST" : "HUDTerminal 82/00 on MOST";
         stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
         return true;
     }
-    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30): cluster arrows disabled\n", id);
+    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30, 6wb-hud): cluster arrows disabled\n", id);
     return false;
 }
 
