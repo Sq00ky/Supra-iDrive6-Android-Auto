@@ -293,6 +293,47 @@ private:
     uint32_t t_[kMax];
     int n_;
 };
+
+// MENU with "MENU opens iDrive" on: nbt-aad minimizes Android Auto itself and iDrive is already on its main menu
+// (context 3). Until the daemon's overlay 0 reaches the state file, the status poll would take iDrive's departure from
+// state 13 for a forwarded hard key and put iDrive back on the blank state ("Connected via Wi-Fi") for a second.
+// Armed when context 3 and state 13's focus loss come within kPairMs of each other, either order (CDS reports the context
+// 15-50 ms before the focus loss); suppress() then holds the re-hold off for kWaitMs. Overlay 2 / 3 (BACK held, a key
+// that went to the phone) are not this case: the daemon did not minimize for those. Past kWaitMs with Android Auto still
+// up, suppress() returns false (once with gaveUp()): the caller re-holds as before, so Android Auto never stays over
+// iDrive's menu with the knob driving it.
+class MenuLeave {
+public:
+    MenuLeave() : ctxMs_(0), lostMs_(0), armMs_(0), gaveUp_(false) {}
+    void onContext(int vc, uint32_t now) {
+        if (vc != kMainMenu) { ctxMs_ = 0; return; }
+        ctxMs_ = now | 1u;                               // | 1: never 0
+        if (lostMs_ && (uint32_t)(now - lostMs_) <= kPairMs) arm(now);
+    }
+    void onFocus(bool focused, uint32_t now) {
+        if (focused) { lostMs_ = 0; armMs_ = 0; return; } // iDrive is on state 13 again: nothing to wait for
+        lostMs_ = now | 1u;
+        if (ctxMs_ && (uint32_t)(now - ctxMs_) <= kPairMs) arm(now);
+    }
+    // overlay: the daemon's overlay field (0 = Android Auto minimized).
+    bool suppress(bool menuIdrive, int overlay, uint32_t now) {
+        if (!armMs_) return false;
+        if (!menuIdrive || overlay == 0 || overlay == 2 || overlay == 3) { armMs_ = 0; return false; }
+        if ((uint32_t)(now - armMs_) < kWaitMs) return true;
+        armMs_ = 0;
+        gaveUp_ = true;
+        return false;
+    }
+    bool gaveUp() { bool g = gaveUp_; gaveUp_ = false; return g; }
+    bool armed() const { return armMs_ != 0; }
+    static const int kMainMenu = 3;                      // iDrive main menu (LT_Table_ID6L_Pad_Title)
+    static const uint32_t kPairMs = 300;
+    static const uint32_t kWaitMs = 1500;
+private:
+    void arm(uint32_t now) { armMs_ = now | 1u; gaveUp_ = false; ctxMs_ = 0; lostMs_ = 0; }
+    uint32_t ctxMs_, lostMs_, armMs_;
+    bool gaveUp_;
+};
 } // namespace nbt
 
 #endif // NBT_RHMIAPP_OVERLAY_WATCH_HPP

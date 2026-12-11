@@ -1498,6 +1498,8 @@ void owInit() {
 // it, onAaFocus() does the re-hold.
 void fireHold(bmw::PluginApp* app, const char* why);
 nbt::RadioRehold g_radioRehold;
+nbt::MenuLeave g_menuLeave;     // MENU opened iDrive's main menu (menu-idrive on): no re-hold while nbt-aad minimizes
+bool menuIdriveOn();
 uint32_t g_radioPendingMs = 0;
 int g_radioPendingVc = 0;
 uint32_t g_keepSeenMs = 0;     // the last hmi.graphicalContext was a radio page / kept notice, at this time (0 = not)
@@ -1647,6 +1649,7 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     while (p && p[n] && n < sizeof(text) - 1) { text[n] = (p[n] < 0x80) ? (char)p[n] : '?'; ++n; }
     text[n] = 0;
     const int vc = nbt::cdsIntField(text, "visibleContext", -1);
+    g_menuLeave.onContext(vc, nowMs());                  // before the de-duplication: every report counts
     char widget[48], title[80];
     jsonStr(text, "widgetType", widget, sizeof(widget));
     jsonStr(text, "menuTitle", title, sizeof(title));
@@ -1716,6 +1719,7 @@ bool onAaFocus(void*, const bmw::Parcel& p) {
     bool f = false;
     p.readBool(f);
     if (g_aaFocused && !f) g_aaFocusLostMs = nowMs();
+    if (g_aaFocused != f) g_menuLeave.onFocus(f, nowMs());
     g_aaFocused = f;
     alog("hold: state %u focus -> %d", kAaState, (int)f);
     // iDrive is on our blank state again. The overlay watch only learns that here (hmi.graphicalContext reports state 13
@@ -2047,6 +2051,18 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
     s_unfocusedInput = false;
     if (!overlay || !g_holding || g_aaVisible) return;
     if (time(NULL) - g_holdTime < 1) return;            // iDrive needs a moment to show the state
+    // MENU with "MENU opens iDrive" on: iDrive is on its main menu and nbt-aad is minimizing Android Auto; its overlay 0
+    // is on the way. Re-holding here showed the blank state for a second before `fell` sent iDrive home again.
+    if (g_menuLeave.suppress(menuIdriveOn(), d.overlay, nowMs())) {
+        static uint32_t s_logged = 0;
+        if (!s_logged || (uint32_t)(nowMs() - s_logged) > 5000u) {
+            s_logged = nowMs() | 1u;
+            alog("hold: MENU opened iDrive's main menu (menu-idrive on): waiting for nbt-aad to minimize, no re-hold");
+        }
+        return;
+    }
+    if (g_menuLeave.gaveUp())
+        alog("hold: nbt-aad did not minimize %u ms after MENU: holding state %u as before", nbt::MenuLeave::kWaitMs, kAaState);
     if (g_aaSeen && inOurMenu()) {
         // BACK popped iDrive from state 13 to our menu (state 10), or a stray knob push went on into the Settings page
         // (state 14): both belong to the phone, put iDrive straight back on the blank state. Also during a call:

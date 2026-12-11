@@ -2441,7 +2441,12 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         if (menuOpensIdrive()) {
             if (ev.down) {
                 printf("[Knob] MENU: iDrive menu (menu-idrive on): minimizing Android Auto\n");
+                // iDrive is already on its main menu: tell the iDrive app (overlay 0) on this tick, not the next one,
+                // or its status poll puts iDrive back on the blank state for a second. An earlier key's overlay 3
+                // must not outlive this MENU either.
+                g_keyToPhoneMs = 0;
                 g_hideReq = 1;
+                g_mainWake = 1;
             }
             return;                               // never reaches the phone in this mode
         }
@@ -3246,7 +3251,8 @@ int main(int argc, char* argv[]) {
             uint32_t ki = g_knobInputMs;
             bool knobRecent = ki && (uint32_t)(monoMs() - ki) < 3000u;    // only the knob turned / pushed
             if (ki && !knobRecent) g_knobInputMs = 0;
-            int ov = g_inputToPhone
+            // A pending hide is handled further down this tick: report it now (0) rather than as car input (4).
+            int ov = (g_inputToPhone && !g_hideReq)
                          ? (g_backState == 1 ? 2 : (menuRecent ? 3 : (inputRecent ? 4 : (knobRecent ? 5 : 1)))) : 0;
             // The hint (refused links, Bluetooth state, no-join) changes without a menu state change: refresh the
             // status and hint files once a second so the iDrive row follows (v1.9.115).
