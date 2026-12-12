@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test for SourceTracker, on the real C03 frames from ivo1bg's G30 (#454) and araemo's F30 (#445/#466).
-#include "car/source_watch.hpp"
+#include "car/source_tracker.hpp"
 #include <assert.h>
 #include <stdio.h>
 
@@ -28,6 +28,8 @@ static const uint8_t u_fm[] = {0x00,0x00, 0x00,0x01,0x00};   // FM only
 
 // F30 with Entertainment source disabled (conn = 0xb8): AA would carry 0xb8 instead of 0x1d0. (Synthetic: no capture.)
 static const uint8_t f_aa_b8[] = {0x00,0x00, 0x01,0xc1,0x00, 0x00,0xb8,0x00};
+// araemo F30 volume mute (#4 review): a mute press adds 0x008 and drops 0x1d0 to state 01 (suspended, not gone).
+static const uint8_t a_mute[] = {0x00,0x00, 0x00,0x08,0x00, 0x01,0xc1,0x00, 0x01,0xd0,0x01};
 
 // Every source switch away from AA pauses once, each re-arms on return. The G30 case ivo car-tested.
 static void testAllSourcesPauseOnce() {
@@ -184,6 +186,35 @@ static void testLogReplayG30Switches() {
     assert(t.onC03(ARR(g_cd),  true) == SourceTracker::kHandAway); // CD no disc: car took it, we did not release
 }
 
+// Review #1 (araemo F30): a volume mute keeps our conn in the table at state 01. It is not a source switch, so owned()
+// must stay and no hand-away fires. Unmute (01d0 01 -> 01d0 00) is likewise still ours.
+static void testMuteStaysOwned() {
+    SourceTracker t(0x1d0);
+    assert(t.onC03(ARR(a_aa),   true) == SourceTracker::kNone); assert(t.owned());
+    assert(t.onC03(ARR(a_mute), true) == SourceTracker::kNone); assert(t.owned());   // 0x1d0 at state 01: still ours
+    assert(t.onC03(ARR(a_aa),   true) == SourceTracker::kNone); assert(t.owned());   // unmute
+}
+
+// Review #3 (araemo): reset() at session end drops ownership and the signal, so nothing carries into the next session.
+static void testResetOnSessionEnd() {
+    SourceTracker t(0x1d0);
+    t.onC03(ARR(a_aa), true); t.noteReleasedByUs();   // own, then our own release (0x1d0 would mask as still owned)
+    assert(t.owned() && t.haveSignal());
+    t.reset();
+    assert(!t.owned() && !t.haveSignal());            // forgotten: the pop-up falls back to play-state next session
+    const uint8_t empty[] = {0x00,0x00};
+    assert(t.onC03(ARR(empty), true) == SourceTracker::kNone); assert(!t.haveSignal());
+}
+
+// Review #4 (araemo): a shim fallback moves our conn 0x1d0 -> 0xb8 after start-up; main re-points the tracker on the
+// grant. After that the 0xb8 frame reads as owned, and a switch still fires.
+static void testShimFallbackConn() {
+    SourceTracker t(0x1d0);
+    t.setMediaConn(0xb8);                              // grant callback carried the fallen-back conn
+    assert(t.onC03(ARR(f_aa_b8), true) == SourceTracker::kNone); assert(t.owned());
+    assert(t.onC03(ARR(g_fm),    true) == SourceTracker::kHandAway);
+}
+
 int main() {
     testAllSourcesPauseOnce();
     testSelfReleaseKeepsOwned();
@@ -196,6 +227,9 @@ int main() {
     testHaveSignalFallback();
     testLogReplayVoiceAnswer();
     testLogReplayG30Switches();
+    testMuteStaysOwned();
+    testResetOnSessionEnd();
+    testShimFallbackConn();
     printf("test_source_tracker: OK\n");
     return 0;
 }

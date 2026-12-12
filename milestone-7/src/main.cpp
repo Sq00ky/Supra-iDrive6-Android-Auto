@@ -116,7 +116,7 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
-#include "car/source_watch.hpp"
+#include "car/source_tracker.hpp"
 #include "radio/radio_tap.hpp"
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
@@ -181,6 +181,11 @@ static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list i
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
 static nbt::fkombi::FKombiList g_fKombiList;   // EXPERIMENTAL #434: the AA track in the F-series cluster pop-up (MOST CA/00)
+// Tracks whether Android Auto owns the car's audio source, from the ConnectionMaster table (MOST 0x03/C03) plus
+// nbt-aad's own route changes (car/source_tracker.hpp). The media connection is set from the browser config (not
+// hard-coded), so it is right with the Entertainment source on (0x1d0) or off (0xb8). Declared here so onSessionEnded
+// can reset() it.
+static nbt::SourceTracker g_srcTracker((uint16_t)nbt::kBrowserEntConn);
 static nbt::most::Client g_most;             // the one MOST observe client, started once its consumers have attached
 static nbt::car::CcsInput g_ccs;             // iDrive controller and voice button: a consumer of g_most
 static nbt::car::VolumeInput g_carVolume;    // the car's master volume for the overlay: a consumer of g_most
@@ -1748,6 +1753,7 @@ static void onSessionEnded(void* user_data) {
     // Browser: mixer stopped, source released. Bluetooth: queued audioconn requests dropped, NBT_BT_RELEASE.
     if (g_audioBackend) g_audioBackend->onSessionEnded();
     g_kombiNav.onSessionEnded();   // the worker clears a cluster/HUD arrow
+    g_srcTracker.reset();          // forget source ownership so it does not carry into the next session before a C03
     resetMedia("session ended");   // the iDrive app must not show the last track of a session that is over
     g_phoneInCall = false;
 }
@@ -2292,15 +2298,11 @@ static void onCarSatellites(const nbt::SatelliteStatus& status, void* user) {
 // Radio change (DSI callback, app control thread, main at start): only queues the update for the session thread.
 static void onRadioChange(void* user) { static_cast<nbt::AASession*>(user)->postRadioUpdate(); }
 
-// Tracks whether Android Auto owns the car's audio source, from the ConnectionMaster table (MOST 0x03/C03) plus
-// nbt-aad's own route changes (car/source_watch.hpp). Our media connection is set from the browser config at startup
-// (not hard-coded), so it is right with Entertainment on (0x1d0) or off (0xb8).
-static nbt::SourceTracker g_srcTracker((uint16_t)nbt::kBrowserEntConn);
-
-// browser_audio tells the tracker when it drops / (re)acquires its own route, at the decision point (before the
-// audioconn runs), so the C03 that follows our own release is not read as another source taking over.
+// browser_audio tells the tracker when it drops / regains its own route: release at the decision point (before
+// audioconn -r runs), grant when the connection is actually back, carrying the live conn so the tracker follows a
+// shim fallback that changed it after start-up. So the C03 that follows our own release is not read as a switch.
 static void onBrowserRouteReleased(void*) { g_srcTracker.noteReleasedByUs(); }
-static void onBrowserRouteGranted(void*)  { g_srcTracker.noteHeldByUs(); }
+static void onBrowserRouteGranted(uint32_t conn, void*) { g_srcTracker.setMediaConn((uint16_t)conn); g_srcTracker.noteHeldByUs(); }
 
 // The ConnectionMaster table is broadcast to every screen after each source change. Feed it to the tracker, then tell
 // the cluster pop-up whether Android Auto owns the source; until the first usable C03 the pop-up keeps its play-state

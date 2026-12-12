@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
-#ifndef CAR_SOURCE_WATCH_HPP
-#define CAR_SOURCE_WATCH_HPP
+#ifndef CAR_SOURCE_TRACKER_HPP
+#define CAR_SOURCE_TRACKER_HPP
 
 // Who owns the car's audio source, from the ConnectionMaster table (MOST 0x03/C03) plus nbt-aad's own route changes.
 // The F-series cluster pop-up reads owned() to show the Android Auto track only while AA actually holds the speakers,
@@ -27,6 +27,14 @@ inline bool tableHasAudible(const uint8_t* p, size_t n) {
     if (!p || n < 2 || (n - 2) % 3 != 0) return false;
     for (size_t i = 2; i + 3 <= n; i += 3)
         if (p[i + 2] == 0x00) return true;
+    return false;
+}
+// Our connection present in ANY state (0x00 up, or 0x01 suspended: a volume mute drops the state to 01 but keeps the
+// connection, which is not a source switch). Used to decide "still ours".
+inline bool tableHasConnAnyState(const uint8_t* p, size_t n, uint16_t conn) {
+    if (!p || n < 2 || (n - 2) % 3 != 0) return false;
+    for (size_t i = 2; i + 3 <= n; i += 3)
+        if ((uint16_t)(((uint16_t)p[i] << 8) | p[i + 1]) == conn) return true;
     return false;
 }
 
@@ -58,7 +66,8 @@ inline ConnSet upConns(const uint8_t* p, size_t n) {
 //   addOwnConn/removeOwn every OTHER connection nbt-aad opens (nav prompt, the voice mic): so one of ours turning up
 //                        after a release is never mistaken for a new source.
 //   noteReleasedByUs()   called the moment nbt-aad DECIDES to drop its route (releaseRoute), before audioconn -r runs,
-//                        so the C03 that follows is not read as a switch. noteHeldByUs() the moment it asks again.
+//                        so the C03 that follows is not read as a switch. noteHeldByUs() when the route is back (grant).
+//   reset()              session ended: forget everything, so ownership does not carry into the next session.
 //   onC03(p,n,playing)   one C03 frame, from one shared route (MOST thread).
 // Outputs:
 //   haveSignal()         a usable C03 has been seen; until then the caller falls back to play-state (some cars send
@@ -86,33 +95,35 @@ public:
     void removeOwnConn(uint16_t c) { pthread_mutex_lock(&mu_); if (c != mediaConn_) own_.remove(c); pthread_mutex_unlock(&mu_); }
     void noteReleasedByUs()        { pthread_mutex_lock(&mu_); selfReleased_ = true;  pthread_mutex_unlock(&mu_); }
     void noteHeldByUs()            { pthread_mutex_lock(&mu_); selfReleased_ = false; pthread_mutex_unlock(&mu_); }
+    void reset()                   { pthread_mutex_lock(&mu_); owned_ = false; selfReleased_ = false; haveSignal_ = false; base_.clear(); pthread_mutex_unlock(&mu_); }
 
     bool haveSignal() const { pthread_mutex_lock(&mu_); bool v = haveSignal_; pthread_mutex_unlock(&mu_); return v; }
     bool owned() const      { pthread_mutex_lock(&mu_); bool v = owned_;      pthread_mutex_unlock(&mu_); return v; }
 
     Event onC03(const uint8_t* p, size_t n, bool playing) {
-        const ConnSet s = upConns(p, n);
+        const bool held = tableHasConnAnyState(p, n, mediaConn_);   // present in any state = still ours (even muted)
+        const ConnSet s = upConns(p, n);                            // audible (state 0x00) entries, for backdrop/foreign
         pthread_mutex_lock(&mu_);
         Event ev = kNone;
-        if (s.n != 0) {                             // non-empty frame is a usable signal (empty = transitional, skip)
+        if (held) {                                 // Android Auto still holds the source (playing or suspended/muted)
             haveSignal_ = true;
-            if (s.has(mediaConn_)) {                // Android Auto holds the source
-                base_.clear();                      // backdrop = what is up that is neither ours nor a real source
-                for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i])) base_.add(s.a[i]);
-                owned_ = true;
-                selfReleased_ = false;
-            } else {
-                bool foreign = false;               // a conn that is not ours and not backdrop = a real new source
-                for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i]) && !base_.has(s.a[i])) { foreign = true; break; }
-                const bool takeover = foreign || !selfReleased_;   // new source, or the car took it (not our release)
-                if (takeover) {
-                    const bool wasOwned = owned_;
-                    owned_ = false;
-                    if (wasOwned && playing) ev = kHandAway;        // fire once, on the transition, while playing
-                }
-                // else: only backdrop / our own conns left and we released it -> still owned, nothing to do
+            base_.clear();                          // backdrop = what is up that is neither ours nor a real source
+            for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i])) base_.add(s.a[i]);
+            owned_ = true;
+            selfReleased_ = false;
+        } else if (s.n != 0) {                      // our conn truly gone and something else is up
+            haveSignal_ = true;
+            bool foreign = false;                   // a conn that is not ours and not backdrop = a real new source
+            for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i]) && !base_.has(s.a[i])) { foreign = true; break; }
+            const bool takeover = foreign || !selfReleased_;   // new source, or the car took it (not our own release)
+            if (takeover) {
+                const bool wasOwned = owned_;
+                owned_ = false;
+                if (wasOwned && playing) ev = kHandAway;        // fire once, on the transition, while playing
             }
+            // else: only backdrop / our own conns left and we released it -> still owned, nothing to do
         }
+        // else: empty/transitional frame (nothing up, and we are not in it) -> keep state, wait
         pthread_mutex_unlock(&mu_);
         return ev;
     }

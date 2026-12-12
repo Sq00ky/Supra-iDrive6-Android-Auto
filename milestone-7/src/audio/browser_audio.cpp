@@ -463,8 +463,9 @@ void BrowserAudio::routeGranted() {   // audioconn worker thread
     const RoutePolicy::State st = route_policy_.granted(nowMs());
     pthread_mutex_unlock(&lock_);
     // Our connection is actually back now (any build path: requestRoute or refocus). Clear the "released by us" mark
-    // here, not at the -b decision, so a C03 arriving during the build window is not read as another source.
-    if (route_grant_fn_) route_grant_fn_(route_evt_user_);
+    // here, not at the -b decision, so a C03 arriving during the build window is not read as another source. Carry the
+    // live conn_ so the tracker follows a shim fallback that changed it after start-up.
+    if (route_grant_fn_) route_grant_fn_(conn_, route_evt_user_);
     if (st == RoutePolicy::BUILDING)
         printf("[Browser] connection 0x%x granted: AA audio is playing through the browser source\n", conn_);
     else if (st == RoutePolicy::ROUTED)

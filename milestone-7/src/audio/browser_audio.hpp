@@ -116,11 +116,13 @@ public:
     void setUnderflowCallback(UnderflowFn fn, void* user) { underflow_fn_ = fn; underflow_user_ = user; }
 
     // Our audio route changed. onRelease fires the moment we DECIDE to drop the connection (before audioconn -r runs);
-    // onGrant fires when the connection is actually back (the build completed, any path). main uses them to tell the
+    // onGrant fires when the connection is actually back (the build completed, any path) and carries the live conn, so
+    // the tracker follows a shim fallback (0x1d0 -> 0xb8) that happened after start-up. main uses them to tell the
     // source tracker that an absence of our connection from the C03 table is our own doing, not another source taking
     // over. Keeps audio/ free of a car/ dependency.
-    typedef void (*RouteEventFn)(void* user);
-    void setRouteEvents(RouteEventFn onRelease, RouteEventFn onGrant, void* user) {
+    typedef void (*RouteReleaseFn)(void* user);
+    typedef void (*RouteGrantFn)(uint32_t conn, void* user);
+    void setRouteEvents(RouteReleaseFn onRelease, RouteGrantFn onGrant, void* user) {
         route_release_fn_ = onRelease; route_grant_fn_ = onGrant; route_evt_user_ = user;
     }
 
@@ -181,8 +183,8 @@ private:
     void logUnderflowFollowUp(uint64_t now);
     UnderflowFn underflow_fn_;
     void* underflow_user_;
-    RouteEventFn route_release_fn_;
-    RouteEventFn route_grant_fn_;
+    RouteReleaseFn route_release_fn_;
+    RouteGrantFn route_grant_fn_;
     void* route_evt_user_;
 
     // config
