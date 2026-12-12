@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+// Host test for src/async_log.cpp: RAM log with two-file rotation, the copier (NBT_LOG_FILE and a fake USB stick),
+// whole lines from many threads, the final copy when the USB setting reads off, and stop().
+#include "async_log.hpp"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+using namespace nbt;
+
+static const char* const kDir = "/tmp/nbt_alog_test";
+static const char* const kRam = "/tmp/nbt_alog_test/ram.log";
+static const char* const kOld = "/tmp/nbt_alog_test/ram.old.log";
+static const char* const kMnt = "/tmp/nbt_alog_test/mnt";
+static const char* const kStick = "/tmp/nbt_alog_test/mnt/umass_a";
+static const char* const kUsbLog = "/tmp/nbt_alog_test/mnt/umass_a/nbt-aad.log";
+static const char* const kForced = "/tmp/nbt_alog_test/forced.log";
+
+static std::string slurp(const char* path) {
+    std::string s;
+    FILE* f = fopen(path, "rb");
+    if (!f) return s;
+    char b[4096];
+    size_t n;
+    while ((n = fread(b, 1, sizeof(b), f)) > 0) s.append(b, n);
+    fclose(f);
+    return s;
+}
+
+static long fileSize(const char* path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (long)st.st_size : -1;
+}
+
+static void clean() {
+    int rc = system("rm -rf /tmp/nbt_alog_test && mkdir -p /tmp/nbt_alog_test/mnt");
+    assert(rc == 0);
+}
+
+static alog::Config baseConfig() {
+    alog::Config c;
+    c.ram_path = kRam;
+    c.ram_max = 32000;
+    c.usb_root = kMnt;
+    c.ring_bytes = 64 * 1024;
+    c.writer_ms = 5;
+    c.copy_ms = 40;
+    c.copy_bytes = 4096;
+    c.fsync_ms = 40;
+    c.stick_check_ms = 20;
+    return c;
+}
+
+static int count(const std::string& hay, const std::string& needle) {
+    int n = 0;
+    for (size_t p = hay.find(needle); p != std::string::npos; p = hay.find(needle, p + 1)) ++n;
+    return n;
+}
+
+// Each thread writes kLines lines in three fragments; another thread's fragments must never land inside one.
+static const int kThreads = 4, kLines = 600;
+
+static void* writerThread(void* arg) {
+    const int t = (int)(long)arg;
+    for (int i = 0; i < kLines; ++i) {
+        char a[32], b[32];
+        snprintf(a, sizeof(a), "<T%d L%04d ", t, i);
+        snprintf(b, sizeof(b), "payload-%d-%04d", t, i);
+        alog::write(a, strlen(a));
+        alog::write(b, strlen(b));
+        alog::write(">\n", 2);
+        if ((i % 20) == 0) usleep(1000);
+    }
+    return NULL;
+}
+
+// Every expected line exactly once and whole, in each thread's order.
+static void checkLines(const std::string& log) {
+    for (int t = 0; t < kThreads; ++t) {
+        size_t last = 0;
+        for (int i = 0; i < kLines; ++i) {
+            char want[64];
+            snprintf(want, sizeof(want), "<T%d L%04d payload-%d-%04d>\n", t, i, t, i);
+            size_t p = log.find(want);
+            if (p == std::string::npos || count(log, want) != 1) {
+                fprintf(stderr, "missing / repeated: %s", want);
+                assert(false);
+            }
+            assert(p >= last);
+            last = p;
+        }
+    }
+}
+
+// NBT_LOG_FILE target, many threads, RAM rotation: all lines on the target, RAM bounded to two files.
+static void testForcedFileRotation() {
+    clean();
+    alog::Config c = baseConfig();
+    c.forced_path = kForced;
+    assert(alog::start(c));
+    assert(alog::active());
+    usleep(30 * 1000);   // the copier opens the target first thing
+    pthread_t th[kThreads];
+    for (int t = 0; t < kThreads; ++t) pthread_create(&th[t], NULL, &writerThread, (void*)(long)t);
+    for (int t = 0; t < kThreads; ++t) pthread_join(th[t], NULL);
+    alog::stop(3000);
+    assert(!alog::active());
+    const alog::Stats st = alog::stats();
+    assert(st.lines_dropped == 0);
+    assert(st.usb_skipped == 0);
+    assert(st.ram_rotations > 0);
+    assert(st.usb_fsyncs > 0);
+    assert(fileSize(kRam) <= c.ram_max && fileSize(kOld) <= c.ram_max && fileSize(kOld) > 0);
+    const std::string out = slurp(kForced);
+    assert(out.find("---- nbt-aad log appended to") == 0);
+    checkLines(out);
+    // The RAM files hold the tail: the last line of every thread is there.
+    const std::string ram = slurp(kOld) + slurp(kRam);
+    assert(ram.find("<T0 L0599 payload-0-0599>\n") != std::string::npos);
+}
+
+static volatile int g_usbOn = 0;
+static bool usbOn() { return __sync_fetch_and_add(&g_usbOn, 0); }
+
+// No stick at first; a stick appears (copied from the start of the RAM log); then the setting reads off while the
+// stick is still there (the head unit shutting down): everything is copied before the USB log closes.
+static void testLateStickAndFinalCopy() {
+    clean();
+    alog::Config c = baseConfig();
+    c.ram_max = 1024 * 1024;   // no rotation here
+    c.usb_enabled = &usbOn;
+    __sync_lock_test_and_set(&g_usbOn, 1);
+    assert(alog::start(c));
+    for (int i = 0; i < 200; ++i) {
+        char l[64];
+        int n = snprintf(l, sizeof(l), "before stick %03d\n", i);
+        alog::write(l, (size_t)n);
+    }
+    usleep(100 * 1000);
+    assert(fileSize(kUsbLog) < 0);   // no stick yet
+    int rc = system("mkdir -p /tmp/nbt_alog_test/mnt/umass_a");
+    assert(rc == 0);
+    usleep(200 * 1000);
+    std::string usb = slurp(kUsbLog);
+    assert(usb.find("before stick 000\n") != std::string::npos && usb.find("before stick 199\n") != std::string::npos);
+    // Lines written now, then the setting goes off before the next 40 ms copy: the final copy must take them.
+    for (int i = 0; i < 50; ++i) {
+        char l[64];
+        int n = snprintf(l, sizeof(l), "last words %02d\n", i);
+        alog::write(l, (size_t)n);
+    }
+    usleep(15 * 1000);   // in the RAM log (writer every 5 ms)
+    __sync_lock_test_and_set(&g_usbOn, 0);
+    usleep(200 * 1000);
+    usb = slurp(kUsbLog);
+    assert(usb.find("last words 49\n") != std::string::npos);
+    const long closedAt = fileSize(kUsbLog);
+    alog::write("after close\n", 12);
+    usleep(150 * 1000);
+    assert(fileSize(kUsbLog) == closedAt);   // closed: nothing more goes there
+    alog::stop(2000);
+    const std::string ram = slurp(kRam);
+    assert(ram.find("final copy, then the USB log closes") != std::string::npos);
+    assert(ram.find("after close\n") != std::string::npos);
+}
+
+// urgentFlush copies at once, without waiting for the interval.
+static void testUrgentFlush() {
+    clean();
+    alog::Config c = baseConfig();
+    c.forced_path = kForced;
+    c.copy_ms = 5000;
+    c.fsync_ms = 5000;
+    c.copy_bytes = 1 << 20;
+    assert(alog::start(c));
+    usleep(100 * 1000);   // target opened by the first check
+    alog::write("[Main] Shutdown requested\n", 26);
+    usleep(30 * 1000);    // to the RAM log
+    alog::urgentFlush();
+    usleep(100 * 1000);
+    assert(slurp(kForced).find("[Main] Shutdown requested\n") != std::string::npos);
+    alog::write("unfinished line", 15);   // no newline: stop() still writes it
+    alog::stop(2000);
+    assert(slurp(kForced).find("unfinished line") != std::string::npos);
+}
+
+// The previous run's RAM log becomes .old.log at start.
+static void testPreviousRunKept() {
+    clean();
+    FILE* f = fopen(kRam, "w");
+    assert(f);
+    fputs("previous run\n", f);
+    fclose(f);
+    alog::Config c = baseConfig();
+    assert(alog::start(c));
+    alog::write("this run\n", 9);
+    alog::stop(2000);
+    assert(slurp(kOld) == "previous run\n");
+    assert(slurp(kRam) == "this run\n");
+}
+
+int main() {
+    testForcedFileRotation();
+    testLateStickAndFinalCopy();
+    testUrgentFlush();
+    testPreviousRunKept();
+    int rc = system("rm -rf /tmp/nbt_alog_test");
+    (void)rc;
+    printf("test_async_log: OK\n");
+    return 0;
+}

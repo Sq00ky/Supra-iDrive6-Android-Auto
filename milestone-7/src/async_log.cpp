@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+// Asynchronous daemon log (async_log.hpp has the design).
+#include "async_log.hpp"
+#include "log_ring.hpp"
+#include "usb_log.hpp"
+
+#include <errno.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+namespace nbt {
+namespace alog {
+
+Config::Config()
+    : ram_path("/dev/shmem/nbt-aad.log"), ram_max(5L * 1024L * 1024L), console_fd(-1), dup_stdio(false),
+      forced_path(NULL), usb_enabled(NULL), usb_root("/mnt"), usb_keep(1), ring_bytes(256u * 1024u), writer_ms(50),
+      copy_ms(2000), copy_bytes(65536), fsync_ms(2000), stick_check_ms(5000) {}
+
+namespace {
+
+const size_t kLineMax = 1024;      // per-thread line buffer: a longer line is queued in pieces
+const size_t kChunk = 64u * 1024u; // writer / copier transfer size
+const int kMaxFiles = 3;           // RAM files the copier may still read (current, old, one more while it reads)
+
+struct RFile { int fd; uint32_t gen; uint64_t off; };
+
+Config g_cfg;
+LogRing* g_ring = NULL;
+volatile bool g_active = false;
+
+pthread_mutex_t g_mx;              // wake-ups and everything below
+pthread_cond_t g_wcond, g_ccond, g_dcond;
+bool g_wstop = false, g_cstop = false, g_urgent = false, g_kick = false;
+bool g_inited = false;
+bool g_wdone = false, g_cdone = false;   // under g_mx, announced on g_dcond
+pthread_t g_writer, g_copier;
+bool g_have_copier = false;
+
+// RAM files (writer creates, copier reads)
+volatile int g_ram_fd = -1;        // writer's append fd (crashDrain uses it)
+long g_ram_used = 0;
+uint32_t g_gen = 0;
+RFile g_files[kMaxFiles];
+int g_nfiles = 0;
+bool g_copier_reading = false;
+char g_old_path[256];
+
+// copier
+volatile int g_target_fd = -1;     // crashDrain uses it
+char g_target_path[256];
+
+Stats g_stats;
+uint64_t g_pending = 0;            // RAM bytes since the last kick of the copier
+
+pthread_key_t g_key;
+bool g_key_ok = false;
+struct LineBuf { size_t n; char b[kLineMax]; };
+
+uint64_t monoMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+void waitMs(pthread_cond_t* c, uint32_t ms) {   // g_mx held
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    ts.tv_sec += ms / 1000u;
+    ts.tv_nsec += (long)(ms % 1000u) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
+    pthread_cond_timedwait(c, &g_mx, &ts);
+}
+
+void setDone(bool* flag) {
+    pthread_mutex_lock(&g_mx);
+    *flag = true;
+    pthread_cond_broadcast(&g_dcond);
+    pthread_mutex_unlock(&g_mx);
+}
+
+// Waits until *flag or t0 + max_ms (monotonic).
+bool waitDone(bool* flag, uint64_t t0, uint32_t max_ms) {
+    pthread_mutex_lock(&g_mx);
+    for (;;) {
+        const uint64_t now = monoMs();
+        if (*flag || now - t0 >= max_ms) break;
+        waitMs(&g_dcond, (uint32_t)(t0 + max_ms - now));
+    }
+    const bool done = *flag;
+    pthread_mutex_unlock(&g_mx);
+    return done;
+}
+
+bool writeAll(int fd, const char* p, size_t n) {
+    while (n) {
+        ssize_t w = ::write(fd, p, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return false;
+        p += w;
+        n -= (size_t)w;
+    }
+    return true;
+}
+
+void push(const char* s, size_t n) {
+    bool half = false;
+    if (!g_ring->push(s, n, &half) || !half) return;
+    pthread_mutex_lock(&g_mx);
+    pthread_cond_signal(&g_wcond);
+    pthread_mutex_unlock(&g_mx);
+}
+
+void flushLine(LineBuf* lb) {
+    if (lb && lb->n) { push(lb->b, lb->n); lb->n = 0; }
+}
+
+void lineBufDtor(void* p) {   // a thread exits: its unfinished line still goes out
+    LineBuf* lb = static_cast<LineBuf*>(p);
+    if (g_active) flushLine(lb);
+    free(lb);
+}
+
+LineBuf* lineBuf() {
+    if (!g_key_ok) return NULL;
+    LineBuf* lb = static_cast<LineBuf*>(pthread_getspecific(g_key));
+    if (!lb) {
+        lb = static_cast<LineBuf*>(malloc(sizeof(LineBuf)));
+        if (!lb) return NULL;
+        lb->n = 0;
+        pthread_setspecific(g_key, lb);
+    }
+    return lb;
+}
+
+// ---- writer ------------------------------------------------------------------------------------------------------
+
+int openRam(const char* path, bool trunc) {
+    return open(path, O_WRONLY | O_CREAT | O_APPEND | (trunc ? O_TRUNC : 0), 0666);
+}
+
+void addFile(int rfd) {   // g_mx held
+    RFile f;
+    f.fd = rfd; f.gen = ++g_gen; f.off = 0;
+    if (g_nfiles == kMaxFiles) {   // only when the copier holds the oldest: drop the one after it
+        close(g_files[1].fd);
+        for (int i = 1; i + 1 < g_nfiles; ++i) g_files[i] = g_files[i + 1];
+        --g_nfiles;
+        ++g_stats.usb_skipped;
+    }
+    g_files[g_nfiles++] = f;
+    // Keep two (current + old) unless the copier is reading the oldest; with no USB target it never is.
+    while (g_nfiles > 2 && !(g_copier_reading)) {
+        if (g_target_fd >= 0) {   // the copier was behind by a whole file: what it had not copied is lost on USB
+            struct stat st;
+            if (fstat(g_files[0].fd, &st) == 0 && (uint64_t)st.st_size > g_files[0].off)
+                g_stats.usb_skipped += (uint64_t)st.st_size - g_files[0].off;
+        }
+        close(g_files[0].fd);
+        for (int i = 0; i + 1 < g_nfiles; ++i) g_files[i] = g_files[i + 1];
+        --g_nfiles;
+    }
+}
+
+void rotate() {
+    unlink(g_old_path);
+    rename(g_cfg.ram_path, g_old_path);
+    int fd = openRam(g_cfg.ram_path, true);
+    if (fd < 0) return;   // keep appending to the renamed file
+    int rfd = open(g_cfg.ram_path, O_RDONLY);
+    if (g_cfg.dup_stdio) { dup2(fd, 1); dup2(fd, 2); }
+    close(g_ram_fd);
+    g_ram_fd = fd;
+    g_ram_used = 0;
+    pthread_mutex_lock(&g_mx);
+    ++g_stats.ram_rotations;
+    if (rfd >= 0) addFile(rfd);
+    pthread_mutex_unlock(&g_mx);
+}
+
+void ramWrite(const char* p, size_t n) {
+    if (g_cfg.console_fd >= 0) writeAll(g_cfg.console_fd, p, n);
+    if (g_ram_fd < 0) return;
+    // Never past ram_max per file: what fits, up to its last whole line, then a fresh file for the rest.
+    const char* q = p;
+    size_t left = n;
+    while (left) {
+        const size_t room = g_ram_used < g_cfg.ram_max ? (size_t)(g_cfg.ram_max - g_ram_used) : 0;
+        size_t k = left;
+        if (k > room) {
+            k = 0;
+            for (size_t i = room; i > 0; --i) if (q[i - 1] == '\n') { k = i; break; }
+            if (!k && g_ram_used == 0) k = room;   // one line longer than a whole file: cut it
+        }
+        if (k && writeAll(g_ram_fd, q, k)) g_ram_used += (long)k;
+        q += k;
+        left -= k;
+        if (left) {
+            const int before = g_ram_fd;
+            rotate();
+            if (g_ram_fd == before && g_ram_used) break;   // could not rotate: drop the rest rather than overrun
+        }
+    }
+    pthread_mutex_lock(&g_mx);
+    g_stats.ram_bytes += n;
+    g_pending += n;
+    if (g_pending >= g_cfg.copy_bytes && g_target_fd >= 0) {   // size bucket full: copy before the interval ends
+        g_pending = 0;
+        g_kick = true;
+        pthread_cond_signal(&g_ccond);
+    }
+    pthread_mutex_unlock(&g_mx);
+}
+
+void* writerMain(void*) {
+    char* buf = static_cast<char*>(malloc(kChunk));
+    for (;;) {
+        pthread_mutex_lock(&g_mx);
+        if (!g_wstop && g_ring->used() == 0) waitMs(&g_wcond, g_cfg.writer_ms);
+        const bool stopping = g_wstop;
+        pthread_mutex_unlock(&g_mx);
+        uint32_t dl = 0;
+        uint64_t db = 0;
+        size_t n;
+        while ((n = g_ring->pop(buf, kChunk, &dl, &db)) > 0 || dl) {
+            if (n) ramWrite(buf, n);
+            if (dl) {
+                char m[128];
+                int k = snprintf(m, sizeof(m), "[Log] queue full: %u line(s), %llu bytes dropped\n", dl,
+                                 (unsigned long long)db);
+                pthread_mutex_lock(&g_mx);
+                g_stats.lines_dropped += dl;
+                g_stats.bytes_dropped += db;
+                pthread_mutex_unlock(&g_mx);
+                if (k > 0) ramWrite(m, (size_t)k);
+                dl = 0;
+            }
+        }
+        if (stopping) break;
+    }
+    free(buf);
+    setDone(&g_wdone);
+    return NULL;
+}
+
+// ---- copier ------------------------------------------------------------------------------------------------------
+
+void say(const char* fmt, ...) {   // a log line from the copier itself, through the queue like any other
+    char line[320];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n > 0) push(line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
+}
+
+void closeTarget() {
+    if (g_target_fd < 0) return;
+    pthread_mutex_lock(&g_mx);
+    const int fd = g_target_fd;
+    g_target_fd = -1;
+    pthread_mutex_unlock(&g_mx);
+    close(fd);
+}
+
+// Copies what the RAM log holds beyond the copier's position. false: the target failed (closed).
+bool copyAll(char* buf, uint64_t* dirty) {
+    for (;;) {
+        pthread_mutex_lock(&g_mx);
+        if (!g_nfiles || g_target_fd < 0) { pthread_mutex_unlock(&g_mx); return g_target_fd >= 0; }
+        RFile f = g_files[0];
+        g_copier_reading = true;
+        pthread_mutex_unlock(&g_mx);
+        ssize_t n = pread(f.fd, buf, kChunk, (off_t)f.off);
+        bool ok = true;
+        if (n > 0) ok = writeAll(g_target_fd, buf, (size_t)n);
+        pthread_mutex_lock(&g_mx);
+        g_copier_reading = false;
+        if (n > 0 && ok) {
+            g_files[0].off += (uint64_t)n;
+            g_stats.usb_bytes += (uint64_t)n;
+            *dirty += (uint64_t)n;
+        }
+        const bool more_files = g_nfiles > 1;
+        if (n == 0 && more_files) {   // this file is done and a newer one exists
+            close(g_files[0].fd);
+            for (int i = 0; i + 1 < g_nfiles; ++i) g_files[i] = g_files[i + 1];
+            --g_nfiles;
+        }
+        pthread_mutex_unlock(&g_mx);
+        if (!ok) {
+            say("[Log] USB log: write to %s failed (%s): closed\n", g_target_path, strerror(errno));
+            closeTarget();
+            return false;
+        }
+        if (n < 0) return true;
+        if (n == 0 && !more_files) return true;
+    }
+}
+
+void doFsync(uint64_t* dirty, uint64_t* last) {
+    if (g_target_fd >= 0 && *dirty) {
+        fsync(g_target_fd);
+        pthread_mutex_lock(&g_mx);
+        ++g_stats.usb_fsyncs;
+        pthread_mutex_unlock(&g_mx);
+    }
+    *dirty = 0;
+    *last = monoMs();
+}
+
+bool openTarget(const char* path, const char* why) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd < 0) return false;
+    snprintf(g_target_path, sizeof(g_target_path), "%s", path);
+    char head[400];
+    int k = snprintf(head, sizeof(head), "---- nbt-aad log appended to %s (%s; copied from the RAM log %s every %u ms, "
+                     "fsync every %u ms) ----\n", path, why, g_cfg.ram_path, g_cfg.copy_ms, g_cfg.fsync_ms);
+    if (k > 0) writeAll(fd, head, (size_t)k);
+    pthread_mutex_lock(&g_mx);
+    g_target_fd = fd;
+    pthread_mutex_unlock(&g_mx);
+    return true;
+}
+
+// Every stick_check_ms: open / keep / close the target. Before closing a target that is still writable, the rest of
+// the log is copied and fsync'd (the setting reads as off while the head unit shuts down).
+void checkTarget(char* buf, uint64_t* dirty, uint64_t* last_fsync) {
+    if (g_cfg.forced_path) {
+        if (g_target_fd < 0 && openTarget(g_cfg.forced_path, "NBT_LOG_FILE"))
+            say("[Log] log file %s: copying the RAM log there\n", g_cfg.forced_path);
+        return;
+    }
+    const bool on = g_cfg.usb_enabled && g_cfg.usb_enabled();
+    if (g_target_fd >= 0) {
+        char dir[256];
+        snprintf(dir, sizeof(dir), "%s", g_target_path);
+        char* slash = strrchr(dir, '/');
+        if (slash) *slash = 0;
+        const bool dir_ok = usblog::isWritableDir(dir);
+        if (on && dir_ok) return;
+        if (dir_ok) {   // setting off, or its flag file gone with the head unit shutting down: save the rest first
+            say("[Log] Save logs to USB reads as off (unticked, or the head unit is shutting down): final copy, then "
+                "the USB log closes\n");
+            copyAll(buf, dirty);
+            doFsync(dirty, last_fsync);
+        } else {
+            say("[Log] USB stick gone: USB log closed\n");
+        }
+        closeTarget();
+        return;
+    }
+    if (!on) return;
+    char stick[128];
+    if (!usblog::findStick(stick, sizeof(stick), g_cfg.usb_root)) return;
+    char path[256];
+    usblog::logPath(path, sizeof(path), stick, usblog::kDaemonName, usblog::kMaxBytes, g_cfg.usb_keep);
+    if (openTarget(path, "Save logs to USB"))
+        say("[Log] Save logs to USB: copying the RAM log to %s (from where it last stopped, or from the start)\n", path);
+}
+
+void* copierMain(void*) {
+    char* buf = static_cast<char*>(malloc(kChunk));
+    uint64_t dirty = 0, last_fsync = monoMs(), last_check = monoMs();
+    checkTarget(buf, &dirty, &last_fsync);   // at once: lines from the first second reach the stick too
+    for (;;) {
+        pthread_mutex_lock(&g_mx);
+        if (!g_cstop && !g_urgent && !g_kick) waitMs(&g_ccond, g_cfg.copy_ms);
+        const bool stopping = g_cstop, urgent = g_urgent;
+        g_urgent = g_kick = false;
+        g_pending = 0;
+        pthread_mutex_unlock(&g_mx);
+        const uint64_t now = monoMs();
+        if (now - last_check >= g_cfg.stick_check_ms || (g_target_fd < 0 && g_cfg.forced_path)) {
+            last_check = now;
+            checkTarget(buf, &dirty, &last_fsync);
+        }
+        if (g_target_fd >= 0) {
+            copyAll(buf, &dirty);
+            if (urgent || stopping || monoMs() - last_fsync >= g_cfg.fsync_ms) doFsync(&dirty, &last_fsync);
+        }
+        if (stopping) break;
+    }
+    closeTarget();
+    free(buf);
+    setDone(&g_cdone);
+    return NULL;
+}
+
+} // namespace
+
+bool start(const Config& cfg) {
+    if (g_active) return true;
+    g_cfg = cfg;
+    snprintf(g_old_path, sizeof(g_old_path), "%s", cfg.ram_path);
+    {   // <name>.log -> <name>.old.log (usb_log.hpp naming)
+        size_t l = strlen(g_old_path);
+        if (l > 4 && strcmp(g_old_path + l - 4, ".log") == 0) g_old_path[l - 4] = 0;
+        strncat(g_old_path, ".old.log", sizeof(g_old_path) - strlen(g_old_path) - 1);
+    }
+    // The previous run's log becomes the old file (kept for a look after a restart; not copied to USB again).
+    struct stat st;
+    if (stat(cfg.ram_path, &st) == 0 && st.st_size > 0) { unlink(g_old_path); rename(cfg.ram_path, g_old_path); }
+    int fd = openRam(cfg.ram_path, true);
+    if (fd < 0) return false;
+    int rfd = open(cfg.ram_path, O_RDONLY);
+    if (!g_inited) {   // once per process (start after stop reuses them)
+        pthread_mutex_init(&g_mx, NULL);
+        pthread_condattr_t ca;
+        pthread_condattr_init(&ca);
+        pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+        pthread_cond_init(&g_wcond, &ca);
+        pthread_cond_init(&g_ccond, &ca);
+        pthread_cond_init(&g_dcond, &ca);
+        pthread_condattr_destroy(&ca);
+        g_inited = true;
+    }
+    memset(&g_stats, 0, sizeof(g_stats));
+    g_pending = 0;
+    g_ram_fd = fd;
+    g_ram_used = 0;
+    g_nfiles = 0;
+    g_gen = 0;
+    g_copier_reading = false;
+    if (rfd >= 0) addFile(rfd);
+    g_wstop = g_cstop = g_urgent = g_kick = false;
+    g_wdone = g_cdone = false;
+    delete g_ring;   // from an earlier start (tests); stop() keeps it for a late crashDrain
+    g_ring = new LogRing(cfg.ring_bytes);
+    if (!g_key_ok) g_key_ok = pthread_key_create(&g_key, &lineBufDtor) == 0;
+    if (cfg.dup_stdio) { dup2(fd, 1); dup2(fd, 2); }
+    if (pthread_create(&g_writer, NULL, &writerMain, NULL) != 0) {
+        close(fd);
+        g_ram_fd = -1;
+        return false;
+    }
+    g_have_copier = pthread_create(&g_copier, NULL, &copierMain, NULL) == 0;
+    g_active = true;
+    return true;
+}
+
+bool active() { return g_active; }
+
+void write(const char* s, size_t n) {
+    if (!g_active || !n) return;
+    LineBuf* lb = lineBuf();
+    if (!lb) { push(s, n); return; }
+    while (n) {
+        const char* nl = static_cast<const char*>(memchr(s, '\n', n));
+        size_t take = nl ? (size_t)(nl - s) + 1 : n;
+        while (take) {
+            size_t room = kLineMax - lb->n;
+            size_t k = take < room ? take : room;
+            memcpy(lb->b + lb->n, s, k);
+            lb->n += k;
+            s += k; n -= k; take -= k;
+            if (lb->n == kLineMax) flushLine(lb);
+        }
+        if (nl) flushLine(lb);
+    }
+}
+
+int vprintf(const char* fmt, va_list ap) {
+    char small[512];
+    va_list cp;
+    va_copy(cp, ap);
+    int n = vsnprintf(small, sizeof(small), fmt, cp);
+    va_end(cp);
+    if (n < 0) return n;
+    if ((size_t)n < sizeof(small)) { write(small, (size_t)n); return n; }
+    char* big = static_cast<char*>(malloc((size_t)n + 1));
+    if (!big) { write(small, sizeof(small) - 1); return n; }
+    va_copy(cp, ap);
+    vsnprintf(big, (size_t)n + 1, fmt, cp);
+    va_end(cp);
+    write(big, (size_t)n);
+    free(big);
+    return n;
+}
+
+void urgentFlush() {
+    if (!g_active) return;
+    flushLine(lineBuf());
+    pthread_mutex_lock(&g_mx);
+    pthread_cond_signal(&g_wcond);
+    g_urgent = true;
+    pthread_cond_signal(&g_ccond);
+    pthread_mutex_unlock(&g_mx);
+}
+
+void stop(uint32_t max_ms) {
+    if (!g_active) return;
+    flushLine(lineBuf());
+    const uint64_t t0 = monoMs();
+    pthread_mutex_lock(&g_mx);
+    g_wstop = true;
+    pthread_cond_signal(&g_wcond);
+    pthread_mutex_unlock(&g_mx);
+    const bool wdone = waitDone(&g_wdone, t0, max_ms);
+    g_active = false;   // from here printf goes straight to fd 1 (the RAM log)
+    if (wdone) {        // anything queued after the writer's last look
+        char buf[4096];
+        size_t n;
+        while ((n = g_ring->pop(buf, sizeof(buf))) > 0) ramWrite(buf, n);
+        pthread_join(g_writer, NULL);
+    }
+    if (g_have_copier) {
+        pthread_mutex_lock(&g_mx);
+        g_cstop = true;
+        pthread_cond_signal(&g_ccond);
+        pthread_mutex_unlock(&g_mx);
+    }
+    const bool cdone = !g_have_copier || waitDone(&g_cdone, t0, max_ms);
+    if (g_have_copier && cdone) pthread_join(g_copier, NULL);
+    if (wdone && cdone) {   // both gone: release the files (fd 1/2 keep the RAM log open)
+        for (int i = 0; i < g_nfiles; ++i) close(g_files[i].fd);
+        g_nfiles = 0;
+        close(g_ram_fd);
+        g_ram_fd = -1;
+    }
+}
+
+void crashDrain(const char* last, size_t n) {
+    if (!g_active || !g_ring) return;
+    const int ram = g_ram_fd >= 0 ? g_ram_fd : 1;
+    const char *a, *b;
+    size_t an, bn;
+    g_ring->spans(&a, &an, &b, &bn);
+    const int fds[2] = { ram, g_cfg.console_fd };
+    for (int i = 0; i < 2; ++i) {
+        if (fds[i] < 0) continue;
+        ssize_t w;
+        if (an) w = ::write(fds[i], a, an);
+        if (bn) w = ::write(fds[i], b, bn);
+        if (n) w = ::write(fds[i], last, n);
+        (void)w;
+    }
+    const int t = g_target_fd;
+    if (t < 0) return;
+    // The copier's backlog (at most 1 MB): from its position in each RAM file still listed.
+    char buf[4096];
+    size_t budget = 1024u * 1024u;
+    for (int i = 0; i < g_nfiles && budget; ++i) {
+        off_t off = (off_t)g_files[i].off;
+        for (;;) {
+            ssize_t r = pread(g_files[i].fd, buf, sizeof(buf) < budget ? sizeof(buf) : budget, off);
+            if (r <= 0) break;
+            ssize_t w = ::write(t, buf, (size_t)r);
+            if (w <= 0) return;
+            off += r;
+            budget -= (size_t)r;
+            if (!budget) break;
+        }
+    }
+    fsync(t);
+}
+
+Stats stats() {
+    Stats s;
+    if (!g_inited) { memset(&s, 0, sizeof(s)); return s; }
+    pthread_mutex_lock(&g_mx);
+    s = g_stats;
+    pthread_mutex_unlock(&g_mx);
+    return s;
+}
+
+} // namespace alog
+} // namespace nbt

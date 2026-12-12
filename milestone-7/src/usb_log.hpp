@@ -6,10 +6,10 @@
 // "Save logs to USB" (iDrive app checkbox, v1.8.23 / rhmiapp-10). Shared by the daemon and the iDrive app
 // (header-only, the app includes it as "../src/usb_log.hpp").
 //
-// Off (default): no USB file. The daemon and the app log to RAM instead (/dev/shmem/nbt-aad.log and
-// /dev/shmem/nbt-aad-app.log, v1.8.67): each file is started fresh per run and capped at 5 MB; once the next line
-// would pass the cap, logging to RAM stops for that run (a last "[Log] RAM log full" line says so; nothing more is
-// written until the next start). NBT_RAM_LOG=0 in nbt-aad.env turns the RAM log off. The app still writes slog.
+// The daemon always logs to RAM first and copies to the stick from there (async_log.hpp): /dev/shmem/nbt-aad.log,
+// 5 MB, then nbt-aad.old.log (two files at most). The app (v1.8.67): /dev/shmem/nbt-aad-app.log, fresh per run and
+// capped at 5 MB; once the next line would pass the cap, its RAM logging stops for that run (a last "[Log] RAM log
+// full" line says so). NBT_RAM_LOG=0 in nbt-aad.env turns the app's RAM log off. The app still writes slog.
 // On: the flag file exists (usblog in the data dir, written by the checkbox, or in the app dir, made by hand:
 // nbt_paths.hpp); the daemon and the app look for a writable USB stick under /mnt (iDrive mounts sticks
 // as /mnt/umass<...>) and append to <stick>/nbt-aad.log and <stick>/nbt-aad-app.log. A stick plugged in later is
@@ -108,6 +108,8 @@ inline void logPath(char* out, size_t n, const char* stick, const char* name, lo
 namespace ramlog {
 
 static const char* const kDaemonPath = "/dev/shmem/nbt-aad.log";
+// The plugin starts the daemon with stdout/stderr here (plugin/nbt_aad_plugin.cpp): what comes before the log starts.
+static const char* const kDaemonStdoutPath = "/dev/shmem/nbt-aad-stdout.log";
 static const char* const kAppPath    = "/dev/shmem/nbt-aad-app.log";
 static const long        kMaxBytes   = 5L * 1024L * 1024L;     // 5 MB: never exceeded
 static const long        kReserve    = 160;                    // room kept for the final "RAM log full" line

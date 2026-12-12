@@ -120,6 +120,7 @@ Then hold the power button for 30 seconds to reboot. Send me your log (see below
 ## Grabbing a log for me
 If something doesn't work, a log helps a ton. The log lives in memory and is **wiped on reboot**, so copy it to the flash drive *before* restarting:
 ```bash
+cp /dev/shmem/nbt-aad.old.log /mnt/umassXXXXX/nbt-aad.old.log   # earlier part of a long run, or the previous run
 cp /dev/shmem/nbt-aad.log /mnt/umassXXXXX/nbt-aad.log
 cp /dev/shmem/nbt-aad-app.log /mnt/umassXXXXX/nbt-aad-app.log
 ```

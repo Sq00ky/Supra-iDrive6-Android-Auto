@@ -121,6 +121,7 @@
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
 #include "most/trace.hpp"
+#include "async_log.hpp"
 #include "crash_handler.hpp"
 #include "a2i_client.h"
 #include "audio/media_state.hpp"
@@ -1647,6 +1648,7 @@ static void finishStartupStop(nbt::VideoManager* video = NULL) {
     unlink(kUiStateFile);
     unlink(nbt::dataFile(kBootGuardName).c_str());
     printf("[Main] Startup cancelled; startup resources released, daemon stopped.\n");
+    nbt::alog::stop(1500);   // RAM log written, USB copy fsync'd
     fflush(stdout);
     _exit(0);   // the detached control thread must not race static destructors
 }
@@ -2488,102 +2490,58 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
 extern "C" __attribute__((used)) const char kNbtAadVersionTag[] = "NBT-AAD-VERSION=" NBT_AAD_BUILD;
-// ---- log destination ------------------------------------------------------------------------------------------
-// Default: no USB file; stdout (which the iDrive app sends to /dev/null) goes to the RAM log /dev/shmem/nbt-aad.log
-// (5 MB cap, see stdoutToRamOrNull); from a shell it stays on the terminal / the user's redirect. NBT_LOG_FILE=<path> forces a file. The iDrive app's "Save logs to USB" checkbox (flag
-// usblog in the data dir, usb_log.hpp) makes us append to <stick>/nbt-aad.log on the first writable /mnt/umass* stick;
-// checked at start and every 5 s, so a stick plugged in later is picked up and a removed one is let go.
-static bool g_logForced = false;
-static char g_usbLogPath[192] = "";
-
-static bool logPersistent() { return g_logForced || g_usbLogPath[0] != 0; }
-
-// RAM log (v1.8.67, usb_log.hpp ramlog): with no USB / NBT_LOG_FILE log, stdout goes to /dev/shmem/nbt-aad.log
-// (fresh per run, 5 MB cap; NBT_RAM_LOG=0 = off). Only replaces /dev/null: a shell run on a terminal or redirected to
-// a file of the user's choosing keeps its stdout.
-static bool g_ramLog = false;      // stdout is the RAM log now
-static bool g_ramUsed = false;     // the RAM log was opened this run (later opens append)
-static bool g_ramFull = false;     // cap reached: no more RAM logging this run
-
+// ---- log (async_log.hpp) ----------------------------------------------------------------------------------------
+// printf & co. go into a queue (log_wrap.cpp); a writer thread appends them to the RAM log /dev/shmem/nbt-aad.log
+// (5 MB, then nbt-aad.old.log: at most two files) and a copier thread copies the RAM log to the USB stick ("Save logs
+// to USB" checkbox, usb_log.hpp) or to NBT_LOG_FILE every 2 s, fsync every 2 s. No worker thread waits on the stick
+// or the RAM disk; a full queue drops lines and says so. Started by the iDrive app or the plugin (stdout /dev/null,
+// the plugin's nbt-aad-stdout.log, or the RAM log itself from an older plugin), fds 1 and 2 become the RAM log; from
+// a shell the terminal / the user's redirect also gets every line.
 static bool g_noLog = false;   // "Disable logging (performance test)": every sink off, stdout to /dev/null
-static bool ramLogWanted() { return !g_noLog && nbt::envFlag("NBT_RAM_LOG") != 0 && !g_ramFull; }
-
-static bool stdoutIsNull() {
-    struct stat a, b;
-    if (fstat(1, &a) != 0 || stat("/dev/null", &b) != 0) return false;
-    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
-}
 
 static void stdoutToNull() {
     fflush(stdout);
-    g_ramLog = false;
     if (!freopen("/dev/null", "a", stdout)) return;
     setvbuf(stdout, NULL, _IOLBF, 0);
     dup2(fileno(stdout), 2);
 }
 
-// /dev/null -> RAM log when wanted; otherwise /dev/null.
-static void stdoutToRamOrNull() {
-    if (!ramLogWanted()) { stdoutToNull(); return; }
-    fflush(stdout);
-    if (!freopen(nbt::ramlog::kDaemonPath, g_ramUsed ? "a" : "w", stdout)) { stdoutToNull(); return; }
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    dup2(fileno(stdout), 2);
-    g_ramLog = true;
-    if (g_ramUsed) printf("[Log] back on the RAM log %s\n", nbt::ramlog::kDaemonPath);
-    g_ramUsed = true;
+static bool fdIsFile(int fd, const char* path) {
+    struct stat a, b;
+    if (fstat(fd, &a) != 0 || stat(path, &b) != 0) return false;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
-// Main loop, every tick: stop the RAM log before it can reach 5 MB.
-static void checkRamLogCap() {
-    if (!g_ramLog) return;
-    struct stat st;
-    if (fstat(fileno(stdout), &st) != 0 || !nbt::ramlog::daemonMustStop((long)st.st_size)) return;
-    fputs(nbt::ramlog::kFullLine, stdout);
-    g_ramFull = true;
-    stdoutToNull();
+static bool usbLogOn() { return !g_noLog && nbt::usblog::enabled(); }
+
+static void startLog() {
+    if (g_noLog) return;
+    nbt::alog::Config c;
+    c.ram_path = nbt::ramlog::kDaemonPath;
+    c.ram_max = nbt::ramlog::kMaxBytes;
+    const char* lf = getenv("NBT_LOG_FILE");
+    if (lf && *lf) c.forced_path = lf;
+    c.usb_enabled = &usbLogOn;
+    c.usb_keep = nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP"));
+    const bool stdoutFile = fdIsFile(1, nbt::ramlog::kDaemonStdoutPath);
+    if (stdoutFile || fdIsFile(1, "/dev/null") || fdIsFile(1, nbt::ramlog::kDaemonPath)) {
+        if (stdoutFile) printf("[Log] start-up output ends here; the log continues in %s\n", nbt::ramlog::kDaemonPath);
+        c.dup_stdio = true;
+    } else {
+        c.console_fd = dup(1);
+    }
+    fflush(stdout);
+    if (!nbt::alog::start(c)) {
+        printf("[Log] cannot open the RAM log %s (%s): logging to stdout as before\n", c.ram_path, strerror(errno));
+        return;
+    }
+    nbt::g_crash_log = &nbt::alog::crashDrain;
 }
 
 static void printHuVersion() {
     char v[96];
     nbt::huVersion(v, sizeof(v));
     printf("  HU software / nav version: %s\n", v);
-}
-
-static void serviceUsbLog(bool atStart) {
-    if (g_logForced) return;
-    const bool on = !g_noLog && nbt::usblog::enabled();
-    if (g_usbLogPath[0]) {
-        char dir[192];
-        snprintf(dir, sizeof(dir), "%s", g_usbLogPath);
-        char* slash = strrchr(dir, '/');
-        if (slash) *slash = 0;
-        if (on && nbt::usblog::isWritableDir(dir)) return;
-        printf("[Log] %s: USB log closed\n", on ? "USB stick gone" : "Save logs to USB turned off");
-        g_usbLogPath[0] = 0;
-        stdoutToRamOrNull();
-        return;
-    }
-    char stick[128];
-    if (!on || !nbt::usblog::findStick(stick, sizeof(stick))) return;
-    char path[192];
-    nbt::usblog::logPath(path, sizeof(path), stick, nbt::usblog::kDaemonName, nbt::usblog::kMaxBytes,
-                         nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP")));
-    if (isatty(1)) printf("[Log] Save logs to USB is on: logging to %s\n", path);
-    fflush(stdout);
-    if (g_ramLog) printf("[Log] USB stick found: logging to %s (the RAM log %s stops here)\n", path, nbt::ramlog::kDaemonPath);
-    fflush(stdout);
-    if (!freopen(path, "a", stdout)) { stdoutToRamOrNull(); return; }
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    dup2(fileno(stdout), 2);
-    g_ramLog = false;
-    snprintf(g_usbLogPath, sizeof(g_usbLogPath), "%s", path);
-    printf("---- nbt-aad log appended to %s (Save logs to USB, fsync every 2 s) ----\n", path);
-    if (!atStart) {
-        printf("  Build: " NBT_AAD_BUILD " (%s %s): USB stick found while running, earlier lines were not saved%s\n",
-               __DATE__, __TIME__, g_ramUsed ? " here (see the RAM log)" : "");
-        printHuVersion();
-    }
 }
 
 // ---- PF rules by default --------------------------------------------------------------------------------------------
@@ -2747,14 +2705,8 @@ int main(int argc, char* argv[]) {
         nbt::printNbtAadLicense();
         return 0;
     }
-    // NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-live.log: log straight to that file (fsync'd every 2 s by the main
-    // loop). Otherwise the "Save logs to USB" checkbox decides (serviceUsbLog).
-    const char* log_file = getenv("NBT_LOG_FILE");
-    if (log_file && *log_file) g_logForced = (freopen(log_file, "a", stdout) != NULL);
-    else serviceUsbLog(true);
-    if (!logPersistent() && stdoutIsNull()) stdoutToRamOrNull();   // started by the iDrive app with no USB log
-    nbt::installProcessGuards();   // first: line-buffered log, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)
-    if (g_logForced) printf("---- nbt-aad log appended to %s (fsync every 2 s) ----\n", log_file);
+    nbt::installProcessGuards();   // first: line-buffered stdout, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)
+    startLog();                    // NBT_LOG_FILE=<path> copies the log there instead of to a USB stick
     printf("====================================================\n");
     printf("  NBT-AAD: Native Wireless Android Auto Daemon      \n");
     printf("  Platform: BMW NBT Evo ID6 / Toyota GR Supra (J29) \n");
@@ -2763,14 +2715,17 @@ int main(int argc, char* argv[]) {
     printHuVersion();
     printf("  Files: %s (app %s, settings %s, nbt-aad.env %s)\n", nbt::installName(), nbt::appDir(), nbt::dataDir(),
            nbt::confDir());
-    if (g_ramLog) printf("  Log: RAM %s (fresh per run, 5 MB cap; NBT_RAM_LOG=0 = off)\n", nbt::ramlog::kDaemonPath);
+    if (nbt::alog::active())
+        printf("  Log: RAM %s (5 MB, then .old.log; previous run in .old.log), copied to %s every 2 s\n",
+               nbt::ramlog::kDaemonPath, getenv("NBT_LOG_FILE") && *getenv("NBT_LOG_FILE") ? getenv("NBT_LOG_FILE")
+                                         : "USB with Save logs to USB ticked");
     nbt::printNbtAadBannerNotice();
     printf("[Favourites] native key previews, colour settings and release refresh enabled\n");
     printf("====================================================\n");
     printf("----------------------------------------------------\n");
     logSettingsAtStart();
 
-    if (!ctlClaimOrForward()) return 0;   // a daemon is already running (second start from the iDrive menu)
+    if (!ctlClaimOrForward()) { nbt::alog::stop(1000); return 0; }   // a daemon is already running (second start from the iDrive menu)
 
     signal(SIGINT,  signalHandler);
     signal(SIGTERM, signalHandler);
@@ -2960,6 +2915,7 @@ int main(int argc, char* argv[]) {
 
     if (!tcp_server.start()) {
         printf("[Main] Fatal: Failed to start TCP server on port %u\n", (unsigned)g_aaPort);
+        nbt::alog::stop(1000);
         return 1;
     }
     g_tcp = &tcp_server;
@@ -3305,9 +3261,6 @@ int main(int argc, char* argv[]) {
         // 10 min up: not part of a bootloop
         if (log_sync_ticks == 2400 && unlink(nbt::dataFile(kBootGuardName).c_str()) == 0)
             printf("[Main] running for 10 min: autostart bootloop guard cleared\n");
-        if ((log_sync_ticks % 20) == 0) serviceUsbLog(false);   // every 5 s: stick plugged in / removed, checkbox
-        checkRamLogCap();                                         // every tick: RAM log 5 MB cap
-        if (logPersistent() && (log_sync_ticks % 8) == 0) { fflush(stdout); fsync(fileno(stdout)); }
         if (act && !was_active) { g_userExit = 0; g_carExit = 0; }   // a new phone session comes up in Android Auto
         if (g_backState == 1 && (uint32_t)(monoMs() - g_backDownMs) >= backHoldMs()) {
             // Car-side minimize, like reverse: only the overlay goes down. Telling the phone (unrequested UNFOCUSED,
@@ -3555,6 +3508,7 @@ int main(int argc, char* argv[]) {
     // the tester logs (2026-10-29) needed SIGTERM on every Force Stop, so the slow step has to show in the log.
     const double t0 = upSec();
     printf("[Main] [%9.3f] Shutdown requested, stopping subsystems...\n", t0);
+    nbt::alog::urgentFlush();   // USB copy + fsync now: SIGKILL (or the power) may come before the teardown ends
     if (g_favInProc) {
         nbt::favouriteOverlayStop();
         if (g_favOverlayRunning) pthread_join(g_favOverlayThread, NULL);
@@ -3599,6 +3553,14 @@ int main(int argc, char* argv[]) {
     unlink(nbt::dataFile(kBootGuardName).c_str());   // clean exit: the app's autostart bootloop guard starts from zero
     printf("[Main] [%9.3f] nbt-aad shutdown complete (%.2f s)%s.\n", upSec(), upSec() - t0,
            g_cpYielded ? ": yielded to CarPlay (decoder context, windows and window group released)" : "");
+    {
+        const nbt::alog::Stats ls = nbt::alog::stats();
+        printf("[Log] this run: %llu bytes logged, %llu lines dropped (queue full), %llu bytes copied to USB, "
+               "%llu not copied (copier a whole file behind), %u RAM rotations\n", (unsigned long long)ls.ram_bytes,
+               (unsigned long long)ls.lines_dropped, (unsigned long long)ls.usb_bytes,
+               (unsigned long long)ls.usb_skipped, ls.ram_rotations);
+    }
+    nbt::alog::stop(1500);   // last lines to RAM, USB copy fsync'd; bounded (SIGKILL comes 10 s after quit)
     fflush(stdout);
     // Leave without running static destructors: detached threads (DSI sender loops, wireless bring-up) may still
     // be running, and tearing globals down under them crashed at exit (nbt-aad-21: SIGSEGV after "shutdown complete").
