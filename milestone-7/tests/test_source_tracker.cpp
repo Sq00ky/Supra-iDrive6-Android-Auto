@@ -215,6 +215,29 @@ static void testShimFallbackConn() {
     assert(t.onC03(ARR(g_fm),    true) == SourceTracker::kHandAway);
 }
 
+// Review follow-up 3a: a C03 landing between releaseRoute() and the -r completing (e.g. a nav prompt starting, with
+// 0x1d0 still in the table) must NOT clear the "released by us" mark, or the frame after the remove reads as the car
+// taking the source. The clear belongs to noteHeldByUs() alone.
+static void testReleaseRaceKeepsMark() {
+    const uint8_t aa_nav[]   = {0x00,0x00, 0x00,0x58,0x00, 0x01,0xc1,0x00, 0x01,0xd0,0x00};  // nav up, 0x1d0 still here
+    const uint8_t backdrop[] = {0x00,0x00, 0x00,0x58,0x00, 0x01,0xc1,0x00};                  // after -r: 0x1d0 gone
+    SourceTracker t(0x1d0);
+    t.onC03(ARR(a_aa), true); assert(t.owned());
+    t.noteReleasedByUs();                                              // decided to release, -r not done yet
+    assert(t.onC03(ARR(aa_nav),   true) == SourceTracker::kNone); assert(t.owned());   // still held: mark must survive
+    assert(t.onC03(ARR(backdrop), true) == SourceTracker::kNone); assert(t.owned());   // our release, not a switch
+}
+
+// Review follow-up 3b: the 0xb8 build's C03 can land before the grant re-points the tracker. setMediaConn() must
+// re-evaluate the cached frame so owned() is right without waiting for the next table change.
+static void testShimFallbackC03BeforeGrant() {
+    SourceTracker t(0x1d0);
+    assert(t.onC03(ARR(f_aa_b8), true) == SourceTracker::kNone);
+    assert(!t.owned());                          // read against the old 0x1d0: not held yet
+    t.setMediaConn(0xb8);                        // grant re-points us; it re-checks the last frame
+    assert(t.owned());                           // owned now, no need to wait for the next C03
+}
+
 int main() {
     testAllSourcesPauseOnce();
     testSelfReleaseKeepsOwned();
@@ -230,6 +253,8 @@ int main() {
     testMuteStaysOwned();
     testResetOnSessionEnd();
     testShimFallbackConn();
+    testReleaseRaceKeepsMark();
+    testShimFallbackC03BeforeGrant();
     printf("test_source_tracker: OK\n");
     return 0;
 }

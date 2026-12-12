@@ -80,7 +80,7 @@ public:
     enum Event { kNone = 0, kHandAway = 1 };
 
     explicit SourceTracker(uint16_t mediaConn)
-        : mediaConn_(mediaConn), owned_(false), selfReleased_(false), haveSignal_(false) {
+        : mediaConn_(mediaConn), owned_(false), selfReleased_(false), haveSignal_(false), lastN_(0) {
         pthread_mutex_init(&mu_, NULL);
         own_.add(mediaConn);
     }
@@ -88,7 +88,12 @@ public:
 
     void setMediaConn(uint16_t c) {
         pthread_mutex_lock(&mu_);
-        own_.remove(mediaConn_); mediaConn_ = c; own_.add(c);
+        if (c != mediaConn_) {
+            own_.remove(mediaConn_); mediaConn_ = c; own_.add(c);
+            // The conn just changed (a shim fallback 0x1d0 -> 0xb8). Re-evaluate the last C03 against it, in case that
+            // frame already arrived and was read against the old conn, so owned() does not stay wrong until the next.
+            if (lastN_) evalLocked(last_, lastN_, false);
+        }
         pthread_mutex_unlock(&mu_);
     }
     void addOwnConn(uint16_t c)    { pthread_mutex_lock(&mu_); own_.add(c);    pthread_mutex_unlock(&mu_); }
@@ -101,16 +106,30 @@ public:
     bool owned() const      { pthread_mutex_lock(&mu_); bool v = owned_;      pthread_mutex_unlock(&mu_); return v; }
 
     Event onC03(const uint8_t* p, size_t n, bool playing) {
+        pthread_mutex_lock(&mu_);
+        if (p && n && n <= sizeof(last_)) { for (size_t i = 0; i < n; ++i) last_[i] = p[i]; lastN_ = n; }
+        else lastN_ = 0;                            // too big to cache: setMediaConn just won't re-evaluate it
+        const Event ev = evalLocked(p, n, playing);
+        pthread_mutex_unlock(&mu_);
+        return ev;
+    }
+
+private:
+    SourceTracker(const SourceTracker&);             // holds a mutex: not copyable
+    SourceTracker& operator=(const SourceTracker&);
+
+    // The decision, with mu_ held. selfReleased_ is NOT cleared here even when we see our conn: a C03 can land between
+    // releaseRoute() and the audioconn -r completing, and clearing then would make the frame after the remove read as
+    // the car taking the source. Only noteHeldByUs() (the grant) and reset() clear it.
+    Event evalLocked(const uint8_t* p, size_t n, bool playing) {
         const bool held = tableHasConnAnyState(p, n, mediaConn_);   // present in any state = still ours (even muted)
         const ConnSet s = upConns(p, n);                            // audible (state 0x00) entries, for backdrop/foreign
-        pthread_mutex_lock(&mu_);
         Event ev = kNone;
         if (held) {                                 // Android Auto still holds the source (playing or suspended/muted)
             haveSignal_ = true;
             base_.clear();                          // backdrop = what is up that is neither ours nor a real source
             for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i])) base_.add(s.a[i]);
             owned_ = true;
-            selfReleased_ = false;
         } else if (s.n != 0) {                      // our conn truly gone and something else is up
             haveSignal_ = true;
             bool foreign = false;                   // a conn that is not ours and not backdrop = a real new source
@@ -124,13 +143,8 @@ public:
             // else: only backdrop / our own conns left and we released it -> still owned, nothing to do
         }
         // else: empty/transitional frame (nothing up, and we are not in it) -> keep state, wait
-        pthread_mutex_unlock(&mu_);
         return ev;
     }
-
-private:
-    SourceTracker(const SourceTracker&);             // holds a mutex: not copyable
-    SourceTracker& operator=(const SourceTracker&);
 
     mutable pthread_mutex_t mu_;
     uint16_t mediaConn_;   // the connection whose presence means we hold the audio source (0x1d0 / 0xb8 / ...)
@@ -139,6 +153,8 @@ private:
     bool owned_;
     bool selfReleased_;
     bool haveSignal_;
+    uint8_t last_[64];     // the last C03 payload, so setMediaConn() can re-evaluate it when a shim fallback changes conn
+    size_t lastN_;
     // NOTE: base_ is captured from each held frame as S \ own_. A real source momentarily up together with us on a
     // single handover frame would poison base_; not seen on any real capture (switches are clean), left as a known
     // theoretical edge rather than tracked across frames.
