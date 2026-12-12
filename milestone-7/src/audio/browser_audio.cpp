@@ -73,6 +73,9 @@ BrowserAudio::BrowserAudio()
     media_frame_us_ = 0;
     underflow_fn_ = NULL;
     underflow_user_ = NULL;
+    route_release_fn_ = NULL;
+    route_grant_fn_ = NULL;
+    route_evt_user_ = NULL;
     rs_engine_ = PcmResampler::SPEEX;
     rs_engine_cfg_ = PcmResampler::SPEEX;
     rs_quality_ = 5;
@@ -459,6 +462,9 @@ void BrowserAudio::routeGranted() {   // audioconn worker thread
     pthread_mutex_lock(&lock_);
     const RoutePolicy::State st = route_policy_.granted(nowMs());
     pthread_mutex_unlock(&lock_);
+    // Our connection is actually back now (any build path: requestRoute or refocus). Clear the "released by us" mark
+    // here, not at the -b decision, so a C03 arriving during the build window is not read as another source.
+    if (route_grant_fn_) route_grant_fn_(route_evt_user_);
     if (st == RoutePolicy::BUILDING)
         printf("[Browser] connection 0x%x granted: AA audio is playing through the browser source\n", conn_);
     else if (st == RoutePolicy::ROUTED)
@@ -473,6 +479,7 @@ void BrowserAudio::releaseRoute(const char* why) {
     const bool built = route_policy_.startRelease(nowMs());
     pthread_mutex_unlock(&lock_);
     if (!built) return;   // idle, or a remove is already on its way
+    if (route_release_fn_) route_release_fn_(route_evt_user_);   // mark the release as ours before audioconn -r runs
     route_.cancelPending();
     printf("[Browser] releasing the browser audio source: audioconn -r 0x%x (%s)\n", conn_, why);
     // The next build must not overtake this remove (both wait for the one audioconn slot, in no fixed order):

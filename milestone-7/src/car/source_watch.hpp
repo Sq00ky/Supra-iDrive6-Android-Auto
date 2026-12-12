@@ -3,42 +3,26 @@
 #ifndef CAR_SOURCE_WATCH_HPP
 #define CAR_SOURCE_WATCH_HPP
 
-// Pause Android Auto when the driver picks another car audio source (FM/DAB, USB, CD, Bluetooth, AUX).
-//
-// In browser mode the phone keeps streaming silently once the car hands the speakers to another source, which wastes
-// mobile data (issue raised on PR #454 by a G30 owner). The ConnectionMaster (MOST FBlock 0x03) broadcasts its
-// connection table on fkt 0xC03 after every source change, to all the HMI screens. The payload is a 2-byte header
-// then 3-byte entries (ConnId high, ConnId low, state); state 0x00 means the connection is up.
-//
-// Our own Entertainment stream is ConnId 0x1d0 (BON_BROWSER_ENT, see audio/config.hpp). We do NOT try to read "which
-// single ConnId owns the speakers": a G30 capture (ivo1bg, PR #454) showed the table carries unrelated always-on
-// connections too (e.g. 0x1c1 eSRC_TEL_REF, a phone reference, often listed first), so "the first entry that is up"
-// is not the audible source. The other sources' ConnIds also vary by car (that G30 had USB on 0x312, not the
-// 0xbe/0xc1 from its audioconn -l), so hard-coding per-source handles is fragile.
-//
-// Instead: Android Auto owns the speakers as long as 0x1d0 appears anywhere in the table. When 0x1d0 leaves the table
-// while some other connection is still up (so it is a real hand-away, not a momentary empty frame mid-switch) and the
-// phone is playing, we pause the phone once. This needs no per-source handles and also covers a switch that adds no
-// new entry (e.g. CD with no disc). No auto-resume: pressing Play in Android Auto already re-requests the source.
-//
-// Pure and host-tested (tests/test_source_watch.cpp) against the real C03 frames from the G30 capture. main.cpp feeds
-// each C03 payload and whether the phone is playing, and does the actual key send; this header only decides when.
+// Who owns the car's audio source, from the ConnectionMaster table (MOST 0x03/C03) plus nbt-aad's own route changes.
+// The F-series cluster pop-up reads owned() to show the Android Auto track only while AA actually holds the speakers,
+// instead of guessing from the phone's play-state (which cannot tell a pause from a source switch). Pure decode
+// helpers below; the stateful SourceTracker is thread-safe (the C03 route runs on the MOST thread, the release/grab
+// hooks on the audio thread, and owned()/haveSignal() are read by the pop-up worker on a third thread).
 
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 
 namespace nbt {
 
-// True if the table carries ConnId `conn` as an up (state 0x00) entry.
+// C03 payload: a 2-byte header, then 3-byte entries (ConnId hi, ConnId lo, state); state 0x00 means the connection
+// is up to the speakers.
 inline bool tableHasConn(const uint8_t* p, size_t n, uint16_t conn) {
     if (!p || n < 2 || (n - 2) % 3 != 0) return false;
     for (size_t i = 2; i + 3 <= n; i += 3)
         if (p[i + 2] == 0x00 && (uint16_t)(((uint16_t)p[i] << 8) | p[i + 1]) == conn) return true;
     return false;
 }
-
-// True if any connection is up (state 0x00) in the table. An empty or transitional table (just the header, nothing
-// up) has none; we use this to tell a real source hand-away from a momentary gap during a switch.
 inline bool tableHasAudible(const uint8_t* p, size_t n) {
     if (!p || n < 2 || (n - 2) % 3 != 0) return false;
     for (size_t i = 2; i + 3 <= n; i += 3)
@@ -46,35 +30,108 @@ inline bool tableHasAudible(const uint8_t* p, size_t n) {
     return false;
 }
 
-// Follows whether Android Auto's ConnId is still in the connection table across C03 updates, and fires once per
-// hand-away from Android Auto.
-struct SourceWatch {
-    uint16_t ours;   // our Android Auto Entertainment ConnId (0x1d0)
-    bool owned;      // the last table that showed any source had ours in it
-    bool paused;     // we paused the phone and have not seen Android Auto back in the table since
-
-    explicit SourceWatch(uint16_t oursConn) : ours(oursConn), owned(false), paused(false) {}
+// A tiny bounded set of ConnIds (a C03 table carries only a handful of up connections).
+struct ConnSet {
+    enum { kMax = 16 };
+    uint16_t a[kMax];
+    size_t n;
+    ConnSet() : n(0) {}
+    void clear() { n = 0; }
+    void add(uint16_t c) { for (size_t i = 0; i < n; ++i) if (a[i] == c) return; if (n < kMax) a[n++] = c; }
+    void remove(uint16_t c) { for (size_t i = 0; i < n; ++i) if (a[i] == c) { a[i] = a[--n]; return; } }
+    bool has(uint16_t c) const { for (size_t i = 0; i < n; ++i) if (a[i] == c) return true; return false; }
 };
-
-// Feed one C03 payload and whether the phone is playing right now. Returns true exactly once, on the update where
-// Android Auto's ConnId leaves the table while another connection is still up and the phone was playing — the caller
-// then pauses the phone. An empty/transitional table (nothing up yet) is ignored so a momentary gap mid-switch does
-// not count.
-inline bool sourceWatchOnC03(SourceWatch& w, const uint8_t* p, size_t n, bool playing) {
-    if (tableHasConn(p, n, w.ours)) {           // Android Auto holds, or just regained, the speakers
-        w.owned = true;
-        w.paused = false;
-        return false;
-    }
-    if (!tableHasAudible(p, n)) return false;   // nothing up: transitional gap, keep ownership and wait
-    const bool pauseNow = w.owned && !w.paused && playing;
-    w.owned = false;                            // another source holds the speakers now
-    if (pauseNow) {
-        w.paused = true;
-        return true;
-    }
-    return false;
+inline ConnSet upConns(const uint8_t* p, size_t n) {
+    ConnSet s;
+    if (!p || n < 2 || (n - 2) % 3 != 0) return s;
+    for (size_t i = 2; i + 3 <= n; i += 3)
+        if (p[i + 2] == 0x00) s.add((uint16_t)(((uint16_t)p[i] << 8) | p[i + 1]));
+    return s;
 }
+
+// The single authority on "is Android Auto the car's audio source", from ground-truth only (no per-source ConnId
+// list, which varies by car).
+//
+// Inputs:
+//   setMediaConn(c)      our browser audio connection, from BrowserConfig::conn (set when the route is (re)built, so a
+//                        shim fallback 0x1d0 -> 0xb8 is reflected at the same moment). Presence of this = we hold it.
+//   addOwnConn/removeOwn every OTHER connection nbt-aad opens (nav prompt, the voice mic): so one of ours turning up
+//                        after a release is never mistaken for a new source.
+//   noteReleasedByUs()   called the moment nbt-aad DECIDES to drop its route (releaseRoute), before audioconn -r runs,
+//                        so the C03 that follows is not read as a switch. noteHeldByUs() the moment it asks again.
+//   onC03(p,n,playing)   one C03 frame, from one shared route (MOST thread).
+// Outputs:
+//   haveSignal()         a usable C03 has been seen; until then the caller falls back to play-state (some cars send
+//                        no C03 if AA was the source from boot and nothing switched).
+//   owned()              AA holds the source now -> the pop-up shows (even paused).
+//   onC03 -> kHandAway   once, on the transition where another real source takes over while playing (for a pause
+//                        consumer; the cluster pop-up ignores the return value and reads owned()).
+class SourceTracker {
+public:
+    enum Event { kNone = 0, kHandAway = 1 };
+
+    explicit SourceTracker(uint16_t mediaConn)
+        : mediaConn_(mediaConn), owned_(false), selfReleased_(false), haveSignal_(false) {
+        pthread_mutex_init(&mu_, NULL);
+        own_.add(mediaConn);
+    }
+    ~SourceTracker() { pthread_mutex_destroy(&mu_); }
+
+    void setMediaConn(uint16_t c) {
+        pthread_mutex_lock(&mu_);
+        own_.remove(mediaConn_); mediaConn_ = c; own_.add(c);
+        pthread_mutex_unlock(&mu_);
+    }
+    void addOwnConn(uint16_t c)    { pthread_mutex_lock(&mu_); own_.add(c);    pthread_mutex_unlock(&mu_); }
+    void removeOwnConn(uint16_t c) { pthread_mutex_lock(&mu_); if (c != mediaConn_) own_.remove(c); pthread_mutex_unlock(&mu_); }
+    void noteReleasedByUs()        { pthread_mutex_lock(&mu_); selfReleased_ = true;  pthread_mutex_unlock(&mu_); }
+    void noteHeldByUs()            { pthread_mutex_lock(&mu_); selfReleased_ = false; pthread_mutex_unlock(&mu_); }
+
+    bool haveSignal() const { pthread_mutex_lock(&mu_); bool v = haveSignal_; pthread_mutex_unlock(&mu_); return v; }
+    bool owned() const      { pthread_mutex_lock(&mu_); bool v = owned_;      pthread_mutex_unlock(&mu_); return v; }
+
+    Event onC03(const uint8_t* p, size_t n, bool playing) {
+        const ConnSet s = upConns(p, n);
+        pthread_mutex_lock(&mu_);
+        Event ev = kNone;
+        if (s.n != 0) {                             // non-empty frame is a usable signal (empty = transitional, skip)
+            haveSignal_ = true;
+            if (s.has(mediaConn_)) {                // Android Auto holds the source
+                base_.clear();                      // backdrop = what is up that is neither ours nor a real source
+                for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i])) base_.add(s.a[i]);
+                owned_ = true;
+                selfReleased_ = false;
+            } else {
+                bool foreign = false;               // a conn that is not ours and not backdrop = a real new source
+                for (size_t i = 0; i < s.n; ++i) if (!own_.has(s.a[i]) && !base_.has(s.a[i])) { foreign = true; break; }
+                const bool takeover = foreign || !selfReleased_;   // new source, or the car took it (not our release)
+                if (takeover) {
+                    const bool wasOwned = owned_;
+                    owned_ = false;
+                    if (wasOwned && playing) ev = kHandAway;        // fire once, on the transition, while playing
+                }
+                // else: only backdrop / our own conns left and we released it -> still owned, nothing to do
+            }
+        }
+        pthread_mutex_unlock(&mu_);
+        return ev;
+    }
+
+private:
+    SourceTracker(const SourceTracker&);             // holds a mutex: not copyable
+    SourceTracker& operator=(const SourceTracker&);
+
+    mutable pthread_mutex_t mu_;
+    uint16_t mediaConn_;   // the connection whose presence means we hold the audio source (0x1d0 / 0xb8 / ...)
+    ConnSet own_;          // every connection nbt-aad opens (media + nav prompt + voice mic): never a "new source"
+    ConnSet base_;         // non-ours, non-source backdrop up while we last held (e.g. 0x1c1 eSRC_TEL_REF)
+    bool owned_;
+    bool selfReleased_;
+    bool haveSignal_;
+    // NOTE: base_ is captured from each held frame as S \ own_. A real source momentarily up together with us on a
+    // single handover frame would poison base_; not seen on any real capture (switches are clean), left as a known
+    // theoretical edge rather than tracked across frames.
+};
 
 }  // namespace nbt
 

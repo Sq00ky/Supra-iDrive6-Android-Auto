@@ -115,6 +115,15 @@ public:
     typedef void (*UnderflowFn)(uint8_t channel, void* user);
     void setUnderflowCallback(UnderflowFn fn, void* user) { underflow_fn_ = fn; underflow_user_ = user; }
 
+    // Our audio route changed. onRelease fires the moment we DECIDE to drop the connection (before audioconn -r runs);
+    // onGrant fires when the connection is actually back (the build completed, any path). main uses them to tell the
+    // source tracker that an absence of our connection from the C03 table is our own doing, not another source taking
+    // over. Keeps audio/ free of a car/ dependency.
+    typedef void (*RouteEventFn)(void* user);
+    void setRouteEvents(RouteEventFn onRelease, RouteEventFn onGrant, void* user) {
+        route_release_fn_ = onRelease; route_grant_fn_ = onGrant; route_evt_user_ = user;
+    }
+
     // Mixer thread (internal).
     void mixerLoop();
     void routeGranted();
@@ -172,6 +181,9 @@ private:
     void logUnderflowFollowUp(uint64_t now);
     UnderflowFn underflow_fn_;
     void* underflow_user_;
+    RouteEventFn route_release_fn_;
+    RouteEventFn route_grant_fn_;
+    void* route_evt_user_;
 
     // config
     uint32_t conn_;

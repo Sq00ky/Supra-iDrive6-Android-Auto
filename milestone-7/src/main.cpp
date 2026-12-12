@@ -2292,14 +2292,22 @@ static void onCarSatellites(const nbt::SatelliteStatus& status, void* user) {
 // Radio change (DSI callback, app control thread, main at start): only queues the update for the session thread.
 static void onRadioChange(void* user) { static_cast<nbt::AASession*>(user)->postRadioUpdate(); }
 
-// The ConnectionMaster table (MOST 0x03/C03, broadcast to every screen after each source change) tells the cluster
-// pop-up whether Android Auto is the real audio source: our AA audio connection (0x1d0) present in the table = AA owns
-// the speakers. This is the signal the pop-up could only guess at from the phone's play-state (car/source_watch.hpp).
-// An empty/transitional table is ignored so a momentary gap mid-switch does not flip ownership.
+// Tracks whether Android Auto owns the car's audio source, from the ConnectionMaster table (MOST 0x03/C03) plus
+// nbt-aad's own route changes (car/source_watch.hpp). Our media connection is set from the browser config at startup
+// (not hard-coded), so it is right with Entertainment on (0x1d0) or off (0xb8).
+static nbt::SourceTracker g_srcTracker((uint16_t)nbt::kBrowserEntConn);
+
+// browser_audio tells the tracker when it drops / (re)acquires its own route, at the decision point (before the
+// audioconn runs), so the C03 that follows our own release is not read as another source taking over.
+static void onBrowserRouteReleased(void*) { g_srcTracker.noteReleasedByUs(); }
+static void onBrowserRouteGranted(void*)  { g_srcTracker.noteHeldByUs(); }
+
+// The ConnectionMaster table is broadcast to every screen after each source change. Feed it to the tracker, then tell
+// the cluster pop-up whether Android Auto owns the source; until the first usable C03 the pop-up keeps its play-state
+// fallback. (The pause-on-source-switch consumer, which uses the kHandAway return, is a separate follow-up.)
 static void onConnectionTable(const nbt::most::View& m, void*) {
-    const uint8_t* p = m.len ? m.data : NULL;
-    if (nbt::tableHasConn(p, m.len, (uint16_t)nbt::kBrowserEntConn)) g_fKombiList.setSourceOwned(true);
-    else if (nbt::tableHasAudible(p, m.len)) g_fKombiList.setSourceOwned(false);
+    g_srcTracker.onC03(m.len ? m.data : NULL, m.len, false);
+    if (g_srcTracker.haveSignal()) g_fKombiList.setSourceOwned(g_srcTracker.owned());
 }
 
 // The car's heading (DSI callback thread, about 1 Hz) -> AA COMPASS sensor. Kept between sessions.
@@ -2842,6 +2850,10 @@ int main(int argc, char* argv[]) {
         // mic runs standalone like in Bluetooth mode.
         const nbt::BrowserConfig browser_cfg = nbt::readBrowserConfig();   // audio/config.hpp
         if (!browser.init(browser_cfg)) printf("[Browser] WARNING: the libasound shim is missing: AA audio will be silent\n");
+        // The source tracker follows our real browser connection (0x1d0 Entertainment, or 0xb8 when it is disabled),
+        // and learns when we drop / reacquire that route so our own release is not read as another source taking over.
+        g_srcTracker.setMediaConn((uint16_t)browser_cfg.conn);
+        browser.setRouteEvents(&onBrowserRouteReleased, &onBrowserRouteGranted, NULL);
         // Deferred acks (NBT_AA_DEFER_ACKS, default on): an AA audio frame is acked once the mixer has taken it, so
         // the phone is paced by the car's clock instead of running ahead on its own.
         const bool defer = browser_cfg.defer_acks;
