@@ -20,8 +20,8 @@ namespace nbt {
 namespace alog {
 
 Config::Config()
-    : ram_path("/dev/shmem/nbt-aad.log"), ram_max(5L * 1024L * 1024L), console_fd(-1), dup_stdio(false),
-      forced_path(NULL), usb_enabled(NULL), usb_root("/mnt"), usb_keep(1), ring_bytes(256u * 1024u), writer_ms(50),
+    : ram_path("/dev/shmem/nbt-aad.log"), ram_max(5L * 1024L * 1024L), ram_enabled(true), console_fd(-1), dup_stdio(false),
+      forced_path(NULL), usb_enabled(NULL), usb_off_detail(NULL), usb_root("/mnt"), usb_keep(1), ring_bytes(256u * 1024u), writer_ms(50),
       copy_ms(2000), copy_bytes(65536), fsync_ms(2000), stick_check_ms(5000) {}
 
 namespace {
@@ -185,9 +185,17 @@ void rotate() {
     pthread_mutex_unlock(&g_mx);
 }
 
+bool ramWanted() {   // NBT_RAM_LOG=0: only as the staging file of an open USB / NBT_LOG_FILE copy
+    if (g_cfg.ram_enabled) return true;
+    pthread_mutex_lock(&g_mx);
+    const bool copying = g_target_fd >= 0;
+    pthread_mutex_unlock(&g_mx);
+    return copying;
+}
+
 void ramWrite(const char* p, size_t n) {
     if (g_cfg.console_fd >= 0) writeAll(g_cfg.console_fd, p, n);
-    if (g_ram_fd < 0) return;
+    if (g_ram_fd < 0 || !ramWanted()) return;
     // Never past ram_max per file: what fits, up to its last whole line, then a fresh file for the rest.
     const char* q = p;
     size_t left = n;
@@ -346,9 +354,11 @@ void checkTarget(char* buf, uint64_t* dirty, uint64_t* last_fsync) {
         if (slash) *slash = 0;
         const bool dir_ok = usblog::isWritableDir(dir);
         if (on && dir_ok) return;
-        if (dir_ok) {   // setting off, or its flag file gone with the head unit shutting down: save the rest first
-            say("[Log] Save logs to USB reads as off (unticked, or the head unit is shutting down): final copy, then "
-                "the USB log closes\n");
+        if (dir_ok) {   // setting off: what was logged until now still goes to the stick (appended), then it closes
+            char why[200] = "";
+            if (g_cfg.usb_off_detail) g_cfg.usb_off_detail(why, sizeof(why));
+            say("[Log] Save logs to USB reads as off%s%s%s: copying the lines logged so far, then the USB log closes\n",
+                why[0] ? " (" : "", why, why[0] ? ")" : "");
             copyAll(buf, dirty);
             doFsync(dirty, last_fsync);
         } else {
@@ -529,7 +539,7 @@ void stop(uint32_t max_ms) {
 
 void crashDrain(const char* last, size_t n) {
     if (!g_active || !g_ring) return;
-    const int ram = g_ram_fd >= 0 ? g_ram_fd : 1;
+    const int ram = !g_cfg.ram_enabled && g_target_fd < 0 ? -1 : g_ram_fd >= 0 ? g_ram_fd : 1;
     const char *a, *b;
     size_t an, bn;
     g_ring->spans(&a, &an, &b, &bn);

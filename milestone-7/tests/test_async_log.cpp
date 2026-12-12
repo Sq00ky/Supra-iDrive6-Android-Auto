@@ -167,7 +167,7 @@ static void testLateStickAndFinalCopy() {
     assert(fileSize(kUsbLog) == closedAt);   // closed: nothing more goes there
     alog::stop(2000);
     const std::string ram = slurp(kRam);
-    assert(ram.find("final copy, then the USB log closes") != std::string::npos);
+    assert(ram.find("copying the lines logged so far, then the USB log closes") != std::string::npos);
     assert(ram.find("after close\n") != std::string::npos);
 }
 
@@ -206,11 +206,33 @@ static void testPreviousRunKept() {
     assert(slurp(kRam) == "this run\n");
 }
 
+// NBT_RAM_LOG=0: nothing reaches the RAM file without a copy target; with one, lines from then on reach it.
+static void testRamDisabled() {
+    clean();
+    alog::Config c = baseConfig();
+    c.ram_enabled = false;
+    c.usb_enabled = &usbOn;
+    __sync_lock_test_and_set(&g_usbOn, 1);
+    assert(alog::start(c));
+    alog::write("not kept\n", 9);
+    usleep(80 * 1000);
+    assert(fileSize(kRam) == 0);
+    int rc = system("mkdir -p /tmp/nbt_alog_test/mnt/umass_a");
+    assert(rc == 0);
+    usleep(100 * 1000);   // copy target open
+    alog::write("kept\n", 5);
+    usleep(150 * 1000);
+    const std::string usb = slurp(kUsbLog);
+    assert(usb.find("kept\n") != std::string::npos && usb.find("not kept") == std::string::npos);
+    alog::stop(2000);
+}
+
 int main() {
     testForcedFileRotation();
     testLateStickAndFinalCopy();
     testUrgentFlush();
     testPreviousRunKept();
+    testRamDisabled();
     int rc = system("rm -rf /tmp/nbt_alog_test");
     (void)rc;
     printf("test_async_log: OK\n");

@@ -36,10 +36,14 @@ namespace alog {
 struct Config {
     const char* ram_path;       // RAM log ("/dev/shmem/nbt-aad.log"); its predecessor is <name>.old.log
     long ram_max;               // per file (5 MB)
+    bool ram_enabled;           // false (NBT_RAM_LOG=0): lines still go through the queue (and to the console) but
+                                // are thrown away, unless a USB / NBT_LOG_FILE copy is open: then the RAM log is its
+                                // staging file. A test point for the cost of the log files vs the queue itself.
     int console_fd;             // >= 0: also write here (terminal / user redirect); -1 = none
     bool dup_stdio;             // point fds 1 and 2 at the RAM log (raw writes, children, crash report)
     const char* forced_path;    // NBT_LOG_FILE: copy here instead of a USB stick (NULL = USB by the checkbox)
     bool (*usb_enabled)();      // "Save logs to USB" flag (NULL = never)
+    void (*usb_off_detail)(char* out, size_t n);   // optional: why it read as off (logged when the USB log closes)
     const char* usb_root;       // where sticks are mounted ("/mnt")
     int usb_keep;               // NBT_USB_LOG_KEEP
     size_t ring_bytes;          // 256 KB

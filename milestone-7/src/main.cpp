@@ -2514,14 +2514,28 @@ static bool fdIsFile(int fd, const char* path) {
 
 static bool usbLogOn() { return !g_noLog && nbt::usblog::enabled(); }
 
+// Logged when the USB log closes because the setting read as off: an untick removes the flag file from a data dir that
+// is still there; a data dir that no longer answers points to the head unit shutting down. (Several USB logs end with
+// the setting reading off mid-drive and no shutdown lines.)
+static void usbOffDetail(char* out, size_t n) {
+    const nbt::FilePath flag = nbt::dataFile(nbt::usblog::kFlagName);
+    const int fe = access(flag.c_str(), F_OK) == 0 ? 0 : errno;
+    struct stat st;
+    const int de = stat(nbt::dataDir(), &st) == 0 ? 0 : errno;
+    if (de) snprintf(out, n, "data dir %s not reachable: %s - head unit shutting down?", nbt::dataDir(), strerror(de));
+    else snprintf(out, n, "%s: %s, data dir still there - unticked", flag.c_str(), fe ? strerror(fe) : "present again");
+}
+
 static void startLog() {
     if (g_noLog) return;
     nbt::alog::Config c;
     c.ram_path = nbt::ramlog::kDaemonPath;
     c.ram_max = nbt::ramlog::kMaxBytes;
+    c.ram_enabled = nbt::envFlag("NBT_RAM_LOG") != 0;   // unset stays on
     const char* lf = getenv("NBT_LOG_FILE");
     if (lf && *lf) c.forced_path = lf;
     c.usb_enabled = &usbLogOn;
+    c.usb_off_detail = &usbOffDetail;
     c.usb_keep = nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP"));
     const bool stdoutFile = fdIsFile(1, nbt::ramlog::kDaemonStdoutPath);
     if (stdoutFile || fdIsFile(1, "/dev/null") || fdIsFile(1, nbt::ramlog::kDaemonPath)) {
@@ -2716,9 +2730,11 @@ int main(int argc, char* argv[]) {
     printf("  Files: %s (app %s, settings %s, nbt-aad.env %s)\n", nbt::installName(), nbt::appDir(), nbt::dataDir(),
            nbt::confDir());
     if (nbt::alog::active())
-        printf("  Log: RAM %s (5 MB, then .old.log; previous run in .old.log), copied to %s every 2 s\n",
-               nbt::ramlog::kDaemonPath, getenv("NBT_LOG_FILE") && *getenv("NBT_LOG_FILE") ? getenv("NBT_LOG_FILE")
-                                         : "USB with Save logs to USB ticked");
+        printf("  Log: RAM %s%s, copied to %s every 2 s\n", nbt::ramlog::kDaemonPath,
+               nbt::envFlag("NBT_RAM_LOG") != 0 ? " (5 MB, then .old.log; previous run in .old.log)"
+                                                : " off (NBT_RAM_LOG=0: only while a USB / file copy is open)",
+               getenv("NBT_LOG_FILE") && *getenv("NBT_LOG_FILE") ? getenv("NBT_LOG_FILE")
+                                                                  : "USB with Save logs to USB ticked");
     nbt::printNbtAadBannerNotice();
     printf("[Favourites] native key previews, colour settings and release refresh enabled\n");
     printf("====================================================\n");
