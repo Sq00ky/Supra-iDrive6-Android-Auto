@@ -1754,6 +1754,7 @@ static void onSessionEnded(void* user_data) {
     if (g_audioBackend) g_audioBackend->onSessionEnded();
     g_kombiNav.onSessionEnded();   // the worker clears a cluster/HUD arrow
     g_srcTracker.reset();          // forget source ownership so it does not carry into the next session before a C03
+    g_fKombiList.clearSourceSignal();   // and drop the pop-up's cached signal too, else it keeps the old owned()
     resetMedia("session ended");   // the iDrive app must not show the last track of a session that is over
     g_phoneInCall = false;
 }

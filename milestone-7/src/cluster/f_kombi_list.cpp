@@ -283,6 +283,13 @@ void FKombiList::setSourceOwned(bool owned) {
     pthread_mutex_unlock(&mu_);
 }
 
+void FKombiList::clearSourceSignal() {
+    pthread_mutex_lock(&mu_);
+    sourceOwned_ = false;
+    haveSourceSignal_ = false;
+    pthread_mutex_unlock(&mu_);
+}
+
 // Something to show: a title, and Android Auto is the source. With the C03 source signal (setSourceOwned) we know that
 // for real: show whenever Android Auto owns the source, even paused, and never while another source has it. Without
 // it (no C03 route) the daemon can only guess from the phone's play-state - playing, or paused for less than

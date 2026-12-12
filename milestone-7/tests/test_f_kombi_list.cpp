@@ -472,6 +472,14 @@ static void testSourceOwned() {
     list.wheelTurn(-1);
     usleep(200 * 1000);
     assert(messagesSent() == 9);                 // our AA pop-up opens again
+
+    // Session end: clearSourceSignal() drops the C03 signal so the pop-up falls back to play-state (no carry-over).
+    feedC03(list, fm, sizeof(fm));
+    assert(!list.handlesWheel());                // FM owns per the signal -> not ours
+    list.update("Song", FKombiList::kStatePlaying);
+    assert(!list.handlesWheel());                // signal still says not-owned, overriding the play state
+    list.clearSourceSignal();
+    assert(list.handlesWheel());                 // signal forgotten -> play-state fallback (playing) shows again
     list.stop();
 }
 
