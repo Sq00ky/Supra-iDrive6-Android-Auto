@@ -53,6 +53,7 @@ SRC_test_bcl_detect        := src/wireless_setup.cpp
 SRC_test_bidi              :=
 SRC_test_boot_guard        :=
 SRC_test_overlay_watch     :=
+SRC_test_hold_rules        :=
 SRC_test_most_tuner        :=
 SRC_test_radio_state       :=
 SRC_test_radio_text_log    :=

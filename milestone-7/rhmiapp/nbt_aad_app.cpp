@@ -74,6 +74,7 @@
 #include "cds_parse.hpp"
 #include "boot_guard.hpp"
 #include "overlay_watch.hpp"
+#include "hold_rules.hpp"     // focus loss under the driving-mode display (#400, host-tested)
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
 #include "../src/nbt_env.hpp"       // navApproachMenuChoice: what the Show directions page shows = what nbt-aad applies
@@ -1890,7 +1891,25 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             bool input = s_unfocusedInput;
             s_unfocusedInput = false;
             bool blocked = g_lastGear == kReverseGear || pdcOwnsScreen();
-            if (carAsideEnabled() && !warningsOn() && !input && !blocked) {
+            nbt::FocusLossIn in;
+            in.input = input;
+            in.blocked = blocked;
+            in.carAside = carAsideEnabled();
+            in.warnings = warningsOn();
+            in.driveModeDisplay = driveModeOrDscWithin(nbt::kDriveModeDisplayS);
+            nbt::FocusLossAction act = nbt::focusLossAction(in);
+            if (act == nbt::FL_WAIT) {
+                // iDrive's driving-mode / DSC display (#400): event 52 is refused while it is up and it gives the
+                // focus back by itself; stepping aside here left the driver on "Connected over Wi-Fi".
+                static time_t s_logged = 0;
+                time_t key = g_driveModeChange > g_dscChange ? g_driveModeChange : g_dscChange;
+                if (s_logged != key) {
+                    s_logged = key;
+                    alog("hold: state %u lost the focus to the driving-mode / DSC display: waiting for it to close", kAaState);
+                }
+                return;
+            }
+            if (act == nbt::FL_CAR_ASIDE) {
                 if (reholdOverKeptPage()) return;
                 stepAsideForCar("took the focus");
                 return;
@@ -1900,7 +1919,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             // event 52, or just after a key). Event 52 does not close it - the safety menu refused it for 34 s under the
             // picture while the knob drove it unseen (car 2026-11-05) - so step aside until it closes. Not within 15 s
             // of a driving-mode / DSC change: that display (2.6-8 s in the car logs) closes by itself, checkbox on or off.
-            if (warningsOn() && !input && !blocked && !driveModeOrDscWithin(15) && g_ow.takeAside(nowMs())) {
+            if (act == nbt::FL_WARN_ASIDE && g_ow.takeAside(nowMs())) {
                 stepAsideForOverlay();
                 alog("warnings: iDrive context %d holds the focus over Android Auto with no driver input: Android Auto "
                      "steps aside until it closes", g_ow.aside());
@@ -1965,6 +1984,10 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         if (carAsideEnabled() && !warningsOn()) {          // with warnings on, the overlay watch decides
             // A knob turn / push counts here: iDrive is off our blank state, so it may have acted on it.
             bool inputNow = driverInputNow(d) || knobInputNow(d);
+            // iDrive's driving-mode / DSC display may replace state 13 instead of only taking its focus (#400): it
+            // closes by itself, so wait out its 15 s unless a key or the knob was used.
+            bool keyNow = (d.overlay >= 2 && d.overlay != 5) || knobInputNow(d);
+            if (!keyNow && driveModeOrDscWithin(nbt::kDriveModeDisplayS)) { s_carLeft = 0; s_carLeftInput = false; return; }
             if (!s_carLeft || time(NULL) - s_carLeft > 3) { s_carLeft = time(NULL); s_carLeftInput = inputNow; return; }
             bool input = s_carLeftInput || inputNow;
             s_carLeft = 0;
