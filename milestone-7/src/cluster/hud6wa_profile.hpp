@@ -137,6 +137,56 @@ const HudProfile k6waF30 = {
     false,                  // not verified on a car either: the cluster's look even on a 126x77 buffer
 };
 
+// A BMW F-series 6WB cluster with a windscreen HUD, drawn on the HUD's own terminal 82/02 (hudterm::kInstHud6wb).
+// Opt-in as NBT_CLUSTER=6wb-hud; shadow (NBT_HUDTERM=log) unless NBT_HUDTERM=on. Not driven with this daemon yet:
+// every value below is from another program's car tests on a 6WB, not from nbt-aad.
+//   - handles: the factory navigation creates them at start-up and both terminals use the same numbers. 0x17 the
+//     guidance frame (HUD 250 x 116), 0x1A street, 0x1B distance, 0x1C unit (texts), 0x1F/0x20 the turn picture
+//     (HUD 120 x 72), double-buffered with SwitchVisibility (20E). No CreateInstance: we draw into the factory's.
+//     Source: PirouetteFlip/bmw-evo-id6-carplay-advanced-6wb findings/cells-6wb.md (F33 LCI 6WB + HUD, 2026-12-08,
+//     "seen" = drawn and photographed), the same numbers in st1ng/nbtevo-carplay-advanced src/hud.h and
+//     JayJay3071/nbt-android-auto.
+//   - frame 0x17 hidden = nothing shows, even where the cells answer: the panel goes on before the texts.
+//   - fill 4: white by day, orange at night on that car's HUD (findings/colours.md). 7 and 9 (black) do not show on a
+//     HUD at all, so a junction view's dark road edges would vanish: junction views are off by default for this profile
+//     (nav_core, NBT_HUD_JUNCTION=1 turns them on).
+//   - edges and line width: polylines come out a fixed grey on a 6WB and line width (219) has no effect
+//     (findings/drawing-rules.md; st1ng hud.h hud_outline): the parametric arrows are filled polygons only.
+//   - texts: UTF-16BE (encoding 00) shows Hangul in the street cell. The HUD's distance and unit cells show Latin and
+//     digits only (Hangul as '?'), which the distance and unit texts are. The street is cut by width on the car:
+//     about 12 Hangul or 20 Latin capitals (findings/hud-texts.md), hence 16 here.
+//   - not used yet: 0x23/0x24 (the HUD lane cell, drawn at y 73..89 below the picture), 0x35 (distance bar, needs a
+//     229 range first), 0x21/0x22 (must stay hidden), frame 0x26 (speed-camera warning). ImageGetSize is not asked:
+//     a 6WB takes it as [handle][01] and answers 7 bytes, where hudterm::getSize sends [handle] only, and #176 (MINI
+//     6WB) logged ErrorAck 0x41 on ImageGetSize. The canvas is fixed to the measured 120 x 72 instead.
+//   - glyph: a 48 x 48 box centred in 120 x 72. A guess until seen on the car: NBT_HUD_GLYPH pins it.
+const HudProfile k6wbHud = {
+    "6wb-hud",
+    0x17,
+    0x1A, 0x1B, 0x1C,
+    0x1F, 0x20,
+    0, 0,                  // no route overlay
+    0, 0,                  // no lanes (0x23/0x24 not wired yet)
+    4,
+    3, 2, 4,               // junction colours, only with NBT_HUD_JUNCTION=1: edges dark red/dark grey, roads orange/
+                           // light grey, route white/orange (colours.md); unverified as a junction view
+    3, 4,
+    { 0, 0, 119, 71 },     // the HUD picture cell, 120 x 72 (c04 answer on the F33 LCI)
+    { 36, 12, 83, 59 },
+    { 0, 0, 0, 0 },
+    16,
+    8,
+    "-./",
+    {0}, 0,
+    false,                 // two picture buffers, swapped with 20E (seen on the F33 LCI)
+    true,                  // frame 0x17 on before writing texts
+    0,                     // distance bar 0x35 not wired
+    0, 0, 0, 0, 0,
+    false,
+};
+
+inline bool is6wbHud(const HudProfile& p) { return p.frame == 0x17 && p.bufA == 0x1F && p.bufB == 0x20; }
+
 // #346: role-based, so it matches both the 6wa/F20 profile and the F30's HUD (whose roles are the same 1..6); the
 // cluster's own 176x126 field is excluded by the measured size the terminal checks, and F15 by its role map.
 // This fixed role map is independent of manually pinned drawing rectangles.
