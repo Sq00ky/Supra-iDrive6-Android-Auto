@@ -568,6 +568,22 @@ static void testF15Batches() {
     assert(clear.calls.back().afterReplies);
 }
 
+// Every 6WA profile shows the route's own departure at 0 m (#275, #347): a route started while parked draws the
+// straight arrow at once, instead of leaving the cluster/HUD dark until the first real turn, as the factory navigation
+// draws its first turn at route start. createDisplay() takes the flag from the profile.
+static void testProfileDeparture() {
+    assert(k6wa.departure && k6waF15.departure && k6waF30.departure);
+    FakePort port(k6wa);
+    Hud6waDisplay display(port, k6wa, false);
+    Settings settings = arrows();
+    settings.show_departure = k6wa.departure;      // as createDisplay() sets it from the profile
+    nbt::kombinav::Core core(display, settings);
+    NavView departure = view(1, "", "0", 1, 0);    // TYPE_DEPART at 0 m, what Maps sends at route start
+    core.step(&departure, 0);
+    assert(core.shown() && port.batches.size() == 1 && port.batches.back().label == "maneuver");
+    puts("  6WA: the profile shows the 0 m departure, so a route started while parked is not silent");
+}
+
 static void testF15RouteRestart() {
     FakePort port(k6waF15);
     Hud6waDisplay display(port, k6waF15, false);
@@ -5511,6 +5527,7 @@ int main() {
     testJunctionTiming();
     testFarCore();
     testFarPanel11();
+    testProfileDeparture();
     testBmwRoundabout();
     testBmwNearTurns();
     testLookByField();
