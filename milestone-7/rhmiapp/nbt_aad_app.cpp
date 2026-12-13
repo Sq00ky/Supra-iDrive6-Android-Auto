@@ -94,7 +94,7 @@
 #include <string>
 #endif
 
-#define NBT_AAD_APP_VERSION "rhmiapp-107 (" __DATE__ " " __TIME__ ")"
+#define NBT_AAD_APP_VERSION "rhmiapp-108-test1 (" __DATE__ " " __TIME__ ")"
 
 extern char** environ;
 

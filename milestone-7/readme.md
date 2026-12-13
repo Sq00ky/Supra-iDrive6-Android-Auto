@@ -11,6 +11,22 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.133-test1 / rhmiapp-108-test1 (local test build, not released): fixes from the 2026-12-13 issue sweep.**
+> - **Display density (DPI) page** (Settings > Screen & controls): value line, Type a value (iDrive's own speller),
+>   +1 / +5 / +10, -1 / -5 / -10, Reset to default; saved as `vid-dpi`, `NBT_VID_DPI` still wins (#453, #122).
+> - **Every Settings control restarts nbt-aad on the way out**, Cluster panel / media card / map profile / DPI included.
+> - **Driving-mode / DSC display**: Android Auto waits up to 15 s for it instead of stepping aside (#400, #113).
+> - **iDrive's Media/Radio screen right after nbt-aad's own audio-source request** is not a car screen: state 13 is put
+>   back once instead of stepping aside (#466, #426; `NBT_AA_OWN_SOURCE=0` = old behaviour).
+> - **Context 2026** (untitled Bluetooth notice on the i3 HMI) kept like 1013 (#418; `NBT_AA_CAR_KEEP` overrides).
+> - **Mic uplink AGC** (from v1.9.124-mic1): quiet car-mic speech raised to -20 dBFS rms with a limiter and gate
+>   (#386, #277, #469; `NBT_MIC_AGC=0 NBT_MIC_GAIN=0` = old path, `[Mic] uplink gain:` at start).
+> - **Car refuses the Bluetooth link while the phone has Bluetooth audio off**: the status names the phone's Audio
+>   setting (text 342) instead of coding (#480).
+> - **Cluster map profile without its player** no longer takes the factory guidance graph (#448, #452, #287).
+> - **6WA profiles** show the route's departure at 0 m like the factory navigation (#275, #347).
+> - Docs: install remount path (#153), DPI / map zoom / wide-panel troubleshooting (#230, #46), NBT_KOMBI_LIST (#472).
+
 > **v1.9.132 / rhmiapp-107 (pre-release): cluster panel (day and time, media card), Settings submenus.**
 > - **Cluster panel** (Settings > Cluster & HUD > Cluster panel): the day and time in the cluster when no song plays,
 >   in the car's local time (MOST E0/01 fkt 515; QNX itself runs on UTC); a **media card** instead of the map while
