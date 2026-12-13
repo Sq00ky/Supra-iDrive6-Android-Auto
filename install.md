@@ -89,13 +89,16 @@ Open cmd.exe / powershell.exe and run them. **Don't use PuTTY.**
 ### What are those commands?
 I'm glad you asked!
 ```bash
+# With the TurboCode proxy running (it forwards 127.0.0.1:6969 to the head unit):
 ssh root@127.0.0.1 -o HostKeyAlgorithms=+ssh-dss -m hmac-sha1 -p 6969
-# or
+# or straight to the head unit, at the address the proxy showed (usually 169.254.x.x):
 ssh root@169.254.X.X -o HostKeyAlgorithms=+ssh-dss -m hmac-sha1
-# This will be the IP Address mentioned
 # The password is ts&SK412
-mount -o remount rw /net/hu-omap/fs/sda0
-on -f /net/hu-omap/ /bin/sh
+# You are on the head unit itself now. Find the partition's mount point before remounting anything:
+mount
+# Look for the line ending in "type qnx6". On the head unit it reads " ... on /fs/sda0 type qnx6"; seen from the other
+# node it can read " ... on /net/hu-omap.nbtevo/fs/sda0 type qnx6". Remount the path printed after "on":
+mount -o remount rw /fs/sda0
 ls -l /mnt/
 # find your flashdrive, it should be named something like /mnt/umass01200  , umassXXXX is a place holder name. Please don't blindly copy & paste these.
 cd /fs/sda0/opt/

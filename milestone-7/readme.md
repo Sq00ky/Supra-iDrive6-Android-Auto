@@ -1535,6 +1535,30 @@ daemon start also puts the factory geometry back. If CarPlay is
 still zoomed, post the log and the output of `/opt/sys/bin/LayerManagerControl get surface 1280` taken while CarPlay is
 on screen.
 
+### Text and icons too small, or the map looks zoomed out, or a wide panel looks soft
+
+Android Auto lays its UI out in dp. The phone renders the 720p canvas (1280x720) at `NBT_VID_DPI` and the panel then
+scales that picture; one number explains all three complaints:
+
+- **Text and icons too small or too big.** `NBT_VID_DPI` (default 140 at 720p, 152 on the MINI round panel, 88 at 480p,
+  210 at 1080p; `0` = the phone's own dpi). 160 is a stock Android density and close to the real dpi of the 8.8"
+  1280x480 panel (~155), which is why many testers settle there. Higher = bigger elements and less room: Android Auto
+  gets `480 x 160 / DPI` dp of height, 549 dp at 140 but 480 dp at 160, so from about 150 the rail runs out of height
+  and the microphone slides under the 4th app icon. `NBT_RAIL_HIDE=all` (or `clock,signal,battery`) gives the rail its
+  height back. How many rail icons Android Auto draws is the phone's choice: below 140 (tested at 130) it draws four.
+- **The map shows too much area / looks zoomed out.** The same setting: at 140 dp on a 1280x480 panel the map has more
+  dp to fill than on a phone, so it covers more ground. Raising the DPI makes everything, the map included, bigger.
+  The zoom inside Waze or Google Maps is the app's own setting and is nothing the head unit can set.
+- **A wide panel (1920x720 MGU and similar) looks soft.** That is resolution, not DPI: the phone renders 1280x720 and
+  the panel scales it up (1.5x on a 1920-wide panel), so it is soft by construction, and a higher DPI makes the UI
+  bigger rather than sharper. The sharper 1080p canvas (`NBT_VID_RES=3`) is an experiment: the phone only sends 1080p
+  over 5 GHz (the car's CarPlay hotspot is 2.4 GHz), and on a 2.67:1 panel (1920x720) a 1080p canvas shows its top 720
+  of 1080 rows - the bottom third is cut - because the phone ignores the video insets for its own layout.
+  `NBT_SCREEN=<w>x<h>` (else the size LayerManager reports) is how the daemon learns a non-standard panel.
+
+The log line at every start is `[SDR] main VideoConfig override: ... dpi=140 insets=(0,240,0,0)`; a build with the
+Display density page also prints `[SDR] DPI 160 from Settings (vid-dpi) (default 140)`.
+
 ### Reporting a problem
 
 Send:
