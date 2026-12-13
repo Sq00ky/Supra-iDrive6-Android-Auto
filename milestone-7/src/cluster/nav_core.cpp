@@ -5,6 +5,7 @@
 #ifdef NBT_CLUSTER_VIDEO
 #include "cluster/video/bridge.hpp"
 #endif
+#include "cluster/guidance_owner.hpp"
 #include "cluster/profiles/guidance.hpp"
 #include "nbt_env.hpp"
 #ifdef NBT_CLUSTER_VIDEO
@@ -449,12 +450,51 @@ KombiNav::~KombiNav() {
     delete graph_;
 }
 
-// Both the vector route and idle song title write the Guidance graph.
-static bool mapOwnsGuidance() {
+// Both the vector route and idle song title write the Guidance graph, so the cluster map player and KombiNav cannot
+// both have it. The map keeps it while it can run (the profile is on and its player exists, or its marker is still
+// there); a selected profile whose player is missing owns nothing and the arrows stay on (cluster/guidance_owner.hpp).
+static bool mapSelected() {
 #ifdef NBT_CLUSTER_VIDEO
-    return aa_cluster::setting_enabled() || access(aa_cluster::ActiveMarker, F_OK) == 0;
+    return aa_cluster::setting_enabled();
 #else
     return false;
+#endif
+}
+
+static bool mapPlayerUsable() {
+#ifdef NBT_CLUSTER_VIDEO
+    return aa_cluster::mapPlayerUsable();
+#else
+    return false;
+#endif
+}
+
+static bool mapPlayerRunning() {
+#ifdef NBT_CLUSTER_VIDEO
+    return access(aa_cluster::ActiveMarker, F_OK) == 0;
+#else
+    return false;
+#endif
+}
+
+static bool mapOwnsGuidance() {
+    return nbt::cluster::mapOwnsGuidance(mapSelected(), mapPlayerUsable(), mapPlayerRunning());
+}
+
+// The start-up line says who holds the graph; a selected map profile with no player under it gets one line of its own,
+// because that is the state in which a G-series/F-series owner sees no map and, before this, no arrows either.
+static void reportGuidanceOwner() {
+#ifdef NBT_CLUSTER_VIDEO
+    if (!mapSelected()) return;
+    if (!mapOwnsGuidance()) {
+        printf("[KombiNav] Cluster map profile is on but its player '%s' cannot run: the map is off, so the cluster/HUD "
+               "arrows stay on (install kombi-player next to nbt-aad, or set the profile to Off)\n",
+               aa_cluster::mapPlayerPath().c_str());
+        return;
+    }
+    if (!mapPlayerRunning())
+        printf("[KombiNav] the Cluster map profile owns the guidance graph while its player starts: cluster/HUD arrows, "
+               "now playing and day/time are off until the profile is set to Off\n");
 #endif
 }
 
@@ -752,17 +792,22 @@ void KombiNav::start(most::Client* most) {
     if (client_)
         printf("[KombiNav] cluster/HUD arrows %s (%s); KOMBI %s:%u handle 0x%X, approach %s, bar %s, iDrive-route "
                "yield %s, lanes %s, in-place %d\n", enabledNow() ? "ON" : "off",
-               forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file", host_.c_str(), (unsigned)port_, handle_,
+               forced_ >= 0 ? "NBT_KOMBI_NAV" : nbt::cluster::guidanceOwnerReason(mapSelected(), mapPlayerUsable(),
+                                                                                  mapPlayerRunning()),
+               host_.c_str(), (unsigned)port_, handle_,
                approachText().c_str(), settings_.hide_bar ? "hidden" : "factory", yield_enabled_ ? "on" : "off",
                settings_.lanes ? "on" : "off", settings_.inplace);
     else
         printf("[KombiNav] cluster arrows %s (%s); cluster %s: %s%s, approach %s, junction view %s, departure %s, "
                "lanes %s, iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
-               enabledNow() ? "ON" : "off", forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file",
+               enabledNow() ? "ON" : "off",
+               forced_ >= 0 ? "NBT_KOMBI_NAV" : nbt::cluster::guidanceOwnerReason(mapSelected(), mapPlayerUsable(),
+                                                                                  mapPlayerRunning()),
                display_->name(), target_.c_str(), shadow_ ? ", SHADOW MODE (NBT_HUDTERM=log): nothing is sent" : "",
                approachText().c_str(), junctionText().c_str(), settings_.show_departure ? "shown at 0 m" : "hidden",
                settings_.hud_lanes == kHudLanesAuto ? "HUD field" : settings_.hud_lanes == kHudLanesOn ? "on" : "off",
                yield_enabled_ ? "on" : "off");
+    reportGuidanceOwner();
     if (!display_->idleText("a").empty())
         printf("[KombiNav] now playing in the cluster %s (%s), shown for %g s (0 = while it plays), panel refresh "
                "%g s\n", mediaEnabledNow() ? "ON" : "off",

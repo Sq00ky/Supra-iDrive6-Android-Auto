@@ -7,7 +7,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <string>
 
+#include "nbt_paths.hpp"
 #include "profiles/video.hpp"
 
 namespace aa_cluster {
@@ -56,6 +58,20 @@ inline MapProfile map_setting() {
     return value && !strcmp(value, "1") ? MapAutomatic : MapOff;
 }
 inline bool setting_enabled() { return map_setting() != MapOff; }
+
+// The cluster map player, under the same three names bridge.cpp spawns it with: a legacy service script
+// (NBT_CLUSTER_SERVICE), an explicit player (NBT_CLUSTER_PLAYER), else kombi-player next to the daemon.
+inline std::string mapPlayerPath() {
+    const char* legacy = video_environment("NBT_CLUSTER_SERVICE", "NBT_G30_CLUSTER_SERVICE");
+    if (legacy && *legacy) return std::string(legacy);
+    const char* player = video_environment("NBT_CLUSTER_PLAYER", "NBT_G30_CLUSTER_PLAYER");
+    if (player && *player) return std::string(player);
+    return std::string(nbt::appFile("kombi-player").c_str());
+}
+// False when the map can never run on this install: no player file there, or it is not executable. A selected map
+// profile in that state draws nothing (a hand install that copied only nbt-aad, or an installer that ships no player),
+// so it must not keep the Guidance graph away from the arrows: cluster/guidance_owner.hpp, #448 and #452.
+inline bool mapPlayerUsable() { return access(mapPlayerPath().c_str(), X_OK) == 0; }
 
 inline bool setting_write(MapProfile profile) {
     const char* value;
