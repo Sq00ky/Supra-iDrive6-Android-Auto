@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <string>
 
-#include "nbt_paths.hpp"
+#include "../nbt_paths.hpp"   // relative: rhmiapp includes this header with only -I./plugin
 #include "profiles/video.hpp"
 
 namespace aa_cluster {
