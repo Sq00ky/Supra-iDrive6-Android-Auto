@@ -973,7 +973,7 @@ one page deeper:
 |---|---|---|
 | Connection | `hmiState` 22 | Start automatically · Android Auto over USB · Use WiFi Direct Network (own password) · Use Phone GPS · CarPlay compatibility · Car manufacturer > |
 | Audio | `hmiState` 23 | Use Native Audio instead of Bluetooth · Native Functionality Media Controls Restore · Nav prompts mixed into Music · Prompts on car radio (BT, beta) · Disable Entertainment audio source · Show iDrive radio in Android Auto |
-| Screen & controls | `hmiState` 24 | MENU key opens iDrive · Switch 2 Finger Gesture to Mute · Disable Favorites Bar · Show driving mode changes · Show iDrive warnings · Display density (DPI) |
+| Screen & controls | `hmiState` 24 | MENU key opens iDrive · Switch 2 Finger Gesture to Mute · Disable Favorites Bar · Show driving mode changes · Show iDrive warnings · Display density (DPI) · Controller buttons |
 | Cluster & HUD | `hmiState` 25 | Show navigation in HUD/gauge cluster · Show directions > · Extended character set in HUD · Cluster map profile > · HUD profiles > · Cluster panel > |
 | Diagnostics | `hmiState` 26 | Save logs to USB · Disable logging (performance test) · Install / Check / Uninstall PF Rules · Restart iDrive |
 
@@ -1014,6 +1014,7 @@ Rows in detail:
 | Show driving mode changes (checkbox) | Off by default. When ticked, changing the driving mode (Sport, Comfort, ECO PRO, ...) makes Android Auto step aside like in reverse so iDrive's own driving-mode display is visible, then Android Auto comes back by itself after `NBT_DRIVEMODE_SHOW_MS` (default 3500 ms). The iDrive app reads CDS `driving.mode` / `driving.mode35up` and logs every value (`CDS driving.mode = '{"mode":n}'`). Stored as `/var/opt/aa/show-drivemode`, read on every change. Car-tested on a Supra (`driving.mode35up` 3 / 4). v1.8.45 / rhmiapp-22 (car-verified, Supra): the app also sends the previous mode, so the first change after the daemon starts is no longer taken as its baseline; the daemon reacts at once instead of on its next 250 ms tick; the LayerManager switch runs in one shell. iDrive is visible 0.3-0.5 s after the CDS value (`... HIDDEN (Z-Order: -1000, N ms)`: 262-468 ms). That was quick enough to show iDrive's blank Android Auto page before its popup, so v1.8.46 waits `NBT_DRIVEMODE_DELAY_MS` (default 400 ms; `0` = at once) after the change; a further change while iDrive has the screen only extends it |
 | Show iDrive warnings (checkbox) | Off by default. When ticked, any iDrive screen that comes up on its own over Android Auto (Check Control, a collision warning, the 360 camera, a safety menu, ...) makes Android Auto step aside until it closes. Stored as `/var/opt/aa/show-warnings`; the contexts are logged either way. See the rhmiapp-36 entry above |
 | Display density (DPI) (page, `hmiState` 28) | The DPI the phone draws Android Auto at: higher = bigger icons and text, less on screen. The top line shows the value (`DPI 150 (default 140)`); +1 / +5 / +10 and -1 / -5 / -10 DPI step it (80..320), Type a value opens iDrive's speller, Reset to default removes it. Stored as `/var/opt/aa/vid-dpi`; nbt-aad writes the default it would use (canvas width, MINI round panel) to `vid-dpi-default` for the page. `NBT_VID_DPI` in `nbt-aad.env` wins (the page then says so). Applies when Settings is left (nbt-aad restarts). From about 150 up Android Auto's side rail can run out of height (the mic slides under the 4th icon): `NBT_RAIL_HIDE=all` gives it back (#122) |
+| Controller buttons (page, `hmiState` 30) | Which Android Auto function each controller hard key has (#474). Pick a function (Call, Media, Navigation, Play / Pause, Next track, Previous track, Voice assistant, iDrive only, not Android Auto), then press the button that should do it: its page says which buttons do it now, and warns that **iDrive first opens that button's own screen** (it gets the same press), after which the page comes back saying Saved. MENU and BACK keep Home and Back (on the page they cancel). Standard layout / ID4 layout set all buttons at once (ID4: MAP = Call, COM = Media). Stored as `/var/opt/aa/keys` (`SLOT=keycode`); a pressed button works at once, the layout rows when Settings is left (nbt-aad restarts). `NBT_KEY_<SLOT>` in `nbt-aad.env` wins for its button (the page says so). Inside Android Auto only: iDrive's own screens keep BMW's keys |
 
 **Cluster & HUD** (`hmiState` 25):
 
@@ -1081,6 +1082,8 @@ underneath the overlay, so this stops a stray press from killing the session.
 | MEDIA | Media |
 | NAV, MAP | Navigation |
 | OPTION | Nothing (`NBT_KEY_OPTIONS`) |
+
+Change them in the car: Settings > Screen & controls > **Controller buttons** (pick a function, press the button).
 
 ### Turn arrows in the cluster and HUD (J29)
 
@@ -1162,7 +1165,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_VID_FPS` | (unset) | `30` or `60`: the frame rate asked of the phone and the decoder's rate. Unset: the phone is asked for 30 fps (what it delivers over Wi-Fi anyway) and the decoder is declared at 60, as before. `30` declares the decoder at 30 too (smoother on a slower head unit, car-verified on an F22); `60` asks the phone for 60 |
 | `NBT_BACK_HOLD_MS` | 2500 | BACK hold time to minimize; `0` = off (BACK forwarded at once) |
 | `NBT_KNOB_INVERT` | off | `1` reverses the rotary direction |
-| `NBT_KEY_<SLOT>` | see above | Android keycode for a hard key, `0` = ignore. SLOT = `MENU BACK OPTIONS COM MEDIA NAV MAP`. Defaults 3 HOME, 4 BACK, 0, 5 CALL, 65537 MEDIA, 65538 NAV, 65538 NAV |
+| `NBT_KEY_<SLOT>` | see above | Android keycode for a hard key, `0` = ignore. SLOT = `MENU BACK OPTIONS COM MEDIA NAV MAP`. Defaults 3 HOME, 4 BACK, 0, 5 CALL, 65537 MEDIA, 65538 NAV, 65538 NAV. The Controller buttons page (Settings > Screen & controls) sets the same slots from the car, in `/var/opt/aa/keys`; this variable wins over it |
 | `NBT_KNOB_INST` | 03 | CCS35up controller instance (hex) |
 | `NBT_KNOB_CCS_INST` | 01 | Older CCS controller instance (hex) |
 | `NBT_VEHICLE` | from `carplay.ini` (CarPlay logo, then Manufacturer) | `toyota`, `bmw`, `mini` or `rollsroyce`: the car make Android Auto shows (exit icon) |

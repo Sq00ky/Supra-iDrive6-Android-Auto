@@ -36,6 +36,11 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100023: "In the last mile", 100024: "At any distance",   # Show directions page (state 27): row/title + choices
          100025: "Display density (DPI)", 100026: "+10 DPI", 100027: "-10 DPI", 100028: "+1 DPI", 100029: "-1 DPI",
          100030: "Reset to default", 100031: "Type a value", 100032: "+5 DPI", 100033: "-5 DPI",   # Display density page (state 28): row/title, the four steps, reset
+         100034: "Controller buttons", 100035: "Standard layout", 100036: "ID4 layout",   # Controller buttons (state 30, #474)
+         100037: "Call", 100038: "Media", 100039: "Navigation", 100040: "Play / Pause", 100041: "Next track",
+         100042: "Previous track", 100043: "Voice assistant", 100044: "iDrive only, not Android Auto",   # its functions (31-38)
+         100045: "Press the controller button you want for this.\\nNote: iDrive will first open that button's own screen, then this menu comes back.\\nBACK or MENU: cancel",
+         100046: "Saved.\\nBACK: back to the list",   # 100045 / 100046 = press-a-button page text (Richtext list, \n = line)
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -321,6 +326,46 @@ DPI_TEXTS = {
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in DPI_TEXTS.items():
+        LANG_TEXTS[_lang][_id] = _row[_i]
+# Controller buttons page (state 30) and its press-a-button pages (31-38). Same order and ASCII rule as SUBMENU_TEXTS.
+# "ID4" and the button names (BACK, MENU) stay as printed on the controller.
+KEYS_TEXTS = {
+    100034: ("Controller-Tasten", "Botones del controlador", "Touches du controleur", "Tasti del controller",
+             "Botoes do comando", "Кнопки контроллера", "Przyciski kontrolera", "Kontroller gombjai", "Kumanda tuslari"),
+    100035: ("Standardbelegung", "Distribucion estandar", "Disposition standard", "Disposizione standard",
+             "Disposicao padrao", "Стандартная раскладка", "Uklad standardowy", "Alap kiosztas", "Standart duzen"),
+    100036: ("ID4-Belegung", "Distribucion ID4", "Disposition ID4", "Disposizione ID4", "Disposicao ID4",
+             "Раскладка ID4", "Uklad ID4", "ID4 kiosztas", "ID4 duzeni"),
+    100037: ("Anruf", "Llamada", "Appel", "Chiamata", "Chamada", "Звонок", "Polaczenie", "Hivas", "Arama"),
+    100038: ("Medien", "Multimedia", "Media", "Media", "Midia", "Медиа", "Multimedia", "Media", "Medya"),
+    100039: ("Navigation", "Navegacion", "Navigation", "Navigazione", "Navegacao", "Навигация", "Nawigacja",
+             "Navigacio", "Navigasyon"),
+    100040: ("Wiedergabe / Pause", "Reproducir / Pausa", "Lecture / Pause", "Riproduci / Pausa", "Reproduzir / Pausa",
+             "Воспроизведение / пауза", "Odtwarzaj / Pauza", "Lejatszas / Szunet", "Oynat / Duraklat"),
+    100041: ("Naechster Titel", "Pista siguiente", "Piste suivante", "Brano successivo", "Faixa seguinte",
+             "Следующий трек", "Nastepny utwor", "Kovetkezo szam", "Sonraki parca"),
+    100042: ("Vorheriger Titel", "Pista anterior", "Piste precedente", "Brano precedente", "Faixa anterior",
+             "Предыдущий трек", "Poprzedni utwor", "Elozo szam", "Onceki parca"),
+    100043: ("Sprachassistent", "Asistente de voz", "Assistant vocal", "Assistente vocale", "Assistente de voz",
+             "Голосовой ассистент", "Asystent glosowy", "Hangasszisztens", "Sesli asistan"),
+    100044: ("Nur iDrive, nicht Android Auto", "Solo iDrive, no Android Auto", "iDrive seul, pas Android Auto",
+             "Solo iDrive, non Android Auto", "So iDrive, nao Android Auto", "Только iDrive, не Android Auto",
+             "Tylko iDrive, nie Android Auto", "Csak iDrive, nem Android Auto", "Sadece iDrive, Android Auto degil"),
+    100045: ("Druecken Sie die gewuenschte Controller-Taste.\\nHinweis: iDrive oeffnet zuerst den Bildschirm dieser Taste, danach kommt dieses Menue zurueck.\\nBACK oder MENU: Abbrechen",
+             "Pulse el boton del controlador que desee.\\nNota: iDrive abrira primero la pantalla de ese boton y luego volvera este menu.\\nBACK o MENU: cancelar",
+             "Appuyez sur la touche du controleur souhaitee.\\nRemarque : iDrive ouvre d'abord l'ecran de cette touche, puis ce menu revient.\\nBACK ou MENU : annuler",
+             "Premi il tasto del controller che vuoi usare.\\nNota: iDrive apre prima la schermata di quel tasto, poi torna questo menu.\\nBACK o MENU: annulla",
+             "Prima o botao do comando que pretende.\\nNota: o iDrive abre primeiro o ecra desse botao e depois este menu volta.\\nBACK ou MENU: cancelar",
+             "Нажмите нужную кнопку контроллера.\\nВнимание: iDrive сначала откроет экран этой кнопки, затем вернётся это меню.\\nBACK или MENU: отмена",
+             "Nacisnij wybrany przycisk kontrolera.\\nUwaga: iDrive najpierw otworzy ekran tego przycisku, potem wroci to menu.\\nBACK lub MENU: anuluj",
+             "Nyomja meg a kivant kontroller gombot.\\nMegjegyzes: az iDrive eloszor a gomb sajat kepernyojet nyitja meg, utana visszater ez a menu.\\nBACK vagy MENU: megse",
+             "Istediginiz kumanda tusuna basin.\\nNot: iDrive once o tusun kendi ekranini acar, sonra bu menu geri gelir.\\nBACK veya MENU: iptal"),
+    100046: ("Gespeichert.\\nBACK: zurueck zur Liste", "Guardado.\\nBACK: volver a la lista", "Enregistre.\\nBACK : retour a la liste",
+             "Salvato.\\nBACK: torna all'elenco", "Guardado.\\nBACK: voltar a lista", "Сохранено.\\nBACK: назад к списку",
+             "Zapisano.\\nBACK: powrot do listy", "Mentve.\\nBACK: vissza a listahoz", "Kaydedildi.\\nBACK: listeye don"),
+}
+for _i, _lang in enumerate(SUBMENU_LANGS):
+    for _id, _row in KEYS_TEXTS.items():
         LANG_TEXTS[_lang][_id] = _row[_i]
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",

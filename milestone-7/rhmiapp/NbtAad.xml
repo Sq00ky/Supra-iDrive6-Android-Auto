@@ -87,6 +87,17 @@
       <hmiAction id="1557" target="24"/>
       <hmiAction id="1558" target="25"/>
       <hmiAction id="1559" target="26"/>
+      <hmiAction id="1670" target="30"/>
+      <raAction id="1673"/>
+      <raAction id="1674"/>
+      <hmiAction id="1682" target="31"/>
+      <hmiAction id="1683" target="32"/>
+      <hmiAction id="1684" target="33"/>
+      <hmiAction id="1685" target="34"/>
+      <hmiAction id="1686" target="35"/>
+      <hmiAction id="1687" target="36"/>
+      <hmiAction id="1688" target="37"/>
+      <hmiAction id="1689" target="38"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1">
@@ -343,6 +354,23 @@
       <raDataModel id="1654"/>
       <textIdModel id="1665" textId="100032"><synonyms/></textIdModel>
       <textIdModel id="1666" textId="100033"><synonyms/></textIdModel>
+      <!-- Controller buttons (state 30, from Screen & controls, #474) and one press-a-button page per function (31-38, so
+           every title is a translated text). 1714 = the buttons that do it now, 1723 = the press / saved text. -->
+      <textIdModel id="1672" textId="100034"><synonyms/></textIdModel>
+      <raBoolModel id="1677"/>
+      <raBoolModel id="1678"/>
+      <textIdModel id="1679" textId="100035"><synonyms/></textIdModel>
+      <textIdModel id="1680" textId="100036"><synonyms/></textIdModel>
+      <textIdModel id="1698" textId="100037"><synonyms/></textIdModel>
+      <textIdModel id="1699" textId="100038"><synonyms/></textIdModel>
+      <textIdModel id="1700" textId="100039"><synonyms/></textIdModel>
+      <textIdModel id="1701" textId="100040"><synonyms/></textIdModel>
+      <textIdModel id="1702" textId="100041"><synonyms/></textIdModel>
+      <textIdModel id="1703" textId="100042"><synonyms/></textIdModel>
+      <textIdModel id="1704" textId="100043"><synonyms/></textIdModel>
+      <textIdModel id="1705" textId="100044"><synonyms/></textIdModel>
+      <raDataModel id="1714" modelType="Richtext"/>
+      <raListModel id="1723" modelType="Richtext"/>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -352,6 +380,15 @@
       <focusEvent id="53" target="10"/>
       <focusEvent id="1656" target="28"/>
       <focusEvent id="1657" target="29"/>
+      <focusEvent id="1724" target="30"/>
+      <focusEvent id="1725" target="31"/>
+      <focusEvent id="1726" target="32"/>
+      <focusEvent id="1727" target="33"/>
+      <focusEvent id="1728" target="34"/>
+      <focusEvent id="1729" target="35"/>
+      <focusEvent id="1730" target="36"/>
+      <focusEvent id="1731" target="37"/>
+      <focusEvent id="1732" target="38"/>
     </events>
     <hmiStates>
       <hmiState id="10" text="Android Auto" textModel="3">
@@ -533,6 +570,7 @@
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
           <button action="1630" id="1631" model="1632" text="Display density (DPI)"/>
+          <button action="1670" id="1671" model="1672" text="Controller buttons"/>
         </components>
       </hmiState>
       <hmiState id="25" parentId="14" text="Cluster &amp; HUD" textModel="1603">
@@ -601,6 +639,163 @@
       <hmiState id="29" parentId="28" text="Type a value" textModel="1653">
         <components>
           <input id="1655" action="1651" resultAction="1652" resultModel="1654" text="DPI"/>
+        </components>
+      </hmiState>
+      <!-- Controller buttons (#474): pick a function, press the controller button that should do it. iDrive gets the
+           same press and opens that button's own screen first; the app brings the function's page back (events
+           1725-1732) and the page says so before the press. -->
+      <hmiState id="30" parentId="24" text="Controller buttons" textModel="1672">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <button action="1682" id="1690" model="1698" text="Call"/>
+          <button action="1683" id="1691" model="1699" text="Media"/>
+          <button action="1684" id="1692" model="1700" text="Navigation"/>
+          <button action="1685" id="1693" model="1701" text="Play / Pause"/>
+          <button action="1686" id="1694" model="1702" text="Next track"/>
+          <button action="1687" id="1695" model="1703" text="Previous track"/>
+          <button action="1688" id="1696" model="1704" text="Voice assistant"/>
+          <button action="1689" id="1697" model="1705" text="iDrive only, not Android Auto"/>
+          <separator id="1681"/>
+          <radiobutton action="1673" id="1675" model="1677" text="Standard layout" textModel="1679"/>
+          <radiobutton action="1674" id="1676" model="1678" text="ID4 layout" textModel="1680"/>
+        </components>
+      </hmiState>
+      <hmiState id="31" parentId="30" text="Call" textModel="1698">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1706" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1715" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="32" parentId="30" text="Media" textModel="1699">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1707" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1716" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="33" parentId="30" text="Navigation" textModel="1700">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1708" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1717" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="34" parentId="30" text="Play / Pause" textModel="1701">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1709" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1718" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="35" parentId="30" text="Next track" textModel="1702">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1710" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1719" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="36" parentId="30" text="Previous track" textModel="1703">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1711" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1720" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="37" parentId="30" text="Voice assistant" textModel="1704">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1712" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1721" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="38" parentId="30" text="iDrive only, not Android Auto" textModel="1705">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1713" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1722" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
         </components>
       </hmiState>
     </hmiStates>
