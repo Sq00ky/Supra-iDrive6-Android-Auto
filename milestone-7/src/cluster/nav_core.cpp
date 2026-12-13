@@ -583,10 +583,12 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
         c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
         c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
-        if (p.panelBeforeText) {
-            settings_.show_departure = true;
-            settings_.clear_route_end = true;
-        }
+        // Every 6WA profile shows the route's own departure (TYPE_DEPART at 0 m) as soon as a route starts: the factory
+        // navigation draws its first turn then, so a route started while parked leaving the cluster dark reads as "the
+        // arrows do not work" (#275, #347). The F15/F30 profiles have done this since they were added; the F20-style
+        // `6wa` did not. An explicit route end clears at once on the profile whose panel must be up for its texts.
+        settings_.show_departure = p.departure;
+        if (p.panelBeforeText) settings_.clear_route_end = true;
         settings_.hud_bar = p.distanceBar && envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
         terminal_ = new hudterm::HudTerminal(c);   // never deleted before exit once attached: the client calls it
         if (!most->requireConsumer("HUDTerminal", terminal_->attach(*most, !shadow_) && terminal_->start())) {
@@ -754,11 +756,11 @@ void KombiNav::start(most::Client* most) {
                approachText().c_str(), settings_.hide_bar ? "hidden" : "factory", yield_enabled_ ? "on" : "off",
                settings_.lanes ? "on" : "off", settings_.inplace);
     else
-        printf("[KombiNav] cluster arrows %s (%s); cluster %s: %s%s, approach %s, junction view %s, lanes %s, "
-               "iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
+        printf("[KombiNav] cluster arrows %s (%s); cluster %s: %s%s, approach %s, junction view %s, departure %s, "
+               "lanes %s, iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
                enabledNow() ? "ON" : "off", forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file",
                display_->name(), target_.c_str(), shadow_ ? ", SHADOW MODE (NBT_HUDTERM=log): nothing is sent" : "",
-               approachText().c_str(), junctionText().c_str(),
+               approachText().c_str(), junctionText().c_str(), settings_.show_departure ? "shown at 0 m" : "hidden",
                settings_.hud_lanes == kHudLanesAuto ? "HUD field" : settings_.hud_lanes == kHudLanesOn ? "on" : "off",
                yield_enabled_ ? "on" : "off");
     if (!display_->idleText("a").empty())
