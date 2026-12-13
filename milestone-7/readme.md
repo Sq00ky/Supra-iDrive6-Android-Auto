@@ -11,7 +11,7 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
-> **v1.9.133-test1 / rhmiapp-108-test1 (local test build, not released): fixes from the 2026-12-13 issue sweep.**
+> **v1.9.133-test2 / rhmiapp-108-test2 (local test build, not released): fixes from the 2026-12-13 issue sweep.**
 > - **Display density (DPI) page** (Settings > Screen & controls): value line, Type a value (iDrive's own speller),
 >   +1 / +5 / +10, -1 / -5 / -10, Reset to default; saved as `vid-dpi`, `NBT_VID_DPI` still wins (#453, #122).
 > - **Every Settings control restarts nbt-aad on the way out**, Cluster panel / media card / map profile / DPI included.
@@ -25,6 +25,11 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 >   setting (text 342) instead of coding (#480).
 > - **Cluster map profile without its player** no longer takes the factory guidance graph (#448, #452, #287).
 > - **6WA profiles** show the route's departure at 0 m like the factory navigation (#275, #347).
+> - **Controller buttons page** (Settings > Screen & controls, #474): pick a function, then press the button that should
+>   do it. iDrive first opens that button's own screen (the page says so), then the page comes back with Saved.
+>   Standard / ID4 layout rows; MENU and BACK stay Home and Back; `NBT_KEY_<SLOT>` in nbt-aad.env wins.
+> - **`[Settings]` lines at the top of every nbt-aad log**: the `NBT_` variables it started with (passwords masked, VIN
+>   shortened) and every menu choice in the settings folder, so an attached log says how the car is set up.
 > - Docs: install remount path (#153), DPI / map zoom / wide-panel troubleshooting (#230, #46), NBT_KOMBI_LIST (#472).
 
 > **v1.9.132 / rhmiapp-107 (pre-release): cluster panel (day and time, media card), Settings submenus.**
