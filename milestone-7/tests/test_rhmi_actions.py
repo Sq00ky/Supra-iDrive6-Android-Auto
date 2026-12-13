@@ -122,6 +122,42 @@ for ev, target in (('kEvDpiPage', page.get('id')), ('kEvDpiInput', speller_page.
     eid = re.search(ev + r'\s*=\s*(\d+);', source).group(1)
     assert main.find(f"events/focusEvent[@id='{eid}']").get('target') == target, ev
 
+# Controller buttons (#474): a page under Screen & controls, one press-a-button page per function, two layout rows.
+row = next(c for c in main.iter('button') if c.get('text') == 'Controller buttons')
+link = main.find(f"actions/hmiAction[@id='{row.get('action')}']")
+page = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
+assert page.get('parentId') == '24' and page.get('textModel') == row.get('model')
+assert f"kKeysState     = {link.get('target')};" in source
+assert english[text_models[row.get('model')]] == row.get('text')
+fns = list(page.iter('button'))
+assert [b.get('text') for b in fns] == ['Call', 'Media', 'Navigation', 'Play / Pause', 'Next track', 'Previous track',
+                                        'Voice assistant', 'iDrive only, not Android Auto']
+first = int(constants['kKeysFnState0'])
+ev0 = int(constants['kEvKeysFn0'])
+for i, b in enumerate(fns):
+    assert english[text_models[b.get('model')]] == b.get('text')
+    target = main.find(f"actions/hmiAction[@id='{b.get('action')}']").get('target')
+    assert int(target) == first + i, (b.get('text'), target)
+    fpage = main.find(f"hmiStates/hmiState[@id='{target}']")
+    assert fpage.get('parentId') == page.get('id') and fpage.get('textModel') == b.get('model')
+    assert fpage.find('components/label').get('model') == constants['kKeysNowModel']
+    assert fpage.find('components/list').get('model') == constants['kKeysTextModel']
+    assert main.find(f"events/focusEvent[@id='{ev0 + i}']").get('target') == target
+    assert f'addFocusHandler(self, kKeysFnState0 + {i}, &onKeysFnFocus<{i}>);' in source
+assert main.find(f"models/raDataModel[@id='{constants['kKeysNowModel']}']") is not None
+assert main.find(f"models/raListModel[@id='{constants['kKeysTextModel']}']") is not None
+radios = list(page.iter('radiobutton'))
+assert [(r.get('text'), handlers[r.get('action')]) for r in radios] == [('Standard layout', 'onKeysPreset<0>'),
+                                                                        ('ID4 layout', 'onKeysPreset<1>')]
+assert [r.get('model') for r in radios] == [constants['kKeysStdModel'], constants['kKeysId4Model']]
+for r in radios:
+    assert english[text_models[r.get('textModel')]] == r.get('text')
+assert main.find(f"events/focusEvent[@id='{constants['kEvKeysPage']}']").get('target') == page.get('id')
+assert 'addFocusHandler(self, kKeysState, &onKeysFocus);' in source
+for tid in (constants['kKeysPressText'], constants['kKeysSavedText']):
+    assert tid in english, tid
+assert 'BACK or MENU' in english[constants['kKeysPressText']] and 'first open' in english[constants['kKeysPressText']]
+
 # Every Settings control restarts nbt-aad when Settings is left: each checkbox flag is in kSettingsFlags, and the
 # non-flag choices are compared in settingsBackOnMainPage. Leaving means our menu (state 10) or Android Auto (13).
 listed = source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0]
@@ -131,7 +167,7 @@ missing = sorted(f for f in toggled if f not in listed)
 assert not missing, ('checkbox flags that would not restart nbt-aad', missing)
 back = source.split('void settingsBackOnMainPage() {', 1)[1].split('\n}\n', 1)[0]
 for choice in ('readVehicleChoice()', 'clusterChoice()', 'favouriteDisabledPath()', 'navApproachChoice()',
-               'mapProfileNow()', 'dpiSaved()'):
+               'mapProfileNow()', 'dpiSaved()', 'keysFileText()'):
     assert choice in back, ('Settings choice not compared on the way out', choice)
 for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
     body = source.split(focus, 1)[1].split('\n}\n', 1)[0]

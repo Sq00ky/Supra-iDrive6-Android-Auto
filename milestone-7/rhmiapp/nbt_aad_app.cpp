@@ -80,6 +80,7 @@
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
 #include "../src/nbt_env.hpp"       // navApproachMenuChoice: what the Show directions page shows = what nbt-aad applies
+#include "../src/car/key_assign.hpp"   // Controller buttons page (#474), shared with nbt-aad (host-tested)
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
 #include "idrive_reboot.hpp"    // "Restart iDrive" row: confirmation + guard logic (host-tested)
 #include "../src/favourite_colour.hpp"
@@ -485,6 +486,21 @@ const unsigned    kDpiInputState = 29;     // "Type a value": iDrive's speller (
 const unsigned    kDpiTypedModel = 1654;   // raDataModel: the typed value
 const unsigned    kEvDpiPage     = 1656;   // <focusEvent id="1656" target="28"/>
 const unsigned    kEvDpiInput    = 1657;   // <focusEvent id="1657" target="29"/>
+// "Controller buttons" page (state 30, from Screen & controls by hmiAction 1670, #474): one row per function, each
+// opening its own press-a-button page (states 31-38 = keys::functionKey(0..7)); raActions 1673 / 1674 = Standard / ID4
+// layout radio rows (models 1677 / 1678). While a press-a-button page is up the app keeps keys::kLearnPath fresh;
+// nbt-aad gives the next hard key that function, saves the data dir file "keys" and answers in kLearnDonePath; the app
+// then brings the function's page back (events 1725-1732) showing "Saved". NBT_KEY_<SLOT> in nbt-aad.env wins.
+const unsigned    kKeysState     = 30;
+const unsigned    kKeysFnState0  = 31;
+const unsigned    kKeysStdModel  = 1677;
+const unsigned    kKeysId4Model  = 1678;
+const unsigned    kKeysNowModel  = 1714;   // raDataModel: the buttons that do the page's function now
+const unsigned    kKeysTextModel = 1723;   // raListModel: the press text (100045) or Saved (100046)
+const unsigned    kKeysPressText = 100045;
+const unsigned    kKeysSavedText = 100046;
+const unsigned    kEvKeysPage    = 1724;   // <focusEvent id="1724" target="30"/>
+const unsigned    kEvKeysFn0     = 1725;   // 1725..1732 -> states 31..38
 // "Song title in gauge cluster", off by default: <checkbox action="470" id="473" model="471" textModel="472">. Flag
 // read by nbt-aad once a second (kombi_nav, cluster/nav_core.hpp mediaEnabledNow()): the song the phone plays is
 // the cluster's idle text (the 6WA's street line) while no turn is up. NBT_KOMBI_MEDIA in nbt-aad.env wins.
@@ -3484,6 +3500,139 @@ bool onDpiFocus(void*, const bmw::Parcel& p) {
     return true;
 }
 
+// ---- Controller buttons page (#474) ----
+int g_keysListening = -1;   // function whose press-a-button page is up and asking nbt-aad (-1 none)
+int g_keysSaved = -1;       // function whose page shows "Saved" when it comes back
+int g_keysEnvSlot = -1;     // last press hit a button that nbt-aad.env sets: the page says so once
+std::string keysFileText() {
+    char t[256];
+    return nbt::flagText(nbt::keys::kKeyFileName, t, sizeof(t)) ? std::string(t) : std::string();
+}
+// What each button sends, as nbt-aad sees it: NBT_KEY_<SLOT> in nbt-aad.env > the page's file > the default.
+void keysEffective(uint32_t eff[nbt::keys::kSlots]) {
+    nbt::keys::Map file, env;
+    nbt::keys::parse(keysFileText().c_str(), file);
+    for (int s = 0; s < nbt::keys::kSlots; ++s) {
+        char name[32], v[24];
+        snprintf(name, sizeof(name), "NBT_KEY_%s", nbt::keys::slotName(s));
+        if (envFileText(name, v, sizeof(v)) && v[0]) { env.set[s] = true; env.key[s] = (uint32_t)strtoul(v, NULL, 0); }
+    }
+    nbt::keys::effective(file, env, eff);
+}
+void showKeysLayouts(bmw::PluginApp* app) {
+    uint32_t eff[nbt::keys::kSlots];
+    keysEffective(eff);
+    const int p = nbt::keys::presetOf(eff);
+    app->updateModel(kKeysStdModel, p == nbt::keys::kStandard);
+    app->updateModel(kKeysId4Model, p == nbt::keys::kId4);
+}
+void showKeysText(bmw::PluginApp* app, unsigned textId) {
+    bmw::Map<unsigned, bmw::Variant> cells;
+    bmw::DataTableBase table(&cells, 1);
+    unsigned key = 0;
+    bmw::Variant& v = cells[key];
+    delete v.m_obj;
+    v.m_obj = new bmw::Variant::ObjectContainer<bmw::TextID>(bmw::TextID(textId));
+    app->updateModel(kKeysTextModel, table);
+}
+void showKeysNow(bmw::PluginApp* app, int fn) {
+    uint32_t eff[nbt::keys::kSlots];
+    keysEffective(eff);
+    std::string l = nbt::keys::buttonsFor(nbt::keys::functionKey(fn), eff);
+    if (g_keysEnvSlot >= 0) {
+        char b[96];
+        snprintf(b, sizeof(b), " - %s: NBT_KEY_%s in nbt-aad.env", nbt::keys::buttonLabel(g_keysEnvSlot),
+                 nbt::keys::slotName(g_keysEnvSlot));
+        l += b;
+        g_keysEnvSlot = -1;
+    }
+    app->updateModel(kKeysNowModel, bmw::BasicString<char>(l.c_str()));
+}
+void keysAsk(int fn) {                                   // (re)write the request: nbt-aad drops it after 3 s
+    FILE* f = fopen(nbt::keys::kLearnPath, "w");
+    if (!f) return;
+    fprintf(f, "%u\n", (unsigned)nbt::keys::functionKey(fn));
+    fclose(f);
+}
+template <int Fn>
+bool onKeysFnFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (!focused) {
+        // Not cancelled here: the press that leaves this page (iDrive opens that button's screen) must still find the
+        // request; it goes stale by itself once the app stops rewriting it.
+        if (g_keysListening == Fn) g_keysListening = -1;
+        return true;
+    }
+    if (!g_app) return true;
+    if (g_keysSaved == Fn) {
+        g_keysSaved = -1;
+        g_keysListening = -1;
+        showKeysText(g_app, kKeysSavedText);
+    } else {
+        showKeysText(g_app, kKeysPressText);
+        g_keysListening = Fn;
+        keysAsk(Fn);
+    }
+    showKeysNow(g_app, Fn);
+    alog("controller buttons: page %d (key %u) %s", Fn, (unsigned)nbt::keys::functionKey(Fn),
+         g_keysListening == Fn ? "waiting for a button" : "shows Saved");
+    return true;
+}
+bool onKeysFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (!focused) return true;
+    g_keysListening = -1;
+    unlink(nbt::keys::kLearnPath);                       // back on the list: nothing is waiting for a button
+    if (g_app) showKeysLayouts(g_app);
+    return true;
+}
+template <int Layout>
+bool onKeysPreset(void*, const bmw::Parcel&) {
+    nbt::keys::Map m;
+    nbt::keys::presetMap(Layout, m);
+    const nbt::FilePath file = nbt::dataFile(nbt::keys::kKeyFileName);
+    if (m.empty()) {
+        if (fileExists(file.c_str()) && unlink(file.c_str()) != 0) alog("controller buttons: cannot remove %s (errno %d)", file.c_str(), errno);
+    } else {
+        nbt::makeDataDir();
+        FILE* f = fopen(file.c_str(), "w");
+        if (!f) { alog("controller buttons: cannot write %s (errno %d)", file.c_str(), errno); return true; }
+        fputs(nbt::keys::format(m).c_str(), f);
+        fclose(f);
+    }
+    alog("controller buttons: %s layout (applies when Settings is left: nbt-aad restarts; NBT_KEY_* in nbt-aad.env wins)",
+         Layout == nbt::keys::kId4 ? "ID4" : "standard");
+    if (g_app) showKeysLayouts(g_app);
+    return true;
+}
+// Status tick: keep the request fresh while a press-a-button page is up, and act on nbt-aad's answer.
+void keysTick(bmw::PluginApp* app) {
+    if (g_keysListening >= 0) keysAsk(g_keysListening);
+    FILE* f = fopen(nbt::keys::kLearnDonePath, "r");
+    if (!f) return;
+    char t[64] = "";
+    size_t k = fread(t, 1, sizeof(t) - 1, f);
+    t[k] = 0;
+    fclose(f);
+    unlink(nbt::keys::kLearnDonePath);
+    nbt::keys::Done d;
+    if (!nbt::keys::parseDone(t, d)) { alog("controller buttons: odd answer '%s'", t); return; }
+    const int fn = nbt::keys::functionOf(d.key);
+    if (d.what == nbt::keys::kLearnCancel) {
+        g_keysListening = -1;
+        alog("controller buttons: %s pressed, nothing changed", nbt::keys::buttonLabel(d.slot));
+        return;
+    }
+    if (d.what == nbt::keys::kLearnAssign) g_keysSaved = fn;
+    else g_keysEnvSlot = d.slot;
+    g_keysListening = -1;
+    alog("controller buttons: %s -> key %u (%s), bringing the page back", nbt::keys::buttonLabel(d.slot), (unsigned)d.key,
+         d.what == nbt::keys::kLearnAssign ? "saved by nbt-aad" : "NBT_KEY_ in nbt-aad.env sets it");
+    if (fn >= 0) app->triggerEvent(kEvKeysFn0 + (unsigned)fn);
+}
+
 // Copy the printable run that follows `mark` in a file (the daemon exports "NBT-AAD-VERSION=<build>").
 bool scanFileFor(const char* path, const char* mark, char* out, size_t n) {
     if (!n) return false;
@@ -3569,13 +3718,14 @@ void statusRunBody(bmw::PluginApp* app) {
                     char* hash = strchr(w, '#');
                     if (hash) *hash = 0;
                     const unsigned ev = !strcmp(w, "dpi-input") ? kEvDpiInput : !strcmp(w, "dpi") ? kEvDpiPage
-                                      : (unsigned)strtoul(w, NULL, 10);
+                                      : !strcmp(w, "keys") ? kEvKeysPage : (unsigned)strtoul(w, NULL, 10);
                     alog("NBT_APP_OPEN=%s -> event %u", s_last, ev);
                     if (ev) { showDpi(app); app->triggerEvent(ev); }
                 }
             }
         }
     }
+    keysTick(app);
     if (!g_navApproachShown) showNavApproach(app);
     if (!g_kombiVideoShown) showKombiVideo(app);
     if (!g_kombiMediaShown) showKombiMedia(app);
@@ -3784,7 +3934,7 @@ const char* const kSettingsFlags[] = {
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus the choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar,
-// Show directions, cluster map profile, display density (DPI). tests/test_rhmi_actions.py checks that every
+// Show directions, cluster map profile, display density (DPI), controller buttons. tests/test_rhmi_actions.py checks that every
 // checkbox flag is listed. "The way out" is iDrive back on our menu (state 10) or on Android Auto (state 13).
 const size_t kSettingsFlagCount = sizeof(kSettingsFlags) / sizeof(kSettingsFlags[0]);
 bool settingFlagSet(const char* name) { return nbt::flagSet(name); }
@@ -3796,6 +3946,7 @@ int g_clusterAtEntry = -1;
 bool g_favOffAtEntry = false;
 int g_navApproachAtEntry = 0;
 int g_dpiAtEntry = 0;
+std::string g_keysAtEntry;
 int g_mapAtEntry = -1;
 int mapProfileNow() {
 #ifdef NBT_CLUSTER_VIDEO
@@ -3813,6 +3964,7 @@ void settingsPageEntered() {
     g_favOffAtEntry = fileExists(nbt::favouriteDisabledPath().c_str());
     g_navApproachAtEntry = navApproachChoice();
     g_dpiAtEntry = dpiSaved();
+    g_keysAtEntry = keysFileText();
     g_mapAtEntry = mapProfileNow();
     g_setSnapPending = true;
     g_setSnapTime = time(NULL);
@@ -3858,6 +4010,10 @@ void settingsBackOnMainPage() {
         char b[48];
         snprintf(b, sizeof(b), "DPI %d -> %d", g_dpiAtEntry, dpiNow);   // 0 = nbt-aad's default
         diff += b;
+    }
+    if (keysFileText() != g_keysAtEntry) {               // presses already applied; the layout rows need the restart
+        if (!diff.empty()) diff += ", ";
+        diff += "controller buttons";
     }
     DaemonState d = readDaemonState();
     nbt::SettingsRestart r = nbt::settingsRestartDecide(
@@ -4127,6 +4283,8 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 1662, &onDpiStep<-5>);
     addAction(self, 1651, &onDpiKey);
     addAction(self, 1652, &onDpiTypedOk);
+    addAction(self, 1673, &onKeysPreset<0>);
+    addAction(self, 1674, &onKeysPreset<1>);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActKombiClock, &onKombiClockToggle);
     addAction(self, kActKombiCard, &onKombiCardToggle);
@@ -4196,6 +4354,15 @@ bool appOnInit(bmw::PluginApp* self) {
         dpiInput.object = self;
         dpiInput.stub = &onDpiInputFocus;
         self->addHandler(kDpiInputState, kHandlerFocus, dpiInput);
+        addFocusHandler(self, kKeysState, &onKeysFocus);
+        addFocusHandler(self, kKeysFnState0 + 0, &onKeysFnFocus<0>);
+        addFocusHandler(self, kKeysFnState0 + 1, &onKeysFnFocus<1>);
+        addFocusHandler(self, kKeysFnState0 + 2, &onKeysFnFocus<2>);
+        addFocusHandler(self, kKeysFnState0 + 3, &onKeysFnFocus<3>);
+        addFocusHandler(self, kKeysFnState0 + 4, &onKeysFnFocus<4>);
+        addFocusHandler(self, kKeysFnState0 + 5, &onKeysFnFocus<5>);
+        addFocusHandler(self, kKeysFnState0 + 6, &onKeysFnFocus<6>);
+        addFocusHandler(self, kKeysFnState0 + 7, &onKeysFnFocus<7>);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;
