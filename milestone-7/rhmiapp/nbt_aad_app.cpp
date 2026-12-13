@@ -74,6 +74,7 @@
 #include "cds_parse.hpp"
 #include "boot_guard.hpp"
 #include "overlay_watch.hpp"
+#include "speller_input.hpp"   // the DPI page's speller (host-tested)
 #include "hold_rules.hpp"     // focus loss under the driving-mode display (#400, host-tested)
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
@@ -107,6 +108,10 @@ public:
     explicit Parcel(bool value);             // _ZN3bmw6ParcelC1Eb (libCoreFramework), 0x14 bytes, polymorphic
     ~Parcel();                               // _ZN3bmw6ParcelD1Ev
     void readBool(bool& value) const;        // _ZNK3bmw6Parcel8readBoolERb (SecurityMenu_Base::onFocus)
+    // A Parcel is a byte buffer ([0] data, [4] size, [16] read position); every read is bounds-checked and returns
+    // false at the end (libCoreFramework 0xbe3c dataAvail, 0xbf00 readUInt8). Used to log what the speller sends.
+    bool readUInt8(unsigned char& value) const;   // _ZNK3bmw6Parcel9readUInt8ERh
+    bool setDataPos(unsigned pos);                // _ZN3bmw6Parcel10setDataPosEj (false past the end)
 private:
     unsigned char m_storage[32];             // >= sizeof(bmw::Parcel) (0x14)
 };
@@ -474,6 +479,11 @@ const char* const kAnyDistFlag      = nbt::kNavAnyDistFlagName;
 // NBT_VID_DPI in nbt-aad.env wins. nbt-aad writes its default to vid-dpi-default for this page.
 const unsigned    kDpiState      = 28;
 const unsigned    kDpiValueModel = 1634;
+const unsigned    kDpiBarModel   = 1660;   // raDataModel Richtext: "Smaller ### Larger"
+const unsigned    kDpiInputState = 29;     // "Type a value": iDrive's speller (raActions 1651 key, 1652 OK)
+const unsigned    kDpiTypedModel = 1654;   // raDataModel: the typed value
+const unsigned    kEvDpiPage     = 1656;   // <focusEvent id="1656" target="28"/>
+const unsigned    kEvDpiInput    = 1657;   // <focusEvent id="1657" target="29"/>
 // "Song title in gauge cluster", off by default: <checkbox action="470" id="473" model="471" textModel="472">. Flag
 // read by nbt-aad once a second (kombi_nav, cluster/nav_core.hpp mediaEnabledNow()): the song the phone plays is
 // the cluster's idle text (the 6WA's street line) while no turn is up. NBT_KOMBI_MEDIA in nbt-aad.env wins.
@@ -3328,6 +3338,14 @@ int dpiDefault() {                                       // what nbt-aad uses wi
 void showDpi(bmw::PluginApp* app) {
     char env[16], l[112];
     const int saved = dpiSaved(), def = dpiDefault();
+    {
+        // NBT_APP_DPI_BAR=ascii in nbt-aad.env: '#' / '-' cells, for a font without the block glyphs
+        char style[16] = "";
+        const bool ascii = envFileText("NBT_APP_DPI_BAR", style, sizeof(style)) && !strcmp(style, "ascii");
+        const std::string bar = nbt::spellerBar(saved > 0 ? saved : def, nbt::kVidDpiMin, nbt::kVidDpiMax, 12,
+                                                ascii ? "#" : "\xe2\x96\xae", ascii ? "-" : "\xe2\x96\xaf");
+        app->updateModel(kDpiBarModel, bmw::BasicString<char>(("Smaller " + bar + " Larger").c_str()));
+    }
     if (envFileText("NBT_VID_DPI", env, sizeof(env)) && env[0])
         snprintf(l, sizeof(l), "DPI %s - set by NBT_VID_DPI in nbt-aad.env (wins over this page)", env);
     else if (saved > 0 && saved != def)
@@ -3336,20 +3354,78 @@ void showDpi(bmw::PluginApp* app) {
         snprintf(l, sizeof(l), "DPI %d (default)", saved > 0 ? saved : def);
     app->updateModel(kDpiValueModel, bmw::BasicString<char>(l));
 }
-template <int Step>
-bool onDpiStep(void*, const bmw::Parcel&) {
-    const int v = nbt::vidDpiStep(dpiSaved(), dpiDefault(), Step);
+bool saveDpi(int v, const char* how) {
     const nbt::FilePath file = nbt::dataFile(nbt::kVidDpiFileName);
     nbt::makeDataDir();
     FILE* f = fopen(file.c_str(), "w");
-    if (!f) {
-        alog("dpi: cannot write %s (errno %d)", file.c_str(), errno);
-    } else {
-        fprintf(f, "%d\n", v);
-        fclose(f);
-        alog("dpi: %+d -> %d (applies when Settings is left: nbt-aad restarts; NBT_VID_DPI in nbt-aad.env wins)", Step, v);
-    }
+    if (!f) { alog("dpi: cannot write %s (errno %d)", file.c_str(), errno); return false; }
+    fprintf(f, "%d\n", v);
+    fclose(f);
+    alog("dpi: %s -> %d (applies when Settings is left: nbt-aad restarts; NBT_VID_DPI in nbt-aad.env wins)", how, v);
+    return true;
+}
+template <int Step>
+bool onDpiStep(void*, const bmw::Parcel&) {
+    char how[16];
+    snprintf(how, sizeof(how), "%+d", Step);
+    saveDpi(nbt::vidDpiStep(dpiSaved(), dpiDefault(), Step), how);
     if (g_app) showDpi(g_app);
+    return true;
+}
+
+// ---- "Type a value": iDrive's speller ----
+std::string g_dpiTyped;
+// Every byte of an action's Parcel, for the log (hex), then the read position back at 0. Returns the byte count.
+size_t parcelBytes(const bmw::Parcel& p, unsigned char* out, size_t cap, char* hex, size_t hexCap) {
+    bmw::Parcel& w = const_cast<bmw::Parcel&>(p);
+    w.setDataPos(0);
+    size_t n = 0;
+    unsigned char c;
+    while (n < cap && p.readUInt8(c)) out[n++] = c;
+    w.setDataPos(0);
+    size_t h = 0;
+    hex[0] = 0;
+    for (size_t i = 0; i < n && h + 4 < hexCap; ++i) h += snprintf(hex + h, hexCap - h, "%02x ", out[i]);
+    return n;
+}
+void showDpiTyped(bmw::PluginApp* app, const char* text) {
+    app->updateModel(kDpiTypedModel, bmw::BasicString<char>(text));
+}
+bool onDpiKey(void*, const bmw::Parcel& p) {
+    unsigned char b[128];
+    char hex[400];
+    const size_t n = parcelBytes(p, b, sizeof(b), hex, sizeof(hex));
+    const std::string key = nbt::spellerText(b, n);
+    const nbt::SpellerEdit e = nbt::spellerApply(g_dpiTyped, key, 3);
+    static const char* const kEdit[] = { "ignored", "appended", "deleted", "cleared", "full" };
+    alog("speller: key %u bytes [%s] -> '%s' %s -> '%s'", (unsigned)n, hex, key.c_str(), kEdit[e], g_dpiTyped.c_str());
+    if (g_app) showDpiTyped(g_app, g_dpiTyped.c_str());
+    return true;
+}
+bool onDpiTypedOk(void*, const bmw::Parcel& p) {
+    unsigned char b[128];
+    char hex[400];
+    const size_t n = parcelBytes(p, b, sizeof(b), hex, sizeof(hex));
+    // The OK press may carry the whole text: use it when the presses gave nothing.
+    std::string typed = g_dpiTyped;
+    if (typed.empty()) nbt::spellerApply(typed, nbt::spellerText(b, n), 3);
+    const int v = nbt::vidDpiParse(typed.c_str());
+    alog("speller: OK %u bytes [%s], typed '%s' -> %d", (unsigned)n, hex, typed.c_str(), v);
+    if (v <= 0) {
+        if (g_app) showDpiTyped(g_app, "80 - 320");
+        g_dpiTyped.clear();
+        return true;
+    }
+    saveDpi(v, "typed");
+    g_dpiTyped.clear();
+    if (g_app) { showDpi(g_app); g_app->triggerEvent(kEvDpiPage); }
+    return true;
+}
+bool onDpiInputFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    alog("speller page focus -> %d", (int)focused);
+    if (focused) { g_dpiTyped.clear(); if (g_app) showDpiTyped(g_app, ""); }
     return true;
 }
 bool onDpiReset(void*, const bmw::Parcel&) {
@@ -3431,6 +3507,24 @@ void statusRun(void* /*self*/) {
 }
 
 void statusRunBody(bmw::PluginApp* app) {
+    {
+        // Bench aid (IDEmu cannot move the focus with the knob yet): NBT_APP_OPEN=dpi | dpi-input in nbt-aad.env opens
+        // that page once, 20 s after the first status tick.
+        static uint32_t s_first = 0;
+        static bool s_done = false;
+        if (!s_done) {
+            if (!s_first) s_first = nowMs() | 1u;
+            if ((uint32_t)(nowMs() - s_first) >= 20000u) {
+                s_done = true;
+                char w[16] = "";
+                if (envFileText("NBT_APP_OPEN", w, sizeof(w)) && w[0]) {
+                    const unsigned ev = !strcmp(w, "dpi-input") ? kEvDpiInput : !strcmp(w, "dpi") ? kEvDpiPage : 0;
+                    alog("NBT_APP_OPEN=%s -> event %u", w, ev);
+                    if (ev) { showDpi(app); app->triggerEvent(ev); }
+                }
+            }
+        }
+    }
     if (!g_navApproachShown) showNavApproach(app);
     if (!g_kombiVideoShown) showKombiVideo(app);
     if (!g_kombiMediaShown) showKombiMedia(app);
@@ -3978,6 +4072,8 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 1637, &onDpiStep<1>);
     addAction(self, 1638, &onDpiStep<-1>);
     addAction(self, 1639, &onDpiReset);
+    addAction(self, 1651, &onDpiKey);
+    addAction(self, 1652, &onDpiTypedOk);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActKombiClock, &onKombiClockToggle);
     addAction(self, kActKombiCard, &onKombiCardToggle);
@@ -4043,6 +4139,10 @@ bool appOnInit(bmw::PluginApp* self) {
         dpiPage.object = self;
         dpiPage.stub = &onDpiFocus;
         self->addHandler(kDpiState, kHandlerFocus, dpiPage);
+        bmw::ActionDelegate dpiInput;
+        dpiInput.object = self;
+        dpiInput.stub = &onDpiInputFocus;
+        self->addHandler(kDpiInputState, kHandlerFocus, dpiInput);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;

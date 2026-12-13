@@ -102,12 +102,24 @@ value = page.find('components/label')
 assert main.find(f"models/raDataModel[@id='{value.get('model')}']") is not None
 assert f"kDpiValueModel = {value.get('model')};" in source
 rows = list(page.iter('button'))
-assert [(b.get('text'), handlers[b.get('action')]) for b in rows] == [
-    ('+10 DPI', 'onDpiStep<10>'), ('-10 DPI', 'onDpiStep<-10>'), ('+1 DPI', 'onDpiStep<1>'), ('-1 DPI', 'onDpiStep<-1>'),
+assert [(b.get('text'), handlers.get(b.get('action'), 'hmiAction')) for b in rows] == [
+    ('Type a value', 'hmiAction'), ('+10 DPI', 'onDpiStep<10>'), ('-10 DPI', 'onDpiStep<-10>'), ('+1 DPI', 'onDpiStep<1>'), ('-1 DPI', 'onDpiStep<-1>'),
     ('Reset to default', 'onDpiReset')]
 for b in rows:
     assert english[text_models[b.get('model')]] == b.get('text')
 assert 'self->addHandler(kDpiState, kHandlerFocus, dpiPage);' in source
+typed = next(b for b in page.iter('button') if b.get('text') == 'Type a value')
+link = main.find(f"actions/hmiAction[@id='{typed.get('action')}']")
+speller_page = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
+assert speller_page.get('parentId') == page.get('id') and speller_page.get('textModel') == typed.get('model')
+assert english[text_models[typed.get('model')]] == typed.get('text')
+speller = speller_page.find('components/input')
+assert handlers[speller.get('action')] == 'onDpiKey' and handlers[speller.get('resultAction')] == 'onDpiTypedOk'
+assert main.find(f"models/raDataModel[@id='{speller.get('resultModel')}']") is not None
+assert f"kDpiTypedModel = {speller.get('resultModel')};" in source
+for ev, target in (('kEvDpiPage', page.get('id')), ('kEvDpiInput', speller_page.get('id'))):
+    eid = re.search(ev + r'\s*=\s*(\d+);', source).group(1)
+    assert main.find(f"events/focusEvent[@id='{eid}']").get('target') == target, ev
 
 # Every Settings control restarts nbt-aad when Settings is left: each checkbox flag is in kSettingsFlags, and the
 # non-flag choices are compared in settingsBackOnMainPage. Leaving means our menu (state 10) or Android Auto (13).

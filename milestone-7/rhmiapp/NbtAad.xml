@@ -34,6 +34,9 @@
       <raAction id="1637"/>
       <raAction id="1638"/>
       <raAction id="1639"/>
+      <hmiAction id="1650" target="29"/>
+      <raAction id="1651"/>
+      <raAction id="1652"/>
       <raAction id="1543"/>
       <raAction id="1547"/>
       <raAction id="1548"/>
@@ -333,6 +336,10 @@
       <textIdModel id="1647" textId="100028"><synonyms/></textIdModel>
       <textIdModel id="1648" textId="100029"><synonyms/></textIdModel>
       <textIdModel id="1649" textId="100030"><synonyms/></textIdModel>
+      <!-- 1660 = the DPI page's bar line; 1653 = "Type a value" (row + speller page title), 1654 = the typed value. -->
+      <raDataModel id="1660" modelType="Richtext"/>
+      <textIdModel id="1653" textId="100031"><synonyms/></textIdModel>
+      <raDataModel id="1654"/>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -340,6 +347,8 @@
       <focusEvent id="51" targetModel="41"/>
       <focusEvent id="52" target="13"/>
       <focusEvent id="53" target="10"/>
+      <focusEvent id="1656" target="28"/>
+      <focusEvent id="1657" target="29"/>
     </events>
     <hmiStates>
       <hmiState id="10" text="Android Auto" textModel="3">
@@ -574,11 +583,24 @@
               <property id="2" value="false"/>
             </properties>
           </label>
+          <label id="1659" model="1660" text="Smaller / Larger">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <button action="1650" id="1658" model="1653" text="Type a value"/>
           <button action="1635" id="1640" model="1645" text="+10 DPI"/>
           <button action="1636" id="1641" model="1646" text="-10 DPI"/>
           <button action="1637" id="1642" model="1647" text="+1 DPI"/>
           <button action="1638" id="1643" model="1648" text="-1 DPI"/>
           <button action="1639" id="1644" model="1649" text="Reset to default"/>
+        </components>
+      </hmiState>
+      <!-- iDrive's speller for a typed DPI (RHMI <input>, as remote apps use it): every press is raAction 1651, the
+           typed value shows in 1654, pressing it is raAction 1652 (save, back to state 28). -->
+      <hmiState id="29" parentId="28" text="Type a value" textModel="1653">
+        <components>
+          <input id="1655" action="1651" resultAction="1652" resultModel="1654" text="DPI"/>
         </components>
       </hmiState>
     </hmiStates>

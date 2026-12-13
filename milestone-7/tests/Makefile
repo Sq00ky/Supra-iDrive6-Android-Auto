@@ -55,6 +55,7 @@ SRC_test_boot_guard        :=
 SRC_test_overlay_watch     :=
 SRC_test_hold_rules        :=
 SRC_test_vid_dpi           :=
+SRC_test_speller_input     :=
 SRC_test_most_tuner        :=
 SRC_test_radio_state       :=
 SRC_test_radio_text_log    :=
