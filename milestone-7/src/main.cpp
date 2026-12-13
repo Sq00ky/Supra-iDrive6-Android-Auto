@@ -161,6 +161,9 @@
 #include <sys/sockio.h>
 #endif
 #include <net/if.h>
+#include "settings_report.hpp"   // [Settings] lines at start (host-tested)
+#include <dirent.h>
+#include <algorithm>
 
 static volatile sig_atomic_t g_running = 1;
 // Seconds since boot for the lifecycle log lines (the daemon log had no timestamps, so a bootloop/slow-quit log could
@@ -2628,6 +2631,55 @@ static bool pfAutoInstall() {
     return false;
 }
 
+extern char** environ;
+
+// [Settings] lines right under the banner: what this run was configured with, so a log attached to an issue says it by
+// itself (settings_report.hpp). The NBT_ variables (nbt-aad.env, plus anything the starter set; passwords masked, VIN
+// shortened), then every file in the settings dir (an empty file = a ticked box, a short one = a menu choice), then the
+// hand-made flag files in the app dir. Read before main() sets anything of its own.
+static void logSettingsDir(const char* dir, const char* what, bool flagsOnly) {
+    DIR* d = opendir(dir);
+    if (!d) { printf("[Settings] %s (%s): not there\n", what, dir); return; }
+    std::vector<std::string> items;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL) {
+        if (nbt::report::skipFile(e->d_name)) continue;
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (flagsOnly && st.st_size != 0) continue;
+        char buf[nbt::report::kShowMax + 1];
+        size_t got = 0;
+        if (st.st_size > 0 && st.st_size <= nbt::report::kShowMax) {
+            FILE* f = fopen(path, "r");
+            if (f) { got = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); }
+        }
+        buf[got] = 0;
+        items.push_back(nbt::report::fileEntry(e->d_name, buf, got, (size_t)st.st_size));
+    }
+    closedir(d);
+    std::sort(items.begin(), items.end());
+    printf("[Settings] %s (%s): %u%s\n", what, dir, (unsigned)items.size(), items.empty() ? " - nothing set" : "");
+    for (size_t i = 0; i < items.size(); ++i) printf("[Settings]   %s\n", items[i].c_str());
+}
+static void logSettingsAtStart() {
+    std::vector<std::string> vars;
+    for (char** e = environ; e && *e; ++e)
+        if (!strncmp(*e, "NBT_", 4)) vars.push_back(*e);
+    std::sort(vars.begin(), vars.end());
+    printf("[Settings] NBT_ variables (%s and the starter): %u%s\n", nbt::confFile(nbt::kDaemonEnvName).c_str(),
+           (unsigned)vars.size(), vars.empty() ? " - all defaults" : "");
+    for (size_t i = 0; i < vars.size(); ++i) {
+        const size_t eq = vars[i].find('=');
+        const std::string name = vars[i].substr(0, eq);
+        const std::string value = eq == std::string::npos ? std::string() : vars[i].substr(eq + 1);
+        printf("[Settings]   %s=%s\n", name.c_str(), nbt::report::envValue(name.c_str(), value.c_str()).c_str());
+    }
+    logSettingsDir(nbt::dataDir(), "iDrive menu choices", false);
+    if (strcmp(nbt::appDir(), nbt::dataDir()) != 0) logSettingsDir(nbt::appDir(), "flag files made by hand", true);
+}
+
 int main(int argc, char* argv[]) {
     // Hand install or NBTApps package (nbt_paths.hpp): from where we were started, before anything reads a setting.
     nbt::initPaths(argc > 0 ? argv[0] : NULL);
@@ -2703,6 +2755,7 @@ int main(int argc, char* argv[]) {
     printf("[Favourites] native key previews, colour settings and release refresh enabled\n");
     printf("====================================================\n");
     printf("----------------------------------------------------\n");
+    logSettingsAtStart();
 
     if (!ctlClaimOrForward()) return 0;   // a daemon is already running (second start from the iDrive menu)
 
