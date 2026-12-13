@@ -474,7 +474,7 @@ const unsigned    kNavApproachModels[] = { 1618, 1619, 1620, 1621 };
 const int         kNavApproachCount = sizeof(kNavApproachValues) / sizeof(kNavApproachValues[0]);
 const char* const kAnyDistFlag      = nbt::kNavAnyDistFlagName;
 // "Display density (DPI)" page (state 28, from Screen & controls by hmiAction 1630): the DPI the phone draws Android
-// Auto at. Actions 1635..1638 step it by +10 / -10 / +1 / -1, 1639 resets it; model 1634 shows the value. The number
+// Auto at. Actions 1637 / 1661 / 1635 step it by +1 / +5 / +10, 1638 / 1662 / 1636 by -1 / -5 / -10, 1639 resets it; model 1634 shows the value. The number
 // is the data dir file vid-dpi (nbt_env.hpp kVidDpiFileName), read by nbt-aad when it connects (sdr_builder.cpp);
 // NBT_VID_DPI in nbt-aad.env wins. nbt-aad writes its default to vid-dpi-default for this page.
 const unsigned    kDpiState      = 28;
@@ -4072,6 +4072,8 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 1637, &onDpiStep<1>);
     addAction(self, 1638, &onDpiStep<-1>);
     addAction(self, 1639, &onDpiReset);
+    addAction(self, 1661, &onDpiStep<5>);
+    addAction(self, 1662, &onDpiStep<-5>);
     addAction(self, 1651, &onDpiKey);
     addAction(self, 1652, &onDpiTypedOk);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);

@@ -35,7 +35,7 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100020: "Show directions", 100021: "Like iDrive navigation (default)", 100022: "Shortly before the turn",
          100023: "In the last mile", 100024: "At any distance",   # Show directions page (state 27): row/title + choices
          100025: "Display density (DPI)", 100026: "+10 DPI", 100027: "-10 DPI", 100028: "+1 DPI", 100029: "-1 DPI",
-         100030: "Reset to default", 100031: "Type a value",   # Display density page (state 28): row/title, the four steps, reset
+         100030: "Reset to default", 100031: "Type a value", 100032: "+5 DPI", 100033: "-5 DPI",   # Display density page (state 28): row/title, the four steps, reset
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)

@@ -37,6 +37,8 @@
       <hmiAction id="1650" target="29"/>
       <raAction id="1651"/>
       <raAction id="1652"/>
+      <raAction id="1661"/>
+      <raAction id="1662"/>
       <raAction id="1543"/>
       <raAction id="1547"/>
       <raAction id="1548"/>
@@ -340,6 +342,8 @@
       <raDataModel id="1660" modelType="Richtext"/>
       <textIdModel id="1653" textId="100031"><synonyms/></textIdModel>
       <raDataModel id="1654"/>
+      <textIdModel id="1665" textId="100032"><synonyms/></textIdModel>
+      <textIdModel id="1666" textId="100033"><synonyms/></textIdModel>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -589,10 +593,12 @@
             </properties>
           </label>
           <button action="1650" id="1658" model="1653" text="Type a value"/>
-          <button action="1635" id="1640" model="1645" text="+10 DPI"/>
-          <button action="1636" id="1641" model="1646" text="-10 DPI"/>
           <button action="1637" id="1642" model="1647" text="+1 DPI"/>
+          <button action="1661" id="1663" model="1665" text="+5 DPI"/>
+          <button action="1635" id="1640" model="1645" text="+10 DPI"/>
           <button action="1638" id="1643" model="1648" text="-1 DPI"/>
+          <button action="1662" id="1664" model="1666" text="-5 DPI"/>
+          <button action="1636" id="1641" model="1646" text="-10 DPI"/>
           <button action="1639" id="1644" model="1649" text="Reset to default"/>
         </components>
       </hmiState>

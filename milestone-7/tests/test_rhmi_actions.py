@@ -103,7 +103,8 @@ assert main.find(f"models/raDataModel[@id='{value.get('model')}']") is not None
 assert f"kDpiValueModel = {value.get('model')};" in source
 rows = list(page.iter('button'))
 assert [(b.get('text'), handlers.get(b.get('action'), 'hmiAction')) for b in rows] == [
-    ('Type a value', 'hmiAction'), ('+10 DPI', 'onDpiStep<10>'), ('-10 DPI', 'onDpiStep<-10>'), ('+1 DPI', 'onDpiStep<1>'), ('-1 DPI', 'onDpiStep<-1>'),
+    ('Type a value', 'hmiAction'), ('+1 DPI', 'onDpiStep<1>'), ('+5 DPI', 'onDpiStep<5>'), ('+10 DPI', 'onDpiStep<10>'),
+    ('-1 DPI', 'onDpiStep<-1>'), ('-5 DPI', 'onDpiStep<-5>'), ('-10 DPI', 'onDpiStep<-10>'),
     ('Reset to default', 'onDpiReset')]
 for b in rows:
     assert english[text_models[b.get('model')]] == b.get('text')
