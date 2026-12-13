@@ -3500,18 +3500,27 @@ void statusRun(void* /*self*/) {
 
 void statusRunBody(bmw::PluginApp* app) {
     {
-        // Bench aid (IDEmu cannot move the focus with the knob yet): NBT_APP_OPEN=dpi | dpi-input in nbt-aad.env opens
-        // that page once, 20 s after the first status tick.
-        static uint32_t s_first = 0;
-        static bool s_done = false;
-        if (!s_done) {
+        // Bench aid (IDEmu cannot move the focus with the knob yet): NBT_APP_OPEN in nbt-aad.env opens a page:
+        // dpi | dpi-input | <event id>. Read 20 s after the first status tick; when the key is present it is re-read
+        // every 3 s and every new value opens again ("dpi#2" = dpi once more), so a bench run can walk the pages by
+        // editing the file. Without the key the file is read once.
+        static uint32_t s_first = 0, s_next = 0;
+        static bool s_off = false;
+        static char s_last[24] = "";
+        if (!s_off) {
             if (!s_first) s_first = nowMs() | 1u;
-            if ((uint32_t)(nowMs() - s_first) >= 20000u) {
-                s_done = true;
-                char w[16] = "";
-                if (envFileText("NBT_APP_OPEN", w, sizeof(w)) && w[0]) {
-                    const unsigned ev = !strcmp(w, "dpi-input") ? kEvDpiInput : !strcmp(w, "dpi") ? kEvDpiPage : 0;
-                    alog("NBT_APP_OPEN=%s -> event %u", w, ev);
+            if ((uint32_t)(nowMs() - s_first) >= 20000u && (int32_t)(nowMs() - s_next) >= 0) {
+                s_next = nowMs() + 3000u;
+                char w[24] = "";
+                if (!envFileText("NBT_APP_OPEN", w, sizeof(w))) {
+                    s_off = true;
+                } else if (w[0] && strcmp(w, s_last)) {
+                    snprintf(s_last, sizeof(s_last), "%s", w);
+                    char* hash = strchr(w, '#');
+                    if (hash) *hash = 0;
+                    const unsigned ev = !strcmp(w, "dpi-input") ? kEvDpiInput : !strcmp(w, "dpi") ? kEvDpiPage
+                                      : (unsigned)strtoul(w, NULL, 10);
+                    alog("NBT_APP_OPEN=%s -> event %u", s_last, ev);
                     if (ev) { showDpi(app); app->triggerEvent(ev); }
                 }
             }
