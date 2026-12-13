@@ -741,13 +741,15 @@ static void writeStatus(const char* state) {
         int wifi = nbt::kHintWifiOk;
         if (direct && s_statusFacts.wfd == 1 && g_wfdMissing == nbt::WFD_MISSING_SSID) wifi = nbt::kHintWifiNoSsid;
         else if (g_apCfgState == 0 || (direct && s_statusFacts.wfd == 0)) wifi = nbt::kHintWifiNone;
-        hint = nbt::statusHint(nbt::btRefusedRun(), monoSecs(), g_noJoinAt, g_btIdleSince, nbt::btPhoneConnState(), wifi);
+        hint = nbt::statusHint(nbt::btRefusedRun(), monoSecs(), g_noJoinAt, g_btIdleSince, nbt::btPhoneConnState(), wifi,
+                               nbt::btA2dpState());
     } else if (!strcmp(tok, "connecting"))
         hint = nbt::connectingHint(monoSecs(), g_noJoinAt);
     static const char* s_lastHint = "-";
     if (strcmp(hint, s_lastHint)) {
         printf("[Status] iDrive hint: %s (%s)\n", hint,
                !strcmp(hint, "coding") ? "the car keeps refusing the phone's Android Auto link: coding-requirements.md"
+               : !strcmp(hint, "btaudio") ? "the car keeps refusing the phone's Android Auto link while the phone has no Bluetooth audio link to it: turn on Bluetooth audio for the phone in iDrive (Audio), or delete and re-pair with Audio ticked"
                : !strcmp(hint, "nojoin") ? "the phone took the Wi-Fi details but never joined: forget the phone in the car, pair again"
                : !strcmp(hint, "bt") ? "phone on Bluetooth but no Android Auto link: forget the phone in the car, pair again"
                : !strcmp(hint, "nowifi") ? "no usable Wi-Fi network in the car (no CarPlay hotspot, no Wi-Fi Direct): use USB"

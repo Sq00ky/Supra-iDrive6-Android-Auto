@@ -161,7 +161,10 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 > **v1.9.115 / rhmiapp-92: the Android Auto row says what to fix, in order.** While waiting for a phone the row
 > picks the first that applies:
 > 1. "Car refused phone: see coding-requirements.md (GitHub)": 5 ServiceRequestErrors in a row (the car turning the
->    phone's Android Auto link down). Reset when the car accepts a link or a session starts.
+>    phone's Android Auto link down). Reset when the car accepts a link or a session starts. When the phone's service
+>    list, read at that moment, has no Bluetooth audio link to the car (`A2DP_SOURCE(0)`), the row says "Car refused
+>    phone: turn on Bluetooth audio (Audio)" instead and the log prints the same in one line: the car refuses the link
+>    while the phone's Audio is off, which is a phone/iDrive setting, not coding (#480).
 > 2. "Phone not on Wi-Fi: forget phone in car, pair again": the phone took the Wi-Fi details and has not connected
 >    20 s later (working phones connect within 14 s). Shown over "Connecting to the phone..." while it keeps retrying.
 >    "No Bluetooth link: forget phone in car, pair again": on Bluetooth for 90 s without opening the link.
