@@ -308,6 +308,7 @@ const unsigned    kTextAaCoding      = 338;
 const unsigned    kTextAaNoWifi      = 340;   // no usable Wi-Fi in the car: use USB (rhmiapp-91)
 const unsigned    kTextAaNoSsid      = 341;   // Wi-Fi Direct up, no group name: set it by hand (rhmiapp-91)
 const unsigned    kTextAaNoPhone     = 339;   // no phone connected over Bluetooth (rhmiapp-90)   // car keeps refusing the link (ServiceRequestError): coding
+const unsigned    kTextAaBtAudio     = 342;   // car refuses the link while the phone has no Bluetooth audio (#480)
 const unsigned    kTextStart      = 10;      // "Start Android Auto"
 const unsigned    kTextRowConnecting = 13;   // "Connecting..."
 const unsigned    kTextRowOpen    = 14;      // "Open Android Auto"
@@ -3629,7 +3630,7 @@ void statusRunBody(bmw::PluginApp* app) {
         // A hint (stuck on Bluetooth / Wi-Fi / refused by the car) comes before the network name.
         static const unsigned kWaitText[] = { kTextAaWaitUsb, kTextAaCoding, kTextAaNoJoin, kTextAaNoBt,
                                               kTextAaWaitWfdNet, kTextAaWaitCarplay, kTextAaWaitWfd, kTextAaUsbOnly,
-                                              kTextAaNoPhone, kTextAaNoWifi, kTextAaNoSsid };
+                                              kTextAaNoPhone, kTextAaNoWifi, kTextAaNoSsid, kTextAaBtAudio };
         statusText = kWaitText[nbt::waitingKind(usbAaOn(), net, hint, hasIni != 0, hasWfd != 0)];
     }
     unsigned want = statusText;                                          // the Media/Radio entry row

@@ -22,6 +22,12 @@ Computers are hard. I'm going to try to make this as easy as possible for folks 
 
 ### Known Limitations
 - AAIDrive cannot be running/installed
+- Bluetooth audio must be on for the phone: iDrive -> Mobile devices -> (the phone) -> **Audio** ticked. While the phone
+  has no Bluetooth audio link to the car, the car's Bluetooth manager turns Android Auto's Bluetooth link down and the
+  car sits on "Connecting" (nbt-aad logs `A2DP_SOURCE(0)`; #480)
+- Leave **Apps** unticked when you pair the phone (Phone and Audio are enough). With Apps ticked the BMW/MINI companion
+  app can take the same Bluetooth serial link Android Auto uses, and nbt-aad logs `this Bluetooth serial link is the
+  BMW/Toyota companion app (BCL), not Android Auto` (#463)
 - 3d Buildings in Google Maps may cause lag
 - Apple CarPlay currently required (we use it's WiFi network).
 

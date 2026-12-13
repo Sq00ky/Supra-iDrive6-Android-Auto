@@ -110,6 +110,7 @@ SRC_test_most_router       :=
 SRC_test_most_trace        := src/most/client.cpp src/most/trace.cpp tests/fake_dsi_client.cpp
 SRC_test_nbt_paths         :=
 SRC_test_status_hint       :=
+SRC_test_gap_services      :=
 SRC_test_neutral_resume    :=
 SRC_test_ric_list          :=
 SRC_test_ric_list_client   := src/cluster/ric_list_client.cpp
