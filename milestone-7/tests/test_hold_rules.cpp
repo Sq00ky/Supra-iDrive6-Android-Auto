@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test for rhmiapp/hold_rules.hpp: replays #400 (F30, NBTevo_Y24073J, v1.9.124) - a driving-mode change, iDrive's
-// mode display (context 1695) holds state 13's focus for ~8 s, "Show iDrive warnings" off.
+// mode display (context 1695) holds state 13's focus for ~8 s, "Show iDrive warnings" off - and #466 (F30,
+// NBTevo_Y24073J, v1.9.132, browser audio) - iDrive opens its Media/Radio screen 200-450 ms after nbt-aad asks for its
+// own audio source.
 #include "../rhmiapp/hold_rules.hpp"
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 
 using namespace nbt;
@@ -40,6 +43,35 @@ static Result replay(double changeAt, double focusLost, double focusBack, bool w
         case FL_REHOLD: ++r.reholds; break;
         case FL_CAR_ASIDE: case FL_WARN_ASIDE: if (r.asideAt < 0) r.asideAt = (int)(t * 10); return r;
         }
+    }
+    return r;
+}
+
+// #466, the status poll's "iDrive left state 13 for its own screen" branch (serviceHold): the first poll arms, the
+// second decides. From the reporter's log: 312.581 nbt-aad asks for its own Entertainment audio source
+// (audioconn -b 0x1d0), 312.795 iDrive opens Media/Radio (context 20), 312.810 state 13 loses the focus, 313.911
+// "car screen: iDrive left state 13 for its own screen with no driver input (vc 20): Android Auto steps aside".
+// withFix = false is the rule before the fix (no own-audio-source input). screenStaysUp = a car screen that only
+// happened to arrive then: event 52 does not close it.
+struct OwnSourceResult { int reholds; int asideAt; };
+
+static OwnSourceResult replayOwnSource(bool withFix, int screenLagMs, bool screenStaysUp) {
+    OwnSourceResult r = { 0, -1 };
+    const uint32_t buildMs = 312581;
+    const uint32_t screenMs = (uint32_t)((int32_t)buildMs + screenLagMs);
+    int polls = 0;
+    bool tried = false;
+    for (double t = 313.0; t < 340.0 && r.asideAt < 0; t += 1.0) {
+        if (r.reholds > 0 && !screenStaysUp) break;       // event 52 taken: iDrive is back on state 13
+        if (++polls < 2) continue;                        // s_carLeft: the 2nd poll decides
+        polls = 0;
+        // driverInputNow() is false here: overlay 1, no hard key, no driving-mode / DSC change.
+        OwnSourceScreenIn in;
+        in.known = true;
+        in.lagMs = (int32_t)(screenMs - buildMs);
+        in.tried = tried;
+        if (withFix && ownSourceScreen(in)) { ++r.reholds; tried = true; continue; }
+        r.asideAt = (int)(t * 10);
     }
     return r;
 }
@@ -92,6 +124,42 @@ int main() {
         in.carAside = false; in.warnings = false;
         assert(focusLossAction(in) == FL_REHOLD);
         printf("rules without a driving-mode change unchanged\n");
+    }
+    // 7. #466: a screen 214 ms after our own audio source build. Before the fix Android Auto stepped aside (the
+    //    driver's "Connected over Wi-Fi" after every Assistant answer); now state 13 goes back once and the car closes
+    //    the screen by itself.
+    {
+        OwnSourceResult old = replayOwnSource(false, 214, true);
+        assert(old.reholds == 0 && old.asideAt >= 0);
+        printf("#466 before the fix: stepped aside at %.1f s\n", old.asideAt / 10.0);
+        OwnSourceResult fix = replayOwnSource(true, 214, false);
+        assert(fix.reholds == 1 && fix.asideAt < 0);
+        printf("#466 with the fix: one event 52, no step-aside\n");
+        // 'Note' (1796) 133 ms after the build: the same answer, not a popup.
+        OwnSourceResult note = replayOwnSource(true, 133, false);
+        assert(note.reholds == 1 && note.asideAt < 0);
+        // iDrive reporting the screen a little before the recorded build time is clock jitter, not a car screen.
+        OwnSourceResult early = replayOwnSource(true, -400, false);
+        assert(early.reholds == 1 && early.asideAt < 0);
+        printf("#466 note / jitter OK\n");
+    }
+    // 8. #466: the screen is still there after event 52 - a car screen that only arrived then (#68: Check Control).
+    //    Re-held once, then the normal rules step aside, so a warning is never hidden for good.
+    {
+        OwnSourceResult stuck = replayOwnSource(true, 214, true);
+        assert(stuck.reholds == 1 && stuck.asideAt >= 0);
+        printf("#466 a screen that survives event 52: stepped aside at %.1f s after 1 re-hold\n", stuck.asideAt / 10.0);
+    }
+    // 9. #466: outside the window nothing changes - a screen long after the build (3 s) and one well before it (1 s).
+    {
+        OwnSourceResult late = replayOwnSource(true, 3000, true);
+        assert(late.reholds == 0 && late.asideAt >= 0);
+        OwnSourceResult before = replayOwnSource(true, -1000, true);
+        assert(before.reholds == 0 && before.asideAt >= 0);
+        // No build recorded (Bluetooth audio, older daemon): the old behaviour.
+        OwnSourceScreenIn none = { false, 0, false };
+        assert(!ownSourceScreen(none));
+        printf("#466 outside the window / no build: unchanged\n");
     }
     printf("[PASS] test_hold_rules\n");
     return 0;

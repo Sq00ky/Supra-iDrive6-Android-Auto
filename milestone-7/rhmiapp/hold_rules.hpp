@@ -11,6 +11,8 @@
 #ifndef NBT_HOLD_RULES_HPP
 #define NBT_HOLD_RULES_HPP
 
+#include <stdint.h>
+
 namespace nbt {
 
 static const int kDriveModeDisplayS = 15;   // driving-mode / DSC display: 2.6-8 s in the car logs, plus margin
@@ -37,6 +39,30 @@ inline FocusLossAction focusLossAction(const FocusLossIn& in) {
     if (in.carAside && !in.warnings) return FL_CAR_ASIDE;
     if (in.warnings) return FL_WARN_ASIDE;
     return FL_REHOLD;
+}
+
+// #466 (F30, NBTevo_Y24073J, v1.9.132, browser audio): nbt-aad asks for its own Entertainment audio source
+// ("audioconn -b 0x1d0") when music starts and again whenever the source is rebuilt - after every Assistant answer, and
+// on mic close while NBT_BROWSER_REFOCUS is on. On this car iDrive answers 200-450 ms later by opening its Media/Radio
+// screen (context 20 'LT_Button_1Row_1CheckLeft_1IconLeft', once 1796 'Note'), which takes state 13's focus; the status
+// poll then found iDrive on a screen with no driver input behind it and stepped aside, so the driver was left on
+// "Connected over Wi-Fi" after every voice command (and, in reverse, on an empty Android Auto menu with no camera).
+//
+// A screen that came up inside that window is iDrive's answer to our own request, not a car screen: put state 13 back
+// instead of stepping aside. Once per screen - if it is still there after event 52 the screen really is the car's
+// (a Check Control message that happened to arrive then, #68), and the normal rules decide on the next poll.
+static const int32_t kOwnSourceEarlyMs = 500;    // the screen reported up to this long before the recorded build time
+static const int32_t kOwnSourceLateMs  = 2000;   // car logs: 200-450 ms after the build (373 ms for 'Note' at 328.8)
+
+struct OwnSourceScreenIn {
+    bool known;      // a screen arrived and the daemon recorded an audio source build (state record field 6)
+    int32_t lagMs;   // screen time - build time, both on the app's nowMs() clock
+    bool tried;      // state 13 was already put back for this very screen
+};
+
+inline bool ownSourceScreen(const OwnSourceScreenIn& in) {
+    if (!in.known || in.tried) return false;
+    return in.lagMs >= -kOwnSourceEarlyMs && in.lagMs < kOwnSourceLateMs;
 }
 
 }  // namespace nbt
