@@ -92,6 +92,7 @@ SRC_test_lm_geometry       :=
 SRC_test_media_ack         :=
 SRC_test_media_msgs        :=
 SRC_test_media_state       :=
+SRC_test_mic_gain          := src/audio/mic_gain.cpp
 SRC_test_mfl               :=
 SRC_test_mmr_launch        :=
 SRC_test_mmr_pps           :=
