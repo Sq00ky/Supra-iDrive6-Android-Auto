@@ -61,17 +61,6 @@ inline SpellerEdit spellerApply(std::string& value, const std::string& key, size
     return SE_APPENDED;
 }
 
-// "Smaller ##........ Larger" style bar for a DPI between lo and hi: `cells` cells, `on` / `off` per cell.
-inline std::string spellerBar(int v, int lo, int hi, int cells, const char* on, const char* off) {
-    if (hi <= lo || cells <= 0) return std::string();
-    if (v < lo) v = lo;
-    if (v > hi) v = hi;
-    const int n = ((v - lo) * cells + (hi - lo) / 2) / (hi - lo);
-    std::string s;
-    for (int i = 0; i < cells; ++i) s += i < n ? on : off;
-    return s;
-}
-
 }  // namespace nbt
 
 #endif

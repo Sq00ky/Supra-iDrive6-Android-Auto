@@ -31,11 +31,6 @@ int main() {
     assert(nbt::spellerApply(v, "14", 3) == nbt::SE_APPENDED && v == "14");        // a whole number at once
     printf("edit OK\n");
 
-    assert(nbt::spellerBar(80, 80, 320, 10, "#", ".") == "..........");
-    assert(nbt::spellerBar(320, 80, 320, 10, "#", ".") == "##########");
-    assert(nbt::spellerBar(140, 80, 320, 10, "#", ".") == "###.......");             // 2.5 cells, rounded
-    assert(nbt::spellerBar(500, 80, 320, 4, "#", ".") == "####");
-    printf("bar OK\n");
     printf("[PASS] test_speller_input\n");
     return 0;
 }

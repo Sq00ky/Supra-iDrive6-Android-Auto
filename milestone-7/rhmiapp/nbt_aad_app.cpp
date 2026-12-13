@@ -479,7 +479,6 @@ const char* const kAnyDistFlag      = nbt::kNavAnyDistFlagName;
 // NBT_VID_DPI in nbt-aad.env wins. nbt-aad writes its default to vid-dpi-default for this page.
 const unsigned    kDpiState      = 28;
 const unsigned    kDpiValueModel = 1634;
-const unsigned    kDpiBarModel   = 1660;   // raDataModel Richtext: "Smaller ### Larger"
 const unsigned    kDpiInputState = 29;     // "Type a value": iDrive's speller (raActions 1651 key, 1652 OK)
 const unsigned    kDpiTypedModel = 1654;   // raDataModel: the typed value
 const unsigned    kEvDpiPage     = 1656;   // <focusEvent id="1656" target="28"/>
@@ -3338,14 +3337,7 @@ int dpiDefault() {                                       // what nbt-aad uses wi
 void showDpi(bmw::PluginApp* app) {
     char env[16], l[112];
     const int saved = dpiSaved(), def = dpiDefault();
-    {
-        // NBT_APP_DPI_BAR=ascii in nbt-aad.env: '#' / '-' cells, for a font without the block glyphs
-        char style[16] = "";
-        const bool ascii = envFileText("NBT_APP_DPI_BAR", style, sizeof(style)) && !strcmp(style, "ascii");
-        const std::string bar = nbt::spellerBar(saved > 0 ? saved : def, nbt::kVidDpiMin, nbt::kVidDpiMax, 12,
-                                                ascii ? "#" : "\xe2\x96\xae", ascii ? "-" : "\xe2\x96\xaf");
-        app->updateModel(kDpiBarModel, bmw::BasicString<char>(("Smaller " + bar + " Larger").c_str()));
-    }
+
     if (envFileText("NBT_VID_DPI", env, sizeof(env)) && env[0])
         snprintf(l, sizeof(l), "DPI %s - set by NBT_VID_DPI in nbt-aad.env (wins over this page)", env);
     else if (saved > 0 && saved != def)

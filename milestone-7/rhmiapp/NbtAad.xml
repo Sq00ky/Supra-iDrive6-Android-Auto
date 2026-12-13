@@ -338,8 +338,7 @@
       <textIdModel id="1647" textId="100028"><synonyms/></textIdModel>
       <textIdModel id="1648" textId="100029"><synonyms/></textIdModel>
       <textIdModel id="1649" textId="100030"><synonyms/></textIdModel>
-      <!-- 1660 = the DPI page's bar line; 1653 = "Type a value" (row + speller page title), 1654 = the typed value. -->
-      <raDataModel id="1660" modelType="Richtext"/>
+      <!-- 1653 = "Type a value" (row + speller page title), 1654 = the typed value. -->
       <textIdModel id="1653" textId="100031"><synonyms/></textIdModel>
       <raDataModel id="1654"/>
       <textIdModel id="1665" textId="100032"><synonyms/></textIdModel>
@@ -583,11 +582,6 @@
         </properties>
         <components>
           <label id="1633" model="1634" text="DPI">
-            <properties>
-              <property id="2" value="false"/>
-            </properties>
-          </label>
-          <label id="1659" model="1660" text="Smaller / Larger">
             <properties>
               <property id="2" value="false"/>
             </properties>
