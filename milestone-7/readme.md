@@ -26,6 +26,9 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 >   after a change still restarts nbt-aad once.
 > - Host-tested and built; the clock, card, menu and fonts ran on a J29 (84928a2); the skip fix, the 264 px art and
 >   the HUD arrow are not car-tested yet.
+> - **#466** (@araemo): iDrive opens its Media/Radio screen 200-450 ms after nbt-aad asks for its own audio source
+>   (`audioconn -b 0x1d0`, e.g. after every Assistant answer). That screen no longer makes Android Auto step aside -
+>   state 13 goes straight back. `NBT_AA_OWN_SOURCE=0` restores the old behaviour.
 >
 > **v1.9.131 / rhmiapp-106: the Android Auto map in the instrument cluster (and HUD).**
 > - **#232** (@ryseek): Google Maps' second map (the phone's cluster display) is decoded in hardware and shown in the
@@ -1158,6 +1161,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_CAR_GPS` | `0` | The car's GPS position to the phone (LOCATION sensor). See also `NBT_PHONE_GPS` / **Use Phone GPS** |
 | `NBT_AA_CAMERA_CTX` | `692,1023,835` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
 | `NBT_AA_CAR_KEEP` | `1013` | iDrive contexts that come up by themselves and go again, so Android Auto keeps the screen over them when nothing was pressed: iDrive goes straight back to Android Auto (at most 4 times in 10 s), instead of Android Auto stepping aside as for a camera or warning screen. 1013 is the `Bluetooth: <phone>` notice NBTevo_K shows each time the phone's Bluetooth SPP request completes (#426). A list replaces the default, `none` empties it. The radio pages an FM frequency switch raises (523, 1325, `LT_Button_Ent_*`, #234) are always kept. |
+| `NBT_AA_OWN_SOURCE` | on | IDrive's own screen right after nbt-aad asks for its audio source is not a car screen: when iDrive opens a screen (Media/Radio, context 20, or `Note`) within 2 s of the daemon's `audioconn -b` (state record field 6), Android Auto puts state 13 back once instead of stepping aside. Still up after that = a car screen, and it steps aside as usual. `0` = old behaviour (#466) |
 | `NBT_LCI_MEDIA` | native audio | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says (and even in native audio, where it is otherwise always on). On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Default: **on whenever native audio is active** (browser mode - the Settings row is hidden then, because in browser mode iDrive's own keys command the Bluetooth source and are lost), otherwise on only with the Settings checkbox or the flag file |
 | `NBT_PHONE_GPS` | `0` | Only matters when set: `1` = Use Phone GPS on, `0` = off, whatever the Settings checkbox says. On = no car GPS read, and no location / compass / GPS satellite / accelerometer sensors offered |
 | `NBT_CAR_SPEED` | `0` | The car's wheel speed to the phone (CAR_SPEED sensor) |

@@ -75,7 +75,8 @@
 #include "boot_guard.hpp"
 #include "overlay_watch.hpp"
 #include "speller_input.hpp"   // the DPI page's speller (host-tested)
-#include "hold_rules.hpp"     // focus loss under the driving-mode display (#400, host-tested)
+#include "hold_rules.hpp"     // focus loss under the driving-mode display (#400), iDrive's screen after our own
+                              // audio source (#466); both host-tested in tests/test_hold_rules.cpp
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
 #include "../src/nbt_env.hpp"       // navApproachMenuChoice: what the Show directions page shows = what nbt-aad applies
@@ -1468,6 +1469,12 @@ uint32_t g_radioPendingMs = 0;
 int g_radioPendingVc = 0;
 uint32_t g_keepSeenMs = 0;     // the last hmi.graphicalContext was a radio page / kept notice, at this time (0 = not)
 int g_keepSeenVc = 0;
+// The last iDrive screen that is not one of our states, with its own time: the warnings-off car-screen rules decide on
+// the status poll 2-3 s later and need to know when the screen came up (our own audio source build, #466).
+uint32_t g_screenMs = 0;
+int g_screenVc = 0;
+uint32_t g_ownTriedMs = 0;     // the screen state 13 was already put back for (#466); 0 = none
+int g_ownTriedVc = 0;
 
 // NBT_AA_CAR_KEEP (see nbt::KeepList): read once from nbt-aad.env.
 const nbt::KeepList& carKeep() {
@@ -1620,6 +1627,9 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     FILE* f = fopen(kGctxFile, "w");
     if (f) { fprintf(f, "vc %d\n%s\n", vc, text); fclose(f); }
     onCameraContext(vc, widget, title);
+    // Before the warnings-off early return below: the car-screen rule on the status poll needs the screen's own time
+    // to tell iDrive's answer to our own audio source build from a car screen (#466).
+    if (vc > 0 && vc < 50000) { g_screenMs = nowMs() ? nowMs() : 1; g_screenVc = vc; }
     // Fed to the overlay watch whether or not iDrive took our state 13 (on some units it never does - F31 bench
     // 2026-11-05 - so the old "popup widget while state 13 is visible" rule waited ~25 s for another path). The step-aside
     // itself is decided on the next status poll (>= 300 ms later), once a hard key's input has reached the state file.
@@ -1785,6 +1795,43 @@ void stepAsideForCar(const char* what) {
          what, ctx[0] ? ctx : "no graphicalContext yet");
 }
 
+// NBT_AA_OWN_SOURCE=0: iDrive's screen after our own audio source build is left to the usual rules again (#466).
+bool ownSourceReholdOn() {
+    static int v = -1;
+    if (v < 0) {
+        v = envFlagOn("NBT_AA_OWN_SOURCE", true) ? 1 : 0;
+        alog("iDrive's media screen after nbt-aad asks for its own audio source: %s",
+             v ? "Android Auto keeps the screen (NBT_AA_OWN_SOURCE default)"
+               : "left to the usual car-screen rules (NBT_AA_OWN_SOURCE=0)");
+    }
+    return v != 0;
+}
+
+// #466: on this car iDrive opens its Media/Radio screen (context 20 'LT_Button_1Row_1CheckLeft_1IconLeft', once 1796
+// 'Note') 200-450 ms after nbt-aad asks for its own Entertainment audio source ("audioconn -b 0x1d0") - at session
+// start and again after every Assistant answer (mic close with NBT_BROWSER_REFOCUS, or the source rebuilt when music
+// resumes). That screen takes state 13's focus, and the status poll below saw "iDrive on its own screen with no driver
+// input" and stepped aside: "Connected over Wi-Fi" after every voice command. It is our own doing, so put state 13
+// back once instead of stepping aside (the car closes it at once: 'hold: event 52 taken: iDrive screen 20 -> 50010
+// after 15 ms'). Still there after that = a car screen that only happened to arrive then (#68): the next poll's
+// normal rules decide. False = not that case.
+bool reholdOverOwnSource(bmw::PluginApp* app, const DaemonState& d) {
+    if (!ownSourceReholdOn() || d.pid <= 0 || !d.srcBuildMs || !g_screenMs) return false;
+    nbt::OwnSourceScreenIn in;
+    in.known = true;
+    in.lagMs = (int32_t)(g_screenMs - d.srcBuildMs);
+    in.tried = (g_ownTriedMs == g_screenMs && g_ownTriedVc == g_screenVc);
+    if (!nbt::ownSourceScreen(in)) return false;
+    g_ownTriedMs = g_screenMs;
+    g_ownTriedVc = g_screenVc;
+    char why[200];
+    snprintf(why, sizeof(why), "iDrive screen %d came up %d ms after nbt-aad asked for its own audio source: Android "
+             "Auto keeps the screen (#466)", g_screenVc, (int)in.lagMs);
+    g_holdTries = 0;                                 // fresh budget: a key burst may have used it up
+    fireHold(app, why);
+    return true;
+}
+
 // Show iDrive warnings: Android Auto steps aside for an iDrive screen until it closes (overlay_watch.hpp). Same order as
 // reverse / park assist: picture down at once, no re-hold of state 13 while it is up.
 void stepAsideForOverlay() {
@@ -1927,6 +1974,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
                 return;
             }
             if (act == nbt::FL_CAR_ASIDE) {
+                if (reholdOverOwnSource(app, d)) return;
                 if (reholdOverKeptPage()) return;
                 stepAsideForCar("took the focus");
                 return;
@@ -2010,6 +2058,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             s_carLeft = 0;
             s_carLeftInput = false;
             if (!input) {
+                if (reholdOverOwnSource(app, d)) return;
                 if (reholdOverKeptPage()) return;
                 stepAsideForCar("left state 13 for its own screen");
                 return;
