@@ -110,6 +110,9 @@ public:
     // timeout that left iDrive's old FM/station list on the wheel. Not fed (no C03 route) -> the old play-state
     // behaviour, unchanged. Any thread, never blocks.
     void setSourceOwned(bool owned);
+    // Forget the C03 source signal (session end): drop back to the play-state behaviour until the next C03, so one
+    // session's ownership does not carry into the next. Pairs with SourceTracker::reset() in main.
+    void clearSourceSignal();
     // One thumb-wheel event (15/02 C30): dir > 0 = up (cursor on Previous), < 0 = down (cursor on Next). With the
     // pop-up closed it opens a new list; while it is up only a cursor change is sent (C03 alone, same list id, as
     // iDrive does), and every event keeps the pop-up up.

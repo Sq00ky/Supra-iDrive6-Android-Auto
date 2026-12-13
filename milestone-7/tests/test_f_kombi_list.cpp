@@ -4,7 +4,7 @@
 // in the F30 capture of 2026-12-07 (most-spy-car round 2, list 02 and the cleared list 03), the client's Status opt-in,
 // and the worker end to end against the fake DsiClient: a wheel step sends C02 + C03 + C01, the timeout clears.
 #include "cluster/f_kombi_list.hpp"
-#include "car/source_watch.hpp"
+#include "car/source_tracker.hpp"
 #include "most/client.hpp"
 #include "fake_dsi_client.hpp"
 #include "most_fixture.hpp"
@@ -472,6 +472,14 @@ static void testSourceOwned() {
     list.wheelTurn(-1);
     usleep(200 * 1000);
     assert(messagesSent() == 9);                 // our AA pop-up opens again
+
+    // Session end: clearSourceSignal() drops the C03 signal so the pop-up falls back to play-state (no carry-over).
+    feedC03(list, fm, sizeof(fm));
+    assert(!list.handlesWheel());                // FM owns per the signal -> not ours
+    list.update("Song", FKombiList::kStatePlaying);
+    assert(!list.handlesWheel());                // signal still says not-owned, overriding the play state
+    list.clearSourceSignal();
+    assert(list.handlesWheel());                 // signal forgotten -> play-state fallback (playing) shows again
     list.stop();
 }
 
