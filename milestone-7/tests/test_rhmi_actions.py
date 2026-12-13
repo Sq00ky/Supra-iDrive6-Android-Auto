@@ -10,7 +10,7 @@ from zipfile import ZipFile
 root = Path(__file__).resolve().parents[1]
 source = (root / 'rhmiapp/nbt_aad_app.cpp').read_text()
 constants = dict(re.findall(r'const unsigned\s+(\w+)\s*=\s*(\d+)\s*;', source))
-registrations = re.findall(r'addAction\(self,\s*(\w+),\s*&([\w<>]+)\)', source)
+registrations = re.findall(r'addAction\(self,\s*(\w+),\s*&([\w<>-]+)\)', source)
 handlers = {}
 for action, callback in registrations:
     action = constants.get(action, action)
@@ -90,4 +90,37 @@ settings = next(s for s in main.find('hmiStates') if s.get('id') == '23')   # Se
 assert radio in list(settings.iter('checkbox')), 'radio tile checkbox is not on the Settings page'
 assert 'kRadioTileFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0], \
     'the radio tile flag is not in kSettingsFlags: leaving Settings would not restart nbt-aad'
+
+# Display density (DPI): a page of its own under Screen & controls, a value line and five rows.
+row = next(c for c in main.iter('button') if c.get('text') == 'Display density (DPI)')
+link = main.find(f"actions/hmiAction[@id='{row.get('action')}']")
+page = main.find(f"hmiStates/hmiState[@id='{link.get('target')}']")
+assert page.get('parentId') == '24' and page.get('textModel') == row.get('model')
+assert f"kDpiState      = {link.get('target')};" in source
+assert english[text_models[row.get('model')]] == row.get('text')
+value = page.find('components/label')
+assert main.find(f"models/raDataModel[@id='{value.get('model')}']") is not None
+assert f"kDpiValueModel = {value.get('model')};" in source
+rows = list(page.iter('button'))
+assert [(b.get('text'), handlers[b.get('action')]) for b in rows] == [
+    ('+10 DPI', 'onDpiStep<10>'), ('-10 DPI', 'onDpiStep<-10>'), ('+1 DPI', 'onDpiStep<1>'), ('-1 DPI', 'onDpiStep<-1>'),
+    ('Reset to default', 'onDpiReset')]
+for b in rows:
+    assert english[text_models[b.get('model')]] == b.get('text')
+assert 'self->addHandler(kDpiState, kHandlerFocus, dpiPage);' in source
+
+# Every Settings control restarts nbt-aad when Settings is left: each checkbox flag is in kSettingsFlags, and the
+# non-flag choices are compared in settingsBackOnMainPage. Leaving means our menu (state 10) or Android Auto (13).
+listed = source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0]
+toggled = set(re.findall(r'toggleFlagFile\((k\w+Flag)', source))
+assert toggled, 'no toggleFlagFile calls found'
+missing = sorted(f for f in toggled if f not in listed)
+assert not missing, ('checkbox flags that would not restart nbt-aad', missing)
+back = source.split('void settingsBackOnMainPage() {', 1)[1].split('\n}\n', 1)[0]
+for choice in ('readVehicleChoice()', 'clusterChoice()', 'favouriteDisabledPath()', 'navApproachChoice()',
+               'mapProfileNow()', 'dpiSaved()'):
+    assert choice in back, ('Settings choice not compared on the way out', choice)
+for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
+    body = source.split(focus, 1)[1].split('\n}\n', 1)[0]
+    assert 'settingsBackOnMainPage();' in body, ('Settings visit not closed in', focus)
 print('test_rhmi_actions: all passed')

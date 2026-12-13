@@ -34,6 +34,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100019: "Diagnostics",   # 100015-100019 = the five Settings submenu rows / page titles (rhmiapp-107)
          100020: "Show directions", 100021: "Like iDrive navigation (default)", 100022: "Shortly before the turn",
          100023: "In the last mile", 100024: "At any distance",   # Show directions page (state 27): row/title + choices
+         100025: "Display density (DPI)", 100026: "+10 DPI", 100027: "-10 DPI", 100028: "+1 DPI", 100029: "-1 DPI",
+         100030: "Reset to default",   # Display density page (state 28): row/title, the four steps, reset
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -304,6 +306,18 @@ NAV_APPROACH_TEXTS = {
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in NAV_APPROACH_TEXTS.items():
+        LANG_TEXTS[_lang][_id] = _row[_i]
+# Display density page (state 28): its title and the reset row (the step rows are numbers). Same order as SUBMENU_TEXTS.
+DPI_TEXTS = {
+    100025: ("Anzeigedichte (DPI)", "Densidad de pantalla (DPI)", "Densite d'affichage (DPI)", "Densita schermo (DPI)",
+             "Densidade de ecra (DPI)", "Плотность экрана (DPI)", "Gestosc ekranu (DPI)", "Kepernyo suruseg (DPI)",
+             "Ekran yogunlugu (DPI)"),
+    100030: ("Auf Standard zuruecksetzen", "Restablecer valor predeterminado", "Valeur par defaut", "Ripristina predefinito",
+             "Repor predefinicao", "Сбросить по умолчанию", "Przywroc domyslne", "Alapertek visszaallitasa",
+             "Varsayilana sifirla"),
+}
+for _i, _lang in enumerate(SUBMENU_LANGS):
+    for _id, _row in DPI_TEXTS.items():
         LANG_TEXTS[_lang][_id] = _row[_i]
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",

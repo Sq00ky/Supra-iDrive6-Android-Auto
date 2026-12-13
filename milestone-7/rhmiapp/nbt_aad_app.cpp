@@ -468,6 +468,12 @@ const char* const kNavApproachValues[] = { "idrive", "time", "distance", "off" }
 const unsigned    kNavApproachModels[] = { 1618, 1619, 1620, 1621 };
 const int         kNavApproachCount = sizeof(kNavApproachValues) / sizeof(kNavApproachValues[0]);
 const char* const kAnyDistFlag      = nbt::kNavAnyDistFlagName;
+// "Display density (DPI)" page (state 28, from Screen & controls by hmiAction 1630): the DPI the phone draws Android
+// Auto at. Actions 1635..1638 step it by +10 / -10 / +1 / -1, 1639 resets it; model 1634 shows the value. The number
+// is the data dir file vid-dpi (nbt_env.hpp kVidDpiFileName), read by nbt-aad when it connects (sdr_builder.cpp);
+// NBT_VID_DPI in nbt-aad.env wins. nbt-aad writes its default to vid-dpi-default for this page.
+const unsigned    kDpiState      = 28;
+const unsigned    kDpiValueModel = 1634;
 // "Song title in gauge cluster", off by default: <checkbox action="470" id="473" model="471" textModel="472">. Flag
 // read by nbt-aad once a second (kombi_nav, cluster/nav_core.hpp mediaEnabledNow()): the song the phone plays is
 // the cluster's idle text (the 6WA's street line) while no turn is up. NBT_KOMBI_MEDIA in nbt-aad.env wins.
@@ -1652,6 +1658,7 @@ bool hideOnHardKey() {
 
 void fireHold(bmw::PluginApp* app, const char* why);
 DaemonState readDaemonState(bool fresh);
+void settingsBackOnMainPage();
 
 bool onAaFocus(void*, const bmw::Parcel& p) {
     bool f = false;
@@ -1662,6 +1669,7 @@ bool onAaFocus(void*, const bmw::Parcel& p) {
     // iDrive is on our blank state again. The overlay watch only learns that here (hmi.graphicalContext reports state 13
     // as GFXIDENTIFIER_INVALID 50002), so the same iDrive screen opened again counts as a new one.
     if (f) g_ow.onOwnState(nbt::OverlayWatch::kAaState, nowMs());
+    if (f) settingsBackOnMainPage();                     // Android Auto chosen straight from Settings: restart now too
     if (!f && g_radioPendingMs) {                        // radio page just before this focus loss (onRadioPage)
         const bool recent = (uint32_t)(nowMs() - g_radioPendingMs) < 1000u;
         g_radioPendingMs = 0;
@@ -3307,6 +3315,57 @@ bool onNavApproachFocus(void*, const bmw::Parcel& p) {
     return true;
 }
 
+// ---- Display density (DPI) page ----
+int dpiSaved() {                                         // the page's number, 0 = none (nbt-aad's default)
+    char v[16];
+    return nbt::flagText(nbt::kVidDpiFileName, v, sizeof(v)) ? nbt::vidDpiParse(v) : 0;
+}
+int dpiDefault() {                                       // what nbt-aad uses without the page (it writes it), else 140
+    char v[16];
+    const int d = nbt::flagText(nbt::kVidDpiDefaultFileName, v, sizeof(v)) ? atoi(v) : 0;
+    return d > 0 ? d : nbt::vidDpiDefault(1280, false);
+}
+void showDpi(bmw::PluginApp* app) {
+    char env[16], l[112];
+    const int saved = dpiSaved(), def = dpiDefault();
+    if (envFileText("NBT_VID_DPI", env, sizeof(env)) && env[0])
+        snprintf(l, sizeof(l), "DPI %s - set by NBT_VID_DPI in nbt-aad.env (wins over this page)", env);
+    else if (saved > 0 && saved != def)
+        snprintf(l, sizeof(l), "DPI %d (default %d)", saved, def);
+    else
+        snprintf(l, sizeof(l), "DPI %d (default)", saved > 0 ? saved : def);
+    app->updateModel(kDpiValueModel, bmw::BasicString<char>(l));
+}
+template <int Step>
+bool onDpiStep(void*, const bmw::Parcel&) {
+    const int v = nbt::vidDpiStep(dpiSaved(), dpiDefault(), Step);
+    const nbt::FilePath file = nbt::dataFile(nbt::kVidDpiFileName);
+    nbt::makeDataDir();
+    FILE* f = fopen(file.c_str(), "w");
+    if (!f) {
+        alog("dpi: cannot write %s (errno %d)", file.c_str(), errno);
+    } else {
+        fprintf(f, "%d\n", v);
+        fclose(f);
+        alog("dpi: %+d -> %d (applies when Settings is left: nbt-aad restarts; NBT_VID_DPI in nbt-aad.env wins)", Step, v);
+    }
+    if (g_app) showDpi(g_app);
+    return true;
+}
+bool onDpiReset(void*, const bmw::Parcel&) {
+    const nbt::FilePath file = nbt::dataFile(nbt::kVidDpiFileName);
+    if (fileExists(file.c_str()) && unlink(file.c_str()) != 0) alog("dpi: cannot remove %s (errno %d)", file.c_str(), errno);
+    else alog("dpi: back to nbt-aad's default (%d)", dpiDefault());
+    if (g_app) showDpi(g_app);
+    return true;
+}
+bool onDpiFocus(void*, const bmw::Parcel& p) {
+    bool focused = false;
+    p.readBool(focused);
+    if (focused && g_app) showDpi(g_app);
+    return true;
+}
+
 // Copy the printable run that follows `mark` in a file (the daemon exports "NBT-AAD-VERSION=<build>").
 bool scanFileFor(const char* path, const char* mark, char* out, size_t n) {
     if (!n) return false;
@@ -3576,10 +3635,12 @@ const char* const kSettingsFlags[] = {
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
     kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
+    kKombiClockFlag, kKombiCardFlag, kKombiCardSquareFlag,   // Cluster panel / Media card style: restart too
 };
-// Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus four choices
+// Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus the choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar,
-// Show directions.
+// Show directions, cluster map profile, display density (DPI). tests/test_rhmi_actions.py checks that every
+// checkbox flag is listed. "The way out" is iDrive back on our menu (state 10) or on Android Auto (state 13).
 const size_t kSettingsFlagCount = sizeof(kSettingsFlags) / sizeof(kSettingsFlags[0]);
 bool settingFlagSet(const char* name) { return nbt::flagSet(name); }
 std::string g_setSnap;
@@ -3589,6 +3650,15 @@ time_t g_setSnapTime = 0;
 int g_clusterAtEntry = -1;
 bool g_favOffAtEntry = false;
 int g_navApproachAtEntry = 0;
+int g_dpiAtEntry = 0;
+int g_mapAtEntry = -1;
+int mapProfileNow() {
+#ifdef NBT_CLUSTER_VIDEO
+    return (int)aa_cluster::map_setting();
+#else
+    return -1;
+#endif
+}
 
 void settingsPageEntered() {
     if (g_setSnapPending) return;                        // keep the snapshot of the first visit since the last check
@@ -3597,6 +3667,8 @@ void settingsPageEntered() {
     g_clusterAtEntry = clusterChoice();
     g_favOffAtEntry = fileExists(nbt::favouriteDisabledPath().c_str());
     g_navApproachAtEntry = navApproachChoice();
+    g_dpiAtEntry = dpiSaved();
+    g_mapAtEntry = mapProfileNow();
     g_setSnapPending = true;
     g_setSnapTime = time(NULL);
 }
@@ -3627,6 +3699,20 @@ void settingsBackOnMainPage() {
         if (!diff.empty()) diff += ", ";
         diff += std::string("show directions ") + kNavApproachValues[g_navApproachAtEntry] + " -> " +
                 kNavApproachValues[navApproachNow];
+    }
+    const int mapNow = mapProfileNow();
+    if (mapNow != g_mapAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        char b[48];
+        snprintf(b, sizeof(b), "cluster map profile %d -> %d", g_mapAtEntry, mapNow);
+        diff += b;
+    }
+    const int dpiNow = dpiSaved();
+    if (dpiNow != g_dpiAtEntry) {
+        if (!diff.empty()) diff += ", ";
+        char b[48];
+        snprintf(b, sizeof(b), "DPI %d -> %d", g_dpiAtEntry, dpiNow);   // 0 = nbt-aad's default
+        diff += b;
     }
     DaemonState d = readDaemonState();
     nbt::SettingsRestart r = nbt::settingsRestartDecide(
@@ -3753,6 +3839,7 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
         showFavouriteBar(app);
         showDriveMode(app);
         showWarnings(app);
+        showDpi(app);
         break;
     case kSettingsClusterState:   // Cluster & HUD
         showKombiNav(app);
@@ -3886,6 +3973,11 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 1615, &onNavApproachPick<1>);
     addAction(self, 1616, &onNavApproachPick<2>);
     addAction(self, 1617, &onNavApproachPick<3>);
+    addAction(self, 1635, &onDpiStep<10>);
+    addAction(self, 1636, &onDpiStep<-10>);
+    addAction(self, 1637, &onDpiStep<1>);
+    addAction(self, 1638, &onDpiStep<-1>);
+    addAction(self, 1639, &onDpiReset);
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActKombiClock, &onKombiClockToggle);
     addAction(self, kActKombiCard, &onKombiCardToggle);
@@ -3947,6 +4039,10 @@ bool appOnInit(bmw::PluginApp* self) {
         navApproach.object = self;
         navApproach.stub = &onNavApproachFocus;
         self->addHandler(kNavApproachState, kHandlerFocus, navApproach);
+        bmw::ActionDelegate dpiPage;
+        dpiPage.object = self;
+        dpiPage.stub = &onDpiFocus;
+        self->addHandler(kDpiState, kHandlerFocus, dpiPage);
         bmw::ActionDelegate vp;                          // Version page: fill the two labels when shown
         vp.object = self;
         vp.stub = &onVersionFocus;

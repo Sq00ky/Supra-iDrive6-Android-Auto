@@ -28,6 +28,12 @@
       <raAction id="1615"/>
       <raAction id="1616"/>
       <raAction id="1617"/>
+      <hmiAction id="1630" target="28"/>
+      <raAction id="1635"/>
+      <raAction id="1636"/>
+      <raAction id="1637"/>
+      <raAction id="1638"/>
+      <raAction id="1639"/>
       <raAction id="1543"/>
       <raAction id="1547"/>
       <raAction id="1548"/>
@@ -318,6 +324,15 @@
       <textIdModel id="1623" textId="100022"><synonyms/></textIdModel>
       <textIdModel id="1624" textId="100023"><synonyms/></textIdModel>
       <textIdModel id="1625" textId="100024"><synonyms/></textIdModel>
+      <!-- Display density (DPI) page (state 28, from Screen & controls): the DPI the phone draws Android Auto at
+           (data dir file vid-dpi; NBT_VID_DPI in nbt-aad.env wins). 1634 = the current value line. -->
+      <textIdModel id="1632" textId="100025"><synonyms/></textIdModel>
+      <raDataModel id="1634" modelType="Richtext"/>
+      <textIdModel id="1645" textId="100026"><synonyms/></textIdModel>
+      <textIdModel id="1646" textId="100027"><synonyms/></textIdModel>
+      <textIdModel id="1647" textId="100028"><synonyms/></textIdModel>
+      <textIdModel id="1648" textId="100029"><synonyms/></textIdModel>
+      <textIdModel id="1649" textId="100030"><synonyms/></textIdModel>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -505,6 +520,7 @@
           <checkbox action="248" id="249" model="250" text="Disable Favorites Bar"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
+          <button action="1630" id="1631" model="1632" text="Display density (DPI)"/>
         </components>
       </hmiState>
       <hmiState id="25" parentId="14" text="Cluster &amp; HUD" textModel="1603">
@@ -544,6 +560,25 @@
           <radiobutton action="1615" id="1627" model="1619" text="Shortly before the turn" textModel="1623"/>
           <radiobutton action="1616" id="1628" model="1620" text="In the last mile" textModel="1624"/>
           <radiobutton action="1617" id="1629" model="1621" text="At any distance" textModel="1625"/>
+        </components>
+      </hmiState>
+      <!-- Display density (DPI), from Screen & controls. Appended after every existing state (plugin state ids are
+           50000 + XML order). -->
+      <hmiState id="28" parentId="24" text="Display density (DPI)" textModel="1632">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1633" model="1634" text="DPI">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <button action="1635" id="1640" model="1645" text="+10 DPI"/>
+          <button action="1636" id="1641" model="1646" text="-10 DPI"/>
+          <button action="1637" id="1642" model="1647" text="+1 DPI"/>
+          <button action="1638" id="1643" model="1648" text="-1 DPI"/>
+          <button action="1639" id="1644" model="1649" text="Reset to default"/>
         </components>
       </hmiState>
     </hmiStates>

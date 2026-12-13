@@ -300,6 +300,42 @@ inline const char* navApproachMenuChoice(const char* envApproach, const char* en
     return anyDistFlag ? "off" : NULL;
 }
 
+// Settings > Screen & controls > Display density (DPI): the DPI the phone draws Android Auto at, one number in the data
+// dir file vid-dpi (no file = nbt-aad's default). NBT_VID_DPI in nbt-aad.env beats it (0 there = the phone's own DPI).
+// nbt-aad writes the default it would use (canvas width, MINI round panel) to vid-dpi-default so the page can show it.
+// Pure so tests/test_vid_dpi.cpp covers parsing, stepping and the precedence.
+static const char* const kVidDpiFileName = "vid-dpi";
+static const char* const kVidDpiDefaultFileName = "vid-dpi-default";
+static const int kVidDpiMin = 80;
+static const int kVidDpiMax = 320;
+// A DPI as the page saves it: digits only, within kVidDpiMin..kVidDpiMax. 0 = none / not valid.
+inline int vidDpiParse(const char* s) {
+    if (!s) return 0;
+    while (*s == ' ') ++s;
+    if (*s < '0' || *s > '9') return 0;
+    long v = 0;
+    for (; *s >= '0' && *s <= '9'; ++s) { v = v * 10 + (*s - '0'); if (v > 100000) return 0; }
+    while (*s == ' ' || *s == '\n' || *s == '\r') ++s;
+    if (*s) return 0;
+    return v >= kVidDpiMin && v <= kVidDpiMax ? (int)v : 0;
+}
+// nbt-aad's own default: 140 (152 on the MINI round panel) at the 1280-wide canvas, scaled with the canvas width.
+inline int vidDpiDefault(int canvasWidth, bool miniRound) { return ((miniRound ? 152 : 140) * canvasWidth + 640) / 1280; }
+// One press of a step row: from the saved value (or the default when none), kept within the range.
+inline int vidDpiStep(int saved, int def, int step) {
+    int v = (saved > 0 ? saved : def) + step;
+    return v < kVidDpiMin ? kVidDpiMin : (v > kVidDpiMax ? kVidDpiMax : v);
+}
+// The DPI nbt-aad uses: NBT_VID_DPI when set (<= 0 = keep the phone's, returned as 0), else the page's file, else the
+// default. *from says which ("env", "settings", "default") for the log.
+inline int vidDpiChoose(const char* envValue, const char* fileText, int def, const char** from) {
+    if (envValue && *envValue) { if (from) *from = "env"; int v = atoi(envValue); return v > 0 ? v : 0; }
+    const int f = vidDpiParse(fileText);
+    if (f > 0) { if (from) *from = "settings"; return f; }
+    if (from) *from = "default";
+    return def;
+}
+
 // "Disable logging (performance test)": silence both sides. NBT_NO_LOG wins over the checkbox, as with every
 // other setting. Pure so the host tests cover the precedence.
 static const char* const kNoLogFlagName = "no-log";
