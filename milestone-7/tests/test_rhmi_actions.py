@@ -57,6 +57,16 @@ for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
     assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 
+profiles = next(s for s in main.find('hmiStates') if s.get('id') == '54')
+street_scroll = next(c for c in profiles.iter('checkbox') if c.get('text') == 'Scroll long street names')
+assert street_scroll.find("properties/property[@id='3']").get('value') == 'false'
+assert handlers[street_scroll.get('action')] == 'on6wbStreetScrollToggle'
+wb_hud = next(c for c in profiles.iter('button') if c.get('text') == '6WB windscreen HUD')
+assert wb_hud.find("properties/property[@id='3']").get('value') == 'false'
+wb_hud_page = next(s for s in main.find('hmiStates') if s.get('id') == '55')
+assert wb_hud_page.get('parentId') == '54'
+assert [handlers[c.get('action')] for c in wb_hud_page.iter('radiobutton')] == [
+    'on6wbHudPick<0>', 'on6wbHudPick<1>', 'on6wbHudPick<2>', 'on6wbHudPick<3>']
 # The radio tile checkbox is opt-in: it must exist on the Settings > Audio page, be wired to its own handler and restart
 # nbt-aad on the way out like every other Settings control.
 radio = next(c for c in main.iter('checkbox') if c.get('text') == 'Show iDrive radio in Android Auto')
