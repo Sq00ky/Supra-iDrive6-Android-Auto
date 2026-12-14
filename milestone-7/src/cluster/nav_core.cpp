@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "cluster/nav_core.hpp"
 #include "cluster/clock_line.hpp"
+#include "cluster/mini_oem_display.hpp"
 #ifdef NBT_CLUSTER_VIDEO
 #include "cluster/video/bridge.hpp"
 #endif
@@ -640,7 +641,48 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         stopHint_ = "a call failed, or this cluster is not laid out like the selected HUD profile: see the [HudTerm] lines";
         return true;
     }
-    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30): cluster arrows disabled\n", id);
+    if (!strcmp(id, "6wb-mini")) {
+        // MINI digital cluster (6WB, F60): the factory navigation's own drawing (cluster/mini_oem_display.hpp)
+        if (!most) {
+            printf("[KombiNav] NBT_CLUSTER=%s: no MOST client to send through: cluster arrows disabled\n", id);
+            return false;
+        }
+        const char* h = getenv("NBT_HUDTERM");
+        shadow_ = h && *h && strcmp(h, "on") != 0;
+        if (shadow_ && strcmp(h, "log") != 0)
+            printf("[KombiNav] NBT_HUDTERM=%s unknown (log, on): shadow mode, nothing is sent\n", h);
+        const hudterm::HudProfile& p = hudterm::kMiniOem;
+        hudterm::Config c;
+        c.handles = hudterm::handlesOf(p);
+        c.handles.allow(7);
+        c.handles.allow(8);
+        c.navFrame = p.frame;
+        c.nativeBars = false;
+        c.logBatches = !shadow_;
+        c.maxBatch = hudterm::kOptInMaxBatch;
+        c.measureHandle = 0;
+        c.maxInFlight = 64;     // answers come in bursts seconds apart (11 Dec drive): calls must not wait for them
+        c.doneWhenSent = true;
+        c.txType = 4;   // the MINI 6WB answers ErrorAck 0x41 to type 0 (issue #176, tx4)
+        c.barHandle = hudterm::kMiniOem.distanceBar;   // a refused bar must not stop the arrows
+        // st1ng (issue #176): the head unit's MOST stack sends type-4 calls on its own timer (answers 3 s or more apart
+        // in the 11 Dec drive); a packetizer flush after each batch sends them at once. NBT_HUD_FLUSH=0 turns it off.
+        const char* fl = getenv("NBT_HUD_FLUSH");
+        c.packetizerFlush = !(fl && !strcmp(fl, "0"));
+        printf("[KombiNav] 6wb-mini: packetizer flush after each batch %s (NBT_HUD_FLUSH=0 turns it off)\n",
+               c.packetizerFlush ? "on" : "off");
+        settings_.hud_bar = true;
+        terminal_ = new hudterm::HudTerminal(c);   // never deleted before exit once attached: the client calls it
+        if (!most->requireConsumer("HUDTerminal", terminal_->attach(*most, !shadow_) && terminal_->start())) {
+            printf("[KombiNav] cannot attach the HUDTerminal to the MOST client: cluster arrows disabled\n");
+            return false;
+        }
+        display_ = new MiniOemDisplay(*terminal_, shadow_);
+        target_ = "HUDTerminal 82/00 on MOST (MINI factory look)";
+        stopHint_ = "a call failed, or this cluster is not laid out like the MINI 6WB: see the [HudTerm] lines";
+        return true;
+    }
+    printf("[KombiNav] NBT_CLUSTER=%s unknown (j29, g30, 6wa, 6wa-f15, 6wa-f30, 6wb-mini): cluster arrows disabled\n", id);
     return false;
 }
 

@@ -58,7 +58,8 @@ Core::Core(const Config& cfg)
       haveMovedTo_(false), compactSize_(false), proofPending_(false), currentNative_(false), ownFrameOn_(false),
       barsHidden_(false), sendingRestore_(false), frameOffSeen_(false), sendingHide_(false), restoreDue_(false),
       nativeGeneration_(0),
-      textRefusals_(0), lastRefusedText_(0) {
+      textRefusals_(0), lastRefusedText_(0), flushDue_(false), flushFkt_(0), flushOff_(false), lastWasFlush_(false),
+      sentFlushFkt_(0), sentFlushMs_(0) {
     if (cfg_.maxInFlight == 0) cfg_.maxInFlight = 1;
     memset(&stats_, 0, sizeof(stats_));
 }
@@ -379,8 +380,38 @@ bool Core::merge(Batch& into, const Batch& b) {
     return true;
 }
 
+// The packetizer flush (Config::packetizerFlush): the head unit library's CHBLogFuncBase::sendPacketizerFlush, as st1ng
+// read it: the last call's function, transmission type 4, TXControl 0x100, OpType Status, no data.
+bool Core::buildFlush(most::Msg& out) {
+    if (!isRingNode(host_)) return false;
+    out.txType = 4;
+    out.varTag = 1;
+    out.varVal = 0x100;
+    out.dst = host_;
+    out.src = 0;
+    out.fblock = kFBlock;
+    out.inst = kInst;
+    out.fkt = flushFkt_;
+    out.opType = most::kOpStatus;
+    out.hdrTag = tag_;
+    out.data.clear();
+    return true;
+}
+
 bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (native) *native = false;
+    lastWasFlush_ = false;
+    if (flushDue_) {                            // right after the last call of a batch, before anything else
+        flushDue_ = false;
+        if (!flushOff_ && buildFlush(out)) {
+            ++tag_;
+            ++stats_.flushes;
+            lastWasFlush_ = true;
+            sentFlushFkt_ = flushFkt_;
+            sentFlushMs_ = now;
+            return true;
+        }
+    }
     // A restore we owe (a frame-off, a detach, stop()) is the one batch that also goes out while the terminal is not
     // ready. It never displaces drawing or the buffer measurement, is never waited for, and a refused send is not a
     // failure (#346 review).
@@ -394,6 +425,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (status_ == kReady && !restoring && cfg_.measureHandle && measureDue_ && !measureInFlight_) {
         Call mc(kGetSize, getSize(cfg_.measureHandle));
         if (buildCall(host_, mc, tag_, cfg_.handles, out)) {
+            out.txType = cfg_.txType;
             ++tag_;
             measureDue_ = false;
             measureInFlight_ = true;
@@ -401,6 +433,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
             measureSentMs_ = now;
             recent_.add(kGetSize, cfg_.measureHandle, now);
             ++stats_.calls;
+            if (cfg_.packetizerFlush && cfg_.txType == 4) { flushDue_ = true; flushFkt_ = kGetSize; }
             return true;
         }
         measureDue_ = false;                   // cannot build (host or handle): keep the defaults
@@ -410,6 +443,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
         finishIfDone(now);
     }
     if (!haveCurrent_ || nextCall_ >= current_.calls.size()) {
+        if (cfg_.doneWhenSent && haveCurrent_ && !current_.calls.empty()) finishIfDone(now);   // sent = done
         // Nothing else to send: the restore owed, last (the measurement above goes first).
         if (status_ == kReady && restoreDue_ && installNativeRestore()) {
             // its two calls go out below
@@ -423,6 +457,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
         fail("a queued call no longer builds", now);
         return false;
     }
+    out.txType = cfg_.txType;
     if (nextCall_ == 0) batchStartMs_ = now;
     ++tag_;
     ++nextCall_;
@@ -435,10 +470,17 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (!currentNative_) recent_.add(c.fkt, f.handle, now);
     if (native) *native = currentNative_;
     ++stats_.calls;
+    if (cfg_.packetizerFlush && cfg_.txType == 4 && nextCall_ >= current_.calls.size()) { flushDue_ = true; flushFkt_ = c.fkt; }
     return true;
 }
 
 void Core::sendFailed(uint32_t now) {
+    if (lastWasFlush_) {                        // only the flush was not sent: no more flushes, the terminal goes on
+        lastWasFlush_ = false;
+        flushOff_ = true;
+        printf("[HudTerm] the MOST client did not send the packetizer flush: flushes off\n");
+        return;
+    }
     if (sendingRestore_) {                      // a restore the client refused: give up on it, never fail the terminal
         currentNative_ = false;
         sendingRestore_ = false;
@@ -450,11 +492,14 @@ void Core::sendFailed(uint32_t now) {
 }
 
 void Core::finishIfDone(uint32_t now) {
-    if (!haveCurrent_ || nextCall_ < current_.calls.size() || !inFlight_.empty()) return;
+    if (!haveCurrent_ || nextCall_ < current_.calls.size()) return;
+    // doneWhenSent: a drawing batch is done once sent, its answers are still matched as they come; the native hides and
+    // the restore keep waiting for theirs
+    if ((!cfg_.doneWhenSent || currentNative_ || sendingRestore_) && !inFlight_.empty()) return;
     ++stats_.batchesDone;
     if (cfg_.logBatches)
-        printf("[HudTerm] batch '%s': %u calls answered in %u ms\n", current_.label.c_str(),
-               (unsigned)current_.calls.size(), now - batchStartMs_);
+        printf("[HudTerm] batch '%s': %u calls %s in %u ms\n", current_.label.c_str(),
+               (unsigned)current_.calls.size(), cfg_.doneWhenSent ? "sent now" : "answered", now - batchStartMs_);
     const bool wasRestore = sendingRestore_;
     sendingHide_ = false;
     bool wantsBars = !currentNative_ && !wasRestore && wantsNativeBars();
@@ -542,6 +587,18 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
     size_t i = 0;
     while (i < inFlight_.size() && !(inFlight_[i].fkt == m.fkt && (!byHandle || inFlight_[i].handle == h))) ++i;
     bool matched = i < inFlight_.size();
+    // A refusal of the packetizer flush, to the function of a flush of the last 60 s: an Error, an error without a
+    // handle (every call of ours has one), or one that matches no call in flight. Flushes off, the terminal goes on. An
+    // Error to a call of ours with that function is taken for the flush's too; that call then times out and still
+    // fails the terminal.
+    if (error && stats_.flushes && m.fkt == sentFlushFkt_ && now - sentFlushMs_ < 60000 &&
+        (m.op == most::kOpError || !byHandle || !matched)) {
+        flushOff_ = true;
+        flushDue_ = false;
+        printf("[HudTerm] %s(%X) to %03X %s after the packetizer flush: taken for the flush's, flushes off\n",
+               most::opName(m.op), m.op, m.fkt, fktName(m.fkt));
+        return;
+    }
     if (matched) {
         if (now - inFlight_[i].sentMs > cfg_.copyMs) ++stats_.slow;
         inFlight_.erase(inFlight_.begin() + i);
@@ -566,9 +623,10 @@ void Core::onAnswer(const most::View& m, uint32_t now) {
                          matched ? "" : " (matches no call in flight)");
         for (size_t k = 0; k < m.len && k < 12 && n < (int)sizeof(why) - 4; ++k)
             n += snprintf(why + n, sizeof(why) - n, " %02x", m.data[k]);
-        if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue)) {
+        if (matched && (m.fkt == kTextareaSetText || m.fkt == kPotentiometerSetValue ||
+                        (m.fkt == kSetVisibility && cfg_.barHandle && byHandle && h == cfg_.barHandle))) {
             printf("[HudTerm] %s: %s refused, guidance kept\n", why,
-                   m.fkt == kTextareaSetText ? "text" : "distance bar");
+                   m.fkt == kTextareaSetText ? "text" : m.fkt == kSetVisibility ? "distance bar visibility" : "distance bar");
             if (m.fkt == kTextareaSetText) {           // the driver may send that text again in letters the font has
                 ++textRefusals_;
                 lastRefusedText_ = h;
@@ -873,11 +931,11 @@ void HudTerminal::logHealth() {
     pthread_mutex_unlock(&lock_);
     printf("[HudTerm] %s, host %04X: batches %u (done %u, dropped %u, replaced %u, merged %u, refused %u), calls %u, "
            "answers %u, copies %u, strays %u, nav msgs %u, timeouts %u, errors %u (late %u), remeasures %u, "
-           "slow answers %u\n",
+           "slow answers %u, flushes %u\n",
            statusName(s), host, t.batches - l.batches, t.batchesDone - l.batchesDone, t.batchesDropped - l.batchesDropped,
            t.replaced - l.replaced, t.merged - l.merged, t.refused - l.refused, t.calls - l.calls, t.answers - l.answers, t.copies - l.copies,
            t.strays - l.strays, t.navMsgs - l.navMsgs, t.timeouts - l.timeouts, t.errors - l.errors,
-           t.lateErrors - l.lateErrors, t.remeasures - l.remeasures, t.slow - l.slow);
+           t.lateErrors - l.lateErrors, t.remeasures - l.remeasures, t.slow - l.slow, t.flushes - l.flushes);
 }
 
 void HudTerminal::onMessage(const most::View& m) {

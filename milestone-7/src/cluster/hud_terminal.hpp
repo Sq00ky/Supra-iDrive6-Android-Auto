@@ -81,8 +81,21 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    uint32_t txType;         // MOST transmission type of every call: 0 by default; the MINI 6WB answers ErrorAck 0x41 to
+                             // type 0 from other clients and takes type 4 (issue #176, the tx4 build)
+    uint16_t barHandle;      // 0 = none; else a refused SetVisibility of this handle (the distance bar) is logged and the
+                             // guidance kept, like a refused PotentiometerSetValue: the bar is optional, the arrows are not
+    bool packetizerFlush;    // with txType 4: after the last call of a batch, one packetizer flush (the call's function,
+                             // TXControl 0x100, OpType Status, no data), so the head unit's MOST stack sends the batch it
+                             // collected at once instead of on its own timer (st1ng, issue #176). Never answered or waited
+                             // for; a flush the client cannot send or the cluster refuses turns the flush off, never
+                             // fails the terminal
+    bool doneWhenSent;       // a drawing batch counts as done once all its calls are sent, not once all are answered, so
+                             // the next one goes out at once (the MINI 6WB, whose answers come in bursts seconds apart);
+                             // answers are still matched and timed. The native hides and the restore always wait
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false), txType(0), barHandle(0), packetizerFlush(false),
+               doneWhenSent(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -114,6 +127,7 @@ struct TerminalStats {
     uint32_t calls, answers, copies, strays, navMsgs, timeouts, errors, lateErrors;
     uint32_t remeasures;     // the guidance moved (kGuidanceMovedFkt): the picture buffer asked again
     uint32_t slow;           // answers later than copyMs
+    uint32_t flushes;        // packetizer flushes sent (Config::packetizerFlush)
 };
 
 class Core {
@@ -224,6 +238,14 @@ private:
     uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
+    // Config::packetizerFlush
+    bool flushDue_;          // the last call of a batch (or the measurement) went out: a flush goes next
+    uint16_t flushFkt_;      // its function
+    bool flushOff_;          // the client could not send one, or the cluster refused one: no more flushes
+    bool lastWasFlush_;      // the message next() gave last is a flush (sendFailed must not fail the terminal)
+    uint16_t sentFlushFkt_;  // the function of the last flush sent, and when
+    uint32_t sentFlushMs_;
+    bool buildFlush(most::Msg& out);
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.

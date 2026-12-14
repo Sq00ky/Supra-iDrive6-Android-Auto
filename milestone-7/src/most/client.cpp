@@ -216,7 +216,11 @@ bool Client::sendGuarded(const Msg& m, SendGuard guard, void* user) {
     uint16_t key = registryKey(m.fblock, m.inst);
     for (int i = 0; i < nSendKeys_; ++i)
         if (sendKeys_[i] == key) allowed = true;
-    bool shape = m.opType <= kOpStartAck && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    // Commands only (ops up to 8), and the one exception: the packetizer flush (hudterm Config::packetizerFlush), a
+    // Status with transmission type 4, TXControl 0x100 and no data, as the head unit library's own
+    // CHBLogFuncBase::sendPacketizerFlush sends it (st1ng, issue #176).
+    bool flush = m.opType == kOpStatus && m.txType == 4 && m.varTag == 1 && m.varVal == 0x100 && m.data.empty();
+    bool shape = (m.opType <= kOpStartAck || flush) && m.dst >= 0x0100 && m.dst <= 0x0FFF;
     pthread_mutex_lock(&lock_);
     bool up = started_ && state_ == kUp && clientId_ != kClientRefused && deviceId_ != 0;
     uint32_t client = clientId_;
