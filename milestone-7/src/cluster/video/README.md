@@ -20,6 +20,13 @@ In Android Auto settings, open **Cluster map profile**. **Off** disables the sec
 **Automatic** follows the recognized Ethernet sink geometry. Select an explicit profile when the
 cluster model or the HUD terminal layout is known.
 
+Set `NBT_CLUSTER_ROUTE_ONLY=1` in `nbt-aad.env` to request video only while
+Android Auto reports active guidance. The saved profile stays selected when a
+route ends. Idle video and the video media card are disabled in this mode,
+so the normal idle title or clock can return. By default video can also run
+while browsing the map without a route. A missing player leaves the ordinary
+navigation and media settings available in either mode.
+
 | Profile | Destination and native map area |
 | --- | --- |
 | BMW G30 | IC High cluster (620 × 313) and HUD (277 × 160), following factory display selection |

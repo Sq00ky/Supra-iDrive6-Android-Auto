@@ -35,7 +35,7 @@ static nbt::cluster::MapProfile map_profile = nbt::cluster::MapOff; // session t
 // Router writes state on the session thread; only the worker writes connected.
 static unsigned state, connected, resync_flag;
 static unsigned io_timeout_ms = 3000;
-static unsigned session_live, wanted;
+static unsigned session_live, wanted, route_active;
 static uint32_t setting_checked;
 static Credits credits;
 static ClusterAck acknowledge;
@@ -509,7 +509,7 @@ extern "C" void idriver_cluster_tick(void* session) {
     uint32_t now = millis();
     if (!setting_checked || uint32_t(now - setting_checked) >= 250) {
         setting_checked = now;
-        const MapProfile choice = map_setting();
+        const MapProfile choice = requested_map(load(&route_active) != 0);
         if (choice != map_profile) {
             // Release the old Guidance owner and request a fresh keyframe,
             // including when switching directly between two enabled profiles.
@@ -533,7 +533,7 @@ extern "C" void idriver_cluster_drain_acks(void* session) {
 }
 
 extern "C" void idriver_cluster_init(ClusterSetup setup, ClusterFocus focus) {
-    map_profile = map_setting();
+    map_profile = requested_map(load(&route_active) != 0);
     router.allowed = map_profile != MapOff;
     store(&wanted, nbt::cluster::mostMap(map_profile) ? 2u : unsigned(router.allowed));
     store(&session_live, 1);
@@ -618,6 +618,7 @@ extern "C" void idriver_cluster_card_art(const uint8_t* bytes, size_t size) {
 }
 
 extern "C" void idriver_cluster_card_guidance(bool active) {
+    store(&route_active, unsigned(active));
     pthread_mutex_lock(&card_feed.mu);
     if (card_feed.guidance != active) { card_feed.guidance = active; ++card_feed.version; }
     pthread_mutex_unlock(&card_feed.mu);
