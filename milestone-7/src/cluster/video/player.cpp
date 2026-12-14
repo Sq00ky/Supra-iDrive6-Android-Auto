@@ -167,7 +167,7 @@ struct Player {
     bool start_output() {
 #ifndef NBT_CLUSTER_HOST_TEST
         // The arrow renderer uses the same Guidance handle. Its normal
-        // worker clears the arrow when the map preference becomes enabled.
+        // worker clears the arrow when the bridge starts sending pictures.
         unsigned wait_started = millis();
         while (access("/dev/shmem/nbt-aad-kombi-nav.shown", F_OK) == 0) {
             if (expired() || millis() - wait_started > 4000) {

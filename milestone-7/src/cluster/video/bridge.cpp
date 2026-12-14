@@ -17,6 +17,7 @@
 #include "service_spawn.hpp"
 #include "service_log.hpp"
 #include "player_service.hpp"
+#include "guidance_owner.hpp"
 #include "recovery.hpp"
 #include "../video_settings.hpp"
 #include "picture_priority.hpp"
@@ -247,10 +248,12 @@ static void* worker(void*) {
             store(&connected, 0);
             store(&resync_flag, 1);
             service.stop();
+            guidance_owner().release();
             if (service.running()) continue;
         }
         if (desired) transport = desired;
         if (!service.tick(load(&session_live), desired != 0, millis())) {
+            guidance_owner().release();
             if (fd >= 0) {
                 store(&connected, 0);
                 close(fd);
@@ -314,7 +317,8 @@ static void* worker(void*) {
         // every skip would bring the map back for a moment.
         if (playing) card_gap_since = 0;
         else if (shown == priority::Media && card_gap_holds(now, card_gap_since, 2000)) playing = true;
-        const bool live = (current & 1) && !nbt::cluster::mostMap(map_profile);
+        const MapProfile profile = static_cast<MapProfile>((current >> 1) & 7u);
+        const bool live = (current & 1) && !nbt::cluster::mostMap(profile);
         priority::Inputs in = {oem, third, temps_on, route, card_on && card_buffer && playing, card_first};
         const priority::Owner want = live ? priority::pick(in) : priority::Map;
         if (want != logged_want) {
@@ -340,6 +344,7 @@ static void* worker(void*) {
             if (current != sent_state) {
                 header(packet_header, Stop, current, 0, 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true);
+                if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
             }
         } else {
@@ -355,9 +360,9 @@ static void* worker(void*) {
                 }
             }
             if (current != sent_state) {
-                const unsigned profile = (current >> 1) & 7u;
                 header(packet_header, current & 1 ? Reset : Stop, current, 0, current & 1 ? profile : 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true);
+                if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
             }
             if (own_shown && !own) {
@@ -405,6 +410,7 @@ static void* worker(void*) {
             if (version != temps_sent_version || temps_f != temps_sent_f || uint32_t(now - temps_last_sent) >= 1000) {
                 uint8_t payload[TempsPayloadSize];
                 temps_payload(payload, temps_f, oil, coolant, outside);
+                guidance_owner().claim();
                 header(packet_header, Temps, current, TempsPayloadSize, 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true) &&
                      transfer(fd, payload, TempsPayloadSize, true);
@@ -433,6 +439,7 @@ static void* worker(void*) {
             }
             pthread_mutex_unlock(&card_feed.mu);
             if (length) {
+                guidance_owner().claim();
                 card_last_sent = now;
                 header(packet_header, Card, current, length, 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true) &&
@@ -452,6 +459,7 @@ static void* worker(void*) {
         if (ok && item) {
             const EncodedQueue::Item& frame = *item;
             if (frame.epoch == current && (current & 1)) {
+                guidance_owner().claim();
                 ok = send_frame(fd, frame, current);
             }
             // Stale epochs are discarded without returning a phone credit.
@@ -469,6 +477,7 @@ static void* worker(void*) {
             }
         }
         if (!ok) {
+            guidance_owner().release();
             store(&connected, 0);
             store(&resync_flag, 1);
             close(fd);

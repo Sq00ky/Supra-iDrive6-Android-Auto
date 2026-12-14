@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Real process spawning/reaping and log relay with a tiny isolated helper.
 #include "cluster/video/player_service.hpp"
+#include "cluster/video/guidance_owner.hpp"
 #include <assert.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -26,6 +27,21 @@ int main() {
     assert(mkdtemp(folder));
     char path[256];
     snprintf(path, sizeof(path), "%s/kombi-player", folder);
+    {
+        PlayerService missing(path);
+        assert(!missing.tick(true, true, 0));
+        script(path, "exit 0");
+        assert(!chmod(path, 0600));
+        assert(!missing.tick(true, true, 1000));
+        assert(!guidance_owner().claimed());
+        assert(!chmod(path, 0700));
+        assert(missing.tick(true, true, 3000));
+        wait_for_exit(missing, 3001);
+        assert(!guidance_owner().claimed()); // even a successful spawn is not a map
+        guidance_owner().claim();
+        assert(guidance_owner().claimed());
+        guidance_owner().release();
+    }
     script(path, "exit 1");
     PlayerService service(path);
     assert(service.tick(true, true, 0));

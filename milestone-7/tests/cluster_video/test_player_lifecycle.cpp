@@ -2,6 +2,13 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Run the player loop and decoder session against deterministic renderer, Screen and socket peers.
 #include <string.h>
+#if defined(__APPLE__)
+// Load libc before substituting the peer functions in the player.
+#define close host_system_close
+#include <unistd.h>
+#include <fcntl.h>
+#undef close
+#endif
 #define socket fake_socket
 #define connect fake_connect
 #define bind fake_bind

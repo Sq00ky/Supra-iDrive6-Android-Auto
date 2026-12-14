@@ -13,14 +13,14 @@ namespace aa_cluster {
 // lease; a replacement may start only after that cleanup owner has exited.
 class PlayerService {
     const char* path_;
-    bool legacy_, external_, restarting_;
+    bool legacy_, external_, restarting_, missing_;
     pid_t pid_;
     ServiceLog logs_;
     Recovery recovery_;
 
 public:
     PlayerService(const char* path, bool legacy = false, bool external = false)
-        : path_(path), legacy_(legacy), external_(external), restarting_(false), pid_(-1) {}
+        : path_(path), legacy_(legacy), external_(external), restarting_(false), missing_(false), pid_(-1) {}
     bool running() const { return pid_ > 0; }
 
     void stop() {
@@ -82,10 +82,13 @@ public:
         }
         if (!recovery_.ready(now)) return false;
         if (access(path_, legacy_ ? R_OK : X_OK)) {
-            printf("[AA cluster] player/supervisor missing: %s\n", path_);
-            recovery_.failed(now, false);
+            if (!missing_)
+                printf("[AA cluster] player/supervisor missing or not executable: %s; keeping normal guidance\n", path_);
+            missing_ = true;
+            recovery_.failed(now, true);
             return false;
         }
+        missing_ = false;
         int log_fd = -1;
         pid_ = spawn_service(path_, legacy_, &log_fd);
         if (pid_ < 0) {

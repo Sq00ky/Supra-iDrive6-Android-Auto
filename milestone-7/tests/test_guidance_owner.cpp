@@ -18,25 +18,26 @@ using aa_cluster::mapPlayerPath;
 using aa_cluster::mapPlayerUsable;
 
 static void mapOffLeavesTheGraphToNav() {
-    assert(!mapOwnsGuidance(false, true, false));
-    assert(!mapOwnsGuidance(false, false, false));
+    assert(!mapOwnsGuidance(false, false));
+    assert(mapOwnsGuidance(false, true));   // player still cleaning up
 }
 
 static void mapOnWithItsPlayerRunsTheMap() {
-    assert(mapOwnsGuidance(true, true, false));      // installed and starting: it owns the graph at once
-    assert(mapOwnsGuidance(true, true, true));
-    assert(mapOwnsGuidance(true, false, true));      // the marker alone is enough (a profile turned off mid-run)
+    assert(!mapOwnsGuidance(false, false)); // installed, no output yet
+    assert(mapOwnsGuidance(true, false));   // first transfer, before marker
+    assert(mapOwnsGuidance(true, true));
+    assert(!strcmp(guidanceOwnerReason(true, true, false), "waiting for map picture"));
 }
 
 // The reported installs: the profile is on, kombi-player was never copied (a hand install of nbt-aad only, TurboCode).
 // Before this rule the arrows, the song title and the day/time line stayed off and the map could not draw either.
 static void mapOnWithoutItsPlayerLeavesTheGraphToNav() {
-    assert(!mapOwnsGuidance(true, false, false));
+    assert(!mapOwnsGuidance(false, false));
     assert(!strcmp(guidanceOwnerReason(true, false, false), "map player missing"));
 }
 
 static void reasonsNameTheOwner() {
-    assert(!strcmp(guidanceOwnerReason(true, true, false), "the Cluster map profile owns it"));
+    assert(!strcmp(guidanceOwnerReason(true, true, true), "the Cluster map profile owns it"));
     assert(!strcmp(guidanceOwnerReason(false, true, false), "iDrive menu / flag file"));
 }
 
