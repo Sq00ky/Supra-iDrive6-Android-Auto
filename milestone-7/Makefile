@@ -79,6 +79,7 @@ SRCS = src/main.cpp \
        src/cluster/j29_display.cpp \
        src/cluster/nav_core.cpp \
        src/cluster/hud_terminal.cpp \
+       src/cluster/6wb/6wb_display.cpp \
        src/cluster/hud6wa_display.cpp \
        src/cluster/ric_media.cpp \
        src/cluster/ric_list_client.cpp \
@@ -150,7 +151,7 @@ rhmiapp: rhmiapp/libNbtAad.so
 rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
 	@cmp -s $< $@ || cp $< $@
 
-$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp src/cluster/6wb/6wb_settings.hpp
 	@echo [BUILD] PluginApp $@
 	@$(call mkdirp,$(@D))
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++

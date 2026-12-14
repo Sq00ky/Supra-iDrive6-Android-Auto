@@ -284,6 +284,7 @@ private:
     Graph* graph_;                   // shared Guidance
     KombiClient* client_;            // shared Guidance
     hudterm::HudTerminal* terminal_; // 6wa
+    hudterm::HudTerminal* wbProjection_;  // 6WB F10/F11 only / Только 6WB F10/F11
     bool shadow_;                    // 6wa: NBT_HUDTERM=log
     std::string target_;             // for the log: what the driver talks to
     const char* stopHint_;           // for the log: why a driver may stop for the session
