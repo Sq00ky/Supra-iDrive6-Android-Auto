@@ -127,7 +127,7 @@ struct Player {
                 return ReadPlaybackError;
             }
             PollFD pollfd = {fd, PollRead, 0};
-            int result = poll(&pollfd, 1, 20);
+            int result = poll(&pollfd, 1, most_hud.pollMs());
             if (result < 0 && *__get_errno_ptr() == 4) {
                 continue;
             }

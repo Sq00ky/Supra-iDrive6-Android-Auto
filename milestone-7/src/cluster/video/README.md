@@ -29,6 +29,13 @@ cluster model or the HUD terminal layout is known.
 | BMW F-series 6WB NBT HUD | 184 × 89 junction-view slot on the NBT-coded HUD terminal |
 
 The two F-series profiles require factory HUD navigation and a registered MOST terminal.
+For the NBT layout the player sends up to eight segments together, then waits for
+every acknowledgement. A refusal or a timeout switches to serial sends. Set
+`NBT_KOMBI_MOST_SERIAL=1` to start in serial mode. The classic layout stays serial.
+When replacement pixels are waiting, transfers older than three seconds are
+discarded and the previous picture is hidden after six seconds. The player logs
+transfer time and segment count so a drive can distinguish slow transfers from
+delays before a bitmap reaches the sender.
 The hardware decoder produces the same aspect-fitted Android Auto image as for IC High.
 The player filters that image into the terminal's native row count, compresses it as a MOST
 bitmap and displays it after the terminal acknowledges every segment. The terminal's
