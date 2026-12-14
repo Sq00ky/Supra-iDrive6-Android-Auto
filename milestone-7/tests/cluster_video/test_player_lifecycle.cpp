@@ -59,6 +59,7 @@ static unsigned next_descriptor, clock_ms, subscription_count, cancellation_coun
 static unsigned methods[1024], handles[1024];
 static bool handle_created, stall_stream, stream_hangup, failure_injected, interrupt_during_post;
 static bool initial_hud, initial_supra;
+static unsigned last_direction;
 static uint8_t stream[aa_cluster::MaxPayload + 1024];
 static unsigned stream_size, stream_offset;
 static int allocate(Role role) {
@@ -248,6 +249,7 @@ extern "C" int fake_send(int fd, const void *data, unsigned n, int) {
     }
     check(s.role == peer::Guidance && n >= 16 && peer::guidance_calls < 1024, "Guidance call shape");
     unsigned method = get16(p + 2), index = peer::guidance_calls++;
+    if (method == 10 && n >= 50 && p[24] == 15) peer::last_direction = p[49];
     peer::clock_ms += peer::guidance_delay_ms;
     peer::methods[index] = method;
     peer::handles[index] = n >= 20 ? get32(p + 16) : 0;
@@ -481,6 +483,40 @@ static void check_hud(const Player& player, unsigned input) {
           "all four phone picture edges survive fitting");
 }
 
+static void test_live_turn() {
+    prepare_one_frame();
+    service_mode = peer::initial_supra = true;
+    Player* p = new Player;
+    uint8_t h[HeaderSize];
+    header(h, Reset, 7, 0, nbt::cluster::MapJ29);
+    check(p->packet(h, 0, false), "J29 reset");
+    header(h, Guidance, 7, 0, 6);
+    check(p->packet(h, 0, false) && !peer::guidance_calls, "hold turn until video");
+    header(h, Video, 7, first_frame_size, 0);
+    check(p->packet(h, first_frame, false) && p->pump() && peer::last_direction == 6, "first left");
+    unsigned calls = peer::guidance_calls;
+    const unsigned turns[] = {7, 1, 6, 0};
+    for (unsigned d : turns) {
+        header(h, Guidance, 7, 0, d);
+        check(valid_header(h) && p->packet(h, 0, false) && p->packet(h, 0, false), "live guidance");
+        check(peer::guidance_calls == calls+1 && peer::methods[calls] == 10 &&
+              peer::handles[calls] == 200 && peer::last_direction == d && screen_peer::posts == 1,
+              "only the requested maneuver changed");
+        ++calls;
+    }
+    header(h, Guidance, 6, 0, 6);
+    check(!p->packet(h, 0, false), "reject stale turn");
+    header(h, Guidance, 7, 0, 0x101);
+    check(!valid_header(h), "invalid direction");
+    header(h, Guidance, 7, 0, YieldToFactory);
+    check(p->packet(h, 0, false), "J29 takeover");
+    header(h, Guidance, 7, 0, 7);
+    check(p->packet(h, 0, false) && peer::last_direction == 7 && screen_peer::posts == 2,
+          "latest direction reapplied on factory release");
+    check(p->stop() && !p->direction, "clear maneuver on stop");
+    delete p;
+}
+
 static void test_factory_release() {
     prepare_one_frame();
     service_mode = true;
@@ -491,6 +527,8 @@ static void test_factory_release() {
     check(p->packet(h, 0, false), "HUD map opens");
     header(h, Video, 7, first_frame_size, 0);
     check(p->packet(h, first_frame, false) && p->pump(), "HUD map up");
+    header(h, Guidance, 7, 0, 6);
+    check(!p->packet(h, 0, false), "never send J29 arrows on a G30");
     unsigned calls = peer::guidance_calls;
     unsigned before = screen_peer::posts;
     peer::clock_ms += 1500;
@@ -693,6 +731,7 @@ int main() {
     test_manual_profile(MapG30, false, false, true);
     test_hud_route();
     test_factory_release();
+    test_live_turn();
     test_start_with_hud_selected();
     test_service_and_trial_deadlines();
     test_reactivation_on_one_connection();

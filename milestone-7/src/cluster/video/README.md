@@ -35,6 +35,13 @@ navigation and media settings available in either mode.
 | BMW F-series 6WB HUD | 250 × 116 junction-view slot on the classic HUD terminal |
 | BMW F-series 6WB NBT HUD | 184 × 89 junction-view slot on the NBT-coded HUD terminal |
 
+With the explicit Toyota Supra (J29) map profile, enable **Show navigation in
+HUD/gauge cluster** and the car's own HUD navigation preference to mirror the
+next AA turn as a native arrow. The player updates only the current maneuver.
+It clears the arrow when the route ends. Automatic stays map-only because
+other clusters can request the same inset. G30 High uses its factory choice
+of one display at a time.
+
 The two F-series profiles require factory HUD navigation and a registered MOST terminal.
 For the NBT layout the player sends up to eight segments together, then waits for
 every acknowledgement. A refusal or a timeout switches to serial sends. Set

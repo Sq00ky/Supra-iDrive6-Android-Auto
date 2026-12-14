@@ -219,6 +219,7 @@ static bool send_frame(int fd, const EncodedQueue::Item& item, unsigned current)
 static void* worker(void*) {
     int fd = -1;
     bool guidance_capable = false;
+    unsigned sent_guidance = 0;
     unsigned sent_state = ~0u;
     uint32_t retry = 0;
     // Who has the picture (picture_priority.hpp), and the media card / temperatures state (this worker only).
@@ -362,6 +363,7 @@ static void* worker(void*) {
                 ok = ok && transfer(fd, packet_header, sizeof(packet_header), true);
                 if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
+                sent_guidance = 0;
             }
         } else {
             if (shown == priority::StepBack) {
@@ -380,6 +382,17 @@ static void* worker(void*) {
                 ok = transfer(fd, packet_header, sizeof(packet_header), true);
                 if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
+                sent_guidance = 0;
+            }
+            // The navigation picture alone carries a native turn. Clear a previous
+            // turn before showing temperatures or a higher-priority media card.
+            if (ok && guidance_capable && live && profile == MapJ29) {
+                const unsigned guidance = want == priority::Navigation ? guidance_owner().turn() : 0;
+                if (guidance != sent_guidance) {
+                    header(packet_header, Guidance, current, 0, guidance);
+                    ok = transfer(fd, packet_header, HeaderSize, true);
+                    sent_guidance = guidance;
+                }
             }
             if (own_shown && !own) {
                 const char* what = shown == priority::Diagnostics ? "temperatures" : "media card";
@@ -635,6 +648,7 @@ extern "C" void idriver_cluster_card_art(const uint8_t* bytes, size_t size) {
 }
 
 extern "C" void idriver_cluster_card_guidance(bool active) {
+    if (!active) guidance_owner().setDirection(0);
     store(&route_active, unsigned(active));
     pthread_mutex_lock(&card_feed.mu);
     if (card_feed.guidance != active) { card_feed.guidance = active; ++card_feed.version; }

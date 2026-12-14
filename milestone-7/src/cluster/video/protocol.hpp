@@ -25,6 +25,12 @@ enum Kind { Reset = 1, Video = 2, Stop = 3, Card = 4, Temps = 5, Guidance = 6 };
 enum { GuidanceCapability = 0x48, YieldToFactory = 0x100 };
 enum { CardHeaderSize = 28, CardTextMax = 159, TempsPayloadSize = 8 };
 
+// The only direction values produced by kombiDirection(), plus 0 to clear.
+inline bool valid_turn(uint64_t d) {
+    return d <= 10 || d == 14 || d == 15 || d == 25 || d == 26 || d == 28 ||
+           d == 29 || d == 32 || d == 33 || d == 37 || d == 38;
+}
+
 inline uint32_t be32(const uint8_t* bytes) {
     return uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | bytes[3];
 }
@@ -57,7 +63,7 @@ inline bool valid_header(const uint8_t* bytes) {
     const unsigned length = be32(bytes + 12);
     return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Guidance &&
            (kind == Video ? (length > 0 && length <= MaxPayload)
-            : kind == Guidance ? (length == 0 && (be64(bytes + 16) == 0 || be64(bytes + 16) == YieldToFactory))
+            : kind == Guidance ? (length == 0 && (valid_turn(be64(bytes + 16)) || be64(bytes + 16) == YieldToFactory))
             : kind == Card ? (length >= CardHeaderSize && length <= MaxCardPayload)
             : kind == Temps ? length == TempsPayloadSize : length == 0);
 }

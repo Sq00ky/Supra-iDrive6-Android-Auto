@@ -200,6 +200,24 @@ struct Control {
         return connect_sink() && start_guidance();
     }
 
+    // Use the last current-maneuver description, as Graph::maneuver does.
+    // Never replace the guiding model: it holds the PiP resource reference.
+    bool set_turn(unsigned direction) {
+        if (guidance < 0 || !handle || selected_sink != SupraClusterSink ||
+            map_profile != nbt::cluster::MapJ29) return false;
+        for (size_t i = nbt::kombinav::tmpl::phase_b_count; i; --i) {
+            const nbt::kombinav::tmpl::Frame& f = nbt::kombinav::tmpl::phase_b[i - 1];
+            uint8_t body[512];
+            if (f.method != 10 || f.len < 34 || f.len > sizeof(body) ||
+                get32(f.body + 4) != 0x0f000000 || f.body[8] != 15 || f.body[21] != 15) continue;
+            memcpy(body, f.body, f.len);
+            put32(body, handle);
+            body[33] = uint8_t(direction);
+            return guidance_call(guidance, 10, body, unsigned(f.len), rpc_session++);
+        }
+        return false;
+    }
+
     bool pump() {
         if (stopped()) {
             return false;

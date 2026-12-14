@@ -917,10 +917,21 @@ void KombiNav::worker() {
 // Android Auto route releases an iDrive route that was never seen to end.
 void KombiNav::picturePriorityTick(double now) {
 #ifdef NBT_CLUSTER_VIDEO
-    const bool picture = mapSelected();
+    const aa_cluster::MapProfile map = aa_cluster::map_setting();
+    const bool picture = map != aa_cluster::MapOff;
     if (picture && yield_enabled_) startWatch(now);
+    const bool mirror = map == aa_cluster::MapJ29 && (forced_ >= 0 ? forced_ == 1 : kombiNavFlagSet());
     pthread_mutex_lock(&mu_);
     const bool route = msgs_.guidanceActive();
+    // Update the existing PiP graph only with a fresh AA step and its own position.
+    unsigned direction = 0;
+    NavView turn;
+    if (mirror && route && !session_ended_ && now - last_msg_t_ <= settings_.nav_stale_s &&
+        viewFromMessages(msgs_, turn) && turn.aa_type > 0 && turn.aa_type <= 46 &&
+        turn.pos_seq != turn.step_pos_seq && !departHere(turn)) {
+        direction = kombiDirection(turn.aa_type);
+    }
+    aa_cluster::guidance_owner().setDirection(direction);
     pthread_mutex_unlock(&mu_);
     bool oem = display_ && display_->factoryActive();
     if (yield_enabled_) {
@@ -989,8 +1000,7 @@ void KombiNav::tick(double now) {
     }
     markShown(core_->shown() || core_->sentAny());
     picturePriorityTick(now);
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
-    if (yield_enabled_) startWatch(now);
+    if (yield_enabled_ && (enabled_ || media_enabled_ || clock_enabled_)) startWatch(now);
 
     NavMessages m;
     double last_msg;
@@ -1023,6 +1033,7 @@ void KombiNav::tick(double now) {
         markShown(core_->shown() || core_->sentAny());
         return;
     }
+    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
     if (disabled_session_ || now < backoff_until_) return;
 
     bool guidance = enabled_ && m.guidanceActive();   // with the arrows off, only the idle text is ours

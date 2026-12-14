@@ -30,6 +30,7 @@ struct Player {
     HardwareDecoder decoder;
     bool active, marked, cancelled, presenting, have_picture, yielding;
     unsigned number, epoch, last_present;
+    unsigned direction, applied_direction;
     uint8_t pixels[nbt::cluster::VideoProfile::ContentWidth *
                    nbt::cluster::VideoProfile::ContentHeight * 4];
     card::Art art;            // the media card's decoded album art (media_card.hpp)
@@ -37,7 +38,16 @@ struct Player {
 
     Player()
         : output{}, control{-1, -1, -1, 0, 1, 0, 0}, active(false), marked(false), cancelled(false),
-          presenting(false), have_picture(false), yielding(false), number(0), epoch(0), last_present(0), cards(0), temps_pictures(0) {}
+          presenting(false), have_picture(false), yielding(false), number(0), epoch(0), last_present(0),
+          direction(0), applied_direction(0), cards(0), temps_pictures(0) {}
+
+    bool apply_turn() {
+        if (!presenting || yielding || direction == applied_direction ||
+            control.selected_sink != Control::SupraClusterSink) return true;
+        if (!control.set_turn(direction)) return false;
+        applied_direction = direction;
+        return true;
+    }
 
     void clear_marker(bool cleaned) {
 #ifndef NBT_CLUSTER_HOST_TEST
@@ -52,6 +62,7 @@ struct Player {
         bool ok = most_hud.close();
         if (yielding) control.handle = 0; // the factory owns the graph, never cancel it
         yielding = false;
+        direction = applied_direction = 0;
         ok = control.close() && ok;
         ok = output.close() && ok;
         decoder.close();
@@ -114,7 +125,8 @@ struct Player {
         // warning. Republish a quiet map without rebuilding the factory graph.
         const bool redraw = service_mode && events != control.selection_events &&
                             uint32_t(millis() - last_present) >= 1000;
-        return !presenting || yielding || (previous == control.selected_sink && !redraw) || present_picture();
+        return apply_turn() && (!presenting || yielding ||
+               (previous == control.selected_sink && !redraw) || present_picture());
     }
 
     enum ReadResult { ReadComplete, ReadClosed, ReadPlaybackError };
@@ -239,9 +251,14 @@ struct Player {
         }
         if (kind == Guidance) {
             if (nbt::cluster::mostMap(control.map_profile)) return false;
-            const bool factory = be64(packet_header + 16) == YieldToFactory;
-            if (factory == yielding) return true;
+            const uint64_t value = be64(packet_header + 16);
+            const bool factory = value == YieldToFactory;
+            if (!factory && (!valid_turn(value) || (value && control.map_profile != nbt::cluster::MapJ29)))
+                return false;
+            direction = factory ? 0 : unsigned(value);
+            if (factory == yielding) return apply_turn();
             yielding = factory;
+            applied_direction = 0;
             printf("AA_CLUSTER_FACTORY active=%u\n", unsigned(factory));
             if (factory || !have_picture) return true;
             if (presenting && !control.guidance_start(control.guidance, control.handle,
@@ -332,6 +349,7 @@ struct Player {
             active = true;
         }
         if (!presenting && !start_output()) return false;
+        if (!apply_turn()) return false;
         if (!present_picture()) return false;
         if (number == 1 || number % 30 == 0) {
             printf("AA_CLUSTER_POST frames=%u pts=%llu source=%ux%u content=%ux%u\n", number,
