@@ -281,14 +281,23 @@ inline long envRange(const char* name, long def, long lo, long hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-// "Show directions at any distance" (Settings checkbox -> flag file): show the next maneuver at once instead of
-// inside the last mile or the last few seconds. Either env var decides on its own and beats the checkbox. Pure so
-// tests/test_kombi_nav.cpp covers the precedence.
+// "Show directions" (Settings > Cluster & HUD > Show directions, radio page -> one word in the data dir file
+// kombi-nav-approach: idrive, time, distance or off, the values of NBT_KOMBI_NAV_APPROACH). The older checkbox
+// "Show directions at any distance" left the flag kombi-nav-anydist; it still means off while the page has never
+// been used (no valid word in the file), and the page removes it on every pick. Either env var decides on its own
+// and beats both. Returns the menu's word (a literal) or NULL: the env decides, or nothing is chosen (idrive).
+// Pure so tests/test_kombi_nav.cpp covers the precedence.
+static const char* const kNavApproachFileName = "kombi-nav-approach";
 static const char* const kNavAnyDistFlagName = "kombi-nav-anydist";
-inline bool navAnyDistanceWanted(const char* envApproach, const char* envMi, bool flag) {
-    if (envApproach && *envApproach) return false;    // NBT_KOMBI_NAV_APPROACH=... decides
-    if (envMi && *envMi) return false;                // NBT_KOMBI_NAV_APPROACH_MI=... decides
-    return flag;
+inline const char* navApproachMenuChoice(const char* envApproach, const char* envMi, const char* fileValue,
+                                         bool anyDistFlag) {
+    static const char* const words[] = { "idrive", "time", "distance", "off" };
+    if (envApproach && *envApproach) return NULL;     // NBT_KOMBI_NAV_APPROACH=... decides
+    if (envMi && *envMi) return NULL;                 // NBT_KOMBI_NAV_APPROACH_MI=... decides
+    if (fileValue)
+        for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+            if (!strcmp(fileValue, words[i])) return words[i];
+    return anyDistFlag ? "off" : NULL;
 }
 
 // "Disable logging (performance test)": silence both sides. NBT_NO_LOG wins over the checkbox, as with every
