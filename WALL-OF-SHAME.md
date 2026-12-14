@@ -20,6 +20,6 @@ Please try to do your due diligence in verifying first; not every person who sel
 17. Bimmer Drive
 18. tempadrive
 
-Derivatives of this project (e.g. entrynav ports with asset re-use) will also be provided. Reselling open source code, be it installations frees, or passing it off as your own will never be okay. Respect people's time, effort, and work. This list is here because of this.
+Derivatives of this project (e.g. entrynav ports with asset re-use) will also be provided. Reselling open source code, be it installations frees, or passing it off as your own will never be okay. Respect people's time, effort, and work. This list is here because of this. I will not debate on sources, if there is clear evidence you have leveraged nbt-aad's assets, resources, or code, and have the intent of charging people, you'll be here. It is on you to ensure you're not using nbt-aad's assets or resources.
 
 If you find any other resellers, please submit an issue. They'll be listed here for all eternity unless there is a genuine mistake.
