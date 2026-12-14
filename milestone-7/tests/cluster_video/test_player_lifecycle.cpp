@@ -484,6 +484,15 @@ static void check_hud(const Player& player, unsigned input) {
 }
 
 static void test_live_turn() {
+    // Keep v1.9.133 temperature packets distinct from the optional turn extension.
+    static_assert(aa_cluster::Temps == 5 && aa_cluster::Guidance == 6, "ACP1 message IDs");
+    uint8_t probe[aa_cluster::HeaderSize];
+    aa_cluster::header(probe, aa_cluster::Temps, 1, 8, 0);
+    check(aa_cluster::valid_header(probe), "upstream temperature packet");
+    aa_cluster::header(probe, aa_cluster::Temps, 1, 0, 7);
+    check(!aa_cluster::valid_header(probe), "old direction packet is not a temperature");
+    aa_cluster::header(probe, aa_cluster::Guidance, 1, 8, 0);
+    check(!aa_cluster::valid_header(probe), "a temperature payload cannot be a direction");
     prepare_one_frame();
     service_mode = peer::initial_supra = true;
     Player* p = new Player;
