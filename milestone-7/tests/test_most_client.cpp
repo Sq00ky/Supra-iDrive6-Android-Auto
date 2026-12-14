@@ -432,11 +432,13 @@ static void testBitmapFlush() {
     fake_dsi::reset();
     Client c;
     assert(c.addRoute(0x82, 2, kAny, kAny, &handler, NULL));
-    assert(c.allowSend(0x82, 2) && c.start("X"));
+    assert(c.allowSend(0x82, 0) && c.allowSend(0x82, 2) && c.start("X"));
     fake_dsi::attach();
     respond(93, 0x205d);
     Msg m = command(0x82, 0x101, kOpStatus);
     m.inst = 2; m.fkt = 0xc05; m.txType = 4; m.varVal = 0x100; m.data.clear();
+    assert(c.send(m));
+    m.inst = 0;
     assert(c.send(m));
     m.data.push_back(1);
     assert(!c.send(m));

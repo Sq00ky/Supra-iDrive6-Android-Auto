@@ -106,10 +106,9 @@ extern "C" bool sixwb_bus_open() {
     Bus &b = bus();
     if (b.started)
         return true;
-    // Keep the classic terminal on its existing serial transport.
     const char* serial = getenv("NBT_KOMBI_MOST_SERIAL");
-    b.terminal[0].state.window = 1;
-    b.terminal[1].state.window = serial && !strcmp(serial, "1") ? 1 : 8;
+    for (unsigned i = 0; i < 2; ++i)
+        b.terminal[i].state.window = serial && !strcmp(serial, "1") ? 1 : 8;
     for (unsigned i = 0; i <= 2; i += 2) {
         if (!b.client.allowSend(0x82, i) ||
             !b.client.addRoute(0x82, i, nbt::most::kAny, nbt::most::kAny, message, &b))

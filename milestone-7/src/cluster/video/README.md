@@ -43,9 +43,10 @@ other clusters can request the same inset. G30 High uses its factory choice
 of one display at a time.
 
 The two F-series profiles require factory HUD navigation and a registered MOST terminal.
-For the NBT layout the player sends up to eight segments together, then waits for
+For both layouts the player sends up to eight segments together, then waits for
 every acknowledgement. A refusal or a timeout switches to serial sends. Set
-`NBT_KOMBI_MOST_SERIAL=1` to start in serial mode. The classic layout stays serial.
+`NBT_KOMBI_MOST_SERIAL=1` to start in serial mode. Serial mode can be too
+slow to display a moving map before the freshness limit.
 When replacement pixels are waiting, transfers older than three seconds are
 discarded and the previous picture is hidden after six seconds. The player logs
 transfer time and segment count so a drive can distinguish slow transfers from

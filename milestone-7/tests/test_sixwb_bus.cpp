@@ -30,6 +30,8 @@ int main() {
     putLe32(reg, 1); putLe16(reg, 0x101); putLe16(reg, registryKey(0x82, 2));
     fake_dsi::data(kAttrRegistry, reg.data(), reg.size());
     SixwbBusState s = {};
+    sixwb_bus_state(0, &s);
+    assert(s.window == 8);
     sixwb_bus_state(2, &s);
     assert(s.host == 0x101 && s.window == 8);
     uint8_t data[] = {0, 0x2c, 0, 0, 0, 0, 0x81, 1, 9, 0, 7};
@@ -51,6 +53,9 @@ int main() {
     reply(9,true);
     sixwb_bus_state(2, &s);
     assert(s.reply == 2 && s.error && s.window == 1);
+    SixwbBusState classic = {};
+    sixwb_bus_state(0, &classic);
+    assert(classic.window == 8);  // one terminal's fallback does not affect the other
     data[7] = 1;
     assert(sixwb_bus_send(2, s.generation, 0xc05, data, sizeof(data)));
     assert(sent().txType == 0);
