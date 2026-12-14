@@ -19,7 +19,10 @@ enum {
 };
 // Card (media card, media_card.hpp): the track to draw instead of the map, see card_header() below.
 // Temps (the temperatures page, temps_card.hpp): the three values to draw instead of the map, see temps_payload().
-enum Kind { Reset = 1, Video = 2, Stop = 3, Card = 4, Temps = 5 };
+enum Kind { Reset = 1, Video = 2, Stop = 3, Card = 4, Temps = 5, Guidance = 6 };
+// Optional byte after the v1 greeting. Advertise the extended protocol
+// separately from the pre-1.9.133 player (0x47, which used kind 5 for turns).
+enum { GuidanceCapability = 0x48, YieldToFactory = 0x100 };
 enum { CardHeaderSize = 28, CardTextMax = 159, TempsPayloadSize = 8 };
 
 inline uint32_t be32(const uint8_t* bytes) {
@@ -52,8 +55,9 @@ inline void header(uint8_t* bytes, unsigned kind, unsigned epoch, unsigned lengt
 inline bool valid_header(const uint8_t* bytes) {
     const unsigned kind = be32(bytes + 4);
     const unsigned length = be32(bytes + 12);
-    return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Temps &&
+    return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Guidance &&
            (kind == Video ? (length > 0 && length <= MaxPayload)
+            : kind == Guidance ? (length == 0 && (be64(bytes + 16) == 0 || be64(bytes + 16) == YieldToFactory))
             : kind == Card ? (length >= CardHeaderSize && length <= MaxCardPayload)
             : kind == Temps ? length == TempsPayloadSize : length == 0);
 }

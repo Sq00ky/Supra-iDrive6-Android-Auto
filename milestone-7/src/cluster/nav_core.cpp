@@ -979,9 +979,9 @@ void KombiNav::tick(double now) {
             if (!clock && core_->idleShown()) core_->clear("day and time turned off");
         }
         const bool is = enabled_ || media_enabled_ || clock_enabled_;
-        if (was && !is && !mapSelected()) {   // the cluster picture still needs the watch
+        if (!is && !mapSelected() && (was || watch_thread_)) {   // the cluster picture still needs the watch
             stopWatch();
-        } else if (!was && is) {
+        } else if (!was && is && !watch_thread_) {
             pthread_mutex_lock(&watch_mu_);
             watch_.reset();
             pthread_mutex_unlock(&watch_mu_);

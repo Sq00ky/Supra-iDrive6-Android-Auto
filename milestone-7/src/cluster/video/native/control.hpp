@@ -66,6 +66,7 @@ struct Control {
 
     enum Sink { UnknownSink, ClusterSink, HudSink, SupraClusterSink };
     Sink selected_sink;
+    unsigned selection_events;
     nbt::cluster::MapProfile map_profile;
     unsigned last_reply_size;
     uint8_t last_reply[64];
@@ -137,6 +138,7 @@ struct Control {
             return false;
         }
         selected_sink = supra ? SupraClusterSink : (cluster ? ClusterSink : HudSink);
+        ++selection_events;
         uint8_t completion[18] = {};
         put32(completion, 0xb0090001);
         put32(completion + 4, 10);

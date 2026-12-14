@@ -168,7 +168,7 @@ static bool transfer(int fd, const void* data, unsigned size, bool sending) {
 }
 
 // Return a connected, nonblocking socket only after the player handshake.
-static int connect_decoder() {
+static int connect_decoder(bool& guidance_capable) {
     int fd = socket(2, 1, 0);
     if (fd < 0) {
         return -1;
@@ -193,6 +193,7 @@ static int connect_decoder() {
         close(fd);
         return -1;
     }
+    guidance_capable = false;
     return fd;
 }
 
@@ -217,6 +218,7 @@ static bool send_frame(int fd, const EncodedQueue::Item& item, unsigned current)
 
 static void* worker(void*) {
     int fd = -1;
+    bool guidance_capable = false;
     unsigned sent_state = ~0u;
     uint32_t retry = 0;
     // Who has the picture (picture_priority.hpp), and the media card / temperatures state (this worker only).
@@ -271,7 +273,7 @@ static void* worker(void*) {
                 continue;
             }
             retry = millis() + 1000;
-            fd = connect_decoder();
+            fd = connect_decoder(guidance_capable);
             if (fd < 0) {
                 continue;
             }
@@ -283,6 +285,13 @@ static void* worker(void*) {
             printf("[AA cluster] decoder connected on loopback:%u\n", Port);
         }
         bool ok = true;
+        if (!guidance_capable) {
+            PollFD pending = {fd, 1, 0};
+            if (poll(&pending, 1, 0) > 0 && (pending.revents & 1)) {
+                uint8_t byte;
+                guidance_capable = recv(fd, &byte, 1, 0) == 1 && byte == GuidanceCapability;
+            }
+        }
         unsigned current = load(&state);
         uint8_t packet_header[HeaderSize];
         const uint32_t now = millis();
@@ -337,13 +346,20 @@ static void* worker(void*) {
                 if (oem) printf("[AA cluster] stepping back: the factory navigation has the cluster\n");
                 else printf("[AA cluster] stepping back: another program draws on the cluster (window %s)\n",
                             third_who.empty() ? "gone, waiting 3 s" : third_who.c_str());
+                // Record a factory takeover before Stop so cleanup cannot
+                // cancel the car's new route. This refers to the previous
+                // player epoch, even if a keyframe reset just arrived.
+                if (oem && guidance_capable && sent_state != ~0u && (sent_state & 1)) {
+                    header(packet_header, Guidance, sent_state, 0, YieldToFactory);
+                    ok = transfer(fd, packet_header, HeaderSize, true);
+                }
                 shown = priority::StepBack;
                 card_drop = false;
                 sent_state = ~0u;
             }
             if (current != sent_state) {
                 header(packet_header, Stop, current, 0, 0);
-                ok = transfer(fd, packet_header, sizeof(packet_header), true);
+                ok = ok && transfer(fd, packet_header, sizeof(packet_header), true);
                 if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
             }
@@ -474,6 +490,7 @@ static void* worker(void*) {
             if (result > 0 && pending.revents & 1) {
                 uint8_t byte;
                 ok = recv(fd, &byte, 1, 0) > 0;
+                if (ok && byte == GuidanceCapability) guidance_capable = true;
             }
         }
         if (!ok) {

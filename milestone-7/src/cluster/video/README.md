@@ -285,6 +285,15 @@ stop signal but remains bounded; malformed or unrelated replies fail closed.
 
 ## Output contract and validation
 
+The video worker keeps the iDrive route watcher running. A reported factory
+route suspends presentation. Its matching end restores the resource and the
+latest picture on the currently selected display. During takeover, closing
+Android Auto leaves the factory graph alone. A repeated display request after
+one second without a post also refreshes the picture. Warnings which emit
+neither event still need a head-unit trace. No periodic guidance takeover is
+attempted. The optional control byte after the v1 service greeting protects
+older players from receiving new loopback messages.
+
 The verified precursor deployment used a G30 with NBT EVO **007.039.008 /
 ID5_2111**. Its native profile reserves an 800×480 resource, colour depth 0 and
 packaging 1, for a 620×313 sink with selection 1. The player owns Screen window

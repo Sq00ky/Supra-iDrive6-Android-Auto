@@ -9,7 +9,7 @@ namespace aa_cluster {
 // the phone session. The player also waits for the vector marker to clear.
 struct GuidanceOwner {
     pthread_mutex_t writing;
-    unsigned reserved;
+    unsigned reserved, factory;
 
     bool claimed() const { return atomic_load(&reserved) != 0; }
 
@@ -22,6 +22,8 @@ struct GuidanceOwner {
         pthread_mutex_unlock(&writing);
     }
     void release() { atomic_store(&reserved, 0); }
+    void setFactory(bool active) { atomic_store(&factory, unsigned(active)); }
+    bool factoryActive() const { return atomic_load(&factory) != 0; }
 
     struct Draw {
         pthread_mutex_t& mutex;
@@ -30,7 +32,7 @@ struct GuidanceOwner {
     };
 };
 inline GuidanceOwner& guidance_owner() {
-    static GuidanceOwner owner = {PTHREAD_MUTEX_INITIALIZER, 0};
+    static GuidanceOwner owner = {PTHREAD_MUTEX_INITIALIZER, 0, 0};
     return owner;
 }
 } // namespace aa_cluster

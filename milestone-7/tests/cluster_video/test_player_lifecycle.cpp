@@ -238,7 +238,8 @@ extern "C" int fake_send(int fd, const void *data, unsigned n, int) {
     peer::Socket &s = peer::sockets[fd];
     const uint8_t *p = (const uint8_t *)data;
     if (s.role == peer::Client) {
-        check(n == 8, "local player hello");
+        check(n == (service_mode ? 9u : 8u) && (!service_mode || p[8] == GuidanceCapability),
+              "local player hello");
         return n;
     }
     if (s.role == peer::Sink) {
@@ -480,6 +481,43 @@ static void check_hud(const Player& player, unsigned input) {
           "all four phone picture edges survive fitting");
 }
 
+static void test_factory_release() {
+    prepare_one_frame();
+    service_mode = true;
+    peer::initial_hud = true;
+    Player* p = new Player;
+    uint8_t h[HeaderSize];
+    header(h, Reset, 7, 0, nbt::cluster::MapG30);
+    check(p->packet(h, 0, false), "HUD map opens");
+    header(h, Video, 7, first_frame_size, 0);
+    check(p->packet(h, first_frame, false) && p->pump(), "HUD map up");
+    unsigned calls = peer::guidance_calls;
+    unsigned before = screen_peer::posts;
+    peer::clock_ms += 1500;
+    notify_sink(*p, true);
+    check(p->pump() && screen_peer::posts == before+1 && peer::guidance_calls == calls,
+          "quiet same-sink request refreshes pixels only");
+    header(h, Guidance, 7, 0, YieldToFactory);
+    check(valid_header(h) && p->packet(h, 0, false), "native route takes priority");
+    header(h, Video, 7, first_frame_size, 0);
+    check(p->packet(h, first_frame, false), "decoder continues during warning");
+    peer::clock_ms += 12000;
+    check(p->pump(), "subscription renewal during takeover");
+    notify_sink(*p, false);
+    check(p->pump() && screen_peer::posts == before+1 && peer::guidance_calls == calls,
+          "no drawing or reclaim while factory active");
+    header(h, Guidance, 7, 0, 0);
+    check(p->packet(h, 0, false) && screen_peer::posts == before+2 &&
+          p->control.cluster_selected() && peer::methods[calls] == 2,
+          "recover on selected sink without a second create");
+    calls = peer::guidance_calls;
+    check(p->packet(h, 0, false) && calls == peer::guidance_calls, "duplicate release");
+    header(h, Guidance, 7, 0, YieldToFactory);
+    check(p->packet(h, 0, false) && p->stop() && calls == peer::guidance_calls,
+          "disconnect during warning never cancels factory guidance");
+    delete p;
+}
+
 static void test_hud_route() {
     prepare_one_frame();
     service_mode = true;
@@ -654,6 +692,7 @@ int main() {
     test_manual_profile(MapG30, false, true, true);
     test_manual_profile(MapG30, false, false, true);
     test_hud_route();
+    test_factory_release();
     test_start_with_hud_selected();
     test_service_and_trial_deadlines();
     test_reactivation_on_one_connection();

@@ -28,7 +28,7 @@ struct Player {
     Control control;
     sixwb::Hud most_hud;
     HardwareDecoder decoder;
-    bool active, marked, cancelled, presenting, have_picture;
+    bool active, marked, cancelled, presenting, have_picture, yielding;
     unsigned number, epoch, last_present;
     uint8_t pixels[nbt::cluster::VideoProfile::ContentWidth *
                    nbt::cluster::VideoProfile::ContentHeight * 4];
@@ -37,7 +37,7 @@ struct Player {
 
     Player()
         : output{}, control{-1, -1, -1, 0, 1, 0, 0}, active(false), marked(false), cancelled(false),
-          presenting(false), have_picture(false), number(0), epoch(0), last_present(0), cards(0), temps_pictures(0) {}
+          presenting(false), have_picture(false), yielding(false), number(0), epoch(0), last_present(0), cards(0), temps_pictures(0) {}
 
     void clear_marker(bool cleaned) {
 #ifndef NBT_CLUSTER_HOST_TEST
@@ -50,6 +50,8 @@ struct Player {
 
     bool stop() {
         bool ok = most_hud.close();
+        if (yielding) control.handle = 0; // the factory owns the graph, never cancel it
+        yielding = false;
         ok = control.close() && ok;
         ok = output.close() && ok;
         decoder.close();
@@ -96,6 +98,7 @@ struct Player {
     bool pump() {
         if (expired()) return false;
         const Control::Sink previous = control.selected_sink;
+        const unsigned events = control.selection_events;
         if (!most_hud.poll(pixels, have_picture, millis())) return false;
         if (active) {
             const unsigned began = millis();
@@ -107,7 +110,11 @@ struct Player {
         const int decoded = decoder.poll_picture(pixels);
         if (decoded < 0) return false;
         if (decoded) return decoded_picture(0);
-        return !presenting || previous == control.selected_sink || present_picture();
+        // A repeated request can be the receiver returning from a temporary
+        // warning. Republish a quiet map without rebuilding the factory graph.
+        const bool redraw = service_mode && events != control.selection_events &&
+                            uint32_t(millis() - last_present) >= 1000;
+        return !presenting || yielding || (previous == control.selected_sink && !redraw) || present_picture();
     }
 
     enum ReadResult { ReadComplete, ReadClosed, ReadPlaybackError };
@@ -230,6 +237,17 @@ struct Player {
             printf("AA_CLUSTER_EPOCH_ERROR received=%u expected=%u\n", packet_epoch, epoch);
             return false;
         }
+        if (kind == Guidance) {
+            if (nbt::cluster::mostMap(control.map_profile)) return false;
+            const bool factory = be64(packet_header + 16) == YieldToFactory;
+            if (factory == yielding) return true;
+            yielding = factory;
+            printf("AA_CLUSTER_FACTORY active=%u\n", unsigned(factory));
+            if (factory || !have_picture) return true;
+            if (presenting && !control.guidance_start(control.guidance, control.handle,
+                    control.rpc_session, nbt::cluster::native_pip::resource())) return false;
+            return decoded_picture(0);
+        }
         if (kind == Card) return card_picture(payload, payload_size);
         if (kind == Temps) return temps_picture(payload, payload_size);
         // Decode every reference frame while draining backlog, but limit
@@ -303,6 +321,7 @@ struct Player {
 
     bool decoded_picture(uint64_t pts) {
         have_picture = true;
+        if (yielding) return true;
         if (nbt::cluster::mostMap(control.map_profile)) {
             last_present = millis();
             most_hud.changed();
@@ -361,10 +380,12 @@ extern "C" int demo_main() {
         goto done;
     }
     {
-        uint8_t hello[8];
+        uint8_t hello[9];
         aa_cluster::put32(hello, 0x41435031);
         aa_cluster::put32(hello + 4, 1);
-        if (send(client, hello, 8, 0) != 8) {
+        hello[8] = GuidanceCapability;
+        const int length = service_mode ? 9 : 8;
+        if (send(client, hello, length, 0) != length) {
             goto done;
         }
         uint8_t packet_header[HeaderSize];
