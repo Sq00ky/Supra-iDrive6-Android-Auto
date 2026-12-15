@@ -11,7 +11,9 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
-> **v1.9.133-temps3 / rhmiapp-108-temps3 (local test build, not released): temperatures page, cluster picture priority.**
+> **v1.9.133-temps4 / rhmiapp-108-temps4 (local test build, not released): temperatures page, cluster picture priority.**
+> - **Favourite keys over Android Auto**: a favourite that opens an iDrive screen makes Android Auto step aside at once
+>   (was ~1 s), also when Android Auto came on screen while a favourite key was held (it did not step aside at all).
 > - **Display density > Type a value** opens iDrive's number speller (digits only) instead of the letter wheel.
 > - **Display density > Type a value**: OK now sets the typed number (the car's speller sends its text as UTF-16; every
 >   key was read as ignored and OK got an empty value).
