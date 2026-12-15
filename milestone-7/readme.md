@@ -20,7 +20,8 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 > - **Who gets the cluster picture**, highest first: the factory navigation (an iDrive route) and any other program
 >   drawing on the cluster (nbt-aad steps back for both), the temperatures page, Android Auto navigation (a route), the
 >   media card. **Media card before navigation** swaps the last two (`NBT_KOMBI_CARD_FIRST=1`). A harmless window the
->   car itself keeps on the cluster can be named in `NBT_KOMBI_IGNORE_WINDOWS` (ids, comma separated).
+>   car itself keeps on the cluster can be named in `NBT_KOMBI_IGNORE_WINDOWS` (ids, comma separated). How to use each tier:
+>   [docs/cluster-picture.md](docs/cluster-picture.md).
 >
 > **v1.9.133-test2 / rhmiapp-108-test2 (local test build, not released): fixes from the 2026-12-13 issue sweep.**
 > - **Display density (DPI) page** (Settings > Screen & controls): value line, Type a value (iDrive's own speller),
@@ -997,8 +998,9 @@ The pages behind the four buttons of Cluster & HUD: **Show directions** (`hmiSta
 (default) / Shortly before the turn / In the last mile / At any distance), **Cluster map profile** (`hmiState` 19, Off / Automatic /
 Toyota Supra (J29) / BMW G30 / Rolls-Royce IC High HUD / BMW F-series 6WB HUD / BMW F-series 6WB HUD (NBT layout)),
 **HUD profiles** (`hmiState` 54, the cluster types) and **Cluster panel** (`hmiState` 20: Song title in gauge
-cluster, Day and time when no song plays, Media card instead of map (needs Cluster map profile), and **Media card
-style** (`hmiState` 21: Minimal / Square art)). **Car manufacturer** (`hmiState` 18: Auto / BMW / Toyota / MINI /
+cluster, Day and time when no song plays, Media card instead of map (needs Cluster map profile), **Media card
+style** (`hmiState` 21: Minimal / Square art), Media card before navigation, Temperatures instead of map and
+Temperatures in Fahrenheit; see [The cluster picture](#the-cluster-picture-map-media-card-temperatures-j29-g30)). **Car manufacturer** (`hmiState` 18: Auto / BMW / Toyota / MINI /
 Rolls-Royce) is the last row of Connection.
 
 A change made anywhere under Settings still restarts nbt-aad once, when you leave Settings for the Android Auto
@@ -1038,6 +1040,20 @@ Rows in detail:
 |---|---|
 | Show navigation in HUD/gauge cluster (checkbox) | Off by default. When ticked, Google Maps' (or another Android Auto nav app's) next turn, its distance and the road name show in the J29's instrument cluster and windscreen HUD, as with an iDrive route. See [Turn arrows in the cluster and HUD](#turn-arrows-in-the-cluster-and-hud-j29). Stored as `/var/opt/aa/kombi-nav` (a hand-made `/opt/aa/kombi-nav` also counts); the daemon checks it once a second, so unticking clears the arrow at once |
 | Show directions > (page, `hmiState` 27) | When the next maneuver shows in the cluster and the HUD: the four values of `NBT_KOMBI_NAV_APPROACH` as radio buttons. **Like iDrive navigation (default)** = `idrive` (on a 6WA with the guidance in the HUD the far view the whole way and the junction view at the last prompt; elsewhere the same as the next one), **Shortly before the turn** = `time` (once the phone says the maneuver is 50 s away, again at 20 s; the HUD shows nothing before that), **In the last mile** = `distance` (`NBT_KOMBI_NAV_APPROACH_MI`, default 1 mile), **At any distance** = `off` (as soon as the phone reports it; in the HUD the maneuver's own arrow, no far view). Stored as one word in `/var/opt/aa/kombi-nav-approach` (a hand-made `/opt/aa/kombi-nav-approach` also counts). It replaces the checkbox **Show directions at any distance**: that one's flag `kombi-nav-anydist` still means At any distance until a choice is made here, and each choice removes it. `NBT_KOMBI_NAV_APPROACH` or `NBT_KOMBI_NAV_APPROACH_MI` in `nbt-aad.env` win over the page. Leaving Settings restarts nbt-aad so the choice applies at once |
+
+**Cluster panel** (`hmiState` 20, under Cluster & HUD; what the cluster shows besides turn arrows):
+
+| Row | Action |
+|---|---|
+| Song title in gauge cluster (checkbox) | Off by default. The song the phone plays as the cluster's idle text while no turn is up (`NBT_KOMBI_MEDIA`) |
+| Day and time when no song plays (checkbox) | Off by default. The car's local day and time as the idle text when nothing plays (`NBT_KOMBI_CLOCK`) |
+| Media card instead of map (needs Cluster map profile) (checkbox) | Off by default. The track (title, artist, album, progress, optional album art) instead of the phone's map while music plays (`NBT_KOMBI_CARD`). Priority tier 5 |
+| Media card style > (page, `hmiState` 21) | Minimal / Square art (`NBT_KOMBI_CARD_STYLE`) |
+| Media card before navigation (checkbox) | Off by default. The card stays up during an Android Auto route (tier 5 above tier 4). The cluster then shows no directions (`NBT_KOMBI_CARD_FIRST`) |
+| Temperatures instead of map (checkbox) | Off by default. Engine oil, coolant and outside temperature instead of the map, above navigation and media (tier 3; `NBT_KOMBI_TEMPS`) |
+| Temperatures in Fahrenheit (checkbox) | Off by default (Celsius). The unit of the temperatures page (`NBT_KOMBI_TEMPS_UNIT`) |
+
+Who gets the cluster picture, and how each tier is used: [The cluster picture](#the-cluster-picture-map-media-card-temperatures-j29-g30).
 
 **Diagnostics** (`hmiState` 26):
 
@@ -1149,6 +1165,26 @@ rows are **Previous** / the track title / **Next**.
   feature disposes and stays off for the run. Watch the `[KombiList]` lines in the log.
 - **Tested** on the emulated Supra cluster (create accepted, pop-up drawn and closed byte-identically) and on a J29
   (create accepted, rows drawn; kl3 works well). Address overrides: `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT`.
+
+### The cluster picture: map, media card, temperatures (J29, G30)
+
+The map area in the middle of the cluster (with a Screen-based **Cluster map profile**: Automatic, Toyota Supra (J29),
+BMW G30, Rolls-Royce IC High HUD; Android Auto connected) shows one thing at a time. The highest tier that applies wins:
+
+| # | Tier | When | Shown |
+|---|---|---|---|
+| 1 | OEM | an iDrive route is up | the car's own navigation: nbt-aad steps back |
+| 2 | Third party | another program has a window on the cluster display | that program: nbt-aad steps back |
+| 3 | Diagnostics | **Temperatures instead of map** ticked | oil, coolant, outside temperature (C, or F with **Temperatures in Fahrenheit**) |
+| 4 | Navigation | an Android Auto route is up | the phone's map |
+| 5 | Media | **Media card instead of map** ticked and music plays | the media card |
+
+None of them: the phone's map. **Media card before navigation** swaps 4 and 5. A step back starts within 2 s and ends
+3 s after the other party is gone. All boxes are on **Settings > Cluster & HUD > Cluster panel**. With a Cluster map
+profile the turn arrows are off, so tiers 3 and 5 above a route mean no directions in the cluster.
+
+How each tier is detected, what another program must do to get the cluster, the log lines and the limits:
+[docs/cluster-picture.md](docs/cluster-picture.md).
 
 ### Tips
 
@@ -1330,7 +1366,13 @@ Leave these unset unless you are testing.
 | `NBT_MFL_WHEEL_FALLBACK=1` | Enable the Native Audio thumb-wheel fallback on other cars that report MOST `C30` rotation around `7F` and a `C31` press. With media controls restored, turn then press within two seconds. Once an Ethernet track list or mapped Next/Previous key is seen, the fallback stops for that daemon run. The `6wa-f15` BMW profile enables this policy by default. Other profiles use the upstream wheel policy unless explicitly configured. Set to `0` to disable it. |
 | `NBT_MFL_WHEEL_INVERT=1` | Reverse the thumb-wheel fallback direction. |
 | `NBT_KOMBI_NAV_SHOW_BAR` | With `6wa-f15`, the factory HUD distance bar is enabled by default and counts down from the first reported distance to each turn. Set `0` to hide it. On J29, `1` keeps the factory distance bar visible. |
-| `NBT_KOMBI_NAV_YIELD=0` | Don't watch the system log for iDrive routes |
+| `NBT_KOMBI_NAV_YIELD=0` | Don't watch the system log for iDrive routes: the cluster/HUD arrows and the cluster picture (tier 1) no longer give way to an iDrive route |
+| `NBT_KOMBI_CARD` | `1` / `0`: the media card instead of the map while music plays, whatever **Media card instead of map** says (cluster picture tier 5) |
+| `NBT_KOMBI_CARD_STYLE` | `minimal` / `square`: the media card's style, whatever **Media card style** says |
+| `NBT_KOMBI_CARD_FIRST` | `1` / `0`: the media card stays up during an Android Auto route (tier 5 above tier 4), whatever **Media card before navigation** says |
+| `NBT_KOMBI_TEMPS` | `1` / `0`: the temperatures page instead of the map (tier 3), whatever **Temperatures instead of map** says |
+| `NBT_KOMBI_TEMPS_UNIT` | `C` / `F`: the temperatures page's unit, whatever **Temperatures in Fahrenheit** says |
+| `NBT_KOMBI_IGNORE_WINDOWS` | Window id strings (comma separated) that never count as another program on the cluster (tier 2). For a window the car keeps there itself: the log names it (`another program draws on the cluster: window <id>`) |
 | `NBT_KOMBI_NAV_LANES=0` | No lane row in the cluster / HUD (the arrows stay) |
 | `NBT_CLUSTER=6wa-f30` | Select **F-Series (6WA-F30)** under Android Auto → Settings → Cluster & HUD → HUD profiles, then restart Android Auto. Uses the measured F30 text and arrow handles and fits the arrow to the reported cluster or windshield buffer at startup. |
 | `NBT_CLUSTER=6wa-f15` | Opt in to the BMW F15 layout on MOST HUDTerminal 82/00. In iDrive, open Android Auto → Settings → Cluster & HUD → HUD profiles, choose **F-Series (6WA-F15)**, then restart Android Auto. The iDrive guidance display setting selects the windshield or the instrument cluster. |
@@ -1601,6 +1643,19 @@ scales that picture; one number explains all three complaints:
 
 The log line at every start is `[SDR] main VideoConfig override: ... dpi=140 insets=(0,240,0,0)`; a build with the
 Display density page also prints `[SDR] DPI 160 from Settings (vid-dpi) (default 140)`.
+
+### Cluster map, media card or temperatures page goes away
+
+nbt-aad stepped back (an iDrive route, or another program on the cluster) or a higher tier took over. The log says
+which, one line per change:
+
+```sh
+grep -E 'cluster picture|stepping back|cluster is free|another program|\[Temps\]' /fs/usb0/nbt-aad.log
+```
+
+`another program draws on the cluster: window <id>` for a window that is not a program you installed: add the id to
+`NBT_KOMBI_IGNORE_WINDOWS` in `nbt-aad.env` and report it. Temperatures stuck at `--` with `0 answers` in the
+`[Temps]` line: the car does not answer those requests; send that line. Details: [docs/cluster-picture.md](docs/cluster-picture.md).
 
 ### Reporting a problem
 
