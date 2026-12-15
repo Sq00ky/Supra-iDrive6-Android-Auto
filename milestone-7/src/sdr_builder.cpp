@@ -16,7 +16,7 @@ namespace nbt {
 SdrIdentity::SdrIdentity()
     : carMake("Toyota"), carModel("GR Supra"), carYear("2020"),
       vehicleId("6f1c2a40-5a1e-4c7e-9e21-0a90bd51e0a7"),
-      huMake("Toyota"), huModel("NBT Evo ID6"), swBuild("nbt-aad"), swVersion("1.9.122") {
+      huMake("Toyota"), huModel("NBT Evo ID6"), swBuild("nbt-aad"), swVersion("1.9.133") {
     // BMW group cars (carplay.ini logo / Manufacturer, or NBT_VEHICLE=bmw|mini|rollsroyce): the phone shows the
     // make on its exit icon. Own vehicle id per make so the phone keeps separate per-car settings.
     // NBT_CAR_* / NBT_HU_* still override.
@@ -848,9 +848,24 @@ bool configureMainVideo(ServiceDiscovery& m) {
     // phone's own DPI. MINI round display (1180_480 coding): DPI 152 and 40 px side insets at 720p (car-verified on a
     // MINI F60), scaled the same way.
     const bool mini = miniRoundPanel();
-    vdpi = ((mini ? 152 : 140) * videoCanvasWidth() + 640) / 1280;
-    bool dpi = true;
-    if (envInt("NBT_VID_DPI", vdpi) && vdpi <= 0) { dpi = false; vdpi = 0; }
+    // Settings > Screen & controls > Display density (DPI) saves vid-dpi in the data dir; NBT_VID_DPI still wins.
+    const int defDpi = nbt::vidDpiDefault(videoCanvasWidth(), mini);
+    {
+        char had[16] = "", want[16];
+        snprintf(want, sizeof(want), "%d", defDpi);
+        nbt::flagText(nbt::kVidDpiDefaultFileName, had, sizeof(had));
+        if (strcmp(had, want) != 0) {                    // the page shows it: write it only when it changed
+            FILE* f = fopen(nbt::dataFile(nbt::kVidDpiDefaultFileName).c_str(), "w");
+            if (f) { fprintf(f, "%s\n", want); fclose(f); }
+        }
+    }
+    char dpiText[16] = "";
+    nbt::flagText(nbt::kVidDpiFileName, dpiText, sizeof(dpiText));
+    const char* dpiFrom = "default";
+    vdpi = nbt::vidDpiChoose(getenv("NBT_VID_DPI"), dpiText, defDpi, &dpiFrom);
+    bool dpi = vdpi > 0;
+    if (strcmp(dpiFrom, "default") != 0)
+        printf("[SDR] DPI %d from %s (default %d)\n", vdpi, strcmp(dpiFrom, "env") ? "Settings (vid-dpi)" : "NBT_VID_DPI", defDpi);
     // Default (car-verified in w7 on the 1280x480 panel): the phone keeps its UI inside the part of its canvas the
     // panel can show and we show it scaled evenly: 720p on 1280x480 = the top 480 rows 1:1 (bottom inset 240), 480p =
     // the top 800x300 at x1.6 (0,180,0,0). Other panels (NBT_SCREEN / carplay.ini) get matching insets; taller ones

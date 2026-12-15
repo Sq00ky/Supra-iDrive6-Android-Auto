@@ -238,7 +238,12 @@ inline bool radioFollowPage(int vc, const char* widget) {
 // 'Bluetooth: <phone>', each time the phone's Bluetooth SPP service request completes. With no driver input Android Auto
 // keeps the screen, as for the radio pages. NBT_AA_CAR_KEEP=<ctx>,<ctx> in nbt-aad.env replaces this default list;
 // a value with no number in it (none, 0) empties it.
-static const int kSelfRaisedNoticeCtx[] = {1013};
+//
+// #418 (i3 I01, NBTevo_Y21432J, v1.9.125): the same page on another HMI build is context 2026 - untitled, widget
+// 'LT_Button_1Row_1CheckLeft_1IconLeft' (the Media/Radio source row), 0.78 s after the phone's SPP
+// ServiceRequestComplete (daemon 851.810, app 852.561), gone again 5.4 s later by itself. Real iDrive screens are
+// titled ('Details', 'Media/Radio'), so an untitled one that follows an SPP request is the Bluetooth notice.
+static const int kSelfRaisedNoticeCtx[] = {1013, 2026};
 class KeepList {
 public:
     KeepList() : n_(0) {

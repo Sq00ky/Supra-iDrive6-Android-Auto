@@ -39,6 +39,10 @@ private:
     void onPtt(const most::View& m);
     void onMfl(const most::View& m);
     void onLink(most::LinkState s);
+    // Controller buttons page (car/key_assign.hpp): true when this hard-key event chose a button for the page (the
+    // press, its repeats and its release then never reach the phone).
+    bool learnTakes(const CcsEvent& ev);
+    bool saveKeyFile(int slot, uint32_t key);
 
     CcsDecoder dec_;
     MflDecoder mfl_;
@@ -50,6 +54,8 @@ private:
     void* user_;
     unsigned statusLogged_;    // CCS35up status messages seen, for the first few log lines
     unsigned ccsLogged_;       // older CCS protocol lines logged
+    bool envSet_[CCS_SLOTS];   // NBT_KEY_<SLOT> in nbt-aad.env: the page cannot change that button
+    int learnSwallow_;         // slot whose press chose a button on the page, until its release; -1 none
 };
 
 } // namespace car
