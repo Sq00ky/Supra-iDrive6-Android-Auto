@@ -506,6 +506,68 @@ static void testLineWidth() {
     assert(bp.calls.size() == 1 + 1 + 2 + 2 + 3 + 3 + 1);
 }
 
+// 6wb-hud (k6wbHud): the factory's 6WB handles on 82/02. Every maneuver type builds a batch of allowed calls only,
+// drawn into the hidden picture buffer and swapped with SwitchVisibility, the frame on before the texts, nothing the
+// 6WB is not known to take (line width, ImageGetSize, the potentiometer), and every point near the 120 x 72 cell.
+static void testSixwbHudBatches() {
+    const HudProfile& p = k6wbHud;
+    assert(strcmp(p.name, "6wb-hud") == 0 && is6wbHud(p) && !is6wbHud(k6wa) && !is6wbHud(k6waF15));
+    assert(p.frame == 0x17 && p.street == 0x1A && p.distance == 0x1B && p.unit == 0x1C);
+    assert(p.bufA == 0x1F && p.bufB == 0x20 && !p.singlePicture && p.panelBeforeText);
+    assert(!p.routeA && !p.routeB && !p.laneA && !p.laneB && !p.distanceBar && !p.farFrame && !p.nHide);
+    assert(!p.bmwFarLook && !compactNativeBarProfile(p));
+    assert(p.canvas.x1 == 119 && p.canvas.y1 == 71);
+    HandleSet h = handlesOf(p);
+    const int mine[] = {0x17, 0x1A, 0x1B, 0x1C, 0x1F, 0x20};
+    for (int i = 1; i <= kMaxHandle; ++i) {
+        bool expected = false;
+        for (size_t k = 0; k < sizeof(mine) / sizeof(mine[0]); ++k) expected = expected || mine[k] == i;
+        assert(h.has(i) == expected);                  // 0x21/0x22 (side masks) and 0x23.. never
+    }
+    assert(batchCap(p, false) == kDefaultMaxBatch);
+
+    FakePort port(p);
+    Hud6waDisplay display(port, p, false);
+    display.setSettings(arrows());
+    uint16_t shown = 0x20;
+    for (int type = 1; type <= 46; ++type) {
+        port.batches.clear();
+        NavView v = view(type, "Testroad", "300", 1, 300);
+        assert(display.showManeuver(v, type, true, type == 1) == ClusterDisplay::kOk);
+        assert(!port.batches.empty());
+        for (size_t n = 0; n < port.batches.size(); ++n) {
+            const Batch& b = port.batches[n];
+            bool frameOn = false, text = false;
+            for (size_t i = 0; i < b.calls.size(); ++i) {
+                const Call& c = b.calls[i];
+                assert(c.fkt != kSetLineWidth && c.fkt != kGetSize && c.fkt != kPotentiometerSetValue);
+                if (c.fkt == kSetVisibility && c.handle() == 0x17) frameOn = c.payload[2] == 1;
+                if (c.fkt == kTextareaSetText) {
+                    assert(frameOn);
+                    text = true;
+                }
+                if (c.fkt == kAddPolygon) {
+                    assert(c.handle() == (shown == 0x20 ? 0x1F : 0x20));   // the hidden buffer
+                    for (size_t k = 6; k + 3 < c.payload.size(); k += 4) {
+                        int x = (int16_t)rdBe16(&c.payload[k]), y = (int16_t)rdBe16(&c.payload[k + 2]);
+                        assert(x >= -2 && x <= 121 && y >= -2 && y <= 73);
+                    }
+                }
+                if (c.fkt == kSwitchVisibility) {
+                    assert(rdBe16(&c.payload[0]) == shown);
+                    shown = rdBe16(&c.payload[2]);
+                }
+            }
+            if (n + 1 == port.batches.size()) assert(text);
+        }
+        assert(display.visibleBuffer() == shown);
+    }
+    assert(display.clear(NULL));
+    const Batch& clear = port.batches.back();
+    assert(clear.calls.back().fkt == kSetVisibility && clear.calls.back().handle() == 0x17 &&
+           clear.calls.back().payload[2] == 0 && clear.calls.back().afterReplies);
+}
+
 static void testF15Batches() {
     assert(k6wa.glyph.x0 == 70 && !k6wa.singlePicture);
     assert(k6waF15.bufA == 4 && k6waF15.bufB == 5 && k6waF15.singlePicture);
@@ -3119,6 +3181,69 @@ static void runKombiNav(bool shadow) {
     rmdir(dir);
 }
 
+// NBT_CLUSTER=6wb-hud end to end over the fake MOST client: without NBT_HUDTERM (and with "log") nothing is sent; with
+// NBT_HUDTERM=on the calls go to 82/02 and none to 82/00 (both in the registry, as in a 6WB with a HUD).
+static void runKombiNav6wbHud(const char* hudterm, bool expectSend) {
+    char dir[] = "/tmp/hud6wb_testXXXXXX";
+    assert(mkdtemp(dir));
+    std::string shown = std::string(dir) + "/shown";
+    KombiNav::kFlagFile = "/nonexistent/kombi-nav";
+    KombiNav::kManualFile = "/nonexistent/kombi-nav";
+    KombiNav::kShownFile = shown.c_str();
+    setenv("NBT_KOMBI_NAV", "1", 1);
+    setenv("NBT_KOMBI_NAV_YIELD", "0", 1);
+    setenv("NBT_CLUSTER", "6wb-hud", 1);
+    if (hudterm) setenv("NBT_HUDTERM", hudterm, 1);
+    else unsetenv("NBT_HUDTERM");
+    fake_dsi::reset();
+    {
+        most::Client client;
+        KombiNav nav;
+        nav.start(&client);
+        assert(strcmp(nav.clusterName(), "6wb-hud") == 0);
+        assert(client.start("T"));
+        fake_dsi::attach();
+        std::vector<uint8_t> resp;
+        most::putLe32(resp, 77);
+        most::putLe16(resp, 0x2077);
+        fake_dsi::data(most::kInfoClientResponse, &resp[0], (uint32_t)resp.size());
+        std::vector<uint8_t> reg;
+        most::putLe32(reg, 2);
+        most::putLe16(reg, 0x0101); most::putLe16(reg, most::registryKey(0x82, 0));
+        most::putLe16(reg, 0x0101); most::putLe16(reg, most::registryKey(0x82, 2));
+        fake_dsi::data(most::kAttrRegistry, &reg[0], (uint32_t)reg.size());
+        kntest::Bytes s1 = kntest::status(1), st = kntest::navState(8, "Testroad Alpha"),
+                      cp = kntest::curPos(300, "300", 1);
+        KombiNav::navStatusCallback(0x8003, &s1[0], s1.size(), &nav);
+        KombiNav::navStatusCallback(0x8006, &st[0], st.size(), &nav);
+        KombiNav::navStatusCallback(0x8007, &cp[0], cp.size(), &nav);
+        usleep(1000000);
+        nav.stop();
+        fake_dsi::detach();
+    }
+    size_t inst0 = 0, inst2 = 0, sizes = 0;
+    for (size_t i = 0; i < fake_dsi::calls.size(); ++i) {
+        const fake_dsi::Call& c = fake_dsi::calls[i];
+        if (c.kind != fake_dsi::Call::kRequest || c.id != most::kReqProcessMessage || c.payload.size() < 4) continue;
+        most::View v;
+        if (!most::parseView(&c.payload[4], c.payload.size() - 4, v) || v.fblock != kFBlock) continue;
+        if (v.fkt == kGetSize) ++sizes;
+        else if (v.inst == 2) ++inst2;
+        else ++inst0;
+    }
+    printf("KombiNav 6wb-hud NBT_HUDTERM=%s: %u calls to 82/02, %u to 82/00\n", hudterm ? hudterm : "(unset)",
+           (unsigned)inst2, (unsigned)inst0);
+    assert(inst0 == 0 && sizes == 0);
+    if (expectSend) assert(inst2 >= 8);
+    else assert(inst2 == 0);
+    unsetenv("NBT_CLUSTER");
+    unsetenv("NBT_HUDTERM");
+    unsetenv("NBT_KOMBI_NAV");
+    unsetenv("NBT_KOMBI_NAV_YIELD");
+    unlink(shown.c_str());
+    rmdir(dir);
+}
+
 // KombiNav with only "now playing in the cluster" on (the arrows off): the line goes out to 82/00, and nothing does
 // while the setting is off.
 static size_t runKombiMedia(bool on) {
@@ -5464,6 +5589,7 @@ int main() {
     testShowBatches();
     testLineWidth();
     testF15Batches();
+    testSixwbHudBatches();
     testF30Profile();
     testF15RouteRestart();
     testClearBatch();
@@ -5540,6 +5666,10 @@ int main() {
     testCoreIdle();
     runKombiNav(true);
     runKombiNav(false);
+    runKombiNav6wbHud(NULL, false);
+    runKombiNav6wbHud("log", false);
+    runKombiNav6wbHud("junk", false);
+    runKombiNav6wbHud("on", true);
     assert(runKombiMedia(false) == 0);
     assert(runKombiMedia(true) >= 8);                            // the idle picture's calls, up to 8 in flight unanswered
     testKombiNavUnknownCluster();

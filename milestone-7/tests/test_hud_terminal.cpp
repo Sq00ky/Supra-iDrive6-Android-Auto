@@ -521,6 +521,49 @@ static void testCopiesIgnored() {
     assert(k.status() == kNavActive && k.stats().navMsgs == 1);
 }
 
+// A terminal on 82/02 (the 6WB's HUD): its calls go to 82/02, its answers are matched there, and the factory
+// navigation is seen there only. Traffic on 82/00 (the 6WB's cluster screen) is another terminal's.
+static void testInstanceHud6wb() {
+    Config c;
+    c.handles.allow(0x17); c.handles.allow(0x1A); c.handles.allow(0x1F); c.handles.allow(0x20);
+    c.navFrame = 0x17;
+    c.inst = kInstHud6wb;
+    Core k(c);
+    assert(k.inst() == 0x02);
+    k.setLink(true, kSelf, 0);
+    k.setHost(kHost, 0);
+    assert(k.status() == kReady);
+    Batch b("6wb", true);
+    b.add(kRemoveAllItems, removeAllItems(0x1F));
+    b.add(kSwitchVisibility, switchVisibility(0x20, 0x1F));
+    b.add(kSetVisibility, setVisibility(0x17, true));
+    b.add(kTextareaSetText, setText(0x1A, "A"));
+    assert(k.submit(b, 10) == kQueued);
+    most::Msg m;
+    int n = 0;
+    while (k.next(10, m)) {
+        assert(m.fblock == 0x82 && m.inst == 0x02 && m.dst == kHost);
+        Wire a = answer(m);
+        a.v.inst = 0x02;
+        k.onMessage(a.v, 11);
+        ++n;
+    }
+    assert(n == 4 && k.stats().batchesDone == 1 && k.stats().answers == 4 && k.status() == kReady);
+
+    Wire cluster = navAnswer(kSetVisibility, setVisibility(0x17, true));   // 82/00: the cluster screen's navigation
+    k.onMessage(cluster.v, 5000);                                            // past the copy window
+    assert(k.status() == kReady && k.stats().navMsgs == 0);
+    Wire hud = navAnswer(kSetVisibility, setVisibility(0x17, true));
+    hud.v.inst = 0x02;                                                       // 82/02: the HUD's
+    k.onMessage(hud.v, 5001);
+    assert(k.status() == kNavActive && k.stats().navMsgs == 1);
+
+    Config bad = c;
+    bad.inst = 0x01;                                                         // unknown: falls back to 82/00
+    Core kb(bad);
+    assert(kb.inst() == kInst);
+}
+
 static void testOwnAndForeignIgnored() {
     Core k = readyCore();
     Wire own(kSelf, kHost, kSetVisibility, most::kOpStartResultAck, setVisibility(kFrame, true));
@@ -1109,6 +1152,7 @@ int main() {
     testEpoch();
     testCopiesIgnored();
     testOwnAndForeignIgnored();
+    testInstanceHud6wb();
     testNavTakeoverMidBatch();
     testNavFinishes();
     testNavClaim();

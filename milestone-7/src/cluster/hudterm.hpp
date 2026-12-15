@@ -24,8 +24,9 @@
 //     each item as it is added, so they stay set after the call. Fill colour is a colour index, not RGB.
 //   - IsVisible (205) got no answer on the car, so it is not in the send list.
 //
-// Hard limits, checked when a call is built rather than trusted to the caller: FBlock 82 instance 00, op
-// StartResultAck, to the registry's host of 82/00, which must be a ring node (0x0100..0x0FFF); only the functions in
+// Hard limits, checked when a call is built rather than trusted to the caller: FBlock 82 instance 00 (or 02, the 6WB's
+// HUD, when the terminal is configured for it), op
+// StartResultAck, to the registry's host of that instance, which must be a ring node (0x0100..0x0FFF); only the functions in
 // payloadShapeOk(), each with its exact payload shape; only the handles the cluster's profile allows.
 
 #include "most/ids.hpp"
@@ -41,7 +42,12 @@ namespace nbt {
 namespace hudterm {
 
 const uint8_t kFBlock = 0x82;
-const uint8_t kInst = 0x00;
+const uint8_t kInst = 0x00;      // the default instance: the 6WA's (and a 6WB's cluster screen)
+// A 6WB with a windscreen HUD hosts a second HUDTerminal, 82/02, in the same cluster (MOST device 0x0101): 82/00 is the
+// cluster screen, 82/02 the HUD (PirouetteFlip/bmw-evo-id6-carplay-advanced-6wb findings/cells-6wb.md, F33 LCI;
+// st1ng/nbtevo-carplay-advanced src/hud.h "hud_only"). Only these two are known; anything else is refused.
+const uint8_t kInstHud6wb = 0x02;
+inline bool knownInst(uint8_t inst) { return inst == kInst || inst == kInstHud6wb; }
 
 // Each time the iDrive setting moves the guidance between the HUD and the cluster, the cluster tells the navigation on
 // FBlock 0x52 inst 00, function 0xCFF (sabifa's capture, #255); the HUDTerminal itself reports nothing. The picture
@@ -106,9 +112,10 @@ inline void putBe32(std::vector<uint8_t>& v, int32_t x) {
     v.push_back((uint8_t)(u >> 24)); v.push_back((uint8_t)(u >> 16)); v.push_back((uint8_t)(u >> 8)); v.push_back((uint8_t)u);
 }
 
-// The host of 82/00 in a registry, or 0 if there is none or it is not a ring node.
-inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg) {
-    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, kInst));
+// The host of 82/<inst> in a registry, or 0 if there is none, it is not a ring node, or inst is not a known terminal.
+inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg, uint8_t inst = kInst) {
+    if (!knownInst(inst)) return 0;
+    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, inst));
     return (e && isRingNode(e->address)) ? e->address : 0;
 }
 
@@ -351,15 +358,16 @@ inline bool callOk(const Call& c, const HandleSet& allowed) {
 
 // The MOST message for one call, without the sender address: most::Client::send fills that in from its registration.
 // False, with out untouched, when a limit is broken.
-inline bool buildCall(uint16_t host, const Call& c, uint32_t tag, const HandleSet& allowed, most::Msg& out) {
-    if (!isRingNode(host) || !callOk(c, allowed)) return false;
+inline bool buildCall(uint16_t host, const Call& c, uint32_t tag, const HandleSet& allowed, most::Msg& out,
+                      uint8_t inst = kInst) {
+    if (!isRingNode(host) || !knownInst(inst) || !callOk(c, allowed)) return false;
     out.txType = 0;
     out.varTag = 1;
     out.varVal = 0;
     out.dst = host;
     out.src = 0;
     out.fblock = kFBlock;
-    out.inst = kInst;
+    out.inst = inst;
     out.fkt = c.fkt;
     out.opType = most::kOpStartResultAck;
     out.hdrTag = tag;
