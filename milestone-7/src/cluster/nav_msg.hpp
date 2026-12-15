@@ -102,7 +102,16 @@ struct LaneDirection {
 };
 typedef std::vector<LaneDirection> AaLane;
 
+struct FollowingManeuver {
+    int type, number, angle;
+    FollowingManeuver() : type(0), number(0), angle(0) {}
+    bool operator==(const FollowingManeuver& o) const {
+        return type == o.type && number == o.number && angle == o.angle;
+    }
+};
+
 struct NavView {
+    FollowingManeuver following;
     int aa_type;             // Maneuver TYPE_*
     std::string road;
     std::string dist_text;   // the phone's display value, e.g. "0.3" or "600"
@@ -165,7 +174,22 @@ inline bool viewFromMessages(const NavMessages& m, NavView& v) {
     v = NavView();
     PbSpan ns = NavMessages::span(m.state), ev = NavMessages::span(m.turn);
     if (m.has_state && ns.len) {
-        PbSpan step = pbMsg(ns, 1);
+        PbSpan step;
+        PbReader steps(ns.data, ns.len);
+        PbField field;
+        while (steps.next(field)) {
+            if (field.num != 1 || field.wire != 2) continue;
+            const PbSpan item(field.data, field.len);
+            if (!step.present) { step = item; continue; }
+            const PbSpan following = pbMsg(item, 1);
+            int64_t value;
+            if (pbInt(following, 1, value) && value >= 1 && value <= 46) {
+                v.following.type = (int)value;
+                if (pbInt(following, 2, value) && value >= 1 && value <= 99) v.following.number = (int)value;
+                if (pbInt(following, 3, value) && value >= 1 && value <= 360) v.following.angle = (int)value;
+            }
+            break;
+        }
         if (!step.present) return false;
         PbSpan man = pbMsg(step, 1);
         int64_t x;
