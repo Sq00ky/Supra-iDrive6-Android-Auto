@@ -11,44 +11,45 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
-> **v1.9.133-temps4 / rhmiapp-108-temps4 (local test build, not released): temperatures page, cluster picture priority.**
-> - **Favourite keys over Android Auto**: a favourite that opens an iDrive screen makes Android Auto step aside at once
->   (was ~1 s), also when Android Auto came on screen while a favourite key was held (it did not step aside at all).
-> - **Display density > Type a value** opens iDrive's number speller (digits only) instead of the letter wheel.
-> - **Display density > Type a value**: OK now sets the typed number (the car's speller sends its text as UTF-16; every
->   key was read as ignored and OK got an empty value).
+> **v1.9.133 / rhmiapp-108: temperatures page in the cluster, cluster picture priority, Display density and
+> Controller buttons pages, favourite-key and car-screen fixes.**
 > - **Temperatures instead of map** (Settings > Cluster & HUD > Cluster panel): engine oil, coolant and outside
->   temperature on the cluster, in large figures with a bar each; blue = cold, orange = hot, red = very hot. **Temperatures
->   in Fahrenheit** switches the unit (Celsius by default). Read from the car's own MOST data the way the head unit's
->   firmware reads it (05/00 fkt CB8 coolant + oil, 71/00 fkt 256 outside); needs a Cluster map profile and an Android
->   Auto session, like the media card. `NBT_KOMBI_TEMPS=1|0`, `NBT_KOMBI_TEMPS_UNIT=C|F`.
+>   temperature on the cluster, in large figures with a bar each; blue = cold, orange = hot, red = very hot, `--` = no
+>   value. **Temperatures in Fahrenheit** switches the unit (Celsius by default). Read from the car's own MOST data the
+>   way the head unit's firmware reads it (05/00 fkt CB8 coolant + oil, 71/00 fkt 256 outside), only while ticked;
+>   needs a Cluster map profile and an Android Auto session, like the media card. `NBT_KOMBI_TEMPS=1|0`,
+>   `NBT_KOMBI_TEMPS_UNIT=C|F`.
 > - **Who gets the cluster picture**, highest first: the factory navigation (an iDrive route) and any other program
 >   drawing on the cluster (nbt-aad steps back for both), the temperatures page, Android Auto navigation (a route), the
 >   media card. **Media card before navigation** swaps the last two (`NBT_KOMBI_CARD_FIRST=1`). A harmless window the
->   car itself keeps on the cluster can be named in `NBT_KOMBI_IGNORE_WINDOWS` (ids, comma separated). How to use each tier:
->   [docs/cluster-picture.md](docs/cluster-picture.md).
->
-> **v1.9.133-test2 / rhmiapp-108-test2 (local test build, not released): fixes from the 2026-12-13 issue sweep.**
-> - **Display density (DPI) page** (Settings > Screen & controls): value line, Type a value (iDrive's own speller),
->   +1 / +5 / +10, -1 / -5 / -10, Reset to default; saved as `vid-dpi`, `NBT_VID_DPI` still wins (#453, #122).
+>   car itself keeps on the cluster can be named in `NBT_KOMBI_IGNORE_WINDOWS` (ids, comma separated). How to use each
+>   tier: [docs/cluster-picture.md](docs/cluster-picture.md). With a Cluster map profile the HUD shows no turn
+>   directions (the map player owns the cluster's guidance); set the profile to Off for arrows in the cluster and HUD.
+> - **Display density (DPI) page** (Settings > Screen & controls): value line, **Type a value** (iDrive's number
+>   speller, digits only), +1 / +5 / +10, -1 / -5 / -10, Reset to default; saved as `vid-dpi`, `NBT_VID_DPI` still
+>   wins (#453, #122).
+> - **Controller buttons page** (Settings > Screen & controls, #474): pick a function, then press the button that should
+>   do it. iDrive first opens that button's own screen (the page says so), then the page comes back with Saved.
+>   Standard / ID4 layout rows; MENU and BACK stay Home and Back; `NBT_KEY_<SLOT>` in nbt-aad.env wins.
 > - **Every Settings control restarts nbt-aad on the way out**, Cluster panel / media card / map profile / DPI included.
+> - **Favourite keys over Android Auto**: a favourite that opens an iDrive screen makes Android Auto step aside at once
+>   (was ~1 s), also when Android Auto came on screen while a favourite key was held (it did not step aside at all).
 > - **Driving-mode / DSC display**: Android Auto waits up to 15 s for it instead of stepping aside (#400, #113).
 > - **iDrive's Media/Radio screen right after nbt-aad's own audio-source request** is not a car screen: state 13 is put
 >   back once instead of stepping aside (#466, #426; `NBT_AA_OWN_SOURCE=0` = old behaviour).
 > - **Context 2026** (untitled Bluetooth notice on the i3 HMI) kept like 1013 (#418; `NBT_AA_CAR_KEEP` overrides).
-> - **Mic uplink AGC** (from v1.9.124-mic1): quiet car-mic speech raised to -20 dBFS rms with a limiter and gate
->   (#386, #277, #469; `NBT_MIC_AGC=0 NBT_MIC_GAIN=0` = old path, `[Mic] uplink gain:` at start).
+> - **Mic uplink AGC**: quiet car-mic speech raised to -20 dBFS rms with a limiter and gate (#386, #277, #469;
+>   `NBT_MIC_AGC=0 NBT_MIC_GAIN=0` = old path, `[Mic] uplink gain:` at start).
 > - **Car refuses the Bluetooth link while the phone has Bluetooth audio off**: the status names the phone's Audio
 >   setting (text 342) instead of coding (#480).
 > - **Cluster map profile without its player** no longer takes the factory guidance graph (#448, #452, #287).
 > - **6WA profiles** show the route's departure at 0 m like the factory navigation (#275, #347).
-> - **Controller buttons page** (Settings > Screen & controls, #474): pick a function, then press the button that should
->   do it. iDrive first opens that button's own screen (the page says so), then the page comes back with Saved.
->   Standard / ID4 layout rows; MENU and BACK stay Home and Back; `NBT_KEY_<SLOT>` in nbt-aad.env wins.
 > - **`[Settings]` lines at the top of every nbt-aad log**: the `NBT_` variables it started with (passwords masked, VIN
 >   shortened) and every menu choice in the settings folder, so an attached log says how the car is set up.
-> - Docs: install remount path (#153), DPI / map zoom / wide-panel troubleshooting (#230, #46), NBT_KOMBI_LIST (#472).
-
+> - Docs: install remount path (#153), DPI / map zoom / wide-panel troubleshooting (#230, #46), NBT_KOMBI_LIST (#472),
+>   the cluster picture tiers.
+> - Car-tested on a J29 as v1.9.133-temps4 (temperatures page, DPI number speller, favourite keys).
+>
 > **v1.9.132 / rhmiapp-107 (pre-release): cluster panel (day and time, media card), Settings submenus.**
 > - **Cluster panel** (Settings > Cluster & HUD > Cluster panel): the day and time in the cluster when no song plays,
 >   in the car's local time (MOST E0/01 fkt 515; QNX itself runs on UTC); a **media card** instead of the map while
