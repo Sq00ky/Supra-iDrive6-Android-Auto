@@ -28,9 +28,23 @@
       <raAction id="1615"/>
       <raAction id="1616"/>
       <raAction id="1617"/>
+      <hmiAction id="1630" target="28"/>
+      <raAction id="1635"/>
+      <raAction id="1636"/>
+      <raAction id="1637"/>
+      <raAction id="1638"/>
+      <raAction id="1639"/>
+      <hmiAction id="1650" target="29"/>
+      <raAction id="1651"/>
+      <raAction id="1652"/>
+      <raAction id="1661"/>
+      <raAction id="1662"/>
       <raAction id="1543"/>
       <raAction id="1547"/>
       <raAction id="1548"/>
+      <raAction id="1733"/>
+      <raAction id="1737"/>
+      <raAction id="1741"/>
       <raAction id="1494"/>
       <raAction id="1495"/>
       <raAction id="1496"/>
@@ -76,6 +90,17 @@
       <hmiAction id="1557" target="24"/>
       <hmiAction id="1558" target="25"/>
       <hmiAction id="1559" target="26"/>
+      <hmiAction id="1670" target="30"/>
+      <raAction id="1673"/>
+      <raAction id="1674"/>
+      <hmiAction id="1682" target="31"/>
+      <hmiAction id="1683" target="32"/>
+      <hmiAction id="1684" target="33"/>
+      <hmiAction id="1685" target="34"/>
+      <hmiAction id="1686" target="35"/>
+      <hmiAction id="1687" target="36"/>
+      <hmiAction id="1688" target="37"/>
+      <hmiAction id="1689" target="38"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1">
@@ -164,6 +189,14 @@
       <textIdModel id="1542" textId="100011"><synonyms/></textIdModel>
       <raBoolModel id="1544"/>
       <textIdModel id="1545" textId="100012"><synonyms/></textIdModel>
+      <!-- The cluster picture's priority (cluster/video/picture_priority.hpp): the temperatures page, its unit, and the
+           media card before navigation. -->
+      <raBoolModel id="1734"/>
+      <textIdModel id="1735" textId="100047"><synonyms/></textIdModel>
+      <raBoolModel id="1738"/>
+      <textIdModel id="1739" textId="100048"><synonyms/></textIdModel>
+      <raBoolModel id="1742"/>
+      <textIdModel id="1743" textId="100049"><synonyms/></textIdModel>
       <raBoolModel id="1551"/>
       <raBoolModel id="1552"/>
       <textIdModel id="1549" textId="100013"><synonyms/></textIdModel>
@@ -318,6 +351,37 @@
       <textIdModel id="1623" textId="100022"><synonyms/></textIdModel>
       <textIdModel id="1624" textId="100023"><synonyms/></textIdModel>
       <textIdModel id="1625" textId="100024"><synonyms/></textIdModel>
+      <!-- Display density (DPI) page (state 28, from Screen & controls): the DPI the phone draws Android Auto at
+           (data dir file vid-dpi; NBT_VID_DPI in nbt-aad.env wins). 1634 = the current value line. -->
+      <textIdModel id="1632" textId="100025"><synonyms/></textIdModel>
+      <raDataModel id="1634" modelType="Richtext"/>
+      <textIdModel id="1645" textId="100026"><synonyms/></textIdModel>
+      <textIdModel id="1646" textId="100027"><synonyms/></textIdModel>
+      <textIdModel id="1647" textId="100028"><synonyms/></textIdModel>
+      <textIdModel id="1648" textId="100029"><synonyms/></textIdModel>
+      <textIdModel id="1649" textId="100030"><synonyms/></textIdModel>
+      <!-- 1653 = "Type a value" (row + speller page title), 1654 = the typed value. -->
+      <textIdModel id="1653" textId="100031"><synonyms/></textIdModel>
+      <raDataModel id="1654"/>
+      <textIdModel id="1665" textId="100032"><synonyms/></textIdModel>
+      <textIdModel id="1666" textId="100033"><synonyms/></textIdModel>
+      <!-- Controller buttons (state 30, from Screen & controls, #474) and one press-a-button page per function (31-38, so
+           every title is a translated text). 1714 = the buttons that do it now, 1723 = the press / saved text. -->
+      <textIdModel id="1672" textId="100034"><synonyms/></textIdModel>
+      <raBoolModel id="1677"/>
+      <raBoolModel id="1678"/>
+      <textIdModel id="1679" textId="100035"><synonyms/></textIdModel>
+      <textIdModel id="1680" textId="100036"><synonyms/></textIdModel>
+      <textIdModel id="1698" textId="100037"><synonyms/></textIdModel>
+      <textIdModel id="1699" textId="100038"><synonyms/></textIdModel>
+      <textIdModel id="1700" textId="100039"><synonyms/></textIdModel>
+      <textIdModel id="1701" textId="100040"><synonyms/></textIdModel>
+      <textIdModel id="1702" textId="100041"><synonyms/></textIdModel>
+      <textIdModel id="1703" textId="100042"><synonyms/></textIdModel>
+      <textIdModel id="1704" textId="100043"><synonyms/></textIdModel>
+      <textIdModel id="1705" textId="100044"><synonyms/></textIdModel>
+      <raDataModel id="1714" modelType="Richtext"/>
+      <raListModel id="1723" modelType="Richtext"/>
     </models>
     <events>
       <focusEvent id="54" target="16"/>
@@ -325,6 +389,17 @@
       <focusEvent id="51" targetModel="41"/>
       <focusEvent id="52" target="13"/>
       <focusEvent id="53" target="10"/>
+      <focusEvent id="1656" target="28"/>
+      <focusEvent id="1657" target="29"/>
+      <focusEvent id="1724" target="30"/>
+      <focusEvent id="1725" target="31"/>
+      <focusEvent id="1726" target="32"/>
+      <focusEvent id="1727" target="33"/>
+      <focusEvent id="1728" target="34"/>
+      <focusEvent id="1729" target="35"/>
+      <focusEvent id="1730" target="36"/>
+      <focusEvent id="1731" target="37"/>
+      <focusEvent id="1732" target="38"/>
     </events>
     <hmiStates>
       <hmiState id="10" text="Android Auto" textModel="3">
@@ -460,6 +535,9 @@
           <checkbox action="1533" id="1536" model="1534" text="Day and time when no song plays" textModel="1535"/>
           <checkbox action="1543" id="1546" model="1544" text="Media card instead of map (needs Cluster map profile)" textModel="1545"/>
           <button action="1540" id="1541" model="1542" text="Media card style"/>
+          <checkbox action="1741" id="1744" model="1742" text="Media card before navigation" textModel="1743"/>
+          <checkbox action="1733" id="1736" model="1734" text="Temperatures instead of map" textModel="1735"/>
+          <checkbox action="1737" id="1740" model="1738" text="Temperatures in Fahrenheit" textModel="1739"/>
         </components>
       </hmiState>
       <!-- Media card style: reached from Cluster panel (state 20); BACK returns there. -->
@@ -505,6 +583,8 @@
           <checkbox action="248" id="249" model="250" text="Disable Favorites Bar"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
+          <button action="1630" id="1631" model="1632" text="Display density (DPI)"/>
+          <button action="1670" id="1671" model="1672" text="Controller buttons"/>
         </components>
       </hmiState>
       <hmiState id="25" parentId="14" text="Cluster &amp; HUD" textModel="1603">
@@ -544,6 +624,194 @@
           <radiobutton action="1615" id="1627" model="1619" text="Shortly before the turn" textModel="1623"/>
           <radiobutton action="1616" id="1628" model="1620" text="In the last mile" textModel="1624"/>
           <radiobutton action="1617" id="1629" model="1621" text="At any distance" textModel="1625"/>
+        </components>
+      </hmiState>
+      <!-- Display density (DPI), from Screen & controls. Appended after every existing state (plugin state ids are
+           50000 + XML order). -->
+      <hmiState id="28" parentId="24" text="Display density (DPI)" textModel="1632">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1633" model="1634" text="DPI">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <button action="1650" id="1658" model="1653" text="Type a value"/>
+          <button action="1637" id="1642" model="1647" text="+1 DPI"/>
+          <button action="1661" id="1663" model="1665" text="+5 DPI"/>
+          <button action="1635" id="1640" model="1645" text="+10 DPI"/>
+          <button action="1638" id="1643" model="1648" text="-1 DPI"/>
+          <button action="1662" id="1664" model="1666" text="-5 DPI"/>
+          <button action="1636" id="1641" model="1646" text="-10 DPI"/>
+          <button action="1639" id="1644" model="1649" text="Reset to default"/>
+        </components>
+      </hmiState>
+      <!-- iDrive's speller for a typed DPI (RHMI <input>, as remote apps use it): every press is raAction 1651, the
+           typed value shows in 1654, pressing it is raAction 1652 (save, back to state 28). -->
+      <hmiState id="29" parentId="28" text="Type a value" textModel="1653">
+        <components>
+          <!-- inputType="4": iDrive's number speller (CAbstractInputHmiState HSU_Number; unset = HSU_Unlimited, the
+               letter wheel). The HMI copies it from this <input> when it makes the page an inputHmiState. -->
+          <input id="1655" action="1651" resultAction="1652" resultModel="1654" text="DPI" inputType="4"/>
+        </components>
+      </hmiState>
+      <!-- Controller buttons (#474): pick a function, press the controller button that should do it. iDrive gets the
+           same press and opens that button's own screen first; the app brings the function's page back (events
+           1725-1732) and the page says so before the press. -->
+      <hmiState id="30" parentId="24" text="Controller buttons" textModel="1672">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <button action="1682" id="1690" model="1698" text="Call"/>
+          <button action="1683" id="1691" model="1699" text="Media"/>
+          <button action="1684" id="1692" model="1700" text="Navigation"/>
+          <button action="1685" id="1693" model="1701" text="Play / Pause"/>
+          <button action="1686" id="1694" model="1702" text="Next track"/>
+          <button action="1687" id="1695" model="1703" text="Previous track"/>
+          <button action="1688" id="1696" model="1704" text="Voice assistant"/>
+          <button action="1689" id="1697" model="1705" text="iDrive only, not Android Auto"/>
+          <separator id="1681"/>
+          <radiobutton action="1673" id="1675" model="1677" text="Standard layout" textModel="1679"/>
+          <radiobutton action="1674" id="1676" model="1678" text="ID4 layout" textModel="1680"/>
+        </components>
+      </hmiState>
+      <hmiState id="31" parentId="30" text="Call" textModel="1698">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1706" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1715" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="32" parentId="30" text="Media" textModel="1699">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1707" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1716" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="33" parentId="30" text="Navigation" textModel="1700">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1708" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1717" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="34" parentId="30" text="Play / Pause" textModel="1701">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1709" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1718" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="35" parentId="30" text="Next track" textModel="1702">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1710" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1719" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="36" parentId="30" text="Previous track" textModel="1703">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1711" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1720" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="37" parentId="30" text="Voice assistant" textModel="1704">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1712" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1721" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
+        </components>
+      </hmiState>
+      <hmiState id="38" parentId="30" text="iDrive only, not Android Auto" textModel="1705">
+        <properties>
+          <property id="24" value="3"/>
+        </properties>
+        <components>
+          <label id="1713" model="1714" text="Buttons">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+          <list id="1722" model="1723">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </list>
         </components>
       </hmiState>
     </hmiStates>

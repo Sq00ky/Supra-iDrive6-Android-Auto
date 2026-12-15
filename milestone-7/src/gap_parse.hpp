@@ -108,6 +108,14 @@ inline bool gapParseServiceList(const uint8_t* p, uint32_t n, bool withError, Ga
     return r.ok();
 }
 
+// Connection state of one service in the phone's list (0 NOT_IN_RANGE, 1 IN_RANGE, 2 CONNECTED, 3 SERVICE_CONNECTED),
+// or -1 when the phone does not list that service. A2DP_SOURCE is the phone's Bluetooth-audio link to the car.
+inline int gapServiceState(const GapServiceList& L, const char* name) {
+    for (size_t i = 0; i < L.services.size(); ++i)
+        if (L.services[i] == name) return i < L.states.size() ? (int)L.states[i] : 0;
+    return -1;
+}
+
 // GapErrorCode (libbssservice table @0x1f526c).
 inline const char* gapErrorText(uint32_t e) {
     static const char* const k[] = { "OK", "TIMEOUT", "BUSY", "STATE", "LINKKEY", "DEFAULT", "REFUSED", "RFCOMM",

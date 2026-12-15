@@ -26,5 +26,9 @@ void idriver_cluster_card_media(const char* title, const char* artist, const cha
                                 unsigned position_s, unsigned duration_s);
 void idriver_cluster_card_art(const uint8_t* bytes, size_t size);
 void idriver_cluster_card_guidance(bool active);
+// The temperatures page (temps_card.hpp): tenths of a degree C, -32768 = no value (car/engine_temps.hpp). Any thread.
+void idriver_cluster_card_temps(int oil, int coolant, int outside);
+// The factory navigation has the cluster (cluster/nav_core.cpp): the picture steps back (picture_priority.hpp).
+void idriver_cluster_card_oem(bool active);
 
 } // extern "C"
