@@ -28,6 +28,7 @@
 // StartResultAck, to the registry's host of 82/00, which must be a ring node (0x0100..0x0FFF); only the functions in
 // payloadShapeOk(), each with its exact payload shape; only the handles the cluster's profile allows.
 
+#include "car/most_cluster.hpp"
 #include "most/ids.hpp"
 #include "most/msg.hpp"
 #include "most/registry.hpp"
@@ -59,8 +60,8 @@ enum PolyType { kPolyline = 2, kPolygon = 3 };
 enum { kMaxPoints = 99, kMaxTextChars = 32, kMaxHandle = 255 };
 const int32_t kMaxAngle = 7200;   // tenths of a degree; the cluster wraps modulo 3600
 
-inline bool isRingNode(uint16_t a) { return a >= 0x0100 && a <= 0x0FFF; }
-inline bool isAppAddress(uint16_t a) { return a >= 0x2000 && a <= 0x2FFF; }
+inline bool isRingNode(uint16_t a) { return car::isRingNode(a); }
+inline bool isAppAddress(uint16_t a) { return car::isAppAddress(a); }
 
 inline const char* fktName(uint16_t f) {
     switch (f) {
@@ -106,11 +107,8 @@ inline void putBe32(std::vector<uint8_t>& v, int32_t x) {
     v.push_back((uint8_t)(u >> 24)); v.push_back((uint8_t)(u >> 16)); v.push_back((uint8_t)(u >> 8)); v.push_back((uint8_t)u);
 }
 
-// The host of 82/00 in a registry, or 0 if there is none or it is not a ring node.
-inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg) {
-    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, kInst));
-    return (e && isRingNode(e->address)) ? e->address : 0;
-}
+// The host of 82/00 in a registry, or 0 if there is none or it is not a ring node (car/most_cluster.hpp decides).
+inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg) { return car::mostCluster(reg).kombi; }
 
 // The handles (instances) a cluster's profile lets us use. Handle 0 is never allowed.
 class HandleSet {
