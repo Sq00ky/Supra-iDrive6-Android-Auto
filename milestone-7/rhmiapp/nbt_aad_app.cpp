@@ -3502,11 +3502,12 @@ bool onDpiTypedOk(void*, const bmw::Parcel& p) {
     unsigned char b[128];
     char hex[400];
     const size_t n = parcelBytes(p, b, sizeof(b), hex, sizeof(hex));
-    // The OK press may carry the whole text: use it when the presses gave nothing.
-    std::string typed = g_dpiTyped;
-    if (typed.empty()) nbt::spellerApply(typed, nbt::spellerText(b, n), 3);
+    // OK carries the speller's whole text (car: [id][length][UTF-16BE]): that is the value; else the presses.
+    const std::string okText = nbt::spellerText(b, n);
+    const std::string typed = nbt::spellerOkValue(okText, g_dpiTyped, 3);
     const int v = nbt::vidDpiParse(typed.c_str());
-    alog("speller: OK %u bytes [%s], typed '%s' -> %d", (unsigned)n, hex, typed.c_str(), v);
+    alog("speller: OK %u bytes [%s], text '%s', keys '%s' -> '%s' -> %d", (unsigned)n, hex, okText.c_str(),
+         g_dpiTyped.c_str(), typed.c_str(), v);
     if (v <= 0) {
         if (g_app) showDpiTyped(g_app, "80 - 320");
         g_dpiTyped.clear();

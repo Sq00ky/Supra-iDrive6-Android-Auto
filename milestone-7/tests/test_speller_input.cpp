@@ -15,6 +15,17 @@ int main() {
     { const unsigned char b[] = { 0, 9, 1, 2, 'd', 'e', 'l', 0 }; assert(nbt::spellerText(b, sizeof(b)) == "del"); }
     { const unsigned char b[] = { 0, 0, 1 }; assert(nbt::spellerText(b, sizeof(b)) == ""); }
     assert(nbt::spellerText(NULL, 0) == "");
+    // the car (J29 log): [u16 action id][u16 length][UTF-16BE chars]
+    { const unsigned char b[] = { 0x06, 0x73, 0, 1, 0, '1' }; assert(nbt::spellerText(b, sizeof(b)) == "1"); }
+    { const unsigned char b[] = { 0x06, 0x73, 0, 1, 0, 'Y' }; assert(nbt::spellerText(b, sizeof(b)) == "Y"); }
+    { const unsigned char b[] = { 0x06, 0x73, 0, 3, 0, 'd', 0, 'e', 0, 'l' }; assert(nbt::spellerText(b, sizeof(b)) == "del"); }
+    { const unsigned char b[] = { 0x06, 0x73, 0, 6, 0, 'd', 0, 'e', 0, 'l', 0, 'a', 0, 'l', 0, 'l' };
+      assert(nbt::spellerText(b, sizeof(b)) == "delall"); }
+    { const unsigned char b[] = { 0x06, 0x74, 0, 3, 0, '1', 0, '4', 0, '0' }; assert(nbt::spellerText(b, sizeof(b)) == "140"); }
+    { const unsigned char b[] = { 0x06, 0x74, 0, 2, 0, '1', 0, '4' }; assert(nbt::spellerText(b, sizeof(b)) == "14"); }
+    { const unsigned char b[] = { 0x06, 0x74, 0, 0 }; assert(nbt::spellerText(b, sizeof(b)) == ""); }   // OK, empty field
+    { const unsigned char b[] = { 0x06, 0x73, 0, 1, 0x00, 0xe4 }; assert(nbt::spellerText(b, sizeof(b)) == "?"); }   // a-umlaut
+    { const unsigned char b[] = { 0, 2, 0, '4', 0, '2' }; assert(nbt::spellerText(b, sizeof(b)) == "42"); }   // without the id
     printf("decode OK\n");
 
     std::string v;
@@ -30,6 +41,23 @@ int main() {
     assert(nbt::spellerApply(v, "", 3) == nbt::SE_IGNORED);
     assert(nbt::spellerApply(v, "14", 3) == nbt::SE_APPENDED && v == "14");        // a whole number at once
     printf("edit OK\n");
+
+    // the car's key sequence from the log: 1, 4, 0 then OK carrying "140"
+    {
+        static const unsigned char k1[] = { 0x06, 0x73, 0, 1, 0, '1' }, k4[] = { 0x06, 0x73, 0, 1, 0, '4' },
+                                   k0[] = { 0x06, 0x73, 0, 1, 0, '0' };
+        std::string t;
+        assert(nbt::spellerApply(t, nbt::spellerText(k1, sizeof(k1)), 3) == nbt::SE_APPENDED);
+        assert(nbt::spellerApply(t, nbt::spellerText(k4, sizeof(k4)), 3) == nbt::SE_APPENDED);
+        assert(nbt::spellerApply(t, nbt::spellerText(k0, sizeof(k0)), 3) == nbt::SE_APPENDED && t == "140");
+    }
+    // OK: its own text wins when it is a number, else the presses
+    assert(nbt::spellerOkValue("140", "", 3) == "140");
+    assert(nbt::spellerOkValue("140", "15", 3) == "140");
+    assert(nbt::spellerOkValue("", "152", 3) == "152");
+    assert(nbt::spellerOkValue("1Y4", "14", 3) == "14");      // letters in the field: the digits typed
+    assert(nbt::spellerOkValue("1400", "", 3) == "");          // too long: nothing (the page asks for 80 - 320)
+    printf("ok value OK\n");
 
     printf("[PASS] test_speller_input\n");
     return 0;
