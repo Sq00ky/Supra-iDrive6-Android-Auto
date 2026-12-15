@@ -116,6 +116,7 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
+#include "car/source_watch.hpp"
 #include "radio/radio_tap.hpp"
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
@@ -2203,6 +2204,23 @@ static void onKombiListSelect(int action, void*) {
         sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list selection: Next");
 }
 
+// NBT_PAUSE_ON_SOURCE_SWITCH: when the driver selects another car audio source (FM/DAB/USB/CD/BT/AUX) while Android
+// Auto is playing, pause the phone so it stops streaming in the background. The ConnectionMaster (FBlock 0x03) reports
+// the audible connection on fkt C03; we own ConnId 0x1d0, so a hand-away to a different source is the trigger. No
+// auto-resume: Play in Android Auto re-requests the source. Off by default; the route below is only added when on.
+// Client worker thread (same as the other MOST routes and sendMediaKey).
+static nbt::SourceWatch g_srcWatch((uint16_t)nbt::kBrowserEntConn);
+static void onConnectionTable(const nbt::most::View& m, void*) {
+    pthread_mutex_lock(&g_mediaMutex);
+    const bool playing = g_media.state == 2;   // 2 = playing
+    pthread_mutex_unlock(&g_mediaMutex);
+    if (nbt::sourceWatchOnC03(g_srcWatch, m.len ? m.data : NULL, m.len, playing)) {
+        printf("[Source] Android Auto (ConnId 0x%X) left the audio connection table while it was playing -> "
+               "pausing the phone\n", (unsigned)nbt::kBrowserEntConn);
+        sendMediaKey(nbt::AAK_MEDIA_PAUSE, "source switch away from Android Auto");
+    }
+}
+
 // The gesture camera's two-finger gesture (capture thread, once per gesture; native audio only). iDrive got the same
 // gesture and skips its own active source, which in native audio is the browser source with nothing behind it.
 static void onCameraGesture(int id, void*) {
@@ -2386,6 +2404,17 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         printf("[PTT] Assistant key %s -> phone\n", ev.down ? "down" : "up");
         s->postKeyEvent(ev.keycode, ev.down != 0);
         return;
+    }
+    // NBT_MEDIA_RETURNS_AA=1 (experimental, #434 follow-up): the MEDIA hard key forces Android Auto back to the front
+    // (the same strong re-show as selecting the iDrive AA entry: g_showReq -> force_show), from any screen - including
+    // while iDrive owns it (FM), which is why this sits BEFORE the g_inputToPhone gate below. It does not return: when
+    // Android Auto owns the screen the press still flows to the normal MEDIA handling further down. Off by default so
+    // it does not change the exit behaviour (cf. #130). The log line also tells us whether a MEDIA press even reaches
+    // us while iDrive is on top (if it does not print from FM, iDrive consumes the key and no daemon fix is possible).
+    if (ev.kind == 1 && ev.down && ev.what && !strcmp(ev.what, "MEDIA") && nbt::envFlag("NBT_MEDIA_RETURNS_AA") == 1) {
+        g_showReq = 1;
+        printf("[Knob] MEDIA: NBT_MEDIA_RETURNS_AA on -> forcing Android Auto to front (g_showReq), g_inputToPhone=%d\n",
+               (int)g_inputToPhone);
     }
     if (!g_inputToPhone) return;   // knob drives iDrive while it owns the screen
     // NBT_USB_OFFER: a knob push while the "switch to USB?" popup is up answers it; that push (down, repeats and up)
@@ -3028,6 +3057,17 @@ int main(int argc, char* argv[]) {
         }
     } else printf("[Main] radio tile -> Android Auto off (opt-in: Settings checkbox \"Show iDrive radio in Android Auto\" "
                   "or NBT_RADIO_TILE=1).\n");
+    // Pause the phone when the car hands the speakers to another source (opt-in). Own route so it works with the radio
+    // tile off; the ConnectionMaster table (0x03/C03) is broadcast to every screen regardless.
+    if (nbt::envFlag("NBT_PAUSE_ON_SOURCE_SWITCH") == 1) {
+        if (!g_most.requireConsumer("source switch pause",
+                                    g_most.addRoute(0x03, nbt::most::kAny, 0xC03, nbt::most::kOpStatus, &onConnectionTable, NULL)))
+            printf("[Main] NBT_PAUSE_ON_SOURCE_SWITCH: could not register the ConnectionMaster route.\n");
+        else
+            printf("[Source] pause-on-source-switch on (NBT_PAUSE_ON_SOURCE_SWITCH=1): when another source takes the "
+                   "speakers while Android Auto plays, the phone is paused; Play in Android Auto reclaims it. "
+                   "Our ConnId 0x%X.\n", (unsigned)nbt::kBrowserEntConn);
+    }
     // NBT_CCS_DEBUG / NBT_CCS_ALL were the control-message loggers of the old ccs_input.cpp; the MOST client has one
     // logger for everything it sees now, so they turn that on.
     const bool ccsLogCompat = nbt::envFlag("NBT_CCS_DEBUG") == 1 || nbt::envFlag("NBT_CCS_ALL") == 1;
@@ -3233,6 +3273,14 @@ int main(int argc, char* argv[]) {
             g_userExit = 0;
             g_carExit = 0;
             if (act) g_session.postVideoFocus(true);     // phone resumes projecting (it may have paused while native)
+            // NBT_MEDIA_RETURNS_AA=1 (experimental, #360 / #434 follow-up): coming back to Android Auto does not
+            // reclaim the speakers when a native source (FM) took them while we were away - the screen returns but FM
+            // keeps playing. refocus() rebuilds our audioconn high-sync connection (the same call used when the mic
+            // closes), which pulls the sink back to the browser source. Only meaningful with a live session (act).
+            if (act && g_browserAudio && nbt::envFlag("NBT_MEDIA_RETURNS_AA") == 1) {
+                printf("[Focus] back to Android Auto: reclaiming the audio source (refocus)\n");
+                g_browserAudio->refocus("back to Android Auto");
+            }
             printf("[Focus] iDrive entry selected: back to Android Auto%s\n", act ? "" : " (no phone session yet)");
             force_show = true;                           // re-assert even if we think it is up (HMI may have reordered layers)
             if (was_park) { park_dismissed = true; printf("[Park] Android Auto chosen during park assist: kept until it ends\n"); }
