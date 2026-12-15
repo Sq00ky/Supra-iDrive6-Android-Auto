@@ -652,7 +652,9 @@
            typed value shows in 1654, pressing it is raAction 1652 (save, back to state 28). -->
       <hmiState id="29" parentId="28" text="Type a value" textModel="1653">
         <components>
-          <input id="1655" action="1651" resultAction="1652" resultModel="1654" text="DPI"/>
+          <!-- inputType="4": iDrive's number speller (CAbstractInputHmiState HSU_Number; unset = HSU_Unlimited, the
+               letter wheel). The HMI copies it from this <input> when it makes the page an inputHmiState. -->
+          <input id="1655" action="1651" resultAction="1652" resultModel="1654" text="DPI" inputType="4"/>
         </components>
       </hmiState>
       <!-- Controller buttons (#474): pick a function, press the controller button that should do it. iDrive gets the
