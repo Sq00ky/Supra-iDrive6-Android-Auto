@@ -116,6 +116,7 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
+#include "car/engine_temps_observer.hpp"
 #include "radio/radio_tap.hpp"
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
@@ -187,6 +188,16 @@ static nbt::car::VolumeInput g_carVolume;    // the car's master volume for the 
 static nbt::car::InputActivity g_carInput;   // any car control the driver touched: a consumer of g_most
 static nbt::car::CarGps g_gps;               // the car's GPS fix: a consumer of g_most
 static nbt::car::CarVehicle g_vehicle;       // the car's wheel speed, gear and parking brake: a consumer of g_most
+// The temperatures page on the cluster (car/engine_temps_observer.hpp): reads oil, coolant and outside temperature while
+// its box is ticked and hands them to the cluster map player (cluster/video/bridge.cpp) every 2 s.
+static nbt::car::EngineTempsObserver g_engineTemps;
+static void onEngineTemps(const nbt::car::EngineTemps& t, bool /*fahrenheit*/, bool /*on*/, void* /*user*/) {
+#ifdef NBT_CLUSTER_VIDEO
+    idriver_cluster_card_temps(t.oil, t.coolant, t.outside);
+#else
+    (void)t;
+#endif
+}
 static nbt::RadioTap g_radioTap;             // the iDrive radio in the media tile: a consumer of g_most
 static nbt::most::Trace g_mostTrace;         // NBT_MOST_LOG=1: logs what g_most sees
 static nbt::car::FavouritePreview g_favouritePreview;
@@ -2470,7 +2481,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     }
 }
 
-#define NBT_AAD_BUILD "v1.9.133-test2"
+#define NBT_AAD_BUILD "v1.9.133-temps1"
 
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
@@ -3090,6 +3101,7 @@ int main(int argc, char* argv[]) {
     else printf("[Main] car parking brake -> Android Auto off (NBT_CAR_PARKING_BRAKE=0).\n");
     if (!g_most.requireConsumer("vehicle sensors", g_vehicle.attach(g_most, vehicle)))
         printf("[Main] car speed, gear and parking brake failed to start.\n");
+    g_engineTemps.start(&onEngineTemps, NULL);   // idle (no MOST client) until the temperatures page is ticked
     if (nbt::radioTileEnabled()) {
         printf("[RadioTile] on (Settings checkbox or NBT_RADIO_TILE=1): the iDrive radio in the Android Auto media tile, "
                "channel 18\n");

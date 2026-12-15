@@ -42,6 +42,9 @@
       <raAction id="1543"/>
       <raAction id="1547"/>
       <raAction id="1548"/>
+      <raAction id="1733"/>
+      <raAction id="1737"/>
+      <raAction id="1741"/>
       <raAction id="1494"/>
       <raAction id="1495"/>
       <raAction id="1496"/>
@@ -186,6 +189,14 @@
       <textIdModel id="1542" textId="100011"><synonyms/></textIdModel>
       <raBoolModel id="1544"/>
       <textIdModel id="1545" textId="100012"><synonyms/></textIdModel>
+      <!-- The cluster picture's priority (cluster/video/picture_priority.hpp): the temperatures page, its unit, and the
+           media card before navigation. -->
+      <raBoolModel id="1734"/>
+      <textIdModel id="1735" textId="100047"><synonyms/></textIdModel>
+      <raBoolModel id="1738"/>
+      <textIdModel id="1739" textId="100048"><synonyms/></textIdModel>
+      <raBoolModel id="1742"/>
+      <textIdModel id="1743" textId="100049"><synonyms/></textIdModel>
       <raBoolModel id="1551"/>
       <raBoolModel id="1552"/>
       <textIdModel id="1549" textId="100013"><synonyms/></textIdModel>
@@ -524,6 +535,9 @@
           <checkbox action="1533" id="1536" model="1534" text="Day and time when no song plays" textModel="1535"/>
           <checkbox action="1543" id="1546" model="1544" text="Media card instead of map (needs Cluster map profile)" textModel="1545"/>
           <button action="1540" id="1541" model="1542" text="Media card style"/>
+          <checkbox action="1741" id="1744" model="1742" text="Media card before navigation" textModel="1743"/>
+          <checkbox action="1733" id="1736" model="1734" text="Temperatures instead of map" textModel="1735"/>
+          <checkbox action="1737" id="1740" model="1738" text="Temperatures in Fahrenheit" textModel="1739"/>
         </components>
       </hmiState>
       <!-- Media card style: reached from Cluster panel (state 20); BACK returns there. -->

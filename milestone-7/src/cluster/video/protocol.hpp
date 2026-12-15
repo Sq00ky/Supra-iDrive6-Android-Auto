@@ -18,8 +18,9 @@ enum {
     QueueBytes = 4 * 1024 * 1024
 };
 // Card (media card, media_card.hpp): the track to draw instead of the map, see card_header() below.
-enum Kind { Reset = 1, Video = 2, Stop = 3, Card = 4 };
-enum { CardHeaderSize = 28, CardTextMax = 159 };
+// Temps (the temperatures page, temps_card.hpp): the three values to draw instead of the map, see temps_payload().
+enum Kind { Reset = 1, Video = 2, Stop = 3, Card = 4, Temps = 5 };
+enum { CardHeaderSize = 28, CardTextMax = 159, TempsPayloadSize = 8 };
 
 inline uint32_t be32(const uint8_t* bytes) {
     return uint32_t(bytes[0]) << 24 | uint32_t(bytes[1]) << 16 | uint32_t(bytes[2]) << 8 | bytes[3];
@@ -51,9 +52,10 @@ inline void header(uint8_t* bytes, unsigned kind, unsigned epoch, unsigned lengt
 inline bool valid_header(const uint8_t* bytes) {
     const unsigned kind = be32(bytes + 4);
     const unsigned length = be32(bytes + 12);
-    return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Card &&
+    return be32(bytes) == 0x41435031 && kind >= Reset && kind <= Temps &&
            (kind == Video ? (length > 0 && length <= MaxPayload)
-            : kind == Card ? (length >= CardHeaderSize && length <= MaxCardPayload) : length == 0);
+            : kind == Card ? (length >= CardHeaderSize && length <= MaxCardPayload)
+            : kind == Temps ? length == TempsPayloadSize : length == 0);
 }
 
 // Card payload: u8 version (1), u8 style (1 minimal, 2 square art), u16 0, u32 position ms, u32 duration ms,
@@ -110,6 +112,31 @@ inline bool parse_card(const uint8_t* p, unsigned size, CardFields& f) {
     memcpy(f.artist, p + o, a); f.artist[a] = 0; o += a;
     memcpy(f.album, p + o, l); f.album[l] = 0; o += l;
     f.art = f.art_size ? p + o : 0;
+    return true;
+}
+// Temps payload: u8 version (1), u8 flags (bit 0: show F), then oil, coolant, outside as signed big-endian tenths of
+// a degree C, -32768 = no value (car/engine_temps.hpp kTempNone). Values beyond 16 bits are clamped, never wrapped.
+struct TempsFields { bool fahrenheit; int16_t oil, coolant, outside; };
+inline unsigned temps_put(uint8_t* b, int v) {
+    if (v > 32767) v = 32767;
+    if (v < -32768) v = -32767;
+    const uint16_t u = uint16_t(int16_t(v));
+    return card_put16(b, u);
+}
+inline unsigned temps_payload(uint8_t* out, bool fahrenheit, int oil, int coolant, int outside) {
+    out[0] = 1;
+    out[1] = fahrenheit ? 1 : 0;
+    temps_put(out + 2, oil);
+    temps_put(out + 4, coolant);
+    temps_put(out + 6, outside);
+    return TempsPayloadSize;
+}
+inline bool parse_temps(const uint8_t* p, unsigned size, TempsFields& f) {
+    if (size != TempsPayloadSize || p[0] != 1) return false;
+    f.fahrenheit = (p[1] & 1) != 0;
+    f.oil = int16_t(card_be16(p + 2));
+    f.coolant = int16_t(card_be16(p + 4));
+    f.outside = int16_t(card_be16(p + 6));
     return true;
 }
 inline bool annexb_idr(const uint8_t* bytes, size_t size) {

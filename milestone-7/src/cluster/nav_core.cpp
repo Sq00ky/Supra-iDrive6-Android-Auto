@@ -430,7 +430,7 @@ unsigned KombiNav::kWatchSkip = 0;
 
 KombiNav::KombiNav()
     : last_msg_t_(0), night_mode_(false), session_ended_(false), quit_(false), started_(false), handle_(nbt::cluster::buildGuidanceProfile().handle),
-      host_(nbt::cluster::buildGuidanceProfile().host), port_(nbt::cluster::buildGuidanceProfile().port), yield_enabled_(true), forced_(-1), media_forced_(-1), clock_forced_(-1), clock_24h_(false), enabled_(false), media_enabled_(false), clock_enabled_(false),
+      host_(nbt::cluster::buildGuidanceProfile().host), port_(nbt::cluster::buildGuidanceProfile().port), yield_enabled_(true), oem_prev_route_(false), oem_sent_(false), forced_(-1), media_forced_(-1), clock_forced_(-1), clock_24h_(false), enabled_(false), media_enabled_(false), clock_enabled_(false),
       t_setting_(-1e9), prev_guidance_(false),
       disabled_session_(false), backoff_until_(0), link_failures_(0), marked_(false), fallback_noted_(false),
       watch_pid_(-1), watch_fd_(-1),
@@ -908,6 +908,39 @@ void KombiNav::worker() {
     stopWatch();
 }
 
+// The cluster picture's first tier (cluster/video/picture_priority.hpp): the factory navigation, by the same two signs the
+// arrows yield to: an iDrive route in the system log, and the factory navigation drawing on a 6WA's terminal. The log
+// watch also runs for the picture while a Cluster map profile is selected, arrows or not. As for the arrows, a new
+// Android Auto route releases an iDrive route that was never seen to end.
+void KombiNav::picturePriorityTick(double now) {
+#ifdef NBT_CLUSTER_VIDEO
+    const bool picture = mapSelected();
+    if (picture && yield_enabled_) startWatch(now);
+    pthread_mutex_lock(&mu_);
+    const bool route = msgs_.guidanceActive();
+    pthread_mutex_unlock(&mu_);
+    bool oem = display_ && display_->factoryActive();
+    if (yield_enabled_) {
+        pthread_mutex_lock(&watch_mu_);
+        if (watch_.active() && route && !oem_prev_route_) {
+            watch_.release();
+            printf("[KombiNav] cluster picture: iDrive-route yield released: new Android Auto route\n");
+        }
+        oem = oem || watch_.active();
+        pthread_mutex_unlock(&watch_mu_);
+    }
+    oem_prev_route_ = route;
+    oem = oem && picture;
+    if (oem != oem_sent_) {
+        printf("[KombiNav] cluster picture: factory navigation %s\n", oem ? "active, nbt-aad steps back" : "finished");
+        oem_sent_ = oem;
+    }
+    idriver_cluster_card_oem(oem);
+#else
+    (void)now;
+#endif
+}
+
 void KombiNav::tick(double now) {
     if (stale_shown_ && display_->ready()) {
         stale_shown_ = false;
@@ -943,7 +976,7 @@ void KombiNav::tick(double now) {
             if (!clock && core_->idleShown()) core_->clear("day and time turned off");
         }
         const bool is = enabled_ || media_enabled_ || clock_enabled_;
-        if (was && !is) {
+        if (was && !is && !mapSelected()) {   // the cluster picture still needs the watch
             stopWatch();
         } else if (!was && is) {
             pthread_mutex_lock(&watch_mu_);
@@ -952,6 +985,7 @@ void KombiNav::tick(double now) {
         }
     }
     markShown(core_->shown() || core_->sentAny());
+    picturePriorityTick(now);
     if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
     if (yield_enabled_) startWatch(now);
 

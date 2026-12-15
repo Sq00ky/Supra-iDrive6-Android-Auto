@@ -41,6 +41,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100042: "Previous track", 100043: "Voice assistant", 100044: "iDrive only, not Android Auto",   # its functions (31-38)
          100045: "Press the controller button you want for this.\\nNote: iDrive will first open that button's own screen, then this menu comes back.\\nBACK or MENU: cancel",
          100046: "Saved.\\nBACK: back to the list",   # 100045 / 100046 = press-a-button page text (Richtext list, \n = line)
+         100047: "Temperatures instead of map", 100048: "Temperatures in Fahrenheit",   # Cluster panel: the
+         100049: "Media card before navigation",   # temperatures page and the cluster picture's priority
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -366,6 +368,20 @@ KEYS_TEXTS = {
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in KEYS_TEXTS.items():
+        LANG_TEXTS[_lang][_id] = _row[_i]
+TEMPS_TEXTS = {   # SUBMENU_LANGS order: de, es-ES, fr-FR, it, pt, ru, pl, hu, tr
+    100047: ("Temperaturen statt Karte", "Temperaturas en lugar del mapa", "Temperatures au lieu de la carte",
+             "Temperature al posto della mappa", "Temperaturas em vez do mapa", "Температуры вместо карты",
+             "Temperatury zamiast mapy", "Homersekletek terkep helyett", "Harita yerine sicakliklar"),
+    100048: ("Temperaturen in Fahrenheit", "Temperaturas en Fahrenheit", "Temperatures en Fahrenheit",
+             "Temperature in Fahrenheit", "Temperaturas em Fahrenheit", "Температуры в Фаренгейтах",
+             "Temperatury w Fahrenheitach", "Homerseklet Fahrenheitben", "Sicakliklar Fahrenheit olarak"),
+    100049: ("Medienkarte vor Navigation", "Multimedia antes que navegacion", "Carte media avant la navigation",
+             "Scheda media prima del navigatore", "Cartao de midia antes da navegacao", "Медиакарточка важнее навигации",
+             "Karta multimediow przed nawigacja", "Mediakartya a navigacio elott", "Medya karti navigasyondan once"),
+}
+for _i, _lang in enumerate(SUBMENU_LANGS):
+    for _id, _row in TEMPS_TEXTS.items():
         LANG_TEXTS[_lang][_id] = _row[_i]
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",

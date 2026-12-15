@@ -10,6 +10,7 @@
 #include "native/screen_output.hpp"
 #include "native/control.hpp"
 #include "media_card.hpp"
+#include "temps_card.hpp"
 #ifndef NBT_CLUSTER_HOST_TEST
 #include <signal.h>
 #include "../video_settings.hpp"
@@ -32,11 +33,11 @@ struct Player {
     uint8_t pixels[nbt::cluster::VideoProfile::ContentWidth *
                    nbt::cluster::VideoProfile::ContentHeight * 4];
     card::Art art;            // the media card's decoded album art (media_card.hpp)
-    unsigned cards;
+    unsigned cards, temps_pictures;
 
     Player()
         : output{}, control{-1, -1, -1, 0, 1, 0, 0}, active(false), marked(false), cancelled(false),
-          presenting(false), have_picture(false), number(0), epoch(0), last_present(0), cards(0) {}
+          presenting(false), have_picture(false), number(0), epoch(0), last_present(0), cards(0), temps_pictures(0) {}
 
     void clear_marker(bool cleaned) {
 #ifndef NBT_CLUSTER_HOST_TEST
@@ -230,6 +231,7 @@ struct Player {
             return false;
         }
         if (kind == Card) return card_picture(payload, payload_size);
+        if (kind == Temps) return temps_picture(payload, payload_size);
         // Decode every reference frame while draining backlog, but limit
         // presentation work to one frame per 200 ms until caught up.
         bool present = !have_picture || !backlog || millis() - last_present >= 200;
@@ -276,6 +278,26 @@ struct Player {
         card::render(info, art.valid && art.id == f.art_id ? &art : 0, pixels + P::PaddingX * 4, P::ContentWidth * 4);
         for (unsigned i = 0; i < P::ContentWidth * P::ContentHeight; ++i) pixels[i * 4 + 3] = 255;
         if (!cards++) printf("AA_CLUSTER_CARD style=%u art=%u\n", f.style, unsigned(art.valid));
+        return decoded_picture(0);
+    }
+
+    // The temperatures page instead of the map (temps_card.hpp): drawn and shown like the media card.
+    bool temps_picture(const uint8_t* payload, unsigned size) {
+        typedef nbt::cluster::VideoProfile P;
+        TempsFields f;
+        if (!parse_temps(payload, size, f)) {
+            printf("AA_CLUSTER_TEMPS_INVALID bytes=%u\n", size);
+            return true;                                  // skipped, never fatal
+        }
+        temps::Info info;
+        info.fahrenheit = f.fahrenheit;
+        info.oil = f.oil;
+        info.coolant = f.coolant;
+        info.outside = f.outside;
+        memset(pixels, 0, sizeof(pixels));
+        temps::render(info, pixels + P::PaddingX * 4, P::ContentWidth * 4);
+        for (unsigned i = 0; i < P::ContentWidth * P::ContentHeight; ++i) pixels[i * 4 + 3] = 255;
+        if (!temps_pictures++) printf("AA_CLUSTER_TEMPS unit=%c\n", f.fahrenheit ? 'F' : 'C');
         return decoded_picture(0);
     }
 

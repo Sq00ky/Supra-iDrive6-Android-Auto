@@ -11,6 +11,17 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.133-temps1 / rhmiapp-108-temps1 (local test build, not released): temperatures page, cluster picture priority.**
+> - **Temperatures instead of map** (Settings > Cluster & HUD > Cluster panel): engine oil, coolant and outside
+>   temperature on the cluster, in large figures with a bar each; blue = cold, orange = hot, red = very hot. **Temperatures
+>   in Fahrenheit** switches the unit (Celsius by default). Read from the car's own MOST data the way the head unit's
+>   firmware reads it (05/00 fkt CB8 coolant + oil, 71/00 fkt 256 outside); needs a Cluster map profile and an Android
+>   Auto session, like the media card. `NBT_KOMBI_TEMPS=1|0`, `NBT_KOMBI_TEMPS_UNIT=C|F`.
+> - **Who gets the cluster picture**, highest first: the factory navigation (an iDrive route) and any other program
+>   drawing on the cluster (nbt-aad steps back for both), the temperatures page, Android Auto navigation (a route), the
+>   media card. **Media card before navigation** swaps the last two (`NBT_KOMBI_CARD_FIRST=1`). A harmless window the
+>   car itself keeps on the cluster can be named in `NBT_KOMBI_IGNORE_WINDOWS` (ids, comma separated).
+>
 > **v1.9.133-test2 / rhmiapp-108-test2 (local test build, not released): fixes from the 2026-12-13 issue sweep.**
 > - **Display density (DPI) page** (Settings > Screen & controls): value line, Type a value (iDrive's own speller),
 >   +1 / +5 / +10, -1 / -5 / -10, Reset to default; saved as `vid-dpi`, `NBT_VID_DPI` still wins (#453, #122).

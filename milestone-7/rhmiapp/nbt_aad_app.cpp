@@ -95,7 +95,7 @@
 #include <string>
 #endif
 
-#define NBT_AAD_APP_VERSION "rhmiapp-108-test2 (" __DATE__ " " __TIME__ ")"
+#define NBT_AAD_APP_VERSION "rhmiapp-108-temps1 (" __DATE__ " " __TIME__ ")"
 
 extern char** environ;
 
@@ -523,6 +523,21 @@ const unsigned    kActKombiCard     = 1543;
 const unsigned    kKombiCardModel   = 1544;
 const char* const kKombiCardFlag    = "kombi-card";
 const char* const kKombiCardSquareFlag = "kombi-card-square";
+// The cluster picture's priority (cluster/video/picture_priority.hpp: OEM, third party, diagnostics, navigation, media),
+// three boxes on the Cluster panel page, read by nbt-aad every second (cluster/video/bridge.cpp):
+//   "Temperatures instead of map"   <checkbox action="1733" id="1736" model="1734" textModel="1735">, flag kombi-temps
+//   "Temperatures in Fahrenheit"    <checkbox action="1737" id="1740" model="1738" textModel="1739">, flag kombi-temps-f
+//   "Media card before navigation"  <checkbox action="1741" id="1744" model="1742" textModel="1743">, flag kombi-card-first
+// NBT_KOMBI_TEMPS, NBT_KOMBI_TEMPS_UNIT and NBT_KOMBI_CARD_FIRST in nbt-aad.env win.
+const unsigned    kActKombiTemps       = 1733;
+const unsigned    kKombiTempsModel     = 1734;
+const char* const kKombiTempsFlag      = "kombi-temps";
+const unsigned    kActKombiTempsF      = 1737;
+const unsigned    kKombiTempsFModel    = 1738;
+const char* const kKombiTempsFFlag     = "kombi-temps-f";
+const unsigned    kActKombiCardFirst   = 1741;
+const unsigned    kKombiCardFirstModel = 1742;
+const char* const kKombiCardFirstFlag  = "kombi-card-first";
 // "Switch 2 Finger Gesture to Mute", off by default: <checkbox action="474" id="477" model="475" textModel="476">.
 // Off: in native audio nbt-aad turns the two-finger gesture into next track. On: it sends nothing (two fingers is set
 // to mute in iDrive, which mutes by itself). Flag read by nbt-aad at every gesture (src/nbt_env.hpp
@@ -3281,6 +3296,28 @@ bool onKombiCardToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     if (g_runApp) showKombiCard(g_runApp);
     return true;
 }
+void showKombiPriority(bmw::PluginApp* app) {
+    app->updateModel(kKombiTempsModel, nbt::flagSet(kKombiTempsFlag));
+    app->updateModel(kKombiTempsFModel, nbt::flagSet(kKombiTempsFFlag));
+    app->updateModel(kKombiCardFirstModel, nbt::flagSet(kKombiCardFirstFlag));
+}
+bool onKombiTempsToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kKombiTempsFlag, "Temperatures instead of map: oil, coolant, outside; over navigation and media (NBT_KOMBI_TEMPS "
+                                    "in nbt-aad.env wins; nbt-aad reads it every second)");
+    if (g_runApp) showKombiPriority(g_runApp);
+    return true;
+}
+bool onKombiTempsFToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kKombiTempsFFlag, "Temperatures in Fahrenheit (NBT_KOMBI_TEMPS_UNIT in nbt-aad.env wins)");
+    if (g_runApp) showKombiPriority(g_runApp);
+    return true;
+}
+bool onKombiCardFirstToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kKombiCardFirstFlag, "Media card before navigation: the card stays on during a route (NBT_KOMBI_CARD_FIRST in "
+                                        "nbt-aad.env wins)");
+    if (g_runApp) showKombiPriority(g_runApp);
+    return true;
+}
 void showCardStyle(bmw::PluginApp* app) {
     const bool square = nbt::flagSet(kKombiCardSquareFlag);
     app->updateModel(1551, !square);
@@ -3307,6 +3344,7 @@ bool onClusterPanelFocus(void*, const bmw::Parcel& p) {
         showKombiMedia(g_app);
         showKombiClock(g_app);
         showKombiCard(g_app);
+        showKombiPriority(g_app);
     }
     return true;
 }
@@ -3931,6 +3969,7 @@ const char* const kSettingsFlags[] = {
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
     kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
     kKombiClockFlag, kKombiCardFlag, kKombiCardSquareFlag,   // Cluster panel / Media card style: restart too
+    kKombiTempsFlag, kKombiTempsFFlag, kKombiCardFirstFlag,  // Cluster panel: temperatures, media card first
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus the choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar,
@@ -4288,6 +4327,9 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActKombiMedia, &onKombiMediaToggle);
     addAction(self, kActKombiClock, &onKombiClockToggle);
     addAction(self, kActKombiCard, &onKombiCardToggle);
+    addAction(self, kActKombiTemps, &onKombiTempsToggle);
+    addAction(self, kActKombiTempsF, &onKombiTempsFToggle);
+    addAction(self, kActKombiCardFirst, &onKombiCardFirstToggle);
     addAction(self, 1547, &onCardStylePick<false>);
     addAction(self, 1548, &onCardStylePick<true>);
     addAction(self, kActGestureMute, &onGestureMuteToggle);
