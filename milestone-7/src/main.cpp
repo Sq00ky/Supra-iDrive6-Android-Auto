@@ -545,7 +545,7 @@ static void* ctlThread(void*) {
         }
         else if (!strncmp(buf, "quit", 4)) { printf("[Ctl] [%9.3f] 'quit' received.\n", upSec()); g_running = 0; }
         else if (!strncmp(buf, "hide", 4)) {
-            // rhmiapp-101+ says why ("hide key", "hide popup <ctx>", "hide car <ctx>", "hide settings"); older apps
+            // rhmiapp-101+ says why ("hide key", "hide popup <ctx>", "hide car <ctx>", "hide settings", "hide favourite"); older apps
             // send a bare "hide". The old log line blamed a hard key for every one of them (car 2026-11-28).
             const char* why = buf + 4;
             while (*why == ' ') ++why;
@@ -557,6 +557,8 @@ static void* ctlThread(void*) {
                 printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n");
             else if (!strncmp(why, "settings", 8))
                 printf("[Ctl] 'hide' from the iDrive app: the driver opened iDrive Settings.\n");
+            else if (!strncmp(why, "favourite", 9))
+                printf("[Ctl] 'hide' from the iDrive app: a favourite key took iDrive to its screen.\n");
             else
                 printf("[Ctl] 'hide' from the iDrive app (no reason given: older app).\n");
             g_hideReq = 1;

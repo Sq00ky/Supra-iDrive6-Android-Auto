@@ -74,6 +74,7 @@
 #include "cds_parse.hpp"
 #include "boot_guard.hpp"
 #include "overlay_watch.hpp"
+#include "favourite_hold.hpp"   // favourite keys over Android Auto (host-tested)
 #include "speller_input.hpp"   // the DPI page's speller (host-tested)
 #include "hold_rules.hpp"     // focus loss under the driving-mode display (#400), iDrive's screen after our own
                               // audio source (#466); both host-tested in tests/test_hold_rules.cpp
@@ -1744,6 +1745,19 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
     g_aaVisible = v;
     if (v) { g_aaSeen = true; g_holdTries = 0; g_popupAside = false; }
     alog("hold: state %u visible -> %d", kAaState, (int)v);
+    // A favourite key took iDrive to its screen (state 13 left during the key's strip): step aside now, not after the
+    // strip and the next poll (~1 s later on the car).
+    if (!v && holdEnabled()) {
+        DaemonState d = readDaemonState();
+        if (nbt::favhold::stepAsideNow(v, g_holding, g_hideSent, d.favouritePeek, !strcmp(d.state, "connected"),
+                                       d.pid > 0 && d.overlay)) {
+            g_hideSent = true;
+            g_holding = false;
+            sendToDaemon("hide favourite");
+            alog("hold: a favourite key took iDrive off state %u: asked nbt-aad to step aside", kAaState);
+            return true;
+        }
+    }
     // iDrive came back to our blank state by itself while Android Auto is minimized (BACK in iDrive walks its history
     // back to the Android Auto screen; car 2026-10-29: blank screen for 3 s). That is the driver going back to Android
     // Auto, as with CarPlay: bring it to the front. Not in reverse / park assist / a call.
@@ -1881,7 +1895,9 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
     if (d.pid > 0 && d.favouritePeek && !strcmp(d.state, "connected")) {
         // Suspend focus enforcement while the native strip is shown. v2 keeps AA visible;
         // remember its actual logical visibility so a genuine exit/camera transition is still handled.
-        g_prevOverlay = d.overlay ? 1 : 0;
+        // A rise stays pending (favourite_hold.hpp): Android Auto that came on screen during the strip still needs
+        // state 13 held under it, or iDrive keeps its old screen and a favourite for that screen does nothing.
+        g_prevOverlay = nbt::favhold::prevOverlayDuringPeek(d.overlay != 0, g_prevOverlay);
         favouriteAside = true;
         return;
     }
