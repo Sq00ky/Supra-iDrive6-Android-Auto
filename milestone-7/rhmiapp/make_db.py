@@ -43,6 +43,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100046: "Saved.\\nBACK: back to the list",   # 100045 / 100046 = press-a-button page text (Richtext list, \n = line)
          100047: "Temperatures instead of map", 100048: "Temperatures in Fahrenheit",   # Cluster panel: the
          100049: "Media card before navigation",   # temperatures page and the cluster picture's priority
+         100050: "Now playing list in HUD/cluster (G series / Supra)",   # Cluster & HUD: NBT_KOMBI_LIST (#472); names
+                                                      # the cars, an F-series cluster is on MOST and cannot draw it
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -382,6 +384,17 @@ TEMPS_TEXTS = {   # SUBMENU_LANGS order: de, es-ES, fr-FR, it, pt, ru, pl, hu, t
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in TEMPS_TEXTS.items():
+        LANG_TEXTS[_lang][_id] = _row[_i]
+# Now playing list checkbox (Cluster & HUD page). Same order and ASCII rule as SUBMENU_TEXTS.
+KOMBI_LIST_TEXTS = {
+    100050: ("Titelliste in HUD/Kombi (G-Serie / Supra)", "Lista de reproduccion en HUD/cuadro (serie G / Supra)",
+             "Liste de lecture dans HUD/combine (serie G / Supra)", "Lista brani in HUD/quadro (serie G / Supra)",
+             "Lista de musicas no HUD/quadrante (serie G / Supra)", "Список треков на HUD и приборке (серия G / Supra)",
+             "Lista utworow w HUD/zegarach (seria G / Supra)", "Szamlista a HUD-on/muszerfalon (G-szeria / Supra)",
+             "HUD/gostergede parca listesi (G serisi / Supra)"),
+}
+for _i, _lang in enumerate(SUBMENU_LANGS):
+    for _id, _row in KOMBI_LIST_TEXTS.items():
         LANG_TEXTS[_lang][_id] = _row[_i]
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",

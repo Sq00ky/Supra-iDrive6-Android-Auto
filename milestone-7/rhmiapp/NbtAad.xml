@@ -45,6 +45,7 @@
       <raAction id="1733"/>
       <raAction id="1737"/>
       <raAction id="1741"/>
+      <raAction id="1745"/>
       <raAction id="1494"/>
       <raAction id="1495"/>
       <raAction id="1496"/>
@@ -197,6 +198,9 @@
       <textIdModel id="1739" textId="100048"><synonyms/></textIdModel>
       <raBoolModel id="1742"/>
       <textIdModel id="1743" textId="100049"><synonyms/></textIdModel>
+      <!-- Now playing list in HUD/cluster, on the Cluster & HUD page (state 25). -->
+      <raBoolModel id="1746"/>
+      <textIdModel id="1747" textId="100050"><synonyms/></textIdModel>
       <raBoolModel id="1551"/>
       <raBoolModel id="1552"/>
       <textIdModel id="1549" textId="100013"><synonyms/></textIdModel>
@@ -592,6 +596,7 @@
         <components>
           <checkbox action="29" id="72" model="46" text="Show navigation in HUD/gauge cluster" textModel="47"/>
           <button action="1610" id="1611" model="1612" text="Show directions"/>
+          <checkbox action="1745" id="1748" model="1746" text="Now playing list in HUD/cluster (G series / Supra)" textModel="1747"/>
           <checkbox action="426" id="260" model="251" text="Extended character set in HUD" textModel="407"/>
           <!-- Four pages of their own: Show directions (27), Cluster map profile (19), HUD profiles (54),
                Cluster panel (20). -->

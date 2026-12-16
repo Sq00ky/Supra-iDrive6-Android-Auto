@@ -78,6 +78,17 @@ for i, choice in enumerate(choices):
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
 assert not any(c.get('text') == 'Show directions at any distance' for c in main.iter('checkbox'))
 
+# Now playing list in HUD/cluster (NBT_KOMBI_LIST, #472): a checkbox on Cluster & HUD. It saves 1 / 0 instead of a
+# marker file (a J29 Supra has the list on by default), so it is compared on its own when Settings is left (below).
+klist = next(c for c in main.iter('checkbox') if (c.get('text') or '').startswith('Now playing list'))
+assert klist in list(main.find("hmiStates/hmiState[@id='25']").iter('checkbox')), 'now playing list is not on Cluster & HUD'
+assert handlers[klist.get('action')] == 'onKombiListToggle'
+assert klist.get('model') == constants['kKombiListModel']
+assert main.find(f"models/raBoolModel[@id='{klist.get('model')}']") is not None
+assert english[text_models[klist.get('textModel')]] == klist.get('text')
+refresh = source.split('case kSettingsClusterState:', 1)[1].split('break;', 1)[0]
+assert 'showKombiList(app);' in refresh, 'the now playing list box is not refreshed when its page opens'
+
 # The radio tile checkbox is opt-in: it must exist on the Settings > Audio page, be wired to its own handler and restart
 # nbt-aad on the way out like every other Settings control.
 radio = next(c for c in main.iter('checkbox') if c.get('text') == 'Show iDrive radio in Android Auto')
@@ -167,7 +178,7 @@ missing = sorted(f for f in toggled if f not in listed)
 assert not missing, ('checkbox flags that would not restart nbt-aad', missing)
 back = source.split('void settingsBackOnMainPage() {', 1)[1].split('\n}\n', 1)[0]
 for choice in ('readVehicleChoice()', 'clusterChoice()', 'favouriteDisabledPath()', 'navApproachChoice()',
-               'mapProfileNow()', 'dpiSaved()', 'keysFileText()'):
+               'kombiListOn()', 'mapProfileNow()', 'dpiSaved()', 'keysFileText()'):
     assert choice in back, ('Settings choice not compared on the way out', choice)
 for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
     body = source.split(focus, 1)[1].split('\n}\n', 1)[0]
