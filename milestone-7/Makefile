@@ -81,6 +81,7 @@ SRCS = src/main.cpp \
        src/cluster/nav_core.cpp \
        src/cluster/hud_terminal.cpp \
        src/cluster/hud6wa_display.cpp \
+       src/cluster/mini_oem_display.cpp \
        src/cluster/ric_media.cpp \
        src/cluster/ric_list_client.cpp \
        src/gesture_sniff.cpp \

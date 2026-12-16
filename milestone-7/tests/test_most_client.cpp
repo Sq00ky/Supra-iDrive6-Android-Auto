@@ -415,8 +415,26 @@ static void testSend() {
     assert(!c.send(command(0x82, 0x0123, kOpResultAck)));        // an answer, not a command
     assert(c.send(command(0x82, 0x0FFF, kOpSet)));
     assert(fake_dsi::calls.size() == before + 2);
+    // a Status goes only as the packetizer flush: type 4, TXControl 0x100, no data
+    Msg f = command(0x82, 0x0123, kOpStatus);
+    f.data.clear();
+    assert(!c.send(f));                                           // type 0, TXControl 0
+    f.txType = 4;
+    assert(!c.send(f));                                           // TXControl 0
+    f.varVal = 0x100;
+    Msg fd = f;
+    fd.data.push_back(0);
+    assert(!c.send(fd));                                          // with data
+    Msg fv = f;
+    fv.varTag = 2;
+    assert(!c.send(fv));                                          // not the TXControl variant
+    Msg fe = f;
+    fe.opType = kOpError;
+    assert(!c.send(fe));                                          // only the Status
+    assert(c.send(f));
+    assert(fake_dsi::calls.size() == before + 3);
     ClientStats st = c.stats();
-    assert(st.sent == 2 && st.sendRefused == 8);
+    assert(st.sent == 3 && st.sendRefused == 13);
     c.logHealth();
 
     comm(kCommStateOk);
