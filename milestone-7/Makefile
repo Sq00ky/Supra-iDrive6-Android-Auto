@@ -151,7 +151,7 @@ rhmiapp: rhmiapp/libNbtAad.so
 rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
 	@cmp -s $< $@ || cp $< $@
 
-$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/audio/native_media_record.hpp src/audio/media_state.hpp src/audio/aa_media_meta.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
 	@echo [BUILD] PluginApp $@
 	@$(call mkdirp,$(@D))
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++

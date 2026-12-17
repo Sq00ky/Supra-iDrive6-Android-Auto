@@ -101,6 +101,10 @@ SRC_test_lm_geometry       :=
 SRC_test_media_ack         :=
 SRC_test_media_msgs        :=
 SRC_test_media_state       :=
+SRC_test_native_media_record :=
+SRC_test_native_media_compatibility :=
+$(OUT)/test_native_media_compatibility: LDLIBS += -ldl
+SRC_test_native_media_hook   :=
 SRC_test_mic_gain          := src/audio/mic_gain.cpp
 SRC_test_mfl               :=
 SRC_test_mmr_launch        :=
@@ -178,7 +182,7 @@ TESTS := $(patsubst SRC_%,%,$(filter SRC_test_%,$(.VARIABLES)))
 .PHONY: all check tsan clean $(TESTS) $(addprefix run-,$(TESTS)) run-test_media_payload run-test_aa_proto32 run-test_schema
 all: $(TESTS)
 
-check: $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden run-test_screenshot_png_py tsan run-test_daemon_stop check-cluster-video
+check: run-test_native_media_lifecycle run-test_native_media_hook_lifecycle $(addprefix run-,$(TESTS)) run-test_aa_proto32 run-test_media_payload run-test_schema run-test_favourite_resources run-test_text_ids run-test_rhmi_actions run-test_settings_refresh run-test_hud_preview run-test_hud_unified run-test_hud_ring60_golden run-test_screenshot_png_py tsan run-test_daemon_stop check-cluster-video
 	@echo "[CHECK] all host tests passed"
 
 .PHONY: run-test_text_ids
@@ -198,6 +202,13 @@ run-test_rhmi_actions:
 run-test_settings_refresh:
 	@python3 test_settings_refresh.py
 
+.PHONY: run-test_native_media_lifecycle
+run-test_native_media_lifecycle:
+	@python3 test_native_media_lifecycle.py
+
+.PHONY: run-test_native_media_hook_lifecycle
+run-test_native_media_hook_lifecycle:
+	@python3 test_native_media_hook_lifecycle.py
 # G30 tests compile the native protocol/player against deterministic peers.
 # Requires Python 3, FFmpeg with libx264, and the same OpenSSL headers as above.
 .PHONY: check-cluster-video check-g30

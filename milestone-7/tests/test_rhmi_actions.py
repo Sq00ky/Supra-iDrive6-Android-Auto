@@ -19,7 +19,8 @@ for action, callback in registrations:
                                     handlers.get(action), callback)
     handlers[action] = callback
 
-apps = ET.parse(root / 'rhmiapp/NbtAad.xml').getroot().findall('pluginApp')
+document = ET.parse(root / 'rhmiapp/NbtAad.xml')
+apps = document.getroot().findall('pluginApp')
 for app in apps:
     actions = [a.get('id') for a in app.find('actions')]
     assert len(actions) == len(set(actions)), 'duplicate XML action declaration'
@@ -27,6 +28,11 @@ for app in apps:
         assert action.get('id') in handlers, ('unregistered XML action', action.attrib)
 
 main = apps[0]
+# Keep each entry's existing state order; append compatibility only to its
+# owning app, where its actions/models and Diagnostics parent are declared.
+all_state_ids = [state.get('id') for state in document.iter('hmiState')]
+assert len(all_state_ids) == len(set(all_state_ids)), 'duplicate XML state ID across pluginApps'
+assert [[state.get('id') for state in app.find('hmiStates')] for app in apps] == [['10', '12', '13', '11', '14', '15', '54', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '33', '34', '35', '36', '37', '38', '60'], ['110']]
 model_ids = [model.get('id') for model in main.find('models')]
 assert len(model_ids) == len(set(model_ids)), 'duplicate XML model declaration'
 cyrillic = next(c for c in main.iter('checkbox')
@@ -36,6 +42,15 @@ auto = next(c for c in vehicle.iter('radiobutton') if c.get('text') == 'Auto')
 assert cyrillic.get('action') != auto.get('action'), 'Cyrillic and manufacturer Auto share an action'
 assert handlers[cyrillic.get('action')] == 'onHudCyrillicToggle'
 assert handlers[auto.get('action')] == 'onVehiclePick<0>'
+compatibility = next(s for s in main.find('hmiStates') if s.get('id') == '60')
+check = next(c for c in compatibility.iter('button') if c.get('text') == 'Check compatibility')
+assert handlers[check.get('action')] == 'onMediaCompatibilityCheck'
+assert check.get('action') not in {cyrillic.get('action'), auto.get('action')}
+entry = next(c for c in main.iter('button') if c.get('text') == 'Media compatibility')
+nav = next(a for a in main.find('actions') if a.get('id') == entry.get('action'))
+assert nav.tag == 'hmiAction' and nav.get('target') == compatibility.get('id')
+assert compatibility.get('parentId') == '26'
+assert entry in list(main.find("hmiStates/hmiState[@id='26']").iter('button'))
 # The original map draft used the same text ID as upstream's Bluetooth prompts.
 text_models = {m.get('id'): m.get('textId') for m in main.iter('textIdModel')}
 with ZipFile(root / 'rhmiapp/NbtAad_ALL_Texts.zip') as bundle:

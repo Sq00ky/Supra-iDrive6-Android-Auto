@@ -56,6 +56,8 @@
       <hmiAction id="25" target="12"/>
       <hmiAction id="81" target="15"/>
       <hmiAction id="80" target="14"/>
+      <hmiAction id="601" target="60"/>
+      <raAction id="600"/>
       <hmiAction id="414" target="54"/>
       <raAction id="411"/>
       <raAction id="412"/>
@@ -126,6 +128,10 @@
         <synonyms/>
       </textIdModel>
       <raListModel id="37" modelType="Richtext"/>
+      <textIdModel id="602" textId="600"><synonyms/></textIdModel>
+      <raDataModel id="603" modelType="Richtext"/>
+      <raListModel id="604" modelType="Richtext"/>
+      <textIdModel id="605" textId="601"><synonyms/></textIdModel>
       <textIdModel id="400" textId="400">
         <synonyms/>
       </textIdModel>
@@ -605,6 +611,7 @@
         <components>
           <checkbox action="26" id="67" model="38" text="Save logs to USB" textModel="39"/>
           <checkbox action="173" id="174" model="175" text="Disable logging (performance test)" textModel="176"/>
+          <button action="601" id="606" model="602" text="Media compatibility"/>
           <separator id="142"/>
           <button action="132" id="135" model="134" text="Install PF Rules"/>
           <button action="136" id="140" model="138" text="Check PF Rules"/>
@@ -811,6 +818,19 @@
             <properties>
               <property id="2" value="false"/>
             </properties>
+          </list>
+        </components>
+      </hmiState>
+      <!-- Append after all upstream states: native state IDs follow XML order. -->
+      <hmiState id="60" parentId="26" text="Media compatibility" textModel="602">
+        <properties><property id="24" value="3"/></properties>
+        <components>
+          <button action="600" id="607" model="605" text="Check compatibility"/>
+          <label id="608" model="603" text="Compatibility status">
+            <properties><property id="2" value="false"/></properties>
+          </label>
+          <list id="609" model="604">
+            <properties><property id="2" value="false"/></properties>
           </list>
         </components>
       </hmiState>

@@ -57,6 +57,8 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          408: "F-Series (6WA-F15)",
          409: "F-Series (6WA-F30)",
          407: "Extended character set in HUD",   # 407 = 6WA HUD: Hangul/CJK/Cyrillic/... street names (default on)
+         600: "Media compatibility", 601: "Check compatibility",
+         602: "Build66 / NBTevo_N18032I\\nRecognized: yes\\nEmulator: verified (006_016_002)\\nVehicle: owner confirmed, F30 / 6WA / HUD\\nOther firmware: diagnostics only",
          22: "Show iDrive warnings",   # 22 = iDrive warnings checkbox (rhmiapp-32)
          23: "Settings",   # 23 = Settings row (hmiState 10) / page title (hmiState 14), rhmiapp-39
          24: "Android Auto over USB",   # 24 = USB checkbox on the Settings page (rhmiapp-40)
@@ -394,6 +396,11 @@ MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "tr": "Rota yokken medya karti (harita profili gerekir)"}
 for _lang, _text in MEDIA_CARD.items():
     LANG_TEXTS[_lang][100012] = _text
+
+LANG_TEXTS.setdefault("ru", {}).update({
+    600: "Совместимость медиа", 601: "Проверить совместимость",
+    602: "Build66 / NBTevo_N18032I\\nРаспознан: да\\nЭмулятор: проверен (006_016_002)\\nАвтомобиль: подтверждено владельцем, F30 / 6WA / HUD\\nДругие прошивки: только диагностика",
+})
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:
