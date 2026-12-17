@@ -41,6 +41,11 @@
 namespace nbt {
 namespace kombinav {
 
+// NBT_KOMBI_NAV_APPROACH* into s, with the Settings page "Show directions" (menuValue: the kombi-nav-approach file's
+// word, NULL if none) and the older "Show directions at any distance" flag; the env wins over both
+// (nbt::navApproachMenuChoice). Logs what it does not take.
+void approachFromEnv(Settings& s, const char* menuValue, bool anyDistanceFlag);
+
 // The guidance state machine, the same for every cluster: what to show and when. How it is drawn is the
 // ClusterDisplay's (cluster/display.hpp). Single-threaded: the worker calls it. now = seconds (monotonic).
 class Core {
@@ -81,10 +86,12 @@ private:
     bool renewedStep(const NavView& v);
     void drawn(const NavView& v);
     bool approachHold(const NavView& v, double now);
+    bool newNext(const NavView& v, double now, bool same);
     bool timeHold(const NavView& v, double now);
+    bool farHold(const NavView& v, double now);
     bool distanceHold(const NavView& v);
     bool shortDist() const {   // an approach rule is on: the distance text is kept short
-        return s_.approach == kApproachTime || (s_.approach == kApproachDistance && s_.approach_mi > 0);
+        return timedApproach(s_.approach) || (s_.approach == kApproachDistance && s_.approach_mi > 0);
     }
     void fail(ClusterDisplay::Result r);   // stops and clears after a draw went wrong
     void forget();
@@ -111,6 +118,7 @@ private:
     Stage stage_;
     bool timed_;            // it was shown by the time rule (not the distance fallback): it stays until the next one
     bool remind_;           // the main prompt is due on the maneuver shown
+    bool far_;              // kApproachIdrive: the last step was on a display with a far view (no time rule)
     bool fallback_;
     bool idle_shown_;       // the idle text is up (and no maneuver)
     std::string idle_line_; // the line that is up
@@ -150,7 +158,7 @@ private:
 // The daemon-side runtime: worker thread, setting, system-log watch, session hooks. One instance (g_kombiNav).
 //
 // The cluster driver (cluster/display.hpp) is chosen once at start() by NBT_CLUSTER:
-//   j29 (default)  the J29's SOME/IP KOMBI graph
+//   j29 / g30      the shared SOME/IP Guidance driver; default selected by CLUSTER_PROFILE
 //   6wa            an F-series 6WA's MOST HUDTerminal (cluster/hud6wa_display.hpp), through the MOST client passed to
 //                  start(); NBT_HUDTERM=log runs it in shadow mode: worked out and logged, nothing sent
 // The 6WA's own transport also sees the factory navigation drawing, and the worker yields to that as it does to an
@@ -174,6 +182,7 @@ public:
     // What the phone is playing, as one line ("" = nothing playing), from the media status callback (session thread).
     // Shown as the cluster's idle text when "now playing in the cluster" is on and the driver has one (the 6WA).
     void setNowPlaying(const std::string& line);
+    void postNightMode(bool night); // car state from main; copied under the existing worker mutex
     // From onSessionEnded (session thread).
     void onSessionEnded();
     // From the fatal-signal handler: async-signal-safe cancel if an arrow may be up.
@@ -193,6 +202,12 @@ public:
     static bool mediaSettingOn();
     static const char* kMediaFlagFile;    // <data dir>/kombi-media
     static const char* kMediaManualFile;  // /opt/aa/kombi-media
+    // "Day and time when no song plays" (iDrive: Settings > Cluster panel): the idle text is the local day and time
+    // ("Sun 6:42 PM") whenever the song title has nothing to show. NBT_KOMBI_CLOCK if set, else these flag files;
+    // NBT_KOMBI_CLOCK_24H=1 = "Sun 18:42".
+    static bool clockSettingOn();
+    static const char* kClockFlagFile;    // <data dir>/kombi-clock
+    static const char* kClockManualFile;  // /opt/aa/kombi-clock
     static const char* kShownFile;    // /dev/shmem/nbt-aad-kombi-nav.shown: an arrow may be up (survives a SIGKILL)
     // How `sloginfo -w` is started, tried in this order until one works (the HU's posix_spawn refused all paths on
     // the car, 2026-11-01): posix_spawn with file actions, QNX spawn() with an fd map (QNX only), popen.
@@ -214,12 +229,15 @@ private:
     static bool quitting(void* self);
     bool enabledNow() const;
     bool mediaEnabledNow() const;
+    bool clockEnabledNow() const;
+    std::string clockText() const;
     void markShown(bool on, bool force = false);
 
     pthread_mutex_t mu_;
     NavMessages msgs_;           // guarded by mu_
     std::string now_playing_;    // guarded by mu_
     double last_msg_t_;          // guarded by mu_
+    bool night_mode_;          // guarded by mu_; last valid car state, default legacy day
     bool session_ended_;         // guarded by mu_
     bool quit_;                  // guarded by mu_
     bool started_;
@@ -230,12 +248,20 @@ private:
     std::string host_;
     uint16_t port_;
     bool yield_enabled_;
+    bool oem_prev_route_;       // picturePriorityTick: the phone's route at its last tick
+    bool oem_sent_;             // picturePriorityTick: what the cluster picture was last told
+    // The cluster picture's first tier (cluster/video/picture_priority.hpp): tells the map player when the factory
+    // navigation has the cluster. Worker thread, every tick.
+    void picturePriorityTick(double now);
     int forced_;                 // NBT_KOMBI_NAV: -1 unset, 0 off, 1 on
     int media_forced_;           // NBT_KOMBI_MEDIA: -1 unset, 0 off, 1 on
+    int clock_forced_;           // NBT_KOMBI_CLOCK: -1 unset, 0 off, 1 on
+    bool clock_24h_;             // NBT_KOMBI_CLOCK_24H=1
 
     // worker-thread state
     bool enabled_;
     bool media_enabled_;
+    bool clock_enabled_;
     double t_setting_;
     bool prev_guidance_;
     bool disabled_session_;      // KOMBI rejected a frame: off until the next session
@@ -258,12 +284,11 @@ private:
     int watch_method_logged_;
 
     bool createDisplay(const char* id, most::Client* most);   // the place to add a cluster
-    void readApproach();                                      // NBT_KOMBI_NAV_APPROACH* into settings_
     std::string approachText() const;                         // for the start-up line
     std::string junctionText() const;                         // and the 6WA's junction view, for it too
 
-    Graph* graph_;                   // j29
-    KombiClient* client_;            // j29
+    Graph* graph_;                   // shared Guidance
+    KombiClient* client_;            // shared Guidance
     hudterm::HudTerminal* terminal_; // 6wa
     bool shadow_;                    // 6wa: NBT_HUDTERM=log
     std::string target_;             // for the log: what the driver talks to

@@ -3,6 +3,13 @@
 #include "car/ccs_input.hpp"
 
 #include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "car/key_assign.hpp"
+#include "nbt_paths.hpp"
 
 namespace nbt {
 namespace car {
@@ -31,17 +38,36 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
 
 } // namespace
 
-CcsInput::CcsInput() : pttAssistant_(false), lastRotary_(-1), cb_(NULL), user_(NULL), statusLogged_(0), ccsLogged_(0) {}
+CcsInput::CcsInput()
+    : pttAssistant_(false), lastRotary_(-1), wheelLog_(false), cb_(NULL), user_(NULL),
+      statusLogged_(0), ccsLogged_(0), learnSwallow_(-1) {
+    for (int s = 0; s < CCS_SLOTS; ++s) envSet_[s] = false;
+}
 
 bool CcsInput::attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user) {
     cb_ = cb;
     user_ = user;
-    applyCcsConfig(cfg, dec_);
+    // The iDrive menu's Controller buttons page (data dir file "keys") for the buttons nbt-aad.env leaves alone.
+    CcsConfig c = cfg;
+    char keyText[256];
+    const bool keyFile = nbt::flagText(keys::kKeyFileName, keyText, sizeof(keyText));
+    const int fromPage = keyFile ? applyKeyFile(c, keyText) : 0;
+    applyCcsConfig(c, dec_);
+    for (int s = 0; s < CCS_SLOTS; ++s) envSet_[s] = c.slotEnv[s];
     pttAssistant_ = cfg.pttAssistant;
+    wheelLog_ = kombiListEnabled();      // here, not in the (static) constructor: main() sets the default first
     printf("[Knob] iDrive controller input: instance %02X (CCS35up C46/C47) or %02X (CCS C10/C20), rotary%s, keys:",
            cfg.inst, cfg.ccsInst, cfg.invert ? " inverted" : "");
     for (int s = 0; s < CCS_SLOTS; ++s) printf(" %s=%u", CcsDecoder::slotName(s), dec_.slotKey(s));
     printf("\n");
+    if (keyFile) {
+        keys::Map m;
+        keys::parse(keyText, m);
+        printf("[Knob] Controller buttons page (%s): %d button(s) applied:", keys::kKeyFileName, fromPage);
+        for (int s = 0; s < CCS_SLOTS; ++s)
+            if (m.set[s]) printf(" %s=%u%s", keys::slotName(s), m.key[s], c.slotEnv[s] ? " (NBT_KEY_ in nbt-aad.env wins)" : "");
+        printf("\n");
+    }
 
     // Steering wheel media keys (car/mfl.hpp): fkt (+ value for the roller) -> key, read from NBT_MFL_*. One broad route
     // on the block covers whatever the wheel sends; onMfl skips the voice button, which pttTramp handles.
@@ -110,6 +136,16 @@ void CcsInput::onPtt(const most::View& m) {
 // Steering-wheel buttons other than the voice one: MflDecoder maps the configured fkts to AA media keys and logs every
 // function the block carries once, so the mapping can be read off a single drive (car/mfl.hpp).
 void CcsInput::onMfl(const most::View& m) {
+    // The cluster's own list has no wheel input: the wheel goes to the head unit, so the daemon reads it here. While our
+    // pop-up is up (NBT_KOMBI_LIST) every frame of the block gets one raw line - if the C30 / C31 guess is ever wrong,
+    // the next car log names the function that really carries the turn / the press. The voice button (512) keeps its own
+    // tracker line, and nothing here is sent back on MOST: iDrive receives the same frames and still acts on them.
+    if (wheelLog_ && m.fkt != kFktPttButton1) {
+        printf("[KombiList] wheel event: fblock=0x%02X inst=0x%02X fkt=%03X op=%X len=%u data=", m.fblock, m.inst, m.fkt,
+               m.op, (unsigned)m.len);
+        for (size_t i = 0; i < m.len && i < 8; ++i) printf("%s%02x", i ? " " : "", m.data[i]);
+        printf("%s\n", m.len ? "" : "-");
+    }
     if (m.fkt == kFktPttButton1) return;   // pttTramp owns it
     // Thumb-wheel rotation (fkt C30, rest 7f): each new value goes out as "MFL_ROTARY", delta = value - 7f. Never a key
     // for the phone: the daemon uses it to tell which row of the cluster's track list a press means (issue #299).
@@ -156,8 +192,80 @@ void CcsInput::onController(const most::View& m) {
         else
             printf("[Knob] %s %s -> AA key %u%s\n", ev[i].what, ev[i].down ? "down" : "up", ev[i].keycode,
                    ev[i].keycode ? "" : " (unmapped, not sent)");
+        if (ev[i].kind == 1 && learnTakes(ev[i])) continue;   // the press chose a button on the Controller buttons page
         if (cb_ && (ev[i].kind == 2 || ev[i].keycode)) cb_(ev[i], user_);
     }
+}
+
+// Controller buttons page: while the iDrive app's request is fresh (it rewrites it every second while a press-a-button
+// page is up), the next hard key gets the requested key. Here, not in main.cpp: unmapped keys (OPTION by default) never
+// reach the callback, and the decoder is ours to change at once. iDrive gets the same press and opens that button's own
+// screen; the app brings its page back when it reads the answer.
+bool CcsInput::learnTakes(const CcsEvent& ev) {
+    const int slot = keys::slotByName(ev.what);
+    if (slot < 0) return false;
+    if (learnSwallow_ == slot) {                      // the rest of the press that chose: repeats and the release
+        if (!ev.down) learnSwallow_ = -1;
+        return true;
+    }
+    if (!ev.down || ev.cancel) return false;
+    struct stat st;
+    if (stat(keys::kLearnPath, &st) != 0) return false;
+    char req[32] = "";
+    FILE* f = fopen(keys::kLearnPath, "r");
+    if (f) { size_t k = fread(req, 1, sizeof(req) - 1, f); req[k] = 0; fclose(f); }
+    uint32_t key = 0;
+    const bool fresh = keys::fresh((long)st.st_mtime, (long)time(NULL)) && keys::parseRequest(req, key);
+    const keys::Learn l = keys::decide(fresh, slot, envSet_[slot]);
+    if (l == keys::kLearnNone) return false;
+    unlink(keys::kLearnPath);
+    bool saved = false;
+    if (l == keys::kLearnAssign) {
+        dec_.setSlotKey(slot, key);
+        saved = saveKeyFile(slot, key);
+    }
+    const std::string done = keys::doneText(l, slot, key);
+    char next[64];
+    snprintf(next, sizeof(next), "%s.next", keys::kLearnDonePath);
+    FILE* d = fopen(next, "w");
+    if (d) {
+        fputs(done.c_str(), d);
+        fclose(d);
+        rename(next, keys::kLearnDonePath);
+    }
+    if (l == keys::kLearnCancel) {
+        printf("[Keys] %s pressed on the Controller buttons page: cancelled\n", keys::buttonLabel(slot));
+        return false;                                 // MENU / BACK keep doing their job
+    }
+    if (l == keys::kLearnEnv)
+        printf("[Keys] %s pressed on the Controller buttons page: NBT_KEY_%s in nbt-aad.env sets that button, not changed\n",
+               keys::buttonLabel(slot), keys::slotName(slot));
+    else
+        printf("[Keys] %s now sends AA key %u (Controller buttons page)%s\n", keys::buttonLabel(slot), key,
+               saved ? "" : ": NOT saved, gone at the next start");
+    learnSwallow_ = slot;
+    return true;
+}
+
+// The page's file with one button changed: the default key is no entry, an empty map no file.
+bool CcsInput::saveKeyFile(int slot, uint32_t key) {
+    char text[256];
+    keys::Map m;
+    if (nbt::flagText(keys::kKeyFileName, text, sizeof(text))) keys::parse(text, m);
+    keys::put(m, slot, key);
+    const nbt::FilePath file = nbt::dataFile(keys::kKeyFileName);
+    if (m.empty()) return unlink(file.c_str()) == 0 || access(file.c_str(), F_OK) != 0;
+    nbt::makeDataDir();
+    const nbt::FilePath next = nbt::dataFile("keys.next");
+    FILE* f = fopen(next.c_str(), "w");
+    if (!f) { printf("[Keys] cannot write %s\n", next.c_str()); return false; }
+    const std::string t = keys::format(m);
+    bool ok = fputs(t.c_str(), f) >= 0;
+    if (fclose(f) != 0) ok = false;
+    if (ok && rename(next.c_str(), file.c_str()) == 0) return true;
+    unlink(next.c_str());
+    printf("[Keys] cannot save %s\n", file.c_str());
+    return false;
 }
 
 } // namespace car

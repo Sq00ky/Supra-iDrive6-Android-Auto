@@ -14,8 +14,10 @@ with tempfile.TemporaryDirectory(prefix='nbt-update-test-') as tmp:
     package, aa, plugin = tmp / 'package', tmp / 'opt/aa', tmp / 'opt/hmi/ID5/data/ro/Plugins/NbtAad'
     for path in (package / 'release', aa, plugin, tmp / 'bin', tmp / 'opt/sys/bin', tmp / 'opt/sys/lib', tmp / 'tmp'):
         path.mkdir(parents=True, exist_ok=True)
+    # `sync` is mocked like the QNX probes: the scripts end with it, and on a host whose mount
+    # table has a slow/uninterruptible filesystem (WSL's /mnt/c here) it never returns.
     for name, text in {'uname': 'case "$1" in -s) echo QNX;; -m) echo armv7;; esac',
-                       'id': 'echo 0', 'pidin': 'cat "'+str(tmp / 'pids')+'"'}.items():
+                       'id': 'echo 0', 'sync': 'exit 0', 'pidin': 'cat "'+str(tmp / 'pids')+'"'}.items():
         path = tmp / 'bin' / name
         path.write_text('#!/bin/sh\n' + text + '\n')
         path.chmod(0o755)

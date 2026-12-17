@@ -166,6 +166,44 @@ static void testMeasure() {
     printf("  measure: a late answer taken, its copies ours, another handle and an error let go, asked again on a move, not on a repeat\n");
 }
 
+static void testMeasureRefusedAfterTakeover() {
+    Config c = config();
+    c.measureHandle = 5;
+    Core k = readyCore(c);
+    most::Msg msg;
+    assert(k.next(0, msg) && msg.fkt == kGetSize);
+
+    Wire factory = navAnswer(0xC02, std::vector<uint8_t>(3, 0));
+    k.onMessage(factory.v, 1);
+    assert(k.status() == kNavActive);
+
+    // The cluster replied to the discarded startup measurement while factory navigation held the HUD.
+    const uint8_t payload[] = {0x00, 0x05, 0x07, 0x01};
+    Wire refused(kHost, kSelf, kGetSize, most::kOpErrorAck, std::vector<uint8_t>(payload, payload + sizeof(payload)));
+    k.onMessage(refused.v, 2);
+    k.onMessage(refused.v, 3);
+    assert(k.status() == kNavActive && k.stats().errors == 0 && k.stats().lateErrors == 2);
+
+    const uint32_t ready = c.navQuietMs + 4;
+    assert(k.claim(ready));
+    assert(k.next(ready, msg) && msg.fkt == kGetSize);
+    k.onMessage(refused.v, ready + 1);
+    int w, h;
+    assert(k.status() == kReady && !k.measuredSize(w, h));
+    assert(k.submit(batchOf(1), ready + 2) == kQueued);
+    assert(pumpAnswered(k, ready + 2) == 1 && k.stats().batchesDone == 1);
+
+    const uint8_t otherPayload[] = {0x00, 0x04, 0x07, 0x01};
+    Wire other(kHost, kSelf, kGetSize, most::kOpErrorAck,
+               std::vector<uint8_t>(otherPayload, otherPayload + sizeof(otherPayload)));
+    k.onMessage(other.v, ready + 3);
+    assert(k.status() == kFailed && k.stats().errors == 1);
+
+    Core withoutMeasurement = readyCore();
+    withoutMeasurement.onMessage(refused.v, 2);
+    assert(withoutMeasurement.status() == kFailed);
+}
+
 static void testReplyBarrier() {
     Core k = readyCore();
     Batch b("ordered");
@@ -181,6 +219,41 @@ static void testReplyBarrier() {
     k.onMessage(answer(first).v, 3);
     assert(k.next(3, text) && text.fkt == kTextareaSetText);
     assert(k.next(3, text) && text.fkt == kTextareaSetText);
+}
+
+// Replacing a queued payload keeps an existing barrier and can add one; later updates cannot remove it.
+static void testMergedReplyBarrier() {
+    for (int text = 0; text != 2; ++text)
+    for (int original = 0; original != 2; ++original)
+    for (int update = 0; update != 2; ++update) {
+        Core k = readyCore();
+        assert(k.submit(batchOf(1), 0) == kQueued);
+        const uint16_t fkt = text ? kTextareaSetText : kPotentiometerSetValue;
+        Batch waiting("waiting");
+        waiting.add(kSetVisibility, setVisibility(kFrame, true));
+        waiting.add(fkt, text ? setText(3, "Old") : setBarValue(3, 10), original != 0);
+        assert(k.submit(waiting, 0) == kQueued);
+        Batch replacement("replacement");
+        replacement.add(fkt, text ? setText(3, "New") : setBarValue(3, 20), update != 0);
+        assert(k.submit(replacement, 0) == kMerged);
+        Batch newest("newest");
+        const std::vector<uint8_t> payload = text ? setText(3, "Newest") : setBarValue(3, 30);
+        newest.add(fkt, payload);
+        assert(k.submit(newest, 0) == kMerged);
+
+        most::Msg current, frame, call;
+        assert(k.next(1, current));
+        k.onMessage(answer(current).v, 2);
+        assert(k.next(3, frame) && frame.fkt == kSetVisibility);
+        const bool barrier = original || update;
+        if (barrier) assert(!k.next(3, call));
+        else assert(k.next(3, call));
+        k.onMessage(answer(frame).v, 4);
+        if (barrier) assert(k.next(4, call));
+        assert(call.fkt == fkt && call.data == payload);
+        k.onMessage(answer(call).v, 5);
+        assert(k.stats().merged == 2 && k.status() == kReady && !k.busy());
+    }
 }
 
 static void testStatusAndOffline() {
@@ -238,10 +311,12 @@ static void testRefusals() {
     t.resize(t.size() - 2);
     shape.add(kTextareaSetText, t);
     assert(k.submit(shape, 0) == kRefused);
-    assert(k.submit(batchOf(33), 0) == kRefused);                             // over maxBatch
+    assert(k.submit(batchOf(config().maxBatch + 1), 0) == kRefused);           // over maxBatch
     most::Msg m;
     assert(!k.next(0, m) && !k.busy() && k.stats().refused == 6 && k.stats().calls == 0);
     assert(k.status() == kReady);                                             // a refusal is not a failure
+    assert(k.submit(batchOf(config().maxBatch), 0) == kQueued);
+    assert(pumpAnswered(k, 1) == (int)config().maxBatch);
 }
 
 static void testBackToBackAndWindow() {
@@ -1022,7 +1097,9 @@ static void testWatchOnly() {
 int main() {
     testStatusAndOffline();
     testMeasure();
+    testMeasureRefusedAfterTakeover();
     testReplyBarrier();
+    testMergedReplyBarrier();
     testRequestBytes();
     testRefusals();
     testBackToBackAndWindow();

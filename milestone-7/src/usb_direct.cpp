@@ -448,6 +448,15 @@ static SwitchResult aoaSwitch(struct usbd_connection* conn, usbd_device_instance
     return res;
 }
 
+int UsbDirect::pendingPhones() {
+    int n = 0;
+    pthread_mutex_lock(&mu_);
+    for (size_t i = 0; i < cands_.size(); ++i)
+        if (!cands_[i].done) ++n;
+    pthread_mutex_unlock(&mu_);
+    return n;
+}
+
 int UsbDirect::switchPhones(const aoap::Identity& id, double min_age_s) {
     if (!conn_) return 0;
     const double now = monoS();
@@ -1003,6 +1012,7 @@ bool UsbDirect::resetDevice(const std::string&) { return false; }
 bool UsbDirect::takePresentAtStart(const std::string&) { return false; }
 void UsbDirect::noteSwitchSent() {}
 int UsbDirect::switchPhones(const aoap::Identity&, double) { return 0; }
+int UsbDirect::pendingPhones() { return 0; }
 bool UsbDirect::claimAoapDriver() { return false; }
 void UsbDirect::releaseAoapDriver() {}
 int UsbDirect::stopAoapDriver() { return 0; }

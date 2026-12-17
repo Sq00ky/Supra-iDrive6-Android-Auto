@@ -126,6 +126,12 @@ inline bool usbEnabled() { return usbSettingOn(getenv("NBT_USB"), usbFlagFileSet
 // first and connects over Wi-Fi instead of the cable, which is the one thing USB mode is meant to avoid.
 inline bool wirelessEnabledForTransport() { return wirelessEnabled() && !usbEnabled(); }
 
+// "Switch to USB?" (NBT_USB_OFFER=1 in nbt-aad.env, off by default, for testing): Wi-Fi stays the transport and the USB
+// watcher runs alongside it. A phone plugged in with no session gets USB at once; during a Wi-Fi session it gets a popup
+// (usb_offer.hpp) and only a press switches. Needs Wi-Fi: with "Android Auto over USB" ticked (cable only) or
+// NBT_WIRELESS=0 there is nothing to offer, and those win.
+inline bool usbOfferEnabled() { return envFlag("NBT_USB_OFFER") == 1 && wirelessEnabled() && !usbEnabled(); }
+
 // "Prompts on car radio (BT, beta)" (iDrive Settings checkbox; the "speech-bt" flag, resolved by nbt_paths.hpp so a
 // package install keeps it in its own data dir; NBT_SPEECH_BT=1 / 0 wins either way, same words as NBT_USB). Only
 // meaningful in Bluetooth audio mode, where it turns the speech path on with the nav prompter defaults and keeps the
@@ -144,12 +150,36 @@ static const char* const kPhoneGpsFlagName = "phone-gps";
 inline bool phoneGpsFlagFileSet() { return flagSet(kPhoneGpsFlagName); }
 inline bool phoneGpsEnabled() { return usbSettingOn(getenv("NBT_PHONE_GPS"), phoneGpsFlagFileSet()); }
 // "Native Functionality Media Controls Restore" (iDrive Settings checkbox, rhmiapp-45; flag kLciMediaFlagName, a hand-made
-// one also counts; NBT_LCI_MEDIA=1 / 0 wins either way, same words as NBT_USB). Off by default: the steering wheel's
-// previous / next / play-pause (MOST 15/02, car/mfl.hpp, NBT_MFL_*) become Android media keys only with it on, and
-// still only in a non-Bluetooth audio mode. Read at the start of the daemon.
+// one also counts; NBT_LCI_MEDIA=1 / 0 wins either way, same words as NBT_USB). The steering wheel's previous / next /
+// play-pause (MOST 15/02, car/mfl.hpp, NBT_MFL_*) become Android media keys only with it on, and still only in a
+// non-Bluetooth audio mode. Since kl4 the default is ON whenever native audio is the audio path (browser mode,
+// "Use Native Audio instead of Bluetooth"): in browser mode iDrive's own keys command the Bluetooth source and are
+// lost, so a second setting would only be a way to break it. The checkbox is hidden then (rhmiapp), the flag file no
+// longer matters, and only an explicit NBT_LCI_MEDIA in nbt-aad.env can turn it off. In Bluetooth mode it is off
+// unless the flag file says otherwise. Read at the start of the daemon.
 static const char* const kLciMediaFlagName = "lci-media";
 inline bool lciMediaFlagFileSet() { return flagSet(kLciMediaFlagName); }
-inline bool lciMediaKeysEnabled() { return usbSettingOn(getenv("NBT_LCI_MEDIA"), lciMediaFlagFileSet()); }
+// Pure part (host-tested): is native audio (browser mode) the effective audio path? The same precedence as
+// audio/config.hpp::audioModeSetting() - NBT_AUDIO_MODE, then NBT_AUDIO_BT, then the "native-audio" checkbox - so this
+// file can answer the one question the restore setting asks without including the audio config.
+inline bool nativeAudioActiveSetting(const char* mode, int bt, bool nativeFlag) {
+    if (mode && *mode) {
+        if (strcmp(mode, "browser") == 0) return true;
+        if (strcmp(mode, "bt") == 0 || strcmp(mode, "a2i") == 0) return false;
+    }
+    if (bt >= 0) return false;                      // NBT_AUDIO_BT set: bt (1) or a2i (0), never browser
+    return nativeFlag;
+}
+inline bool nativeAudioActive() {
+    return nativeAudioActiveSetting(getenv("NBT_AUDIO_MODE"), envFlag("NBT_AUDIO_BT"), flagSet("native-audio"));
+}
+// Pure part (host-tested): an explicit env value wins, otherwise the flag file and native audio each turn it on.
+inline bool lciMediaEnabledSetting(const char* env, bool flagFileSet, bool nativeAudio) {
+    return usbSettingOn(env, flagFileSet || nativeAudio);
+}
+inline bool lciMediaKeysEnabled() {
+    return lciMediaEnabledSetting(getenv("NBT_LCI_MEDIA"), lciMediaFlagFileSet(), nativeAudioActive());
+}
 // Native audio: the Android Auto track title in the J29 cluster's track list and the thumb-wheel press on Previous /
 // Next title (cluster/ric_media.hpp) come with the same setting (v1.9.116). NBT_KOMBI_TRACKS=1 / 0 wins either way.
 // Native audio: the camera's two-finger gesture becomes AA key 87 (next track, gesture_sniff.hpp) unless the iDrive
@@ -160,11 +190,32 @@ inline bool lciMediaKeysEnabled() { return usbSettingOn(getenv("NBT_LCI_MEDIA"),
 static const char* const kGestureMuteFlagName = "gesture-mute";
 inline bool gestureSkipEnabled() { return usbSettingOn(getenv("NBT_GESTURE_SKIP"), !flagSet(kGestureMuteFlagName)); }
 inline bool kombiTracksEnabled() { return usbSettingOn(getenv("NBT_KOMBI_TRACKS"), lciMediaKeysEnabled()); }
+// Now-playing list on the J29 cluster (cluster/ric_list_client.hpp, the HUD mirrors it). NBT_KOMBI_LIST=1 / 0 in
+// nbt-aad.env wins. Unset: on for a J29 Supra only (#431) - main() calls applyKombiListDefault() before anything reads
+// it. kombiListEnabled() itself treats unset as on, so whatever runs before that (or in a test) keeps the old meaning.
+inline bool kombiListEnabled() { return envFlag("NBT_KOMBI_LIST") != 0; }
+// Pure (host-tested): the default without NBT_KOMBI_LIST. A Toyota head unit (carplay.ini Manufacturer) whose cluster
+// profile is j29. The profile alone is not enough: clusterProfile() answers "j29" when nothing is set, which is every
+// F-series car without NBT_CLUSTER (#431: their KOMBI is on MOST, the TCP list never connects).
+inline bool kombiListDefault(bool toyota, const char* profile) {
+    return toyota && profile && !strcmp(profile, "j29");
+}
+// Writes the default into NBT_KOMBI_LIST when it is unset (or not an on/off word), so every reader - the list client,
+// the thumb-wheel press binding (car/mfl.hpp), the wheel log - follows it. Returns whether the list is on and sets
+// *fromEnv when nbt-aad.env decided.
+inline bool applyKombiListDefault(bool toyota, const char* profile, bool* fromEnv) {
+    const int f = envFlag("NBT_KOMBI_LIST");
+    if (fromEnv) *fromEnv = f >= 0;
+    if (f >= 0) return f == 1;
+    const bool on = kombiListDefault(toyota, profile);
+    setenv("NBT_KOMBI_LIST", on ? "1" : "0", 1);
+    return on;
+}
 
-inline const char* clusterProfile(char* flag, size_t size) {
+inline const char* clusterProfile(char* flag, size_t size, const char* fallback = "j29") {
     const char* profile = getenv("NBT_CLUSTER");
     if (!(profile && *profile) && flagText("cluster", flag, size)) profile = flag;
-    return profile && *profile ? profile : "j29";
+    return profile && *profile ? profile : fallback;
 }
 // "CarPlay compatibility" (iDrive Settings checkbox, rhmiapp-54-cpcompat; flag kCpCompatFlagName, a hand-made one
 // also counts; NBT_CP_COMPAT=1 / 0 wins either way, same words as NBT_USB). Off by default: for cars that use the
@@ -230,14 +281,59 @@ inline long envRange(const char* name, long def, long lo, long hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-// "Show directions at any distance" (Settings checkbox -> flag file): show the next maneuver at once instead of
-// inside the last mile or the last few seconds. Either env var decides on its own and beats the checkbox. Pure so
-// tests/test_kombi_nav.cpp covers the precedence.
+// "Show directions" (Settings > Cluster & HUD > Show directions, radio page -> one word in the data dir file
+// kombi-nav-approach: idrive, time, distance or off, the values of NBT_KOMBI_NAV_APPROACH). The older checkbox
+// "Show directions at any distance" left the flag kombi-nav-anydist; it still means off while the page has never
+// been used (no valid word in the file), and the page removes it on every pick. Either env var decides on its own
+// and beats both. Returns the menu's word (a literal) or NULL: the env decides, or nothing is chosen (idrive).
+// Pure so tests/test_kombi_nav.cpp covers the precedence.
+static const char* const kNavApproachFileName = "kombi-nav-approach";
 static const char* const kNavAnyDistFlagName = "kombi-nav-anydist";
-inline bool navAnyDistanceWanted(const char* envApproach, const char* envMi, bool flag) {
-    if (envApproach && *envApproach) return false;    // NBT_KOMBI_NAV_APPROACH=... decides
-    if (envMi && *envMi) return false;                // NBT_KOMBI_NAV_APPROACH_MI=... decides
-    return flag;
+inline const char* navApproachMenuChoice(const char* envApproach, const char* envMi, const char* fileValue,
+                                         bool anyDistFlag) {
+    static const char* const words[] = { "idrive", "time", "distance", "off" };
+    if (envApproach && *envApproach) return NULL;     // NBT_KOMBI_NAV_APPROACH=... decides
+    if (envMi && *envMi) return NULL;                 // NBT_KOMBI_NAV_APPROACH_MI=... decides
+    if (fileValue)
+        for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+            if (!strcmp(fileValue, words[i])) return words[i];
+    return anyDistFlag ? "off" : NULL;
+}
+
+// Settings > Screen & controls > Display density (DPI): the DPI the phone draws Android Auto at, one number in the data
+// dir file vid-dpi (no file = nbt-aad's default). NBT_VID_DPI in nbt-aad.env beats it (0 there = the phone's own DPI).
+// nbt-aad writes the default it would use (canvas width, MINI round panel) to vid-dpi-default so the page can show it.
+// Pure so tests/test_vid_dpi.cpp covers parsing, stepping and the precedence.
+static const char* const kVidDpiFileName = "vid-dpi";
+static const char* const kVidDpiDefaultFileName = "vid-dpi-default";
+static const int kVidDpiMin = 80;
+static const int kVidDpiMax = 320;
+// A DPI as the page saves it: digits only, within kVidDpiMin..kVidDpiMax. 0 = none / not valid.
+inline int vidDpiParse(const char* s) {
+    if (!s) return 0;
+    while (*s == ' ') ++s;
+    if (*s < '0' || *s > '9') return 0;
+    long v = 0;
+    for (; *s >= '0' && *s <= '9'; ++s) { v = v * 10 + (*s - '0'); if (v > 100000) return 0; }
+    while (*s == ' ' || *s == '\n' || *s == '\r') ++s;
+    if (*s) return 0;
+    return v >= kVidDpiMin && v <= kVidDpiMax ? (int)v : 0;
+}
+// nbt-aad's own default: 140 (152 on the MINI round panel) at the 1280-wide canvas, scaled with the canvas width.
+inline int vidDpiDefault(int canvasWidth, bool miniRound) { return ((miniRound ? 152 : 140) * canvasWidth + 640) / 1280; }
+// One press of a step row: from the saved value (or the default when none), kept within the range.
+inline int vidDpiStep(int saved, int def, int step) {
+    int v = (saved > 0 ? saved : def) + step;
+    return v < kVidDpiMin ? kVidDpiMin : (v > kVidDpiMax ? kVidDpiMax : v);
+}
+// The DPI nbt-aad uses: NBT_VID_DPI when set (<= 0 = keep the phone's, returned as 0), else the page's file, else the
+// default. *from says which ("env", "settings", "default") for the log.
+inline int vidDpiChoose(const char* envValue, const char* fileText, int def, const char** from) {
+    if (envValue && *envValue) { if (from) *from = "env"; int v = atoi(envValue); return v > 0 ? v : 0; }
+    const int f = vidDpiParse(fileText);
+    if (f > 0) { if (from) *from = "settings"; return f; }
+    if (from) *from = "default";
+    return def;
 }
 
 // "Disable logging (performance test)": silence both sides. NBT_NO_LOG wins over the checkbox, as with every

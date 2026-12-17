@@ -14,6 +14,12 @@ const uint32_t kHintNoJoinS = 600;      // how long "took the Wi-Fi details, nev
 // Seconds after the Wi-Fi details went out with no TCP connect before "never joined" is called. Working phones in the
 // car logs connected 0.6-13.8 s after the Bluetooth link opened; a phone that will not join holds Bluetooth ~36 s.
 const int kHintJoinWaitS = 20;
+// The phone has no Bluetooth-audio link (A2DP) to the car while the car refuses its Android Auto link. Every daemon
+// log where the phone's service list was read during a refusal run showed A2DP_SOURCE(0) (5 logs, 597 refusals,
+// v1.9.124-v1.9.131), and #480's reporter tested it on the phone: Bluetooth audio off -> the link is refused, on ->
+// it connects. A2DP up does not guarantee an accept (a Z Fold8 had A2DP+AVRCP connected and was still refused), so
+// this is a necessary condition, not a sufficient one - but it is free to fix from the car's own phone menu, so say
+// that instead of sending the driver to a coder.
 
 // Wi-Fi state for the hint: what the car can offer the phone at all.
 enum HintWifi { kHintWifiOk = 0, kHintWifiNone = 1, kHintWifiNoSsid = 2 };
@@ -23,9 +29,10 @@ enum HintWifi { kHintWifiOk = 0, kHintWifiNone = 1, kHintWifiNoSsid = 2 };
 // "coding", "nojoin", "bt", "nowifi", "nossid", "nophone" or "-". wifi: HintWifi. Times are monotonic seconds, 0 = not set. btConn: the car's Bluetooth
 // connection state for the phone (2 = connected, 3 = service connected, 0/1 = no phone connected, -1 = not known yet:
 // the car has not sent its device list, so no "connect phone" right after start).
+// a2dp: the phone's A2DP_SOURCE state in its last service list (-1 = not read yet, 0 = not connected, 1..3 = connected).
 inline const char* statusHint(unsigned refusedRun, uint32_t now, uint32_t noJoinAt, uint32_t btIdleSince, int btConn,
-                              int wifi = kHintWifiOk) {
-    if (refusedRun >= kHintRefusedRun) return "coding";
+                              int wifi = kHintWifiOk, int a2dp = -1) {
+    if (refusedRun >= kHintRefusedRun) return a2dp == 0 ? "btaudio" : "coding";
     if (noJoinAt && now - noJoinAt < kHintNoJoinS) return "nojoin";
     if (btIdleSince && btConn >= 2 && now - btIdleSince >= kHintNoBtS) return "bt";
     if (wifi == kHintWifiNone) return "nowifi";
@@ -42,7 +49,7 @@ inline const char* connectingHint(uint32_t now, uint32_t noJoinAt) {
 
 // kWaitNoPhone is last so the iDrive app's text table only grew at the end.
 enum WaitingKind { kWaitUsb, kWaitCoding, kWaitNoJoin, kWaitNoBt, kWaitWfdNet, kWaitCarplay, kWaitEnableWfd, kWaitUsbOnly,
-                   kWaitNoPhone, kWaitNoWifi, kWaitNoSsid };
+                   kWaitNoPhone, kWaitNoWifi, kWaitNoSsid, kWaitBtAudio };
 
 // The text for a running daemon with no phone yet. usbOnly = "Android Auto over USB" only; net = "wfd" / "cp" / "-"
 // (or empty from an older daemon, which keeps the old carplay.ini -> wfd0 -> USB chain).
@@ -54,6 +61,7 @@ inline WaitingKind waitingKind(bool usbOnly, const char* net, const char* hint, 
     if (!strcmp(hint, "nowifi")) return kWaitNoWifi;
     if (!strcmp(hint, "nossid")) return kWaitNoSsid;
     if (!strcmp(hint, "nophone")) return kWaitNoPhone;
+    if (!strcmp(hint, "btaudio")) return kWaitBtAudio;
     if (!strcmp(net, "wfd")) return kWaitWfdNet;
     if (!strcmp(net, "cp") || (!*net && hasIni)) return kWaitCarplay;
     if (hasWfd) return kWaitEnableWfd;
