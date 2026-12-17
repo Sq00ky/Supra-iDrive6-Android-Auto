@@ -2492,9 +2492,9 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
 extern "C" __attribute__((used)) const char kNbtAadVersionTag[] = "NBT-AAD-VERSION=" NBT_AAD_BUILD;
 // ---- log (async_log.hpp) ----------------------------------------------------------------------------------------
 // printf & co. go into a queue (log_wrap.cpp); a writer thread appends them to the RAM log /dev/shmem/nbt-aad.log
-// (5 MB, then nbt-aad.old.log: at most two files) and a copier thread copies the RAM log to the USB stick ("Save logs
-// to USB" checkbox, usb_log.hpp) or to NBT_LOG_FILE every 2 s, fsync every 2 s. No worker thread waits on the stick
-// or the RAM disk; a full queue drops lines and says so. Started by the iDrive app or the plugin (stdout /dev/null,
+// (kept across restarts; 5 MB, then nbt-aad.old.log: at most two files) and a copier thread copies the RAM log to the
+// USB stick ("Save logs to USB" checkbox, usb_log.hpp) or to NBT_LOG_FILE every 2 s, fsync every 2 s. No
+// worker thread waits on the stick or the RAM disk; a full queue drops lines and says so. Started by the iDrive app or the plugin (stdout /dev/null,
 // the plugin's nbt-aad-stdout.log, or the RAM log itself from an older plugin), fds 1 and 2 become the RAM log; from
 // a shell the terminal / the user's redirect also gets every line.
 static bool g_noLog = false;   // "Disable logging (performance test)": every sink off, stdout to /dev/null
@@ -2731,7 +2731,7 @@ int main(int argc, char* argv[]) {
            nbt::confDir());
     if (nbt::alog::active())
         printf("  Log: RAM %s%s, copied to %s every 2 s\n", nbt::ramlog::kDaemonPath,
-               nbt::envFlag("NBT_RAM_LOG") != 0 ? " (5 MB, then .old.log; previous run in .old.log)"
+               nbt::envFlag("NBT_RAM_LOG") != 0 ? " (5 MB, then .old.log; restarts append)"
                                                 : " off (NBT_RAM_LOG=0: only while a USB / file copy is open)",
                getenv("NBT_LOG_FILE") && *getenv("NBT_LOG_FILE") ? getenv("NBT_LOG_FILE")
                                                                   : "USB with Save logs to USB ticked");

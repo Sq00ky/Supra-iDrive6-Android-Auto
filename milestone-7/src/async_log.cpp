@@ -146,9 +146,9 @@ int openRam(const char* path, bool trunc) {
     return open(path, O_WRONLY | O_CREAT | O_APPEND | (trunc ? O_TRUNC : 0), 0666);
 }
 
-void addFile(int rfd) {   // g_mx held
+void addFile(int rfd, uint64_t off) {   // g_mx held; off: where the copier starts
     RFile f;
-    f.fd = rfd; f.gen = ++g_gen; f.off = 0;
+    f.fd = rfd; f.gen = ++g_gen; f.off = off;
     if (g_nfiles == kMaxFiles) {   // only when the copier holds the oldest: drop the one after it
         close(g_files[1].fd);
         for (int i = 1; i + 1 < g_nfiles; ++i) g_files[i] = g_files[i + 1];
@@ -181,7 +181,7 @@ void rotate() {
     g_ram_used = 0;
     pthread_mutex_lock(&g_mx);
     ++g_stats.ram_rotations;
-    if (rfd >= 0) addFile(rfd);
+    if (rfd >= 0) addFile(rfd, 0);
     pthread_mutex_unlock(&g_mx);
 }
 
@@ -415,12 +415,16 @@ bool start(const Config& cfg) {
         if (l > 4 && strcmp(g_old_path + l - 4, ".log") == 0) g_old_path[l - 4] = 0;
         strncat(g_old_path, ".old.log", sizeof(g_old_path) - strlen(g_old_path) - 1);
     }
-    // The previous run's log becomes the old file (kept for a look after a restart; not copied to USB again).
-    struct stat st;
-    if (stat(cfg.ram_path, &st) == 0 && st.st_size > 0) { unlink(g_old_path); rename(cfg.ram_path, g_old_path); }
-    int fd = openRam(cfg.ram_path, true);
+    // Earlier runs' lines stay and this run goes after them: only a full file rotates (ramWrite), so restarts never
+    // push a log out. The copier starts at this run's first line; earlier runs are not copied to USB again.
+    int fd = openRam(cfg.ram_path, false);
     if (fd < 0) return false;
     int rfd = open(cfg.ram_path, O_RDONLY);
+    struct stat st;
+    long used = fstat(fd, &st) == 0 ? (long)st.st_size : 0;
+    char last = '\n';
+    if (used > 0 && rfd >= 0 && pread(rfd, &last, 1, (off_t)used - 1) == 1 && last != '\n' && writeAll(fd, "\n", 1))
+        ++used;   // the last run was killed inside a line
     if (!g_inited) {   // once per process (start after stop reuses them)
         pthread_mutex_init(&g_mx, NULL);
         pthread_condattr_t ca;
@@ -435,11 +439,11 @@ bool start(const Config& cfg) {
     memset(&g_stats, 0, sizeof(g_stats));
     g_pending = 0;
     g_ram_fd = fd;
-    g_ram_used = 0;
+    g_ram_used = used;
     g_nfiles = 0;
     g_gen = 0;
     g_copier_reading = false;
-    if (rfd >= 0) addFile(rfd);
+    if (rfd >= 0) addFile(rfd, (uint64_t)used);
     g_wstop = g_cstop = g_urgent = g_kick = false;
     g_wdone = g_cdone = false;
     delete g_ring;   // from an earlier start (tests); stop() keeps it for a late crashDrain

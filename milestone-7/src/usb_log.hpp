@@ -7,8 +7,9 @@
 // (header-only, the app includes it as "../src/usb_log.hpp").
 //
 // The daemon always logs to RAM first and copies to the stick from there (async_log.hpp): /dev/shmem/nbt-aad.log,
-// 5 MB, then nbt-aad.old.log (two files at most). The app (v1.8.67): /dev/shmem/nbt-aad-app.log, fresh per run and
-// capped at 5 MB; once the next line would pass the cap, its RAM logging stops for that run (a last "[Log] RAM log
+// 5 MB, then nbt-aad.old.log (two files at most); a restart appends. The app (v1.8.67):
+// /dev/shmem/nbt-aad-app.log, fresh per run and capped at 5 MB;
+// once the next line would pass the cap, its RAM logging stops for that run (a last "[Log] RAM log
 // full" line says so). NBT_RAM_LOG=0 in nbt-aad.env turns the app's RAM log off. The app still writes slog.
 // On: the flag file exists (usblog in the data dir, written by the checkbox, or in the app dir, made by hand:
 // nbt_paths.hpp); the daemon and the app look for a writable USB stick under /mnt (iDrive mounts sticks

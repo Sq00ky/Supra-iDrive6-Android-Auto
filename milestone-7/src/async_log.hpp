@@ -13,10 +13,13 @@
 //   counted, never waited for)
 //   writer thread       -> wakes every 50 ms (or when the ring is half full) and appends to the RAM log
 //                          /dev/shmem/nbt-aad.log; past 5 MB that file becomes nbt-aad.old.log and a fresh one starts
-//                          (two files, at most ~10 MB); also echoes to a terminal / redirect the daemon was started on
+//                          (two files, at most ~10 MB). A restart appends to the same file: only the size limit
+//                          rotates, so restarting nbt-aad does not push the earlier log out. Also echoes to a terminal /
+//                          redirect the daemon was started on
 //   copier thread       -> copies the RAM log to the USB stick (or NBT_LOG_FILE) every 2 s or once 64 KB are waiting,
 //                          fsyncs every 2 s; owns the stick checks (flag, mount), so a slow or stuck stick only ever
-//                          stalls this thread. A stick plugged in later gets the whole RAM log from its start.
+//                          stalls this thread. A stick plugged in later gets this run's log from its start (as far
+//                          as the two RAM files still hold it).
 //
 // Power-down: the head unit gives no signal before the power goes (its log ends without a shutdown), so at most the
 // last ~2 s can be lost. A quit / SIGTERM triggers an immediate copy + fsync (urgentFlush) before the slow teardown,

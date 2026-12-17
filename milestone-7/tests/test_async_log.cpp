@@ -191,19 +191,57 @@ static void testUrgentFlush() {
     assert(slurp(kForced).find("unfinished line") != std::string::npos);
 }
 
-// The previous run's RAM log becomes .old.log at start.
-static void testPreviousRunKept() {
+// Restarts append to the same RAM log, nothing rotates; the copy target gets each run's own lines once.
+static void testRestartsAppend() {
     clean();
     FILE* f = fopen(kRam, "w");
     assert(f);
-    fputs("previous run\n", f);
+    fputs("run 0\nkilled mid-li", f);
     fclose(f);
     alog::Config c = baseConfig();
+    c.forced_path = kForced;
+    for (int i = 1; i <= 4; ++i) {
+        assert(alog::start(c));
+        usleep(30 * 1000);
+        char l[32];
+        int n = snprintf(l, sizeof(l), "run %d\n", i);
+        alog::write(l, (size_t)n);
+        alog::stop(2000);
+        assert(alog::stats().ram_rotations == 0);
+    }
+    const std::string ram = slurp(kRam), out = slurp(kForced);
+    assert(ram.find("run 0\nkilled mid-li\n") == 0);
+    assert(fileSize(kOld) < 0);
+    assert(count(out, "run 0\n") == 0 && count(out, "killed") == 0);
+    for (int i = 1; i <= 4; ++i) {
+        char l[32];
+        snprintf(l, sizeof(l), "run %d\n", i);
+        assert(count(ram, l) == 1 && count(out, l) == 1);
+    }
+}
+
+// The size limit counts what earlier runs left: a nearly full log rotates when this run's lines no longer fit.
+static void testEarlierRunsCountTowardsLimit() {
+    clean();
+    alog::Config c = baseConfig();
+    c.forced_path = kForced;
+    const std::string before = std::string((size_t)c.ram_max - 21, 'x') + "\n";   // room for 20 bytes
+    FILE* f = fopen(kRam, "w");
+    assert(f);
+    fputs(before.c_str(), f);
+    fclose(f);
     assert(alog::start(c));
-    alog::write("this run\n", 9);
+    usleep(30 * 1000);
+    alog::write("this run, line one\n", 19);
+    alog::write("this run, line two\n", 19);
     alog::stop(2000);
-    assert(slurp(kOld) == "previous run\n");
-    assert(slurp(kRam) == "this run\n");
+    assert(alog::stats().ram_rotations == 1);
+    assert(slurp(kOld).find(before) == 0 && fileSize(kOld) <= c.ram_max);
+    assert(fileSize(kRam) > 0 && fileSize(kRam) <= c.ram_max);
+    const std::string both = slurp(kOld) + slurp(kRam), out = slurp(kForced);
+    assert(count(both, "this run, line one\n") == 1 && count(both, "this run, line two\n") == 1);
+    assert(count(out, "this run, line one\n") == 1 && count(out, "this run, line two\n") == 1);
+    assert(count(out, "xxxx") == 0);
 }
 
 // NBT_RAM_LOG=0: nothing reaches the RAM file without a copy target; with one, lines from then on reach it.
@@ -231,7 +269,8 @@ int main() {
     testForcedFileRotation();
     testLateStickAndFinalCopy();
     testUrgentFlush();
-    testPreviousRunKept();
+    testRestartsAppend();
+    testEarlierRunsCountTowardsLimit();
     testRamDisabled();
     int rc = system("rm -rf /tmp/nbt_alog_test");
     (void)rc;
