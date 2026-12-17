@@ -37,7 +37,7 @@ jobs:
         if: matrix.environment == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-multilib make python3 libssl-dev protobuf-compiler util-linux
+          sudo apt-get install -y --no-install-recommends g++-multilib make python3 libssl-dev protobuf-compiler util-linux pkg-config ffmpeg
 
       - name: Complete host suite on Linux
         if: matrix.environment == 'linux'

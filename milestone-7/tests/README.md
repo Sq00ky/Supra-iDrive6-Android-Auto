@@ -16,6 +16,8 @@ It builds both stages of [Dockerfile](Dockerfile), then runs:
 
 - The native Linux suite, including protobuf schema checks with `protoc`, resource/updater tests,
   the missing-tool regression tests and `test_session_lifecycle` under ThreadSanitizer.
+- The upstream cluster-video suite under AddressSanitizer/UndefinedBehaviorSanitizer, including its
+  generated H.264 fixture (FFmpeg with libx264 and pkg-config/OpenSSL headers are included).
 - The mandatory 32-bit protobuf test in a `linux/amd64` Ubuntu image with GCC 13 multilib.
   The image also compiles and runs a 32-bit C++ program during its build.
 
@@ -33,7 +35,7 @@ On Ubuntu 24.04:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends g++-multilib make python3 libssl-dev protobuf-compiler util-linux
+sudo apt-get install -y --no-install-recommends g++-multilib make python3 libssl-dev protobuf-compiler util-linux pkg-config ffmpeg
 cd milestone-7
 make -k check
 ```

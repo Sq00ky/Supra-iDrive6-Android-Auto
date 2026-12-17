@@ -32,7 +32,8 @@ enum AaChannelId {
     AA_CH_VENDOR_EXTENSION = 13,
     AA_CH_MICROPHONE = 14,
     AA_CH_BLUETOOTH = 15,
-    AA_CH_MEDIA_BROWSER = 17    // probe only (NBT_AA_BROWSE=1, sdr_builder addMediaBrowserProbe)
+    AA_CH_MEDIA_BROWSER = 17,   // probe only (NBT_AA_BROWSE=1, sdr_builder addMediaBrowserProbe)
+    AA_CH_LOCAL_MEDIA = 18      // car local media, radio tile (opt-in, radio_tile_config.hpp)
 };
 
 enum AaSensorType {
@@ -170,7 +171,7 @@ struct VendorExtensionService {
 struct AaChannel {
     enum Service {
         SENSOR_SOURCE, AUDIO_SINK, VIDEO_SINK, INPUT_SOURCE, MICROPHONE, BLUETOOTH, NAV_STATUS, MEDIA_PLAYBACK,
-        PHONE_STATUS, VENDOR_EXTENSION, MEDIA_BROWSER
+        PHONE_STATUS, VENDOR_EXTENSION, MEDIA_BROWSER, LOCAL_MEDIA
     };
     int id;
     Service service;
@@ -189,7 +190,8 @@ struct AaChannel {
 struct SdrIdentity {
     std::string carMake, carModel, carYear, vehicleId;
     std::string huMake, huModel, swBuild, swVersion;
-    std::string btAdapterAddress;   // empty = no Bluetooth channel
+    std::string btAdapterAddress;   // the car's Bluetooth adapter (NBT_BT_ADDR / <data dir>/bt-addr);
+                                    // empty = no Bluetooth channel: Android Auto then keeps phone calls on the handset
     SdrIdentity();                  // Toyota / GR Supra defaults; BMW when carConfig().bmw
     void loadEnv();                 // NBT_CAR_MAKE, NBT_CAR_MODEL, NBT_CAR_YEAR, NBT_VEHICLE_ID,
                                     // NBT_HU_MAKE, NBT_HU_MODEL, NBT_SW_VERSION, NBT_BT_ADDR

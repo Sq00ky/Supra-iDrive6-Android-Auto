@@ -782,6 +782,92 @@ void testKombiSelection(unsigned row, int expect) {
     printf("testKombiSelection row %u OK\n", row);
 }
 
+// #431: the wheel is the list's only after an accepted create, and not after giving up or with no KOMBI at all.
+void testWheelOwnership() {
+    {   // nothing listens (an F-series car: the KOMBI is on MOST): running, retrying, but the wheel stays iDrive's
+        FakeKombi probe;
+        assert(probe.start());
+        const uint16_t port = probe.port();
+        probe.shutdown();                                   // a port that refuses connections
+        KombiListClient c;
+        c.setIoTimeoutMs(200);
+        c.setBackoffMs(50, 50);
+        assert(c.start("127.0.0.1", port));
+        c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+        usleep(600000);
+        assert(c.running() && c.creates() == 0 && !c.handlesWheel());
+        c.stop();
+    }
+    {   // the emulated Supra: ours from the first create on
+        FakeKombi fake;
+        fake.setDup(true);
+        assert(fake.start());
+        KombiListClient c;
+        c.setIoTimeoutMs(500);
+        assert(c.start("127.0.0.1", fake.port()));
+        assert(!c.handlesWheel());                          // before any create reply
+        c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+        assert(waitClients(1, c, 5000));
+        assert(c.creates() >= 1 && c.handlesWheel());
+        c.stop();
+        assert(!c.handlesWheel());
+        fake.shutdown();
+    }
+    {   // three refusals: given up, the wheel goes back
+        FakeKombi fake;
+        fake.setHandle(0x77);
+        fake.setModelRc(0x22);
+        assert(fake.start());
+        KombiListClient c;
+        c.setIoTimeoutMs(300);
+        c.setBackoffMs(50, 50);
+        assert(c.start("127.0.0.1", fake.port()));
+        c.update("Around the World", "Daft Punk", "Homework", "Spotify", true);
+        assert(waitGaveUp(c, 6000));
+        assert(c.running() && c.creates() > 0 && !c.handlesWheel());
+        c.stop();
+        fake.shutdown();
+    }
+    printf("testWheelOwnership OK\n");
+}
+
+// Right-to-left rows: the cluster cuts off the right of a line, the beginning of a Hebrew one, so a long one is cut
+// at its logical end here. Hebrew letters by their UTF-8 bytes (alef, bet).
+void testRightToLeftRows() {
+    const std::string alef = "\xD7\x90", bet = "\xD7\x91";
+    std::string he20;
+    for (int i = 0; i < 10; ++i) he20 += alef + bet;
+    const std::string he30 = he20 + he20.substr(0, 20);
+    // a title longer than 24 characters: its first 21 and "...", whatever the text model's 30 units allow
+    const std::string cut = KombiListClient::titleRow(he30, 30, 24);
+    assert(cut == he20 + alef + "...");
+    assert(KombiListClient::titleRow(he20, 30, 24) == he20);              // fits: as it is
+    assert(KombiListClient::titleRow(he30, 30, 0) == he30);               // 0: the model's 30 units only
+    const std::string latin(30, 'a');
+    assert(KombiListClient::titleRow(latin + "b", 30, 24) == latin);      // no right-to-left letter: as before
+    // the header keeps the artist only when it fits the width too
+    const std::string he16 = he20.substr(0, 32);
+    assert(KombiListClient::headerRow("AntennaPod", he16, 30, 24) == "AntennaPod");      // 29 characters
+    assert(KombiListClient::headerRow("AntennaPod", he16, 30, 0) == "AntennaPod - " + he16);
+    assert(KombiListClient::headerRow("AntennaPod", he20, 30, 0) == "AntennaPod");       // 33 units: as before
+    assert(KombiListClient::headerRow("Waze", alef + bet, 30, 24) == "Waze - " + alef + bet);
+    assert(KombiListClient::headerRow("Spotify", latin.substr(0, 20), 30, 24) == "Spotify - " + latin.substr(0, 20));
+    // the setting
+    unsetenv("NBT_KOMBI_LIST_RTL_CHARS");
+    assert(KombiListClient::rtlCharsFromEnv() == (unsigned)KombiListClient::kRtlChars);
+    setenv("NBT_KOMBI_LIST_RTL_CHARS", "0", 1);
+    assert(KombiListClient::rtlCharsFromEnv() == 0);
+    setenv("NBT_KOMBI_LIST_RTL_CHARS", "2", 1);
+    assert(KombiListClient::rtlCharsFromEnv() == 4);
+    setenv("NBT_KOMBI_LIST_RTL_CHARS", "27", 1);
+    assert(KombiListClient::rtlCharsFromEnv() == 27);
+    setenv("NBT_KOMBI_BIDI", "0", 1);
+    assert(KombiListClient::rtlCharsFromEnv() == 0);                      // no reordering: no cut of our own
+    unsetenv("NBT_KOMBI_BIDI");
+    unsetenv("NBT_KOMBI_LIST_RTL_CHARS");
+    printf("testRightToLeftRows OK\n");
+}
+
 void testNotEnabled() {
     assert(!KombiListClient().running());
     printf("testNotEnabled OK\n");
@@ -791,6 +877,7 @@ void testNotEnabled() {
 
 int main() {
     testNotEnabled();
+    testRightToLeftRows();
     testCreateAndGroup();
     testRateLimitAndTrackChange();
     testRefusal(0x21);                  // unknown handle
@@ -807,6 +894,7 @@ int main() {
     testKombiSelection(2, (int)KombiListClient::kPressNext);
     testKombiSelection(0, (int)KombiListClient::kPressPrevious);
     testKombiSelection(1, 0x7F);          // the title row: no action at all
+    testWheelOwnership();
     printf("test_ric_list_client OK\n");
     return 0;
 }

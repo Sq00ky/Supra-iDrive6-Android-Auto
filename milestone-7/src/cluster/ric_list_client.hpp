@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // KombiListClient: the phone's "now playing" as OUR OWN instance of the KOMBI's list service (SOME/IP 0xB00E,
-// REMOTEINSTRUMENTCLUSTER.RICServiceList:BMW.Kombi, TCP 160.48.199.96:30502). Opt-in: NBT_KOMBI_LIST=1 only, and
+// REMOTEINSTRUMENTCLUSTER.RICServiceList:BMW.Kombi, TCP 160.48.199.96:30502). On by default (NBT_KOMBI_LIST=0 turns it off), and
 // nothing here runs before start().
 //
 // Why an own instance (docs/re/riclist.md, scratch/w7/riclist_bench.md): every RIC method is addressed by a
@@ -53,7 +53,7 @@ class KombiListClient {
 public:
     static const uint16_t kDefaultPort = 30502;
     static const char* const kDefaultHost;   // 160.48.199.96
-    enum { kRateLimitMs = 500, kMaxRefusals = 3, kShowMs = 5000, kRowsShown = 3 };
+    enum { kRateLimitMs = 500, kMaxRefusals = 3, kShowMs = 5000, kRowsShown = 3, kRtlChars = 24 };
 
     // What a thumb-wheel press means on the row the cursor is on. There is no play/pause: the title row is not a
     // menu option, so nothing can select it.
@@ -68,7 +68,7 @@ public:
     KombiListClient();
     ~KombiListClient();
 
-    // NBT_KOMBI_LIST=1 turns it on; unset (or anything but 1/on/yes/true) leaves it off. NBT_KOMBI_LIST_HOST / _PORT
+    // nbt::kombiListEnabled(): NBT_KOMBI_LIST, defaulted by main() to on for a J29 only. NBT_KOMBI_LIST_HOST / _PORT
     // override the address (the bench points it at 127.0.0.1:<forwarded port>). Returns true once, logs nothing.
     static bool enabled();
     static std::string hostFromEnv();
@@ -79,6 +79,17 @@ public:
     // NBT_KOMBI_LIST_SHOW_ON_TRACK: opt back in to opening the pop-up on a track change (default 0 = only the thumb
     // wheel opens it; a silent update sends the texts and the list but no 0x2E open).
     static bool showOnTrackFromEnv();
+    // NBT_KOMBI_LIST_RTL_CHARS: the longest header / title line with right-to-left letters (Hebrew, Arabic, ...), in
+    // characters (default kRtlChars; 0 = no cut of our own, else 4..60). The cluster cuts off what does not fit on the
+    // right, which is the beginning of a right-to-left line, so a longer one is cut here at its end and ends in "...".
+    // Off with NBT_KOMBI_BIDI=0.
+    static unsigned rtlCharsFromEnv();
+
+    // The texts of the header row and the title row, as paint() sends them before they are put in drawing order:
+    // maxUnits = the text model's size in UTF-16 units (0 = no limit), rtlChars as rtlCharsFromEnv().
+    static std::string headerRow(const std::string& source, const std::string& artist, unsigned maxUnits,
+                                 unsigned rtlChars);
+    static std::string titleRow(const std::string& title, unsigned maxUnits, unsigned rtlChars);
 
     // Starts the worker. Empty host / port 0 fall back to kDefaultHost / kDefaultPort. Returns false (and logs why)
     // when the thread cannot be started; the rest of the daemon is not affected.
@@ -112,7 +123,7 @@ public:
     unsigned fades() const;        // how often the pop-up was faded out
     unsigned cursorMoves() const;  // cursor groups sent
     unsigned events() const;       // unsolicited frames the KOMBI sent us
-    bool handlesWheel() const;     // running: the daemon's wheel path belongs to this client
+    bool handlesWheel() const;     // running, created at least once, not given up: the wheel belongs to this client
 
     // What the create reply gave us (0 before one). Logged at create time; the accessors are for the log line, the
     // bench and the host test.
@@ -151,7 +162,8 @@ private:
     bool sendCursor(unsigned row);
     bool fadeOut();
     void noteEvent(const Bytes& m);
-    static std::string headerFor(const std::string& source, const std::string& artist, unsigned maxUnits);
+    static std::string headerFor(const std::string& source, const std::string& artist, unsigned maxUnits,
+                                 unsigned rtlChars);
     bool closeAndDispose();
     void linkLost();
     void refuse(const char* why, uint8_t rc);
@@ -190,6 +202,7 @@ private:
     std::string host_;
     uint16_t port_;
     uint32_t rateLimitMs_, maxRefusals_, backoffFirst_, backoffMax_, nextPaintMs_, showMs_;
+    unsigned rtlChars_;
     bool showMsExplicit_;
     int ioMs_;
     SelectFn selectHook_;

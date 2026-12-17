@@ -118,7 +118,7 @@ inline MflConfig readMflConfig() {
     // NBT_KOMBI_TRACKS_PRESS=<fkt[:value]> names another function, =0 turns it off.
     // Also when NBT_KOMBI_LIST is on: that feature owns the pop-up, so its press must arrive whether or not the
     // "Native Functionality Media Controls Restore" checkbox is ticked.
-    if (kombiTracksEnabled() || envFlag("NBT_KOMBI_LIST") == 1) {
+    if (kombiTracksEnabled() || kombiListEnabled()) {
         const char* p = getenv("NBT_KOMBI_TRACKS_PRESS");
         mflParseBindings(p ? p : "C31", c.b, kMflBindings, &c.n, kMflWheelKey, "MFL_WHEEL");
     }

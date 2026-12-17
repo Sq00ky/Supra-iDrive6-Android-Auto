@@ -46,10 +46,10 @@ inline void put32(Bytes& b, uint32_t v) {
 }
 
 // Text model 0x03<index> with the given UTF-8 text. False when the index does not fit 24 bits or the text does not
-// fit the one-byte length (125 UTF-16 units).
+// fit the one-byte length (125 UTF-16 units). The text is in logical order: right-to-left text is reordered here.
 inline bool textFrame(uint32_t handle, uint32_t index, const std::string& utf8, Bytes& body) {
     if (index > 0xFFFFFFu) return false;
-    const Bytes enc = kombinav::utf16be(utf8);
+    const Bytes enc = kombinav::utf16be(bidi::visualOrder(utf8));
     const size_t slen = 2 + enc.size() + 2;                 // BOM + text + NUL
     if (slen > 255) return false;
     const uint32_t id = 0x03000000u | index;

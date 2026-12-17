@@ -15,12 +15,33 @@ namespace nbt {
 // The identity strings of Google's Desktop Head Unit.
 SdrIdentity dhuIdentity();
 
+// The car's Bluetooth adapter address in the form the phone wants it: "AA:BB:CC:DD:EE:FF". Accepts ':' / '-' /
+// no separators and any case, ignores whitespace; anything else (wrong length, a stray character) returns false
+// and leaves *out empty, so a typo can never be advertised as the car's adapter. Pure, host-tested
+// (tests/test_bt_addr.cpp). Needed because call audio is Bluetooth HFP, never an AA channel (see SdrIdentity).
+bool parseBtAddress(const char* s, std::string* out);
+
+// The head unit's own adapter address, read from the car (issue #385). The Connectivity stack keeps it in a plain
+// text file that it declares itself - `Bluetooth.BT_ADDR_FILE` in <root>/var/opt/conn/pss_config.cfg, which the
+// 18-03 dump resolves to /fs/sda1/opt/conn/bdaddr.txt (`/var` is sda1 on the HU) - and rewrites it at every start
+// from the chip (GAP 'LocalAddressGet'), so it is the address the car actually uses, not a setting. The config's
+// path is tried first, then the known locations. false (and *addr empty) when the car has none we can read.
+// `source` (optional) gets the path that answered; `root` (tests only) is prefixed to every path.
+bool huBtAddress(std::string* addr, std::string* source, const char* root = 0);
+
+// Pure (host-tested): the path in a `Bluetooth.BT_ADDR_FILE = <path>` line of pss_config.cfg; false when the key is
+// absent or its value is not absolute. Separated from the reading so spaces, CRLF and trailing text are covered
+// without a car.
+bool btAddrPathFromConfig(const char* cfg, char* out, size_t n);
+
 // The manifest as Google's Desktop Head Unit advertises it, with `id` as its identity, plus a Bluetooth channel when
 // id.btAdapterAddress is set. dhuIdentity() gives exactly the DHU's bytes (tests/dhu_sdp.h).
 ServiceDiscovery referenceManifest(const SdrIdentity& id);
 
-// The manifest a session sends: referenceManifest(id) with all the settings below applied.
-ServiceDiscovery sessionManifest(const SdrIdentity& id);
+// The manifest a session sends: referenceManifest(id) with all the settings below applied. `radioTileUp` is whether the
+// radio tile really attached this run (RadioTap::attach(), the session's RadioTap*): only then does it advertise car
+// local media, so a tap that failed to attach does not leave the phone opening channel 18 for nothing.
+ServiceDiscovery sessionManifest(const SdrIdentity& id, bool radioTileUp);
 
 // The manifest as ServiceDiscoveryResponse protobuf, without the message id.
 std::vector<uint8_t> serializeManifest(const ServiceDiscovery& manifest);
@@ -87,6 +108,11 @@ int addSystemAudioSink(ServiceDiscovery& manifest);
 // NBT_AA_BROWSE=1 (experiment, off): adds the media browser service (channel 17, descriptor field 11) with an empty
 // config, so the session logs whatever the phone sends there. Returns 1 if added.
 int addMediaBrowserProbe(ServiceDiscovery& manifest);
+
+// Radio tile: adds car local media (channel 18, descriptor field 16, empty config) for the radio in the media tile.
+// Returns 1 if added; 0 when `on` is false or the channel exists. `on` is the attach result (main.cpp sets the session's
+// tap only after RadioTap::attach() succeeded), never the setting alone.
+int addRadioTile(ServiceDiscovery& manifest, bool on);
 
 // Keeps only the AudioConfigs with this sample rate in `channel`'s audio sink. Does nothing when no offer has that
 // rate, or when it is the only rate offered. Returns the number of offers removed.

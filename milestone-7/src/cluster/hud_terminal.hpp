@@ -75,12 +75,14 @@ struct Config {
     uint32_t copyMs;         // the copy window; an answer later than this is slow
     uint32_t navQuietMs;     // quiet after the frame went off before the navigation counts as finished
     unsigned maxInFlight;    // calls sent and not yet answered; a batch goes out back to back up to this
-    unsigned maxBatch;       // calls in one batch
+    unsigned maxBatch;       // calls admitted in one batch: 32 by default (main's limit); only the opt-in paths that
+                             // build more are raised to 64 (hudterm::batchCap, set in nav_core)
     bool logBatches;         // a line per finished batch (otherwise only status changes, refusals and failures)
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
+    bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0) {}
+               logBatches(false), measureHandle(0), nativeBars(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -130,7 +132,17 @@ public:
     SubmitResult submit(const Batch& b, uint32_t now);
 
     // The next message to send, if any, already counted as in flight. After a failed send, sendFailed().
-    bool next(uint32_t now, most::Msg& out);
+    bool next(uint32_t now, most::Msg& out, bool* native = NULL);
+    void identityChanged(); // discard native-bar proof, retain legacy geometry and re-arm its one-shot probe
+    uint32_t nativeGeneration() const { return nativeGeneration_; }
+    bool nativeSendAllowed(const most::Msg& actual, uint32_t generation, uint32_t now);
+    void requestNativeRestore(uint32_t now);   // stop()/detach: put the hidden native bars back, best effort
+    bool nativeRestorePending() const { return restoreDue_ || sendingRestore_; }
+    // The calls that put the native strips back (21/22, true): a send of one that fails is never a terminal failure.
+    bool wasRestore(const most::Msg& m) const {
+        return m.fkt == kSetVisibility && (m.data == setVisibility(21,true) || m.data == setVisibility(22,true));
+    }
+    void nativeNotSent(const most::Msg& m, uint32_t stamp, uint32_t now);
     void sendFailed(uint32_t now);
 
     Status status() const { return status_; }
@@ -139,6 +151,7 @@ public:
     bool waiting(int slot) const;
     uint32_t epoch() const { return epoch_; }      // changes whenever submitted work was dropped
     uint16_t host() const { return host_; }
+    uint16_t selfAddress() const { return self_; }
     // The cluster's answer to the measureHandle ImageGetSize, once it has arrived; false until then.
     bool measuredSize(int& w, int& h) const;
     // TextareaSetText calls the cluster answered with an error (a glyph its font lacks), and the last one's handle.
@@ -154,11 +167,15 @@ public:
 private:
     struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
 
+    bool nativeReady() const;
+    bool wantsNativeBars();
     void onAnswer(const most::View& m, uint32_t now);
     void onNav(const most::View& m, uint32_t now);
     bool merge(Batch& into, const Batch& b);
     void fail(const char* why, uint32_t now);
     void refresh(const char* why, uint32_t now);
+    bool installNativeRestore();
+    bool nativeBarsHeld() const { return barsHidden_; }
     void dropWork(uint32_t now);
     void expireDropped(uint32_t now);
     bool takeDropped(uint16_t fkt, bool byHandle, uint16_t handle, uint32_t now);
@@ -196,6 +213,15 @@ private:
     int sizeW_, sizeH_;
     std::vector<uint8_t> movedTo_;   // the last place the cluster named in kGuidanceMovedFkt
     bool haveMovedTo_;
+    bool compactSize_, proofPending_, currentNative_, ownFrameOn_;
+    // #346 review: the bars we hid are put back when our frame goes off, when the terminal leaves ready or detaches, and
+    // on stop -- a best-effort SetVisibility(21/22, true) that is never waited for and never fails the terminal.
+    bool barsHidden_;        // SetVisibility-off sent on 21/22 and not put back yet
+    bool sendingRestore_;    // the batch in flight is that restore (sends with or without kReady)
+    bool frameOffSeen_;      // the batch that just finished switched our own panel off
+    bool sendingHide_;       // the batch in flight is the hides, so barsHidden_ is only set once they went out
+    bool restoreDue_;        // a restore is owed, but a batch or the link keeps it waiting
+    uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
 };
@@ -272,6 +298,11 @@ private:
     static void regTramp(const std::vector<most::RegistryEntry>& reg, void* self);
     static void movedTramp(const most::View& m, void* self);
     static bool clientSend(const most::Msg& m, void* self);
+    struct NativeSend {
+        HudTerminal* terminal; uint32_t generation, stamp; bool allowed;
+    };
+    static bool nativeGuard(const most::Msg& actual, void* user);
+    void syncIdentity(uint32_t identity, uint16_t address);
     void run();
     void wake();
 
@@ -285,6 +316,7 @@ private:
     pthread_cond_t cond_;
     pthread_t thread_;
     bool running_, stop_;
+    uint32_t clientIdentity_;
     TerminalStats lastHealth_;
 };
 
