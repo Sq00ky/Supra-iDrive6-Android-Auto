@@ -101,14 +101,14 @@ OBJS = $(patsubst %.cpp,$(CLUSTER_OBJECTS)/%.o,$(SRCS)) \
        $(patsubst %.c,$(CLUSTER_OBJECTS)/%.o,$(CSRCS))
 TARGET = nbt-aad
 
-.PHONY: all clean check $(TARGET)
+.PHONY: all clean check check-native $(TARGET)
 
 all: $(TARGET) test_display test_controls plugin rhmiapp wfd_probe pf_aa
 all: kombi-player
 
 # Host tests with the Linux g++ (tests/Makefile), not qcc.
-check:
-	$(MAKE) -C tests check
+check check-native:
+	$(MAKE) -C tests $@
 
 .PHONY: check-cluster-video check-g30
 check-cluster-video:

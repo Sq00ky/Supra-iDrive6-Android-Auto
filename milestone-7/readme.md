@@ -2040,6 +2040,9 @@ Host tests in `tests/` build with a Linux g++ (WSL is fine). `make check` builds
 `test_session_lifecycle` under ThreadSanitizer; `make -C tests run-test_pcm` runs one. Each test's sources are
 listed in `tests/Makefile`; binaries and logs go to `tests/build/`.
 
+See [tests/README.md](tests/README.md) for the complete Linux/Apple Silicon environment, Docker recipe and CI command.
+The full suite requires `protoc` and a working 32-bit compiler; missing tools fail instead of skipping tests.
+
 To review every maneuver picture at the measured F30 HUD resolution, run `make -C tests hud-preview` on Linux.
 The ten SVG sheets under `tests/build/hud-arrows-{0,1}-{0..4}.svg` cover types 0..60, both rendering styles,
 both roundabout directions, exit angles and numbered rings. Stage 0 shows plain arrows; stages 1..4 exercise
