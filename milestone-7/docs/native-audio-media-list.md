@@ -9,7 +9,7 @@ Android Auto title and artist while Browser Audio owns the media route. It uses
 the existing native high publisher and subscribers. Raw input decoding and
 audio-source selection are unchanged.
 
-Upstream v1.9.125 defaults Native Audio to the Entertainment route `0x1d0`.
+Upstream v1.9.133 retains the Native Audio default Entertainment route `0x1d0`.
 This adapter retains the verified legacy Browser route `0xb8` guard: select
 **Disable Entertainment audio source**, or set `NBT_BROWSER_ENT=0`, to use the
 tested list path. The upstream source default and A2I fallback stay unchanged.
@@ -192,5 +192,6 @@ profile; its new commit and the upstream own-list interaction are host-checked,
 not a separate car test. Entertainment/front-player extensions require their
 own validation and are not included here.
 
-Navigation graphics, roundabouts and native speed-bar suppression are maintained
-in separate PRs #317, #318 and #346. They are not included in this media patch.
+The current upstream includes navigation graphics, roundabouts and native
+speed-bar suppression from #317, #318 and #346. This media adapter leaves those
+features and the cluster media card unchanged.

@@ -112,9 +112,9 @@ static void testDriverPosition() {
     }
 
     // The manifest a session sends follows it.
-    CHECK(driverPositionOnWire(serializeManifest(sessionManifest(dhuIdentity()))) == DRIVER_POSITION_RIGHT);
+    CHECK(driverPositionOnWire(serializeManifest(sessionManifest(dhuIdentity(), false))) == DRIVER_POSITION_RIGHT);
     unsetenv("NBT_DRIVER_SIDE");
-    CHECK(driverPositionOnWire(serializeManifest(sessionManifest(dhuIdentity()))) == DRIVER_POSITION_LEFT);
+    CHECK(driverPositionOnWire(serializeManifest(sessionManifest(dhuIdentity(), false))) == DRIVER_POSITION_LEFT);
 }
 
 int main() {

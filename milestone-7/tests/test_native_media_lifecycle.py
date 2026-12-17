@@ -37,20 +37,22 @@ harness = r'''
 static uint32_t clockMs;
 static uint32_t monoMs();
 static void locked();
+static void unlocked();
+static bool inMediaStatus;
 struct Nav {
     std::string text;
-    void setNowPlaying(const std::string& s) { locked(); text = s; }
+    void setNowPlaying(const std::string& s) { unlocked(); text = s; }
 } g_kombiNav;
 struct Tracks {
     std::string text;
     bool playing;
-    void update(const std::string& s, bool p) { locked(); text = s; playing = p; }
+    void update(const std::string& s, bool p) { if (inMediaStatus) locked(); else unlocked(); text = s; playing = p; }
 } g_kombiMedia;
 struct OwnList {
     std::string title, artist, album, source;
     bool playing;
     void update(const std::string& t, const std::string& a, const std::string& b, const std::string& s, bool p) {
-        locked(); title = t; artist = a; album = b; source = s; playing = p;
+        unlocked(); title = t; artist = a; album = b; source = s; playing = p;
     }
 } g_kombiList;
 struct Browser {
@@ -81,6 +83,10 @@ static void locked() {
     if (!r) pthread_mutex_unlock(&g_mediaMutex);
     assert(r == EBUSY);
 }
+static void unlocked() {
+    assert(pthread_mutex_trylock(&g_mediaMutex) == 0);
+    pthread_mutex_unlock(&g_mediaMutex);
+}
 static uint32_t monoMs() { locked(); return clockMs; }
 static std::string record() {
     std::ifstream in("media.record");
@@ -97,7 +103,9 @@ static void text(std::vector<uint8_t>& b, unsigned field, const char* s) {
     b.insert(b.end(), s, s + strlen(s));
 }
 static void send(uint16_t id, const std::vector<uint8_t>& b, uint32_t now) {
-    clockMs = now; onMediaStatus(id, b.empty() ? NULL : &b[0], b.size(), NULL);
+    clockMs = now; inMediaStatus = true;
+    onMediaStatus(id, b.empty() ? NULL : &b[0], b.size(), NULL);
+    inMediaStatus = false;
 }
 static void status(unsigned state, const char* app, uint32_t now) {
     std::vector<uint8_t> b; b.push_back(8); b.push_back((uint8_t)state); text(b, 2, app);
@@ -297,6 +305,7 @@ input_harness = r'''
 #include "car/ccs_input.hpp"
 #include "cluster/ric_media.hpp"
 #include "cluster/ric_list_client.hpp"
+#include "usb_offer.hpp"
 #include "most_fixture.hpp"
 #include <assert.h>
 #include <errno.h>
@@ -318,6 +327,8 @@ struct AASession {
 static nbt::AASession g_session;
 static bool g_sessionActive = true, g_inputToPhone = false, g_useProfileWheelPolicy = false;
 static uint32_t clockMs, g_backDownMs, g_keyToPhoneMs, g_knobInputMs;
+static nbt::UsbOffer g_usbOffer;
+static double upSec() { return clockMs / 1000.0; }
 static int g_backState, g_hideReq;
 static uint32_t monoMs() { return clockMs; }
 static uint32_t backHoldMs() { return 0; }

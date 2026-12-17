@@ -51,7 +51,7 @@ cannot activate the private adapter.
 
 ## Check compatibility
 
-Open **Settings → Media compatibility → Check compatibility**. The Russian
+Open **Settings → Diagnostics → Media compatibility → Check compatibility**. The Russian
 resource labels are **Совместимость медиа → Проверить совместимость**. The page
 shows the current result and the support list. The check runs in the existing
 worker and writes `/dev/shmem/nbt-aad-media-compatibility.txt`; its lines also go

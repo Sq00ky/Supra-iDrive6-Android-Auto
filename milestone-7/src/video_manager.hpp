@@ -22,7 +22,7 @@ public:
 
     bool init(uint32_t width = NBT_SCREEN_WIDTH_SUPRA_WIDESCREEN,
               uint32_t height = NBT_SCREEN_HEIGHT_SUPRA_WIDESCREEN,
-              uint32_t fps = NBT_SCREEN_MAX_FPS);
+              uint32_t fps = NBT_SCREEN_MAX_FPS, bool (*stopRequested)() = NULL);
     void start();
     void stop();
 
@@ -93,6 +93,10 @@ public:
     int overlaySurface() const { return overlay_surface_; }
     bool applyOverlayOrder();
     bool overlayOrderFailed() const { return overlay_failed_; }
+    // The "switch to USB?" popup's surface (UsbOfferOsd::kSurfaceId with NBT_USB_OFFER=1, 0 = none): in the same order,
+    // right under the volume pill (usbOfferRenderOrder). Main thread only; applyOverlayOrder() writes it.
+    void setOfferSurface(int id) { offer_surface_ = id > 0 ? id : 0; }
+    int offerSurface() const { return offer_surface_; }
     // The volume overlay must come up after mm-renderer's own winid=1280 window, never before it: on a G30 (v1.9.08)
     // an overlay window created first kept LayerManager surface 1280 and the panel showed only the pill. A new decoder
     // context (each connection that rebuilds it) recreates that window, so the overlay follows these two counters.
@@ -167,6 +171,8 @@ private:
     int overlay_surface_;           // main thread only: the pill's surface, on top of the picture while shown (0 = none)
     bool overlay_verified_;         // the two-surface render order was read back once
     bool overlay_failed_;           // ... and LayerManagerControl did not take it: not tried again this run
+    int offer_surface_;             // main thread only: the USB offer popup's surface, under the pill (0 = none)
+    void renderOrder(char* out, size_t size, bool preview) const;   // layer 0x80000000 while shown, first = top
     bool favourite_preview_, favourite_verified_, favourite_failed_;
     bool aa_surface_seen_;          // main thread only: LayerManager has surface aaSurface() (it persists for the boot)
     bool aa_surface_logged_;        // ... and its state + the layer's render order were logged once while shown

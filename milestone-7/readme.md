@@ -11,6 +11,137 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.133 / rhmiapp-108: temperatures page in the cluster, cluster picture priority, Display density and
+> Controller buttons pages, favourite-key and car-screen fixes.**
+> - **Temperatures instead of map** (Settings > Cluster & HUD > Cluster panel): engine oil, coolant and outside
+>   temperature on the cluster, in large figures with a bar each; blue = cold, orange = hot, red = very hot, `--` = no
+>   value. **Temperatures in Fahrenheit** switches the unit (Celsius by default). Read from the car's own MOST data the
+>   way the head unit's firmware reads it (05/00 fkt CB8 coolant + oil, 71/00 fkt 256 outside), only while ticked;
+>   needs a Cluster map profile and an Android Auto session, like the media card. `NBT_KOMBI_TEMPS=1|0`,
+>   `NBT_KOMBI_TEMPS_UNIT=C|F`.
+> - **Who gets the cluster picture**, highest first: the factory navigation (an iDrive route) and any other program
+>   drawing on the cluster (nbt-aad steps back for both), the temperatures page, Android Auto navigation (a route), the
+>   media card. **Media card before navigation** swaps the last two (`NBT_KOMBI_CARD_FIRST=1`). A harmless window the
+>   car itself keeps on the cluster can be named in `NBT_KOMBI_IGNORE_WINDOWS` (ids, comma separated). How to use each
+>   tier: [docs/cluster-picture.md](docs/cluster-picture.md). With a Cluster map profile the HUD shows no turn
+>   directions (the map player owns the cluster's guidance); set the profile to Off for arrows in the cluster and HUD.
+> - **Display density (DPI) page** (Settings > Screen & controls): value line, **Type a value** (iDrive's number
+>   speller, digits only), +1 / +5 / +10, -1 / -5 / -10, Reset to default; saved as `vid-dpi`, `NBT_VID_DPI` still
+>   wins (#453, #122).
+> - **Controller buttons page** (Settings > Screen & controls, #474): pick a function, then press the button that should
+>   do it. iDrive first opens that button's own screen (the page says so), then the page comes back with Saved.
+>   Standard / ID4 layout rows; MENU and BACK stay Home and Back; `NBT_KEY_<SLOT>` in nbt-aad.env wins.
+> - **Every Settings control restarts nbt-aad on the way out**, Cluster panel / media card / map profile / DPI included.
+> - **Favourite keys over Android Auto**: a favourite that opens an iDrive screen makes Android Auto step aside at once
+>   (was ~1 s), also when Android Auto came on screen while a favourite key was held (it did not step aside at all).
+> - **Driving-mode / DSC display**: Android Auto waits up to 15 s for it instead of stepping aside (#400, #113).
+> - **iDrive's Media/Radio screen right after nbt-aad's own audio-source request** is not a car screen: state 13 is put
+>   back once instead of stepping aside (#466, #426; `NBT_AA_OWN_SOURCE=0` = old behaviour).
+> - **Context 2026** (untitled Bluetooth notice on the i3 HMI) kept like 1013 (#418; `NBT_AA_CAR_KEEP` overrides).
+> - **Mic uplink AGC**: quiet car-mic speech raised to -20 dBFS rms with a limiter and gate (#386, #277, #469;
+>   `NBT_MIC_AGC=0 NBT_MIC_GAIN=0` = old path, `[Mic] uplink gain:` at start).
+> - **Car refuses the Bluetooth link while the phone has Bluetooth audio off**: the status names the phone's Audio
+>   setting (text 342) instead of coding (#480).
+> - **Cluster map profile without its player** no longer takes the factory guidance graph (#448, #452, #287).
+> - **6WA profiles** show the route's departure at 0 m like the factory navigation (#275, #347).
+> - **`[Settings]` lines at the top of every nbt-aad log**: the `NBT_` variables it started with (passwords masked, VIN
+>   shortened) and every menu choice in the settings folder, so an attached log says how the car is set up.
+> - Docs: install remount path (#153), DPI / map zoom / wide-panel troubleshooting (#230, #46), NBT_KOMBI_LIST (#472),
+>   the cluster picture tiers.
+> - Car-tested on a J29 as v1.9.133-temps4 (temperatures page, DPI number speller, favourite keys).
+>
+> **v1.9.132 / rhmiapp-107 (pre-release): cluster panel (day and time, media card), Settings submenus.**
+> - **Cluster panel** (Settings > Cluster & HUD > Cluster panel): the day and time in the cluster when no song plays,
+>   in the car's local time (MOST E0/01 fkt 515; QNX itself runs on UTC); a **media card** instead of the map while
+>   music plays and no route is up (needs a Cluster map profile), style Minimal or Square art (264 px art).
+> - The card keeps through track skips (2 s grace for the phone's brief "stopped"), and no longer makes the router
+>   cycle the cluster's video focus every 10 s (map flashing over the card).
+> - Titles in Japanese, Chinese, Korean, Arabic, Persian, Hebrew, Cyrillic, Greek, Thai... drawn from the head unit's
+>   own fonts (Arabic joined, right-to-left lines right-aligned); `AA_CLUSTER_CARD_FONTS faces=N` in the log names
+>   them, `NBT_CARD_FONTS` overrides the list. Emoji are left out instead of '?'.
+> - The J29 HUD no longer shows the captured route's right-turn arrow while the cluster map runs
+>   (`NBT_KOMBI_PIP_ARROW=1` brings the old graph back).
+> - **Settings** split into Connection, Audio, Screen & controls, Cluster & HUD and Diagnostics; leaving Settings
+>   after a change still restarts nbt-aad once.
+> - Host-tested and built; the clock, card, menu and fonts ran on a J29 (84928a2); the skip fix, the 264 px art and
+>   the HUD arrow are not car-tested yet.
+> - **#466** (@araemo): iDrive opens its Media/Radio screen 200-450 ms after nbt-aad asks for its own audio source
+>   (`audioconn -b 0x1d0`, e.g. after every Assistant answer). That screen no longer makes Android Auto step aside -
+>   state 13 goes straight back. `NBT_AA_OWN_SOURCE=0` restores the old behaviour.
+>
+> **v1.9.131 / rhmiapp-106: the Android Auto map in the instrument cluster (and HUD).**
+> - **#232** (@ryseek): Google Maps' second map (the phone's cluster display) is decoded in hardware and shown in the
+>   cluster's navigation area over the factory picture-in-picture link. Settings **Cluster map profile**: Off,
+>   Automatic, Toyota Supra (J29), BMW G30, Rolls-Royce IC High HUD, BMW F-series 6WB HUD (two layouts). Details in
+>   [src/cluster/video/README.md](src/cluster/video/README.md).
+> - Car-tested on a J29 (NBTevo_T21424I): the map shows at 460x237 in the cluster with the **ignition fully on**. In
+>   diagnostic mode (ignition without READY) the cluster accepts the session and asks for the picture but keeps its
+>   video input off, so it stays blank there. Also checked against the J29 cluster firmware 006_001_002 in HMIEmu.
+> - The Makefile creates its object folders with cmd.exe too (the Windows SDP host has no `mkdir -p`).
+>
+> **v1.9.130 / rhmiapp-105: iDrive radio in the Android Auto media tile (opt-in), USB offer popup (opt-in),
+> `--screenshot`, Stop/Restart during start-up, radio and Bluetooth pages no longer pull Android Auto off the screen.**
+> - **#366** (@sabifa): the iDrive radio (DAB and FM, station, text and art) as a source in Android Auto's media tile.
+>   Opt-in: Settings **Show iDrive radio in Android Auto** or `NBT_RADIO_TILE=1`. Review fixes: the tile is not
+>   "playing" while USB / Bluetooth plays; channel 18 is advertised only when the tile attached.
+> - **#331** (@Pitros, #234): the FM page iDrive raises when the tuner follows a station (523, 1325) no longer makes
+>   Android Auto step aside; iDrive goes straight back to it. **#426**: the same for the `Bluetooth: <phone>` notice
+>   (context 1013) NBTevo_K shows after the phone's SPP request; `NBT_AA_CAR_KEEP` lists such contexts.
+> - **#419** (@supermegamau): `NBT_USB_OFFER=1` offers a switch to USB with a knob push while on Wi-Fi (opt-in).
+> - **#401** (@FreZZZeR): Stop and Restart work while nbt-aad is still starting; Restart restarts even when the
+>   daemon's pid cannot be verified.
+> - **#379** (@sabifa): `nbt-aad --screenshot > shot.png` captures the head unit display.
+> - **#427** (@adziusmaster): the phone closing Bluetooth after accepting Wi-Fi counts as joining in handshake mode 0.
+>   **#374** (@sabifa): `NBT_USB_LOG_KEEP` keeps more than one old USB log. **#435** (@ashefi): long right-to-left
+>   titles in the J29 cluster list are cut at their end.
+> - Host-tested (132) and built; the radio tile was driven on an F30 with DAB, the rest by the PR authors.
+>
+> **v1.9.129 / rhmiapp-104: 6WA HUD guidance like the iDrive navigation, F30 HUD artwork, HUD fixes.**
+> - **#420** (@sabifa): on the F30's HUD (default `6wa` profile, picture field measured at 126x77) the guidance follows
+>   the factory navigation: a far view the whole way, BMW's junction views and the lanes on the approach, the near
+>   view at 10 s / 100 m. Only the profile it was driven on takes it; `6wa-f15` / `6wa-f30` keep their look. A refused
+>   batch of the new handles turns the far view and lanes off for the run instead of stopping the HUD guidance.
+> - **#318 / #317** (@FreZZZeR): unified F30 artwork (arrows, 60 px roundabouts, centred exit captions, night colours)
+>   on the 126x77 field where #420's look is not active (`6wa-f30`, or after #420's fallback). `NBT_HUD_GLYPHS=0`
+>   still brings back the old arrow; other profiles keep the roundabout junction view; batches stay at 32 calls
+>   except for the opt-in lanes / hides / glyphs.
+> - **#346** (@FreZZZeR): the native speed bars are hidden on verified compact 6WA terminals, and put back when
+>   Android Auto's frame goes off, the terminal leaves or nbt-aad stops.
+> - **#422** (@LeongKY): a late ImageGetSize refusal no longer stops the HUD. **#392** (@FreZZZeR): a replaced queued
+>   text keeps its reply ordering.
+> - Host-tested; the 6WA changes were driven on F30s by their authors, not on this release build.
+>
+> **v1.9.128 / rhmiapp-104: cluster list back to J29-only, thumb wheel fixed on F-series (#431).**
+> - v1.9.127 started the now-playing cluster list on every car. On F-series the KOMBI is on MOST, the list never
+>   connects, and it still took every thumb-wheel turn and press: the wheel did nothing until `NBT_KOMBI_LIST=0`.
+> - The wheel now belongs to the list only after the KOMBI accepted its instance, and goes back after three refusals
+>   (root cause and fix by @sabifa in #431).
+> - Without `NBT_KOMBI_LIST` the list is on only for a J29 Supra (Toyota head unit, cluster profile `j29`); other cars
+>   need `NBT_KOMBI_LIST=1`. `NBT_KOMBI_LIST=0` still turns it off on the Supra. Remove a workaround
+>   `NBT_KOMBI_LIST=0` line once on this release if you like; it is harmless.
+>
+> **v1.9.127 / rhmiapp-104: v1.9.126 plus the cluster list on by default, Night Vision, English Restart iDrive text.**
+> - v1.9.126 was tagged but never released; this is the release that carries it (everything below under v1.9.126).
+> - **Now-playing list on the cluster / HUD is on by default** (was `NBT_KOMBI_LIST=1` only; car-tested on the Supra
+>   as kl4). `NBT_KOMBI_LIST=0` in `nbt-aad.env` turns it off. The thumb wheel press binding (C31) and the wheel log
+>   follow the same setting; the list still only pops up when the wheel rolls (`NBT_KOMBI_LIST_SHOW_ON_TRACK=0`).
+> - **#412**: Night Vision (iDrive context 835, G31) is a camera view by default, so Android Auto steps aside for it
+>   like the reverse / Top View cameras. Default `NBT_AA_CAMERA_CTX` is now `692,1023,835`; if you added
+>   `NBT_AA_CAMERA_CTX=835` by hand, remove it (setting it replaces the whole list and drops 1023).
+> - Settings -> Diagnostics -> Restart iDrive showed the German text ("iDrive neu starten") in English and every untranslated
+>   language; it reads "Restart iDrive" again.
+>
+> **v1.9.126 / rhmiapp-103: calls over Bluetooth, Settings -> Restart iDrive.**
+> - **#385**: Android Auto never carries call audio - a call is Bluetooth HFP between the phone and the car - and the
+>   phone only sets that up when the service discovery response announces the car's Bluetooth adapter. Every session
+>   sent no Bluetooth channel (`BT channel: none`), so calls stayed on the handset. The adapter address is now read from
+>   the head unit itself (`/var/opt/conn/bdaddr.txt`, named by `Bluetooth.BT_ADDR_FILE` in `pss_config.cfg`), and
+>   `BluetoothPairingRequest` is answered with `already_paired`, so HFP comes up. `NBT_BT_ADDR` and
+>   `<data dir>/bt-addr` still override it.
+> - **Settings -> Diagnostics -> Restart iDrive**: two presses (so it cannot happen by accident), refused while the car is in R or a
+>   driving gear and while a software update is running; nbt-aad is stopped cleanly first, then the unit runs its own
+>   `OnOffDSICommander ecureset`. The head unit only: [docs/idrive-reboot.md](docs/idrive-reboot.md).
+>
 > **v1.9.122 / rhmiapp-99: iDrive freeze with other iDrive apps, every script on the 6WA HUD, Settings restart.**
 > - Supersedes the v1.9.121-pr370 test build (#370 only), which was published without an NBTApps package.
 > - **#370** (@alabalag1, #364): the iDrive app's daemon probe no longer waits up to 200 ms on iDrive's shared plugin
@@ -72,7 +203,10 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 > **v1.9.115 / rhmiapp-92: the Android Auto row says what to fix, in order.** While waiting for a phone the row
 > picks the first that applies:
 > 1. "Car refused phone: see coding-requirements.md (GitHub)": 5 ServiceRequestErrors in a row (the car turning the
->    phone's Android Auto link down). Reset when the car accepts a link or a session starts.
+>    phone's Android Auto link down). Reset when the car accepts a link or a session starts. When the phone's service
+>    list, read at that moment, has no Bluetooth audio link to the car (`A2DP_SOURCE(0)`), the row says "Car refused
+>    phone: turn on Bluetooth audio (Audio)" instead and the log prints the same in one line: the car refuses the link
+>    while the phone's Audio is off, which is a phone/iDrive setting, not coding (#480).
 > 2. "Phone not on Wi-Fi: forget phone in car, pair again": the phone took the Wi-Fi details and has not connected
 >    20 s later (working phones connect within 14 s). Shown over "Connecting to the phone..." while it keeps retrying.
 >    "No Bluetooth link: forget phone in car, pair again": on Bluetooth for 90 s without opening the link.
@@ -465,7 +599,7 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 > opened with the camera button.** It had no signal for it (no reverse, no park-assist value), and the iDrive screen
 > watch skipped it because the full-screen camera reports only `GFXIDENTIFIER_INVALID`: the screen hold took it for the
 > OPTIONS panel and put Android Auto back over the camera within ~2 s (F-series NBTevo_Y24073J, context 1023, six times
-> in one log). Camera contexts (`NBT_AA_CAMERA_CTX`, default `692,1023`) now make it step aside like park assist and
+> in one log). Camera contexts (`NBT_AA_CAMERA_CTX`, default `692,1023,835`) now make it step aside like park assist and
 > come back when the camera closes. Log: `camera: iDrive camera view (context 1023) is up` in the app log,
 > `[Camera] iDrive camera view up: overlay down for the camera` in the daemon log.
 >
@@ -770,7 +904,12 @@ remount the target writable first, the same way you got the shell.
 mkdir -p /opt/aa
 cp /mnt/umass01200t7/nbt-aad /opt/aa/nbt-aad
 chmod 755 /opt/aa/nbt-aad
+cp /mnt/umass01200t7/kombi-player /opt/aa/kombi-player
+chmod 755 /opt/aa/kombi-player
 ```
+
+`kombi-player` draws the Android Auto map in the instrument cluster and HUD (v1.9.131 and later). It must sit next to
+`nbt-aad`; without it everything else works, but there is no cluster map.
 
 ### 2. iDrive app (menu entry)
 
@@ -808,9 +947,12 @@ new one, then reboot:
 ```
 mv /opt/aa/nbt-aad /opt/aa/nbt-aad.old
 cp /mnt/umass01200t7/nbt-aad /opt/aa/nbt-aad
+mv /opt/aa/kombi-player /opt/aa/kombi-player.old
+cp /mnt/umass01200t7/kombi-player /opt/aa/kombi-player
+chmod 755 /opt/aa/kombi-player
 ```
 
-Do the same for `libNbtAad.so` (`mv` it to `libNbtAad.so.old` in the plugin folder). Then hold power for 30 s.
+(Updating from before v1.9.131, there is no `kombi-player` to move yet; skip that `mv`.) Do the same for `libNbtAad.so` (`mv` it to `libNbtAad.so.old` in the plugin folder). Then hold power for 30 s.
 
 ### Turning things off / uninstalling
 
@@ -843,26 +985,94 @@ Bluetooth reconnect.
 | Start Android Auto | Starts `/opt/aa/nbt-aad`, or brings a running one to the front. Reads "Connecting..." during setup, then "Open Android Auto" |
 | Force Stop | Asks the daemon to quit; SIGTERM after 3 s, SIGKILL after 6 s |
 | Restart | Force Stop, then Start |
-| Settings | Opens the Settings page (the checkboxes below, `hmiState 14`); BACK returns to this menu |
+| Settings | Opens the Settings page (`hmiState 14`): five rows - Connection, Audio, Screen & controls, Cluster & HUD, Diagnostics - each opening a page of its own; BACK returns to this menu from any of them |
 | About | One wrapping text block (a Richtext list, like BMW's own ActiveSeating intro text, English only): "NBT-AAD: native wireless Android Auto", "Developed by nanaisu", the GitHub address, and the free-of-charge notice |
 
-**Settings page** (the Settings row; `hmiState 14`, reached with `hmiAction` 80):
+**Settings menu** (`hmiState` 14, reached with `hmiAction` 80). The page has five rows; each opens a page of
+its own, so BACK returns to Settings. Every row that used to sit on the one flat page is still there, unchanged,
+one page deeper:
+
+| Settings row | Page | Rows on that page |
+|---|---|---|
+| Connection | `hmiState` 22 | Start automatically · Android Auto over USB · Use WiFi Direct Network (own password) · Use Phone GPS · CarPlay compatibility · Car manufacturer > |
+| Audio | `hmiState` 23 | Use Native Audio instead of Bluetooth · Native Functionality Media Controls Restore · Nav prompts mixed into Music · Prompts on car radio (BT, beta) · Disable Entertainment audio source · Show iDrive radio in Android Auto |
+| Screen & controls | `hmiState` 24 | MENU key opens iDrive · Switch 2 Finger Gesture to Mute · Disable Favorites Bar · Show driving mode changes · Show iDrive warnings · Display density (DPI) · Controller buttons |
+| Cluster & HUD | `hmiState` 25 | Show navigation in HUD/gauge cluster · Show directions > · Extended character set in HUD · Cluster map profile > · HUD profiles > · Cluster panel > |
+| Diagnostics | `hmiState` 26 | Save logs to USB · Disable logging (performance test) · Install / Check / Uninstall PF Rules · Restart iDrive |
+
+The pages behind the four buttons of Cluster & HUD: **Show directions** (`hmiState` 27: Like iDrive navigation
+(default) / Shortly before the turn / In the last mile / At any distance), **Cluster map profile** (`hmiState` 19, Off / Automatic /
+Toyota Supra (J29) / BMW G30 / Rolls-Royce IC High HUD / BMW F-series 6WB HUD / BMW F-series 6WB HUD (NBT layout)),
+**HUD profiles** (`hmiState` 54, the cluster types) and **Cluster panel** (`hmiState` 20: Song title in gauge
+cluster, Day and time when no song plays, Media card instead of map (needs Cluster map profile), **Media card
+style** (`hmiState` 21: Minimal / Square art), Media card before navigation, Temperatures instead of map and
+Temperatures in Fahrenheit; see [The cluster picture](#the-cluster-picture-map-media-card-temperatures-j29-g30)). **Car manufacturer** (`hmiState` 18: Auto / BMW / Toyota / MINI /
+Rolls-Royce) is the last row of Connection.
+
+A change made anywhere under Settings still restarts nbt-aad once, when you leave Settings for the Android Auto
+menu - the app snapshots the settings when Settings opens and compares them when the menu comes back.
+
+Rows in detail:
+
+**Connection** (`hmiState` 22):
 
 | Row | Action |
 |---|---|
 | Start automatically (checkbox; "Start with the car" before rhmiapp-19) | When ticked, the iDrive app starts the daemon 15 s after the head unit boots (not on every ignition-on: the head unit stays up ~10 min after ignition off, and the daemon keeps running), so a phone that connects on its own gets Android Auto without opening this menu. Stored as `/var/opt/aa/autostart` on the car's persistence partition, which is writable at runtime (`/opt/aa` usually isn't); a hand-made `/opt/aa/autostart` also counts (needs the status polling, i.e. no `status.disable`) |
-| Save logs to USB (checkbox) | Off by default: no log files, nothing kept in RAM. When ticked, the daemon and the iDrive app append to `nbt-aad.log` / `nbt-aad-app.log` on the first writable USB stick (`/mnt/umass*`). A stick plugged in later is picked up within 5 s; a file over 64 MB is renamed to `*.old.log`. Stored as `/var/opt/aa/usblog` (a hand-made `/opt/aa/usblog` also counts). `NBT_LOG_FILE` still forces a daemon log file |
+| Android Auto over USB (checkbox) | Off by default. When ticked, an Android phone plugged into the car's USB port gets Android Auto over the cable, next to wireless. Experimental, not car-verified: see `NBT_USB` (the same switch; a set `NBT_USB` in `nbt-aad.env` wins either way). The phone stays in accessory mode, so iDrive's own USB media doesn't see it until it is replugged. Stored as `/var/opt/aa/usb-aa` (a hand-made `/opt/aa/usb-aa` also counts); the daemon reads it when it starts, so use **Restart** after changing it | While it is ticked the wireless path is **not offered at all** - no Bluetooth Android Auto advert, no Wi-Fi credentials, and the session starter refuses a TCP connection (`refusing the wireless connection ... Android Auto over USB is selected`) - so a phone that was paired for wireless cannot take the session instead of the cable.
+| Use WiFi Direct Network (checkbox) | Off by default. When ticked, the phone is offered only the car's Wi-Fi Direct group, never the CarPlay hotspot (the same as `NBT_ALT_WIFI=DIRECT`). Stored as `/var/opt/aa/wifi-direct` (a hand-made `/opt/aa/wifi-direct` also counts); a set `NBT_ALT_WIFI` in `nbt-aad.env` wins either way. Read when the daemon starts, so use **Restart** after changing it |
+| Use Phone GPS (checkbox) | Off by default. For cars without the navigation antenna (no GPS fix or heading from the car). When ticked, the daemon does not read the car's GPS and Android Auto is not offered the location, compass, GPS satellite or accelerometer sensors, so the phone uses its own GPS, compass and motion sensors. Stored as `/var/opt/aa/phone-gps` (a hand-made `/opt/aa/phone-gps` also counts); `NBT_PHONE_GPS=1` / `0` in `nbt-aad.env` wins either way. Read when the daemon starts, so use **Restart** after changing it |
+
+**Audio** (`hmiState` 23):
+
+| Row | Action |
+|---|---|
+| Show iDrive radio in Android Auto (checkbox) | Off by default: the media tile shows the phone's own media only. When ticked, the iDrive radio (DAB and FM) shows in the Android Auto media tile instead - station, title/artist and the DAB slide or station logo - as car local media on channel 18. Stored as `/var/opt/aa/radio-tile` (a hand-made `/opt/aa/radio-tile` also counts); `NBT_RADIO_TILE=1` / `0` in `nbt-aad.env` wins either way. Off by default because it has only been run on an F30 NBT Evo with DAB so far (see `NBT_RADIO_TILE`). Read when the daemon starts, so leaving the Settings page restarts nbt-aad |
+| Prompts on car radio (BT, beta) (checkbox) | Bluetooth audio mode only. Plays AA nav prompts on the car's own nav prompter (`/input_mono_0`) under the navigation focus (`eSRC_NAV_AUTO`, `0x1a`), so the radio **ducks** instead of the phone mixing the prompt into A2DP. It also keeps the guidance sink on channel 8 (what `NBT_GUIDANCE_BT=0` does) - without that the phone plays prompts itself over Bluetooth and the daemon never sees them. Off by default: the author's BT row is not car-tested. Browser / native audio needs no checkbox. Stored as `/var/opt/aa/speech-bt`; `NBT_SPEECH_BT=0` wins either way. Applies at the next Start / Restart. |
+
+**Screen & controls** (`hmiState` 24):
+
+| Row | Action |
+|---|---|
 | MENU key opens iDrive (checkbox) | Off by default: MENU opens Android Auto's menu (phone home screen) and iDrive stays on the blank state. When ticked, MENU minimizes Android Auto and opens the iDrive main menu, like native CarPlay, and is not sent to the phone. Stored as `/var/opt/aa/menu-idrive` (a hand-made `/opt/aa/menu-idrive` also counts); read on every MENU press |
 | Show driving mode changes (checkbox) | Off by default. When ticked, changing the driving mode (Sport, Comfort, ECO PRO, ...) makes Android Auto step aside like in reverse so iDrive's own driving-mode display is visible, then Android Auto comes back by itself after `NBT_DRIVEMODE_SHOW_MS` (default 3500 ms). The iDrive app reads CDS `driving.mode` / `driving.mode35up` and logs every value (`CDS driving.mode = '{"mode":n}'`). Stored as `/var/opt/aa/show-drivemode`, read on every change. Car-tested on a Supra (`driving.mode35up` 3 / 4). v1.8.45 / rhmiapp-22 (car-verified, Supra): the app also sends the previous mode, so the first change after the daemon starts is no longer taken as its baseline; the daemon reacts at once instead of on its next 250 ms tick; the LayerManager switch runs in one shell. iDrive is visible 0.3-0.5 s after the CDS value (`... HIDDEN (Z-Order: -1000, N ms)`: 262-468 ms). That was quick enough to show iDrive's blank Android Auto page before its popup, so v1.8.46 waits `NBT_DRIVEMODE_DELAY_MS` (default 400 ms; `0` = at once) after the change; a further change while iDrive has the screen only extends it |
-| Show navigation in HUD/gauge cluster (checkbox) | Off by default. When ticked, Google Maps' (or another Android Auto nav app's) next turn, its distance and the road name show in the J29's instrument cluster and windscreen HUD, as with an iDrive route. See [Turn arrows in the cluster and HUD](#turn-arrows-in-the-cluster-and-hud-j29). Stored as `/var/opt/aa/kombi-nav` (a hand-made `/opt/aa/kombi-nav` also counts); the daemon checks it once a second, so unticking clears the arrow at once |
-| Show directions at any distance (checkbox) | Off by default. When ticked the next maneuver appears as soon as the phone reports it, instead of only inside the last mile (or the last few seconds) - the same as `NBT_KOMBI_NAV_APPROACH=off`. Stored as `/var/opt/aa/kombi-nav-anydist` (a hand-made `/opt/aa/kombi-nav-anydist` also counts); `NBT_KOMBI_NAV_APPROACH` or `NBT_KOMBI_NAV_APPROACH_MI` in `nbt-aad.env` win over the checkbox. Applies at the next Start / Restart |
-| Disable logging (performance test) (checkbox) | Off by default. Silences every log sink while it is ticked: the daemon stops writing its RAM log and the USB log and sends stdout/stderr to `/dev/null`, the iDrive app returns from `alog()` before formatting, so nothing reaches `/dev/shmem/nbt-aad-app.log` or slog. Stored as `/var/opt/aa/no-log` (a hand-made `/opt/aa/no-log` also counts); `NBT_NO_LOG=1` in `nbt-aad.env` wins over the checkbox. Applies at the next Start / Restart. For a performance A/B only - a run with it on leaves no log to read |
-| Version (row, on the Android Auto page) | Opens a page with two labels: the daemon build, read from the `NBT-AAD-VERSION=` tag inside `/opt/aa/nbt-aad` (no daemon needed), and the iDrive app's compile-time version. Both are filled when the page opens |
-| Android Auto over USB (checkbox) | Off by default. When ticked, an Android phone plugged into the car's USB port gets Android Auto over the cable, next to wireless. Experimental, not car-verified: see `NBT_USB` (the same switch; a set `NBT_USB` in `nbt-aad.env` wins either way). The phone stays in accessory mode, so iDrive's own USB media doesn't see it until it is replugged. Stored as `/var/opt/aa/usb-aa` (a hand-made `/opt/aa/usb-aa` also counts); the daemon reads it when it starts, so use **Restart** after changing it | While it is ticked the wireless path is **not offered at all** - no Bluetooth Android Auto advert, no Wi-Fi credentials, and the session starter refuses a TCP connection (`refusing the wireless connection ... Android Auto over USB is selected`) - so a phone that was paired for wireless cannot take the session instead of the cable.
-| Prompts on car radio (BT, beta) (checkbox) | Bluetooth audio mode only. Plays AA nav prompts on the car's own nav prompter (`/input_mono_0`) under the navigation focus (`eSRC_NAV_AUTO`, `0x1a`), so the radio **ducks** instead of the phone mixing the prompt into A2DP. It also keeps the guidance sink on channel 8 (what `NBT_GUIDANCE_BT=0` does) - without that the phone plays prompts itself over Bluetooth and the daemon never sees them. Off by default: the author's BT row is not car-tested. Browser / native audio needs no checkbox. Stored as `/var/opt/aa/speech-bt`; `NBT_SPEECH_BT=0` wins either way. Applies at the next Start / Restart. |
-| Use Phone GPS (checkbox) | Off by default. For cars without the navigation antenna (no GPS fix or heading from the car). When ticked, the daemon does not read the car's GPS and Android Auto is not offered the location, compass, GPS satellite or accelerometer sensors, so the phone uses its own GPS, compass and motion sensors. Stored as `/var/opt/aa/phone-gps` (a hand-made `/opt/aa/phone-gps` also counts); `NBT_PHONE_GPS=1` / `0` in `nbt-aad.env` wins either way. Read when the daemon starts, so use **Restart** after changing it |
-| Use WiFi Direct Network (checkbox) | Off by default. When ticked, the phone is offered only the car's Wi-Fi Direct group, never the CarPlay hotspot (the same as `NBT_ALT_WIFI=DIRECT`). Stored as `/var/opt/aa/wifi-direct` (a hand-made `/opt/aa/wifi-direct` also counts); a set `NBT_ALT_WIFI` in `nbt-aad.env` wins either way. Read when the daemon starts, so use **Restart** after changing it |
 | Show iDrive warnings (checkbox) | Off by default. When ticked, any iDrive screen that comes up on its own over Android Auto (Check Control, a collision warning, the 360 camera, a safety menu, ...) makes Android Auto step aside until it closes. Stored as `/var/opt/aa/show-warnings`; the contexts are logged either way. See the rhmiapp-36 entry above |
+| Display density (DPI) (page, `hmiState` 28) | The DPI the phone draws Android Auto at: higher = bigger icons and text, less on screen. The top line shows the value (`DPI 150 (default 140)`); +1 / +5 / +10 and -1 / -5 / -10 DPI step it (80..320), Type a value opens iDrive's speller, Reset to default removes it. Stored as `/var/opt/aa/vid-dpi`; nbt-aad writes the default it would use (canvas width, MINI round panel) to `vid-dpi-default` for the page. `NBT_VID_DPI` in `nbt-aad.env` wins (the page then says so). Applies when Settings is left (nbt-aad restarts). From about 150 up Android Auto's side rail can run out of height (the mic slides under the 4th icon): `NBT_RAIL_HIDE=all` gives it back (#122) |
+| Controller buttons (page, `hmiState` 30) | Which Android Auto function each controller hard key has (#474). Pick a function (Call, Media, Navigation, Play / Pause, Next track, Previous track, Voice assistant, iDrive only, not Android Auto), then press the button that should do it: its page says which buttons do it now, and warns that **iDrive first opens that button's own screen** (it gets the same press), after which the page comes back saying Saved. MENU and BACK keep Home and Back (on the page they cancel). Standard layout / ID4 layout set all buttons at once (ID4: MAP = Call, COM = Media). Stored as `/var/opt/aa/keys` (`SLOT=keycode`); a pressed button works at once, the layout rows when Settings is left (nbt-aad restarts). `NBT_KEY_<SLOT>` in `nbt-aad.env` wins for its button (the page says so). Inside Android Auto only: iDrive's own screens keep BMW's keys |
+
+**Cluster & HUD** (`hmiState` 25):
+
+| Row | Action |
+|---|---|
+| Show navigation in HUD/gauge cluster (checkbox) | Off by default. When ticked, Google Maps' (or another Android Auto nav app's) next turn, its distance and the road name show in the J29's instrument cluster and windscreen HUD, as with an iDrive route. See [Turn arrows in the cluster and HUD](#turn-arrows-in-the-cluster-and-hud-j29). Stored as `/var/opt/aa/kombi-nav` (a hand-made `/opt/aa/kombi-nav` also counts); the daemon checks it once a second, so unticking clears the arrow at once |
+| Show directions > (page, `hmiState` 27) | When the next maneuver shows in the cluster and the HUD: the four values of `NBT_KOMBI_NAV_APPROACH` as radio buttons. **Like iDrive navigation (default)** = `idrive` (on a 6WA with the guidance in the HUD the far view the whole way and the junction view at the last prompt; elsewhere the same as the next one), **Shortly before the turn** = `time` (once the phone says the maneuver is 50 s away, again at 20 s; the HUD shows nothing before that), **In the last mile** = `distance` (`NBT_KOMBI_NAV_APPROACH_MI`, default 1 mile), **At any distance** = `off` (as soon as the phone reports it; in the HUD the maneuver's own arrow, no far view). Stored as one word in `/var/opt/aa/kombi-nav-approach` (a hand-made `/opt/aa/kombi-nav-approach` also counts). It replaces the checkbox **Show directions at any distance**: that one's flag `kombi-nav-anydist` still means At any distance until a choice is made here, and each choice removes it. `NBT_KOMBI_NAV_APPROACH` or `NBT_KOMBI_NAV_APPROACH_MI` in `nbt-aad.env` win over the page. Leaving Settings restarts nbt-aad so the choice applies at once |
+
+**Cluster panel** (`hmiState` 20, under Cluster & HUD; what the cluster shows besides turn arrows):
+
+| Row | Action |
+|---|---|
+| Song title in gauge cluster (checkbox) | Off by default. The song the phone plays as the cluster's idle text while no turn is up (`NBT_KOMBI_MEDIA`) |
+| Day and time when no song plays (checkbox) | Off by default. The car's local day and time as the idle text when nothing plays (`NBT_KOMBI_CLOCK`) |
+| Media card instead of map (needs Cluster map profile) (checkbox) | Off by default. The track (title, artist, album, progress, optional album art) instead of the phone's map while music plays (`NBT_KOMBI_CARD`). Priority tier 5 |
+| Media card style > (page, `hmiState` 21) | Minimal / Square art (`NBT_KOMBI_CARD_STYLE`) |
+| Media card before navigation (checkbox) | Off by default. The card stays up during an Android Auto route (tier 5 above tier 4). The cluster then shows no directions (`NBT_KOMBI_CARD_FIRST`) |
+| Temperatures instead of map (checkbox) | Off by default. Engine oil, coolant and outside temperature instead of the map, above navigation and media (tier 3; `NBT_KOMBI_TEMPS`) |
+| Temperatures in Fahrenheit (checkbox) | Off by default (Celsius). The unit of the temperatures page (`NBT_KOMBI_TEMPS_UNIT`) |
+
+Who gets the cluster picture, and how each tier is used: [The cluster picture](#the-cluster-picture-map-media-card-temperatures-j29-g30).
+
+**Diagnostics** (`hmiState` 26):
+
+| Row | Action |
+|---|---|
+| Save logs to USB (checkbox) | Off by default: no log files, nothing kept in RAM. When ticked, the daemon and the iDrive app append to `nbt-aad.log` / `nbt-aad-app.log` on the first writable USB stick (`/mnt/umass*`). A stick plugged in later is picked up within 5 s; a file over 64 MB is renamed to `*.old.log` (how many old ones stay: `NBT_USB_LOG_KEEP`). Stored as `/var/opt/aa/usblog` (a hand-made `/opt/aa/usblog` also counts). `NBT_LOG_FILE` still forces a daemon log file |
+| Disable logging (performance test) (checkbox) | Off by default. Silences every log sink while it is ticked: the daemon stops writing its RAM log and the USB log and sends stdout/stderr to `/dev/null`, the iDrive app returns from `alog()` before formatting, so nothing reaches `/dev/shmem/nbt-aad-app.log` or slog. Stored as `/var/opt/aa/no-log` (a hand-made `/opt/aa/no-log` also counts); `NBT_NO_LOG=1` in `nbt-aad.env` wins over the checkbox. Applies at the next Start / Restart. For a performance A/B only - a run with it on leaves no log to read |
+
+**Android Auto page** (`hmiState` 10):
+
+| Row | Action |
+|---|---|
+| Version (row, on the Android Auto page) | Opens a page with two labels: the daemon build, read from the `NBT-AAD-VERSION=` tag inside `/opt/aa/nbt-aad` (no daemon needed), and the iDrive app's compile-time version. Both are filled when the page opens |
 
 ### Favourite key
 
@@ -911,6 +1121,8 @@ underneath the overlay, so this stops a stray press from killing the session.
 | NAV, MAP | Navigation |
 | OPTION | Nothing (`NBT_KEY_OPTIONS`) |
 
+Change them in the car: Settings > Screen & controls > **Controller buttons** (pick a function, press the button).
+
 ### Turn arrows in the cluster and HUD (J29)
 
 With **Show navigation in HUD/gauge cluster** ticked, the daemon turns Android Auto's navigation status (channel 10: next
@@ -920,7 +1132,7 @@ cluster, so the arrow, distance and street show in the cluster and the windscree
 | | |
 |---|---|
 | Cars | J29 Supra (the KOMBI's guidance service, SOME/IP `0xB006` at `160.48.199.96:30502`). On any other car the KOMBI refuses the first frame or isn't there, and the feature turns itself off for the session (log: `[KombiNav] the KOMBI rejected a frame ...` / `no KOMBI at ...`) |
-| When the arrow shows | Like the factory navigation, which shows a turn at its first announcement and again at the main one: once the phone says the next maneuver is 50 s away, shown again 20 s before it, and kept until the next maneuver. Off-ramps and forks are also shown 2 km before them (again at 1 km), so a motorway exit in a queue is still warned early. A phone that sends no time to the turn gets the old rule: within 1 mile. See `NBT_KOMBI_NAV_APPROACH`. Distance in the phone's units: `0.5 mi` / `450 ft`, `1.4 km` / `250 m`, or yd |
+| When the arrow shows | Like the factory navigation, which shows a turn at its first announcement and again at the main one: once the phone says the next maneuver is 50 s away, shown again 20 s before it, and kept until the next maneuver. Off-ramps and forks are also shown 2 km before them (again at 1 km), so a motorway exit in a queue is still warned early. A phone that sends no time to the turn gets the old rule: within 1 mile. See `NBT_KOMBI_NAV_APPROACH`. Distance in the phone's units: `0.5 mi` / `450 ft`, `1.4 km` / `250 m`, or yd. On the 6WA cluster and HUD the route's own departure is drawn too (a straight arrow at 0 m, as soon as a route starts): the factory navigation shows its first turn at route start, so without it a route started while parked left the cluster dark until the first real turn |
 | When it clears | Guidance off for 8 s (rerouting keeps it), the phone disconnects, the box is unticked, the daemon stops (Force Stop, Restart), or the daemon crashes (cleared from the crash handler). A daemon killed with SIGKILL leaves `/dev/shmem/nbt-aad-kombi-nav.shown`; the next start sends the clear first |
 | iDrive navigation | Wins: when an iDrive route starts (seen in the system log, `sloginfo -w`), the daemon stops writing without clearing, and takes over again at the next Android Auto route. Without `sloginfo` the log says so; then don't start an iDrive route while Android Auto guides |
 | Safety | Only route-guidance model updates are sent (never create / dispose), one connection, our own SOME/IP client id; a frame the KOMBI rejects stops the feature until the next session |
@@ -932,7 +1144,12 @@ Not covered: the "then" preview, the cluster's small map, road shields / route-n
 
 ### Now playing list on the cluster (J29, `NBT_KOMBI_LIST`)
 
-Off by default; `NBT_KOMBI_LIST=1` in `nbt-aad.env` turns it on. The daemon creates **its own** instance of the
+On by default on a J29 Supra only (Toyota head unit and cluster profile `j29`, since v1.9.128; #431). Other cars
+need `NBT_KOMBI_LIST=1`, and `NBT_KOMBI_LIST=0` turns it off on the Supra. That includes a BMW **G-series with an
+Ethernet KOMBI** (G30/G31/...), where the list works the same way (steering-wheel prev/next and the list in the HUD):
+the default is the Supra alone because the cluster profile cannot tell a G-series from an F-series car, and an
+F-series car without `NBT_CLUSTER` also answers `j29` while its KOMBI is on MOST (#431, #472). The thumb wheel belongs to the list only
+after the KOMBI accepted its instance, and goes back to iDrive's list if the KOMBI refuses it three times. The daemon creates **its own** instance of the
 KOMBI's list service (SOME/IP `0xB00E` at `160.48.199.96:30502`) instead of writing into iDrive's list, and draws the
 phone's now playing in the cluster's media pop-up: the header is the app name (or `App - Artist` when it fits), the
 rows are **Previous** / the track title / **Next**.
@@ -947,11 +1164,33 @@ rows are **Previous** / the track title / **Next**.
   instance stays, so the next track change or wheel turn repaints it with no create. Only a wheel turn opens it:
   `NBT_KOMBI_LIST_SHOW_ON_TRACK=1` also opens it on a track change (the default is silent because the car's HUD
   mirrors this pop-up, which put the song list on the HUD).
+- **Long right-to-left titles** (Hebrew, Arabic) are cut by the daemon at their end with `...` (`NBT_KOMBI_LIST_RTL_CHARS`,
+  default 24 characters): the cluster cuts off the right of a line, which would drop their first words.
 - **Fail closed.** On the car iDrive already owns handle 0x64: every frame carries only the handle and model ids our
   own create reply returned, and a reply that hands us iDrive's models is never written to. After three refusals the
   feature disposes and stays off for the run. Watch the `[KombiList]` lines in the log.
 - **Tested** on the emulated Supra cluster (create accepted, pop-up drawn and closed byte-identically) and on a J29
   (create accepted, rows drawn; kl3 works well). Address overrides: `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT`.
+
+### The cluster picture: map, media card, temperatures (J29, G30)
+
+The map area in the middle of the cluster (with a Screen-based **Cluster map profile**: Automatic, Toyota Supra (J29),
+BMW G30, Rolls-Royce IC High HUD; Android Auto connected) shows one thing at a time. The highest tier that applies wins:
+
+| # | Tier | When | Shown |
+|---|---|---|---|
+| 1 | OEM | an iDrive route is up | the car's own navigation: nbt-aad steps back |
+| 2 | Third party | another program has a window on the cluster display | that program: nbt-aad steps back |
+| 3 | Diagnostics | **Temperatures instead of map** ticked | oil, coolant, outside temperature (C, or F with **Temperatures in Fahrenheit**) |
+| 4 | Navigation | an Android Auto route is up | the phone's map |
+| 5 | Media | **Media card instead of map** ticked and music plays | the media card |
+
+None of them: the phone's map. **Media card before navigation** swaps 4 and 5. A step back starts within 2 s and ends
+3 s after the other party is gone. All boxes are on **Settings > Cluster & HUD > Cluster panel**. With a Cluster map
+profile the turn arrows are off, so tiers 3 and 5 above a route mean no directions in the cluster.
+
+How each tier is detected, what another program must do to get the cluster, the log lines and the limits:
+[docs/cluster-picture.md](docs/cluster-picture.md).
 
 ### Tips
 
@@ -977,13 +1216,15 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | Setting | Default | Effect |
 |---|---|---|
 | `NBT_LOG_FILE` | (none) | Append the daemon log to this file; it survives a head-unit reset. Same name = appended |
+| (every log) | - | Right under the banner nbt-aad prints `[Settings]` lines: every `NBT_` variable it started with (passwords shown as `(set, N characters, not shown)`, the VIN as `WBA...2345`), every file in the settings folder (`/var/opt/aa`: an empty file is a ticked box, a short one the menu choice, e.g. `vehicle=bmw`, `vid-dpi=150`, `keys=COM=65537;MAP=5`) and hand-made flag files in `/opt/aa`. A log attached to an issue therefore says how that car was set up |
+| `NBT_USB_LOG_KEEP` | 1 | With **Save logs to USB**: how many old logs to keep per log file (`1`-`99`). A log over 64 MB when it is opened becomes `*.old.log`, the one before moves on to `*.old2.log` and so on; the oldest beyond this number is deleted, as is any `*.old2.log` … `*.old99.log` above it (save a log you want to keep under another name). Each old log is about 64 MB |
 | `NBT_MENU_RETURN` | home | Where iDrive goes once connected: `media` = Media/Radio list, `off` = stay in our menu |
 | `NBT_RX_TIMEOUT_S` | 5 | Seconds without data from the phone before iDrive gets the screen back; `0` = off (2 before v1.9.32) |
 | `NBT_VIDEO_QUEUE` | 15 | Maximum queued video frames (`1`-`60`). Lower it to reduce memory use and backlog on slower head units |
 | `NBT_VID_FPS` | (unset) | `30` or `60`: the frame rate asked of the phone and the decoder's rate. Unset: the phone is asked for 30 fps (what it delivers over Wi-Fi anyway) and the decoder is declared at 60, as before. `30` declares the decoder at 30 too (smoother on a slower head unit, car-verified on an F22); `60` asks the phone for 60 |
 | `NBT_BACK_HOLD_MS` | 2500 | BACK hold time to minimize; `0` = off (BACK forwarded at once) |
 | `NBT_KNOB_INVERT` | off | `1` reverses the rotary direction |
-| `NBT_KEY_<SLOT>` | see above | Android keycode for a hard key, `0` = ignore. SLOT = `MENU BACK OPTIONS COM MEDIA NAV MAP`. Defaults 3 HOME, 4 BACK, 0, 5 CALL, 65537 MEDIA, 65538 NAV, 65538 NAV |
+| `NBT_KEY_<SLOT>` | see above | Android keycode for a hard key, `0` = ignore. SLOT = `MENU BACK OPTIONS COM MEDIA NAV MAP`. Defaults 3 HOME, 4 BACK, 0, 5 CALL, 65537 MEDIA, 65538 NAV, 65538 NAV. The Controller buttons page (Settings > Screen & controls) sets the same slots from the car, in `/var/opt/aa/keys`; this variable wins over it |
 | `NBT_KNOB_INST` | 03 | CCS35up controller instance (hex) |
 | `NBT_KNOB_CCS_INST` | 01 | Older CCS controller instance (hex) |
 | `NBT_VEHICLE` | from `carplay.ini` (CarPlay logo, then Manufacturer) | `toyota`, `bmw`, `mini` or `rollsroyce`: the car make Android Auto shows (exit icon) |
@@ -1002,7 +1243,9 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_MIC` | `0` | Car microphone (also `/opt/aa/mic.disable`) |
 | `NBT_KNOB` | `0` | iDrive controller to the phone |
 | `NBT_CAR_GPS` | `0` | The car's GPS position to the phone (LOCATION sensor). See also `NBT_PHONE_GPS` / **Use Phone GPS** |
-| `NBT_AA_CAMERA_CTX` | `692,1023` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
+| `NBT_AA_CAMERA_CTX` | `692,1023,835` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
+| `NBT_AA_CAR_KEEP` | `1013,2026` | iDrive contexts that come up by themselves and go again, so Android Auto keeps the screen over them when nothing was pressed: iDrive goes straight back to Android Auto (at most 4 times in 10 s), instead of Android Auto stepping aside as for a camera or warning screen. 1013 is the `Bluetooth: <phone>` notice NBTevo_K shows each time the phone's Bluetooth SPP request completes (#426); 2026 is the same page, untitled, on an i3 I01 with NBTevo_Y21432J (#418). A list replaces the default, `none` empties it. The radio pages an FM frequency switch raises (523, 1325, `LT_Button_Ent_*`, #234) are always kept. |
+| `NBT_AA_OWN_SOURCE` | on | IDrive's own screen right after nbt-aad asks for its audio source is not a car screen: when iDrive opens a screen (Media/Radio, context 20, or `Note`) within 2 s of the daemon's `audioconn -b` (state record field 6), Android Auto puts state 13 back once instead of stepping aside. Still up after that = a car screen, and it steps aside as usual. `0` = old behaviour (#466) |
 | `NBT_LCI_MEDIA` | native audio | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says (and even in native audio, where it is otherwise always on). On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Default: **on whenever native audio is active** (browser mode - the Settings row is hidden then, because in browser mode iDrive's own keys command the Bluetooth source and are lost), otherwise on only with the Settings checkbox or the flag file |
 | `NBT_PHONE_GPS` | `0` | Only matters when set: `1` = Use Phone GPS on, `0` = off, whatever the Settings checkbox says. On = no car GPS read, and no location / compass / GPS satellite / accelerometer sensors offered |
 | `NBT_CAR_SPEED` | `0` | The car's wheel speed to the phone (CAR_SPEED sensor) |
@@ -1013,7 +1256,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_GEAR_ACTION` | `0` | Reverse-gear handling |
 | `NBT_CTL` | `0` | Single-instance control port (UDP 127.0.0.1:52790) |
 | `NBT_KEEP_PF` | set to `1` | Don't run `pfctl -d` at start. Only with the Android Auto rules in `pf.conf`: `pf_aa --install` adds both (see [Troubleshooting](#troubleshooting)) |
-| `NBT_PF_AUTO=0` | Do not install the Android Auto packet-filter rules automatically. By default nbt-aad adds them once (pf_aa: four pass rules for TCP 5277 in /etc/pf.conf, backup in pf.bak, `NBT_KEEP_PF=1`) at the first start without `NBT_KEEP_PF=1`, instead of switching the whole filter off with `pfctl -d` at every start (#329). Settings -> Install / Check / Uninstall PF Rules still work; Uninstall also stops the automatic install (`pf-auto.off`), and a failed automatic install falls back to `pfctl -d` and is not retried until Install PF Rules is pressed (`pf-auto.failed`) |
+| `NBT_PF_AUTO=0` | Do not install the Android Auto packet-filter rules automatically. By default nbt-aad adds them once (pf_aa: four pass rules for TCP 5277 in /etc/pf.conf, backup in pf.bak, `NBT_KEEP_PF=1`) at the first start without `NBT_KEEP_PF=1`, instead of switching the whole filter off with `pfctl -d` at every start (#329). Settings -> Diagnostics -> Install / Check / Uninstall PF Rules still work; Uninstall also stops the automatic install (`pf-auto.off`), and a failed automatic install falls back to `pfctl -d` and is not retried until Install PF Rules is pressed (`pf-auto.failed`) |
 
 ### Advanced / experimental
 
@@ -1024,7 +1267,9 @@ Leave these unset unless you are testing.
 | `NBT_AA_PORT` | TCP port the phone is told to use (default 5277). Port 52770 has been tried and failed on one car; under investigation |
 | `NBT_AA_SURFACE` | LayerManager surface for the Android Auto picture (default `1282`, its own; `1280` = shared with the factory CarPlay as before v1.9.20) |
 | `NBT_USB` | **Experiment, off.** Also the Settings checkbox **Android Auto over USB** (`/var/opt/aa/usb-aa`; a set `NBT_USB` wins either way, `0` forces it off; read at daemon start, so it applies at the next Start / Restart). `1` = Android Auto over USB through the head unit's own Android Open Accessory drivers, next to wireless. Not car-verified. With it on, an Android phone plugged in while the daemon runs is switched to accessory mode (`aoap-switch`, `/dev/android<bus><dev>`) as `Android` / `Android Auto`, and the session runs through io-usb (`NBT_USB_DIRECT`, on by default), or over `/dev/oap<bus><dev>` (`devc-serusb-aoap`) with `NBT_USB_DIRECT=0`. The phone then stays in accessory mode, so iDrive's USB media (MTP) doesn't see it until it is replugged. When the daemon stops it asks the phone to end a USB session (ByeByeRequest, waits up to 500 ms for the answer). After 3 sessions on one plug-in, replug it (a node that can't be opened or switched yet is retried every second and doesn't count as a session). USB and wireless share the one session: while a phone is on the cable the wireless thread leaves the Bluetooth links alone (`[Wireless] phone on the USB cable ...`, the same idle state as a car without a hotspot config); once USB gives up on the phone (out of tries or sessions, or switched by another client such as BMW's A4A) wireless is available again without unplugging it (`[Wireless] no phone for USB any more ...`) and a wireless connection that arrives anyway is refused (`USB Android Auto session running: refusing the wireless connection`); a phone plugged in during a wireless session waits until that session ends. Log: `[UsbAccessory] ...`. If the phone never answers, `NBT_USB_MANUFACTURER` / `NBT_USB_MODEL` change the identity sent |
+| `NBT_RADIO_TILE` | **Opt-in, off.** The iDrive radio (DAB and FM) in the Android Auto media tile via Car Local Media (channel 18), off by default. Turn it on with the Settings checkbox **Show iDrive radio in Android Auto** (`/var/opt/aa/radio-tile`; a hand-made `/opt/aa/radio-tile` also counts) or `NBT_RADIO_TILE=1` / `on` / `yes` / `true`; `NBT_RADIO_TILE=0` / `off` forces it off whatever the checkbox says. Read when the daemon starts, and leaving the Settings page restarts nbt-aad, so the change applies at once. With a title (DAB DL+, FM RT+) the title is bold and the artist below it (the station name if there is no artist); without a title the station name is bold and the scrolling text below it. Picture: DAB slideshow, else station logo, else a neutral radio picture; on FM the DAB picture is shown only when FM plays the same programme (PI = DAB service id), else the neutral picture. After a new text the tile waits up to 3 s for its DL+/RT+, so the title does not follow the text. After a start (head unit, nbt-aad restart) the iDrive app passes on iDrive's own radio data (CDS `entertainment.tuner.statusCurrentSource` and `statusMetaInfo`) until the tuners report themselves: the audible source until the car's first source message, and for DAB the station, title and artist until the DAB tuner reports a station. Read-only, nothing is sent to the car. Known limits: songs without DL+ show as scrolling text alternating with the station's other texts; after a start on FM the station name follows with the FM tuner's next station report, which comes with its radio text (up to about 1–2 min); after a start on another source (Bluetooth, USB) a paused DAB tile shows "DAB" until DAB plays again. Tested on an F30 NBT Evo with SA 654, Android Auto 18.2.664604-release, Pixel 11 Pro. Log lines `[RadioTile] ...`, `[RadioTap] ...`, `[RadioText] ...` (every text and DL+ change), `[RadioCds] ...` (every iDrive radio record)  |
 | `NBT_USB_DIRECT` | **On** whenever Android Auto over USB is on (the checkbox or `NBT_USB=1`); `0` / `off` / `no` / `false` = read the phone through `/dev/oap*` instead of libusbdi (io-usb). `devc-serusb-aoap` lets any client read the node (the media app's A4A handler opens it too) and a transfer that arrives while our read is not waiting can go to the other reader or be lost in the driver's queue: TLS records went missing in bursts and the phone dropped the session (car logs 2026-10-31). With it on, once the phone is in accessory mode the daemon stops `devc-serusb-aoap` (`[UsbDirect] stopped devc-serusb-aoap`), attaches to the accessory itself and keeps 8 reads queued. It also switches phones itself: the head unit asks a new USB device whether it speaks Android accessory only once, at plug-in, so a phone still set to "charging only" got no `/dev/android*` node and nothing happened until a replug. A device that has no node half a second after it appears is asked again through io-usb every second for up to 2 minutes (`[UsbDirect] usb0.N.0: AOA protocol 2: switch to accessory mode sent`); a device that leaves the request unanswered for a second is not a phone and is not asked again, and the head unit's own Microchip/SMSC devices (vendor 0424) are never asked. And it keeps `devc-serusb-aoap` from starting in the first place: it claims `/opt/mm/bin/devc-serusb-aoap` in the QNX path space and refuses every open of it, so the head unit's start of the driver fails (it logs that and leaves the phone alone, no retry) and the phone is opened as soon as it appears (`[UsbDirect] claimed /opt/mm/bin/devc-serusb-aoap`). QNX drops the claim when nbt-aad exits; `NBT_USB_CLAIM_DRIVER=0` goes back to stopping the driver after it has started. It also resets a phone that can't start a session (`[UsbAccessory] ...: resetting it`): one left in accessory mode keeps streaming its earlier session and ignores a new one, which used to need a replug. An accessory already plugged in when the daemon starts is reset before its first session, a session whose first frames can't be decrypted ends after 16 of them and resets the phone, and a phone that stays silent gets one more try and then a reset. At most 2 resets, then 2 minutes without one. Falls back to `/dev/oap*` if io-usb can't be reached; a phone can't be reset through that. Log: `[UsbDirect] ...` |
+| `NBT_USB_OFFER` | **Test, off.** `1` = Wi-Fi stays the default and USB is offered, not forced. The USB watcher of `NBT_USB` runs next to wireless (Bluetooth advert and Wi-Fi as usual). A phone plugged in while no session runs gets Android Auto over USB at once. A phone plugged in during a Wi-Fi session is left alone (not switched to accessory mode) and a popup appears for 10 s: the volume pill's box, place and colours, with a Wi-Fi symbol, `>>>`, a light button holding the USB symbol and the iDrive controller (black disc, silver ring, four tilt chevrons), and a countdown bar that steps down once a second. No text. A knob push or a tap on the popup (neither reaches the phone) lets USB take over: the Wi-Fi session is ended with a ByeByeRequest first (reason 2, device switch: with reason 1, quit, a Galaxy A53 left the car's Bluetooth and did not come back on Wi-Fi after the unplug; up to 1 s for the phone's answer, so it knows the session ended on purpose and does not try to get back on Wi-Fi), then the phone is switched to accessory mode and the USB session starts; a Wi-Fi connection that arrives meanwhile is refused. A phone that does not answer the goodbye is switched anyway and its Wi-Fi session ends when the USB session starts. Doing nothing keeps Wi-Fi; the popup comes back only after an unplug (2 s without the phone) and replug. Time while iDrive has the screen does not count: a phone plugged in then gets its popup once Android Auto is back. If the phone has not come over USB 30 s after the press, Wi-Fi stays. When the Wi-Fi session ends with the phone still plugged in, USB takes it (the no-session rule). Ignored with **Android Auto over USB** ticked or `NBT_USB=1` (cable only) and with `NBT_WIRELESS=0`. The popup is its own Screen window on LayerManager surface 1284, in the Android Auto layer right under the volume pill (`usb_offer*.cpp`; the volume pill's code is unchanged). Through io-usb any USB device that is not a hub, stick, audio, HID, printer, camera, Apple or Microchip device counts as a phone while it waits, so an odd gadget on the port can bring up the popup. While the flag is on, the daemon also claims `/opt/mm/bin/devc-serusb-aoap` for its whole run (`NBT_USB_CLAIM_DRIVER`, default on), which is what keeps iDrive's own USB handler from switching the phone: iDrive's Android Auto over USB cannot start while nbt-aad runs, even with nothing plugged in. Read at daemon start. Log: `[UsbOffer] ...` |
 | `NBT_BTSPP_DEV` | Use only this SPP node (default: scan `/dev/btspp0..7`) |
 | `NBT_WPP_MODE=0\|1\|2` | Pin the Bluetooth handshake mode (default rotates 2, 0, 1 on failures) |
 | `NBT_AP_CFG`, `NBT_AP_IF`, `NBT_AP_IP`, `NBT_AP_BSSID` | Hotspot config path / interface / address / BSSID (default: `iap2.cfg`, `iap2_Wifi.cfg` as fallback; `uap0`, 172.16.224.1) |
@@ -1070,7 +1315,7 @@ Leave these unset unless you are testing.
 | `NBT_MIC_DUMP=1` | Dump captured mic PCM |
 | `NBT_VID_INSETS=top,bottom,left,right\|off` | Phone UI insets, calculated from the video canvas and panel size: on 1280x480 `0,240,0,0` at 720p and `0,180,0,0` at 480p. MINI round display (`1180_480` coding) side insets: 40 px at 720p (car-verified on a MINI F60), 25 px at 480p. `off` keeps the manifest's insets |
 | `NBT_TOUCH_OX` / `NBT_TOUCH_OY` | Touch offset in canvas pixels (default 0; MINI `1180_480` round display: x -20 at 720p, tester-verified on a MINI F60; -12.5 at 480p) |
-| `NBT_VID_DPI` | Video DPI (default 140 at 720p, scaled with the canvas: 88 at 480p, 210 at 1080p; MINI `1180_480` round display 152 / 95 / 228; `0` = phone default). Higher = bigger picture but less room: Android Auto gets 480 x 160 / DPI dp of height (549 dp at 140, 480 dp at 160). From about 150 up the rail can run out of height and the mic slides under the 4th app icon; `NBT_RAIL_HIDE=all` gives it back some room |
+| `NBT_VID_DPI` | Video DPI; wins over Settings > Screen & controls > Display density (default 140 at 720p, scaled with the canvas: 88 at 480p, 210 at 1080p; MINI `1180_480` round display 152 / 95 / 228; `0` = phone default). Higher = bigger picture but less room: Android Auto gets 480 x 160 / DPI dp of height (549 dp at 140, 480 dp at 160). From about 150 up the rail can run out of height and the mic slides under the 4th app icon; `NBT_RAIL_HIDE=all` gives it back some room |
 | `NBT_RAIL_HIDE` | Ask the phone not to draw its clock, phone signal and/or battery level at the top of the rail, so the rail icons get more height: `all`, or any of `clock,signal,battery` (default: unset, all shown). The number of rail icons itself is the phone's choice; the head unit cannot set it |
 | `NBT_VID_RES` | Video profile: `1` = 800x480, `2` = 1280x720 (default), `3` = 1920x1080. Unset or invalid values use `2`. Sets what the phone renders, the decoder size and the touch coordinates together. `1` is car-verified on an F22 (softer, but Google Maps' 3D buildings run more smoothly); `3` crashed a 2 GB head unit and the phone only sends 1080p on 5 GHz Wi-Fi, so it is an experiment |
 | `NBT_VID_MW`, `NBT_VID_MH` | Manual video margin width / height overrides (0 by default at 480p / 1080p) |
@@ -1099,38 +1344,49 @@ Leave these unset unless you are testing.
 | `NBT_AA_BROWSE=1` | Experiment, off: advertises the Android Auto media browser service (channel 17, descriptor field 11) with an empty config and logs every message the phone sends there. Nothing else uses it. See the v1.9.37 entry |
 | `NBT_GPS_ACCURACY_M` | A fixed accuracy for every car GPS fix, in metres, 2 to 499 (default: HDOP x 5 m, at least 2 m; 10 m when a fix has no usable HDOP) |
 | `NBT_NIGHT_MODE=0/1`, `NBT_DRIVING_STATUS=0` | Sensor values. Night mode follows the car by default (`vehicle.dayNightChangeOver` via the iDrive app); `NBT_NIGHT_MODE` forces day (0) or night (1) |
-| `NBT_CAR_MAKE/MODEL/YEAR`, `NBT_VEHICLE_ID`, `NBT_HU_MAKE/MODEL`, `NBT_SW_VERSION`, `NBT_BT_ADDR` | Single identity fields |
+| `NBT_BT_ADDR` | The car's own Bluetooth adapter address (`AA:BB:CC:DD:EE:FF`), advertised to the phone in service discovery. Calls are Bluetooth HFP, never an Android Auto channel, so in native audio and over USB this is what makes the phone connect hands-free to the car; without it calls stay on the handset (issue #385). Also read from `/var/opt/aa/bt-addr`. Normally not needed: the daemon reads the car's own address from the head unit (`/var/opt/conn/bdaddr.txt`, the file its Bluetooth stack declares in `pss_config.cfg`) |
+| `NBT_CAR_MAKE/MODEL/YEAR`, `NBT_VEHICLE_ID`, `NBT_HU_MAKE/MODEL`, `NBT_SW_VERSION` | Single identity fields |
 | `NBT_DRIVER_SIDE` | `left` or `right`: the driver's side Android Auto is told (default: left; nothing reads it from the car) |
 | `NBT_CARPLAY_INI` | Read a different `carplay.ini` (never the factory template in `/opt/conn/data/carplay/`) |
 | `NBT_CTL_PORT` | Control port (default 52790) |
 | `NBT_KOMBI_NAV` | `1` / `0` forces the cluster/HUD arrows on / off, whatever the menu checkbox says (default: the checkbox) |
-| `NBT_KOMBI_NAV_APPROACH` | When a maneuver shows: `time` (default; by the phone's seconds to it), `distance` (within `NBT_KOMBI_NAV_APPROACH_MI`, hidden again a little further out) or `off` (at once) |
+| `NBT_KOMBI_NAV_APPROACH` | When a maneuver shows: `idrive` (default): on a 6WA with the guidance in the HUD (its picture field measured at 126x77), a far view the whole way - a straight arrow, the next maneuver's symbol small beside the distance, no street, no lanes; with lanes to show (`NBT_HUD_LANES`) the far view with lanes instead, as the factory navigation's approach: that arrow with the symbol on its tip, the street and the lanes - and the near view (the junction view, or the arrow, with the street and the lanes, `NBT_HUD_LANES`) at <= 10 s or <= 100 m (roundabouts: the main prompt `NBT_KOMBI_NAV_MAIN_S` or `NBT_HUD_NEAR_M`); the song title (`NBT_KOMBI_MEDIA`) then shows only without guidance. In the cluster, on the J29 and until the field is measured, the same as `time`. `time`: by the phone's seconds to it; `distance`: within `NBT_KOMBI_NAV_APPROACH_MI`, hidden again a little further out; `off`: at once. Set, it wins over Settings > Cluster & HUD > **Show directions** (unset: that page's choice, default `idrive`) |
 | `NBT_KOMBI_NAV_WARN_S`, `NBT_KOMBI_NAV_MAIN_S` | `time`: seconds before the maneuver it shows (default `50`, `10`..`120`) and is shown again (default `20`, `0`..`60`, below the first; `0` = never again). Shown again turns the 6WA's nav panel back on, if it was dismissed with the stalk button |
 | `NBT_KOMBI_NAV_MWAY_WARN_M`, `NBT_KOMBI_NAV_MWAY_MAIN_M` | `time`: off-ramps and forks also show this many metres before them (default `2000`) and again at (default `1000`), `200`..`5000` |
-| `NBT_KOMBI_NAV_APPROACH_MI` | `distance`, and `time` when the phone sends no seconds: show a maneuver only within this many miles (default `1`, `0.1`..`9.9`; `0` = at once, and on its own it turns the approach `off`). Set, it wins over the **Show directions at any distance** checkbox |
-| `NBT_NO_LOG` | `1` turns every log sink off (daemon RAM + USB log, stdout/stderr, app log and slog), the same as ticking **Disable logging (performance test)**; it wins over the checkbox. Useful to measure whether logging costs anything; the one-shot `--pf-*` / `--license` commands keep their output |
+| `NBT_KOMBI_NAV_APPROACH_MI` | `distance`, and `time` when the phone sends no seconds: show a maneuver only within this many miles (default `1`, `0.1`..`9.9`; `0` = at once). On its own (without `NBT_KOMBI_NAV_APPROACH`) it means `time`, and `0` means `off`. Set, it wins over Settings > Cluster & HUD > **Show directions** |
+| `NBT_NO_LOG` | `1` turns every log sink off (daemon RAM + USB log, stdout/stderr, app log and slog), the same as ticking **Disable logging (performance test)**; it wins over the checkbox. Useful to measure whether logging costs anything; the one-shot `--pf-*` / `--license` / `--screenshot` commands keep their output |
 | `NBT_KOMBI_MEDIA_DIR` | J29 song title: the arrow, as the KOMBI direction enum (default `0` = none; `1` straight on) |
 | `NBT_KOMBI_MEDIA_DIST`, `NBT_KOMBI_MEDIA_UNIT` | J29 song title: the distance text (default empty) and its unit byte (default: the template's). With direction `0` the cluster shows neither |
 | `NBT_KOMBI_MEDIA_CHARS` | J29 song title: longest title shown (default `40`, `1`..`60`; longer ones end in `...`) |
+| `NBT_KOMBI_BIDI` | J29 cluster and HUD: Hebrew, Arabic and other right-to-left street names, song and podcast titles are put in drawing order (Unicode bidirectional algorithm) before they are sent, as the cluster draws text left to right as it gets it. `0` sends them in typing order. Arabic letters are not joined |
 | `NBT_KOMBI_MEDIA_CYCLE` | J29 song title, search mode: `dir` or `unit` steps that value (`NBT_KOMBI_MEDIA_CYCLE_FROM` / `_TO`, every `NBT_KOMBI_MEDIA_CYCLE_S` s, default 8) with `[d N]` / `[u N]` in front of the title; a value the KOMBI refuses is skipped |
 | `NBT_KOMBI_TRACKS` | Android Auto track title in the instrument cluster's track list and the thumb-wheel press on Previous / Next title (J29, native audio only). Default: follows **Native Functionality Media Controls Restore**; `1` / `0` wins either way |
 | `NBT_KOMBI_TRACKS_MODE` | `slot` (default): the title is written into iDrive's own title text model. `list`: iDrive's list is answered with a list naming a text model of our own (not shown by the cluster so far) |
 | `NBT_KOMBI_TRACKS_PRESS` | With `NBT_KOMBI_TRACKS=1`: the steering-wheel function whose press picks the row under the cluster list's cursor (default `C31`, the thumb-wheel press; `0` = off; `fkt[:value]` hex as the `[MFL]` log prints it) |
 | `NBT_KOMBI_TRACKS_IF`, `NBT_KOMBI_TRACKS_INDEX` | Override the capture interface. By default the daemon uses the interface for an on-link route to the KOMBI, or `vlan73` if it cannot find one. The default text model index is `0x7E01`. |
-| `NBT_KOMBI_LIST` | Our **own** list instance on the KOMBI (0xB00E): rows **Previous / the track title / Next**, header = the app name (or `App - Artist` when it fits the text model), drawn in the cluster's media pop-up. The **title row is display-only** (kl3): the cursor only ever sits on Previous or Next, the thumb wheel moves it (MOST 15/02 fkt `C30`, one step per excursion from `7f`) and a press (`C31`) is Previous -> AA previous or Next -> AA next - there is **no play/pause**. Only a wheel turn opens the pop-up (`NBT_KOMBI_LIST_SHOW_ON_TRACK` opts back in to opening on a track change; the car's HUD mirrors this pop-up, which is why the default is silent), and it **fades** (`NBT_KOMBI_LIST_SHOW_MS`) on the same instance. Off by default (experimental); `1` turns it on. Needs iDrive to let a second client create an instance - if the cluster refuses, the feature disposes what it made and gives up after 3 refusals (`[KombiList]` lines in the log) |
-| `NBT_KOMBI_LIST_SHOW_MS` | With `NBT_KOMBI_LIST=1`: how long the pop-up stays up after the last wheel step / track change while it is open, default `5000`; `0` = never fade. The instance and the TCP socket stay alive either way - only an AA disconnect or the daemon's stop disposes |
-| `NBT_KOMBI_LIST_SHOW_ON_TRACK` | With `NBT_KOMBI_LIST=1`: `1` opens the pop-up on every track change and on pause/resume (the kl2 behaviour). Default `0`: a track change only refreshes the texts and the list on our instance - no `0x2E` open - so nothing pops up unless the thumb wheel rolls. On the car the HUD mirrors the cluster's list pop-up, so the default avoids the song list appearing on the HUD |
-| `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT` | With `NBT_KOMBI_LIST=1`: the KOMBI address (default `160.48.199.96:30502`). For the emulated cluster / a port forward |
+| `NBT_KOMBI_LIST` | Our **own** list instance on the KOMBI (0xB00E): rows **Previous / the track title / Next**, header = the app name (or `App - Artist` when it fits the text model), drawn in the cluster's media pop-up. The **title row is display-only** (kl3): the cursor only ever sits on Previous or Next, the thumb wheel moves it (MOST 15/02 fkt `C30`, one step per excursion from `7f`) and a press (`C31`) is Previous -> AA previous or Next -> AA next - there is **no play/pause**. Only a wheel turn opens the pop-up (`NBT_KOMBI_LIST_SHOW_ON_TRACK` opts back in to opening on a track change; the car's HUD mirrors this pop-up, which is why the default is silent), and it **fades** (`NBT_KOMBI_LIST_SHOW_MS`) on the same instance. On by default since v1.9.126; `0` turns it off. Needs iDrive to let a second client create an instance - if the cluster refuses, the feature disposes what it made and gives up after 3 refusals (`[KombiList]` lines in the log) |
+| `NBT_KOMBI_LIST_SHOW_MS` | With the cluster list on (J29 default, `NBT_KOMBI_LIST`): how long the pop-up stays up after the last wheel step / track change while it is open, default `5000`; `0` = never fade. The instance and the TCP socket stay alive either way - only an AA disconnect or the daemon's stop disposes |
+| `NBT_KOMBI_LIST_SHOW_ON_TRACK` | With the cluster list on (J29 default, `NBT_KOMBI_LIST`): `1` opens the pop-up on every track change and on pause/resume (the kl2 behaviour). Default `0`: a track change only refreshes the texts and the list on our instance - no `0x2E` open - so nothing pops up unless the thumb wheel rolls. On the car the HUD mirrors the cluster's list pop-up, so the default avoids the song list appearing on the HUD |
+| `NBT_KOMBI_LIST_RTL_CHARS` | With the cluster list on (J29 default, `NBT_KOMBI_LIST`): the longest header or title line with right-to-left letters (Hebrew, Arabic, ...), in characters, default `24` (`0` = off, else `4`..`60`). The cluster cuts off what does not fit on the right of a line, which is the beginning of a right-to-left one, so a longer title is cut at its end and ends in `...`, and the header keeps the app name without the artist. Lower it if the first letters are still cut off, raise it if there is room left. Off with `NBT_KOMBI_BIDI=0` |
+| `NBT_KOMBI_LIST_HOST`, `NBT_KOMBI_LIST_PORT` | With the cluster list on (J29 default, `NBT_KOMBI_LIST`): the KOMBI address (default `160.48.199.96:30502`). For the emulated cluster / a port forward |
 | `NBT_MFL_WHEEL_FALLBACK=1` | Enable the Native Audio thumb-wheel fallback on other cars that report MOST `C30` rotation around `7F` and a `C31` press. With media controls restored, turn then press within two seconds. Once an Ethernet track list or mapped Next/Previous key is seen, the fallback stops for that daemon run. The `6wa-f15` BMW profile enables this policy by default. Other profiles use the upstream wheel policy unless explicitly configured. Set to `0` to disable it. |
 | `NBT_MFL_WHEEL_INVERT=1` | Reverse the thumb-wheel fallback direction. |
 | `NBT_KOMBI_NAV_SHOW_BAR` | With `6wa-f15`, the factory HUD distance bar is enabled by default and counts down from the first reported distance to each turn. Set `0` to hide it. On J29, `1` keeps the factory distance bar visible. |
-| `NBT_KOMBI_NAV_YIELD=0` | Don't watch the system log for iDrive routes |
+| `NBT_KOMBI_NAV_YIELD=0` | Don't watch the system log for iDrive routes: the cluster/HUD arrows and the cluster picture (tier 1) no longer give way to an iDrive route |
+| `NBT_KOMBI_CARD` | `1` / `0`: the media card instead of the map while music plays, whatever **Media card instead of map** says (cluster picture tier 5) |
+| `NBT_KOMBI_CARD_STYLE` | `minimal` / `square`: the media card's style, whatever **Media card style** says |
+| `NBT_KOMBI_CARD_FIRST` | `1` / `0`: the media card stays up during an Android Auto route (tier 5 above tier 4), whatever **Media card before navigation** says |
+| `NBT_KOMBI_TEMPS` | `1` / `0`: the temperatures page instead of the map (tier 3), whatever **Temperatures instead of map** says |
+| `NBT_KOMBI_TEMPS_UNIT` | `C` / `F`: the temperatures page's unit, whatever **Temperatures in Fahrenheit** says |
+| `NBT_KOMBI_IGNORE_WINDOWS` | Window id strings (comma separated) that never count as another program on the cluster (tier 2). For a window the car keeps there itself: the log names it (`another program draws on the cluster: window <id>`) |
 | `NBT_KOMBI_NAV_LANES=0` | No lane row in the cluster / HUD (the arrows stay) |
-| `NBT_CLUSTER=6wa-f15` | Opt in to the BMW F15 layout on MOST HUDTerminal 82/00. In iDrive, open Android Auto → Settings → HUD profiles, choose **F-Series (6WA-F15)**, then restart Android Auto. The iDrive guidance display setting selects the windshield or the instrument cluster. |
-| `NBT_HUD_JUNCTION=0` | 6WA cluster (`NBT_CLUSTER=6wa`): keep the arrow all the way to the turn. By default the arrow gives way to a junction view at the main prompt (see `NBT_KOMBI_NAV_MAIN_S`) or within `NBT_HUD_NEAR_M`, like the factory navigation's near view: the maneuver's roads (in and out, both branches of a fork or an exit, a roundabout's ring and exit number) with the route drawn over them, its tail shorter in four steps on the way in. Android Auto sends no map, so other side roads are not drawn |
-| `NBT_HUD_NEAR_M` | 6WA: the junction view comes in this close to the maneuver whatever the time (default `300`, `50`..`2000`) |
-| `NBT_HUD_LANES=1` | 6WA: the phone's lanes in the cluster's lane layer, left of the picture. Off by default: where the cluster shows that layer is not known yet |
-| `NBT_HUD_UNICODE=0` | 6WA: street names and the idle text in ASCII only (Cyrillic too with `NBT_HUD_CYRILLIC=1`), the same as unticking Settings -> **Extended character set in HUD**; `=1` keeps the extended set even with the box unticked. By default (box ticked) the letters of every script with no ASCII form are kept (Hangul, CJK, Cyrillic, Greek, Thai, ...); Latin letters with accents still become their plain letters, and right-to-left scripts are left out. A text the cluster refuses (its font lacks a letter: `[HudTerm] ... text refused`) switches the HUD to ASCII for the rest of the run and draws the maneuver again. The old "Cyrillic street names in HUD" setting (file `hud-cyrillic`) is no longer read |
+| `NBT_CLUSTER=6wa-f30` | Select **F-Series (6WA-F30)** under Android Auto → Settings → Cluster & HUD → HUD profiles, then restart Android Auto. Uses the measured F30 text and arrow handles and fits the arrow to the reported cluster or windshield buffer at startup. |
+| `NBT_CLUSTER=6wa-f15` | Opt in to the BMW F15 layout on MOST HUDTerminal 82/00. In iDrive, open Android Auto → Settings → Cluster & HUD → HUD profiles, choose **F-Series (6WA-F15)**, then restart Android Auto. The iDrive guidance display setting selects the windshield or the instrument cluster. |
+| Cluster map profile (who draws the guidance) | While a **Cluster map profile** is selected and its player can run, the turn arrows, the **Song title in gauge cluster** line and **Day and time** stay off: the map's captured route and our arrows both write the factory Guidance graph, so only one of them can (`arrows off (the Cluster map profile owns it)` in the log). If `kombi-player` is missing or not executable the map cannot draw anything, so the arrows keep the graph and one line says which player is missing - a hand install copies `nbt-aad` **and** `kombi-player`, and an installer that ships only `nbt-aad` leaves a selected profile with no map (#448, #452) |
+| `NBT_HUD_JUNCTION=0` | 6WA cluster (`NBT_CLUSTER=6wa`): keep the arrow all the way to the turn (after the far view of `idrive` in the HUD: the maneuver's arrow with its street). By default the arrow, or the far view, gives way to a junction view at the main prompt (see `NBT_KOMBI_NAV_MAIN_S`) or within `NBT_HUD_NEAR_M`; with `idrive` in the HUD it comes at 10 s or 100 m before the maneuver instead (roundabouts: the main prompt or `NBT_HUD_NEAR_M`), like the factory navigation's near view: the maneuver's roads (in and out, both branches of a fork or an exit, a roundabout's ring and exit number) with the route drawn over them, its tail shorter in four steps on the way in (not with `idrive` in the HUD: BMW's route has no stages there). Android Auto sends no map, so other side roads are not drawn |
+| `NBT_HUD_NEAR_M` | 6WA: the junction view (after the far view: the near view) comes in this close to the maneuver whatever the time (with `idrive` in the HUD: for roundabouts only; default `300`, `50`..`2000`) |
+| `NBT_HUD_LANES=0/1` | 6WA: the phone's lanes in the cluster's lane layer. In the HUD's own picture field (measured at 126x77, the F30's) on by default, in every approach mode, as the factory navigation draws them there, under the picture: a flat road in perspective with its lane lines and a triangle in each recommended lane (two to six lanes; none without a recommended lane). Elsewhere (in the cluster, or until the field is measured) off by default; `1` shows them there too, as small arrows left of the picture. `0` turns them off everywhere |
+| `NBT_HUD_UNICODE=0` | 6WA: street names and the idle text in ASCII only (Cyrillic too with `NBT_HUD_CYRILLIC=1`), the same as unticking Settings -> Cluster & HUD -> **Extended character set in HUD**; `=1` keeps the extended set even with the box unticked. By default (box ticked) the letters of every script with no ASCII form are kept (Hangul, CJK, Cyrillic, Greek, Thai, ...); Latin letters with accents still become their plain letters, and right-to-left scripts are left out. A text the cluster refuses (its font lacks a letter: `[HudTerm] ... text refused`) switches the HUD to ASCII for the rest of the run and draws the maneuver again. The old "Cyrillic street names in HUD" setting (file `hud-cyrillic`) is no longer read |
 | `NBT_HUD_STREET_MAX` | 6WA: the longest street text in characters (`1`..`32`, default the profile's `32`). Hangul and CJK letters are about twice as wide as Latin ones |
 | `NBT_KOMBI_NAV_INPLACE` | How the next maneuver (or a lane change) is sent on a route already shown: `1` (default) = an in-place update of the shown maneuver, the cluster's own update block, so it doesn't rebuild the route; `2` = the same without the guiding model; `0` = the whole route graph again. A guidance gap (rerouting) always sends the whole graph |
 | `NBT_KOMBI_NAV_HANDLE`, `NBT_KOMBI_NAV_HOST`, `NBT_KOMBI_NAV_PORT` | KOMBI guidance instance handle (default `0xC8`, the same on every boot seen), address (`160.48.199.96`) and port (`30502`) |
@@ -1226,7 +1482,7 @@ Finding the values on another car, over SSH:
 
 | Log | Where |
 |---|---|
-| Daemon | `<stick>/nbt-aad.log` with **Save logs to USB** ticked in the Android Auto menu (since v1.8.23 nothing is logged otherwise, and nothing goes to RAM) |
+| Daemon | `<stick>/nbt-aad.log` with **Save logs to USB** ticked in the Android Auto menu (since v1.8.23 nothing is logged otherwise, and nothing goes to RAM); older ones in `nbt-aad.old.log`, `nbt-aad.old2.log` ... (`NBT_USB_LOG_KEEP`) |
 | Daemon, fixed file | `NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-NN.log` in the env file (overrides the checkbox) |
 | iDrive app | `<stick>/nbt-aad-app.log` with **Save logs to USB** ticked; always in slog (`slog2info \| grep NbtAadApp`) |
 | Daemon state for the app | `/dev/shmem/nbt-aad-state`: `idle\|connecting\|connected <pid> <overlay>` |
@@ -1322,6 +1578,29 @@ Bluetooth audio in Media/Radio by hand is a workaround.
   goes back to the older focus form (`AMCommand ...` lines); with that form a granted source can stay silent until
   Bluetooth audio is picked in iDrive (`NBT_BT_PLAY=1` / `2` are experiments for that case).
 
+### Calls stay on the phone (native audio, USB)
+
+Android Auto never carries call audio: a call is Bluetooth **HFP** between the phone and the car, while Android Auto
+only shows the call screen. With **Bluetooth audio** the phone's Bluetooth link to the car is up for A2DP anyway, so
+calls work. With **native audio** (the "Use Native Audio instead of Bluetooth" checkbox, browser/A2I mode) or over
+USB nothing else brings that link up, and the phone needs to be told the car's Bluetooth address in service discovery
+to connect it (Android Auto's Bluetooth channel): without it, the call stays on the handset and the in-call audio
+picker offers only handset and loudspeaker.
+
+- Daemon log: `[AASession] ServiceDiscovery identity: ... (BT channel: none)` means the address is missing, and
+  `[AASession] no Bluetooth channel: call audio is Bluetooth HFP ...` says so in native audio mode.
+- Normally nothing to do: the daemon reads the car's own address from the head unit itself,
+  `/var/opt/conn/bdaddr.txt` (`/fs/sda1/opt/conn/bdaddr.txt`), the file its Bluetooth stack names in
+  `Bluetooth.BT_ADDR_FILE` in `/var/opt/conn/pss_config.cfg` and rewrites at every start from the Bluetooth chip.
+  The log names the file: `[SDR] car Bluetooth address from /var/opt/conn/bdaddr.txt: AA:BB:CC:DD:EE:FF`. With the
+  address the phone connects HFP to the car by itself and calls come through the car's speakers and microphone; the
+  log then shows `BT channel: <address>` and `BluetoothPairingRequest on Channel 15 ... answering already_paired=1`.
+- If a car has no such file (`BT channel: none` stays, and the daemon log says the address file could not be read),
+  set the address the phone shows for the car (Bluetooth settings, the car's entry) in
+  `NBT_BT_ADDR=AA:BB:CC:DD:EE:FF` in `nbt-aad.env`, or in a one-line file `/var/opt/aa/bt-addr`.
+- No address at hand: keeping the phone connected over Bluetooth in iDrive (Mobile devices → the phone → Connect)
+  while Android Auto runs over USB does the same, it just has to be reconnected by hand.
+
 ### Menu entry missing
 
 - Check that one of A4A / A4A_REMOTE_APPS / REMOTE_HMI / TOUCH_COMMAND is coded.
@@ -1347,12 +1626,86 @@ daemon start also puts the factory geometry back. If CarPlay is
 still zoomed, post the log and the output of `/opt/sys/bin/LayerManagerControl get surface 1280` taken while CarPlay is
 on screen.
 
+### Text and icons too small, or the map looks zoomed out, or a wide panel looks soft
+
+Android Auto lays its UI out in dp. The phone renders the 720p canvas (1280x720) at `NBT_VID_DPI` and the panel then
+scales that picture; one number explains all three complaints:
+
+- **Text and icons too small or too big.** `NBT_VID_DPI` (default 140 at 720p, 152 on the MINI round panel, 88 at 480p,
+  210 at 1080p; `0` = the phone's own dpi). 160 is a stock Android density and close to the real dpi of the 8.8"
+  1280x480 panel (~155), which is why many testers settle there. Higher = bigger elements and less room: Android Auto
+  gets `480 x 160 / DPI` dp of height, 549 dp at 140 but 480 dp at 160, so from about 150 the rail runs out of height
+  and the microphone slides under the 4th app icon. `NBT_RAIL_HIDE=all` (or `clock,signal,battery`) gives the rail its
+  height back. How many rail icons Android Auto draws is the phone's choice: below 140 (tested at 130) it draws four.
+- **The map shows too much area / looks zoomed out.** The same setting: at 140 dp on a 1280x480 panel the map has more
+  dp to fill than on a phone, so it covers more ground. Raising the DPI makes everything, the map included, bigger.
+  The zoom inside Waze or Google Maps is the app's own setting and is nothing the head unit can set.
+- **A wide panel (1920x720 MGU and similar) looks soft.** That is resolution, not DPI: the phone renders 1280x720 and
+  the panel scales it up (1.5x on a 1920-wide panel), so it is soft by construction, and a higher DPI makes the UI
+  bigger rather than sharper. The sharper 1080p canvas (`NBT_VID_RES=3`) is an experiment: the phone only sends 1080p
+  over 5 GHz (the car's CarPlay hotspot is 2.4 GHz), and on a 2.67:1 panel (1920x720) a 1080p canvas shows its top 720
+  of 1080 rows - the bottom third is cut - because the phone ignores the video insets for its own layout.
+  `NBT_SCREEN=<w>x<h>` (else the size LayerManager reports) is how the daemon learns a non-standard panel.
+
+The log line at every start is `[SDR] main VideoConfig override: ... dpi=140 insets=(0,240,0,0)`; a build with the
+Display density page also prints `[SDR] DPI 160 from Settings (vid-dpi) (default 140)`.
+
+### Cluster map, media card or temperatures page goes away
+
+nbt-aad stepped back (an iDrive route, or another program on the cluster) or a higher tier took over. The log says
+which, one line per change:
+
+```sh
+grep -E 'cluster picture|stepping back|cluster is free|another program|\[Temps\]' /fs/usb0/nbt-aad.log
+```
+
+`another program draws on the cluster: window <id>` for a window that is not a program you installed: add the id to
+`NBT_KOMBI_IGNORE_WINDOWS` in `nbt-aad.env` and report it. Temperatures stuck at `--` with `0 answers` in the
+`[Temps]` line: the car does not answer those requests; send that line. Details: [docs/cluster-picture.md](docs/cluster-picture.md).
+
 ### Reporting a problem
 
 Send:
 - `nbt-aad.log` and `nbt-aad-app.log` from the USB stick (tick **Save logs to USB** first);
 - `/opt/sys/etc/nbt_version.txt`;
+- a screenshot if it shows the problem (see below);
 - what you did and what you saw, with times.
+
+### Screenshot of the display
+
+`nbt-aad --screenshot` writes a PNG of the whole centre display (iDrive, Android Auto and what NBT-AAD draws on top) to
+stdout. Run it from the laptop:
+
+```
+ssh <options> root@<hu-ip> "on -f /net/hu-omap/ /opt/aa/nbt-aad --screenshot" > shot.png
+```
+
+- `<options>` are the `ssh` options that worked for the install ([install.md](../install.md)). With NBTApps the daemon is
+  `/var/opt/nbtapp/apps/com.github.sq00ky.android-auto/nbt-aad`.
+- Windows: `>` keeps the picture intact in `cmd.exe` and PowerShell 7.4+. Windows PowerShell 5.1 (`powershell.exe`)
+  corrupts it; there use `cmd /c "ssh ... > shot.png"`.
+- No `ssh -t`, and not from the head unit's own shell: with a terminal as output the command refuses (exit 3).
+- One line goes to stderr, e.g. `screenshot ok 1280x480 ...`. Exit code 0 is success; otherwise the line names the step
+  that failed, and the exit code says which one - handy for a script:
+
+  | Code | Step | Meaning |
+  |---|---|---|
+  | `0` | - | the PNG is on stdout |
+  | `2` | usage | arguments after `--screenshot` |
+  | `3` | terminal | stdout is a terminal (`ssh -t`, or the head unit's own shell) |
+  | `10` | context | no screen context (permissions, `/dev/screen`) |
+  | `11` | displays | the context reports no display |
+  | `12` | size | the display's size is missing or over 4096x4096 |
+  | `13` | pixmap | the readback pixmap (format, usage, size) |
+  | `14` | buffer | the pixmap's buffer |
+  | `15` | read | reading the display (the errno is in the line) |
+  | `16` | layout | the buffer's stride, format or size does not match the display |
+  | `17` | write | writing the PNG to stdout (receiver gone, disk full) |
+  | `18` | memory | out of memory for the PNG rows |
+  | `19` | timeout | a libscreen call hung (10 s guard) |
+- **Privacy:** the map shows places and street names. Crop or black them out before you post a screenshot.
+- Not the HUD or the cluster. The picture is black while the favourite preview is up over Android Auto.
+- Older daemons don't know the option: they start normally instead and bring a running Android Auto to the front.
 
 ## Probe the cluster and HUD layout
 
@@ -1598,9 +1951,14 @@ nbt-aad logs the first 40 C10/C20 messages raw (`[Knob] ... (CCS protocol)`).
   from a gap: a duplicated message is skipped, a repeated "down" with no message lost in between is a move, and a
   finger it released itself (stuck for `NBT_TOUCH_IDLE_MS`, or missing from a message) is ignored while it is still
   reported, until the hardware sends its "up" or a new "down". Before, each of these reached the phone as an extra tap.
+- Touch messages carry a marker in record 3: data bytes `00 00 40 xx`. Some head units send other messages in the same
+  PDU: no marker (record 3 all zero), a slowly changing value in records 1-2, contact count 0. An F30 with a retrofitted
+  touch display sends one between almost every two touch messages; the F-series capture has one. The forwarder skips
+  them (`[TouchFwd] message without the touch marker ... skipped`, logged 3 times). Read as "no finger on the screen",
+  they released every touch right after its "down", so a drag reached the phone as a tap and maps could not be panned.
 
-Parser: `src/touch_frame.hpp`; test `tests/test_touch_frame.cpp` runs against real captures from both layouts
-(Supra pinch, F-series corner touches).
+Parser: `src/touch_frame.hpp`; test `tests/test_touch_frame.cpp` runs against real captures from three head units
+(Supra pinch, F-series corner touches, F30 retrofit drag).
 
 ### Controller messages (CCS35up, `tests/fixtures/controls_2026-10-22_e5.txt`)
 
@@ -1624,7 +1982,7 @@ Nothing in HmiMain3D is patched.
 |---|---|
 | `libNbtAad.so` | App code (`pluginAppInfo` entry point) |
 | `NbtAad.manifest` | Tells CAppManager what to load |
-| `NbtAad.xml` | Entry in Media/Radio (native state 20 = ST_Ent_Selection) after the Bluetooth audio row (focus 2270), opening the Start / Force Stop / Restart menu (raActions 21/22/23) with the **Settings** page (`hmiState` 14, the six checkboxes) and **About**, plus the one-press entry **Open Android Auto** right after it (raAction 2, see [Favourite key](#favourite-key)) |
+| `NbtAad.xml` | Entry in Media/Radio (native state 20 = ST_Ent_Selection) after the Bluetooth audio row (focus 2270), opening the Start / Force Stop / Restart menu (raActions 21/22/23) with the **Settings** page (`hmiState` 14: Connection / Audio / Screen & controls / Cluster & HUD / Diagnostics, `hmiState` 22-26, each row a page of its own) and **About**, plus the one-press entry **Open Android Auto** right after it (raAction 2, see [Favourite key](#favourite-key)) |
 | `NbtAad_Direct.xml` | Alternative: one-press entry that starts the daemon directly (raAction 2). Rename it to `NbtAad.xml` |
 | `NbtAad_Multimedia.xml` | Alternative: iDrive's own Multimedia placement rule |
 | `NbtAad_ALL_Texts.zip`, `NbtAad_ALL_Images.zip` | Text (6 languages) and icon DBs, regenerated by `python3 rhmiapp/make_db.py`. 55001 = 63x54 row icon, 55002 = 549x484 preview, 55010..55017 = connecting animation frames |
@@ -1681,6 +2039,28 @@ make rhmiapp    # only the iDrive app
 Host tests in `tests/` build with a Linux g++ (WSL is fine). `make check` builds and runs all of them, then
 `test_session_lifecycle` under ThreadSanitizer; `make -C tests run-test_pcm` runs one. Each test's sources are
 listed in `tests/Makefile`; binaries and logs go to `tests/build/`.
+
+To review every maneuver picture at the measured F30 HUD resolution, run `make -C tests hud-preview` on Linux.
+The ten SVG sheets under `tests/build/hud-arrows-{0,1}-{0..4}.svg` cover types 0..60, both rendering styles,
+both roundabout directions, exit angles and numbered rings. Stage 0 shows plain arrows; stages 1..4 exercise
+the near-view route, with each cell labelled when the driver falls back to an arrow. The renderer reads the
+production driver's serialized polygons and double-buffer switches; it does not reproduce the geometry itself.
+These are geometry previews, not photographs or a simulation of the cluster's fonts, colours or MOST timing.
+
+On an automatically measured 126x77 HUD, ordinary static drawings use a 53x53 box with one scale for both axes;
+Mapbox retains its original fitting bounds when its wings are narrowed. Near sharp turns and ramps have a longer shaft after the
+bend so their heads clear the incoming stem or main road. Near Mapbox U-turn bodies use concentric circular edges with one
+rounding step into the native grid, keeping their road, border and fill aligned. Near AA9–AA12 in both styles have
+clean curved boundaries without rounding teeth. Parametric U-turns retain their selected outside; only their inner
+edge is cleaned. Sharp-turn corners are rounded while their heads and straight endpoints stay fixed.
+Roundabouts share one far/near drawing with a fixed circle diameter;
+known exits have an 8px external shaft and the same Mapbox wing rules. Their inner circular edges have denser
+samples without adding drawing commands or moving the input, exit, number or circle. Unknown angles show three
+smooth circulation arrows with tangent heads and a plain entrance, without inventing an exit direction.
+Explicit canvas/glyph pins and other buffer profiles retain their own ramp geometry. Junction selection and timing are unchanged. The full drawing batch
+admits 64 commands (a complete Mapbox picture
+can require 55); the in-flight window remains eight. Passing host geometry/transport tests does not establish
+the readability of every maneuver or admission of a greater-than-32-command packet on a real head unit.
 
 | Test | Covers |
 |---|---|
@@ -1752,7 +2132,7 @@ listed in `tests/Makefile`; binaries and logs go to `tests/build/`.
     reports, over `media_ack.hpp`) + `aa_media_msgs.hpp` (media-channel messages);
   - cluster/HUD arrows: `kombi_nav` (+ `cluster/nav_msg.hpp`, `cluster/j29_graph.hpp`, `cluster/j29_graph_template.hpp`),
     `kombi_client`;
-  - other: `crash_handler`, `license_text.hpp`.
+  - other: `crash_handler`, `license_text.hpp`, `screenshot` (`nbt-aad --screenshot`, + `screenshot_png.hpp`).
 - `include/`: `a2i_client.h`, `dsi_controller.h`, `screen_video.h`.
 - `rhmiapp/`: the iDrive PluginApp. `plugin/`: the legacy HmiMain3D plugin.
 - `test_controls.cpp`: the controller monitor / wizard. `test_display.cpp`: a display test.
@@ -1864,3 +2244,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Experimental G30 cluster map
+
+See [G30 independent Android Auto map](src/cluster/video/README.md) for the native PiP implementation, source build and runtime integration contract. The player includes native process supervision. Both receivers use the same release. See the [cluster code map](src/cluster/README.md).
