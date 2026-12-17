@@ -79,6 +79,8 @@ SRC_test_favourite_preview :=
 SRC_test_favourite_strip   :=
 SRC_test_ccs_push          :=
 SRC_test_cds_parse         :=
+SRC_test_cp_handoff        :=
+SRC_test_mmr_restore       :=
 SRC_test_cds_tuner         :=
 SRC_test_ctl_wizard        :=
 SRC_test_hud6wa            := $(SRC_KOMBI_NAV)
@@ -285,6 +287,9 @@ $(OUT)/test_session_radio_tile: $(SESSION_DEPS) stub_cryptor.hpp radio_fixtures.
 $(OUT)/test_session_bye: $(SESSION_DEPS) stub_cryptor.hpp
 $(OUT)/test_session_control $(OUT)/test_session_fragments $(OUT)/test_session_lifecycle: $(SESSION_DEPS)
 $(OUT)/test_session_lifecycle.tsan: $(SESSION_DEPS)
+
+$(OUT)/test_cp_handoff: $(ROOT)/src/cp_handoff.hpp
+$(OUT)/test_mmr_restore: $(ROOT)/src/mmr_restore.hpp
 
 # Frames are not really encrypted in this one, so it can script the phone without a TLS handshake.
 $(OUT)/test_session_bye: CXXFLAGS += -include stub_cryptor.hpp
