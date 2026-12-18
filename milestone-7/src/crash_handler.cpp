@@ -13,6 +13,7 @@ volatile int g_crumb_stage = 0;
 volatile int g_crumb_channel = -1;
 volatile int g_crumb_msg = -1;
 void (*volatile g_fatal_hook)() = NULL;
+void (*volatile g_crash_log)(const char*, size_t) = NULL;
 
 namespace {
 
@@ -57,8 +58,10 @@ void fatalHandler(int sig) {
         }
     }
     buf[n++] = '\n';
-    ssize_t w = write(1, buf, n);
-    (void)w;
+    void (*log)(const char*, size_t) = g_crash_log;
+    g_crash_log = NULL;   // once
+    if (log) log(buf, n);
+    else { ssize_t w = write(1, buf, n); (void)w; }
     void (*hook)() = g_fatal_hook;
     if (hook) { g_fatal_hook = NULL; hook(); }   // once, even if the hook itself faults
     signal(sig, SIG_DFL);   // let the OS dump core / terminate as usual

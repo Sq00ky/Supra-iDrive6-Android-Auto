@@ -20,7 +20,9 @@
 // Off switch: touch /opt/aa/menu.disable (or remove /opt/aa/nbt-aad), then reboot.
 // Optional /opt/aa/menu.cfg lines: text=0x.. icon=0x.. focus=0x.. order=0x.. (resource handles / ids).
 // Optional /opt/aa/nbt-aad.env: one NAME=value per line for the daemon (without it the daemon's defaults apply).
-// Logs: /dev/shmem/nbt-aad-plugin.log (+ slog major 0x4e41), daemon output appends to /dev/shmem/nbt-aad.log.
+// Logs: /dev/shmem/nbt-aad-plugin.log (+ slog major 0x4e41). The daemon's stdout/stderr go to
+// /dev/shmem/nbt-aad-stdout.log (fresh per launch): loader errors and anything before the daemon's log starts; the
+// daemon then logs to /dev/shmem/nbt-aad.log itself (src/async_log.hpp).
 #include "plugin_abi.hpp"
 #include "hmi_services.hpp"
 #include "hmi_menu.hpp"
@@ -55,7 +57,7 @@ const char* const kDaemon     = "/opt/aa/nbt-aad";
 const char* const kDisable    = "/opt/aa/menu.disable";
 const char* const kMenuCfg    = "/opt/aa/menu.cfg";
 const char* const kDaemonEnv  = "/opt/aa/nbt-aad.env";
-const char* const kDaemonLog  = "/dev/shmem/nbt-aad.log";
+const char* const kDaemonLog  = "/dev/shmem/nbt-aad-stdout.log";   // = ramlog::kDaemonStdoutPath
 
 void plog(const char* fmt, ...) {
     char msg[384];
@@ -145,7 +147,7 @@ void launchDaemon() {
 
     char* argv[] = { const_cast<char*>(kDaemon), NULL };
     int in  = open("/dev/null", O_RDONLY);
-    int out = open(kDaemonLog, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    int out = open(kDaemonLog, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0666);
     if (in < 0 || out < 0) {
         plog("launch: cannot open /dev/null or %s (errno %d)", kDaemonLog, errno);
         if (in >= 0) close(in);
