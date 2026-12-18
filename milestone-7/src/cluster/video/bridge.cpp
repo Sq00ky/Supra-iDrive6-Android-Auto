@@ -221,7 +221,7 @@ static void* worker(void*) {
     bool guidance_capable = false;
     unsigned sent_guidance = 0;
     unsigned sent_state = ~0u;
-    uint32_t retry = 0;
+    ConnectThrottle retry;
     // Who has the picture (picture_priority.hpp), and the media card / temperatures state (this worker only).
     priority::Owner shown = priority::Map, logged_want = priority::Map;
     priority::Hold oem_hold, third_hold;
@@ -269,11 +269,10 @@ static void* worker(void*) {
         if (fd < 0) {
             // Old compressed packets must not survive decoder disconnection.
             queue.discard();
-            if (int32_t(millis() - retry) < 0) {
+            if (!retry.allow(millis())) {
                 usleep(20000);
                 continue;
             }
-            retry = millis() + 1000;
             fd = connect_decoder(guidance_capable);
             if (fd < 0) {
                 continue;
