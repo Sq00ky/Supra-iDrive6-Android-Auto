@@ -355,8 +355,8 @@ void Core::clear(const char* why) {
     forget();
 }
 
-void Core::yieldToFactory() {
-    if (has_shown_ || d_.sentAny()) log("YIELD (iDrive route active): stop writing, no cancel");
+void Core::yieldToFactory(const char* why) {
+    if (has_shown_ || d_.sentAny()) log("YIELD (%s): stop writing, no cancel", why);
     forget();
 }
 
@@ -364,9 +364,10 @@ void Core::yieldToFactory() {
 
 void FactoryRouteWatch::line(const char* s, double now) {
     if (!have_first_) { have_first_ = true; t_first_ = now; }
-    if (now - t_first_ < settle_) return;             // the log's backlog dump, not live events
+    if (!settled(now)) return;            // the log's backlog dump, not live events
     if (strstr(s, "RouteGuidanceStarted")) {
         active_ = true;
+        released_ = false;
         route_[0] = 0;
         return;
     }
@@ -384,6 +385,7 @@ void FactoryRouteWatch::line(const char* s, double now) {
         size_t n = strlen(route_);
         if (!strncmp(p, route_, n) && !(p[n] >= '0' && p[n] <= '9')) {
             active_ = false;
+            released_ = false;
             route_[0] = 0;
         }
     }
@@ -622,6 +624,8 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         c.logBatches = !shadow_;
         // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
         c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
+        c.farFrame = p.farFrame;
+        if (!shadow_) c.farLeave = farLeaveCalls(p);
         c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
         // Every 6WA profile shows the route's own departure (TYPE_DEPART at 0 m) as soon as a route starts: the factory
         // navigation draws its first turn then, so a route started while parked leaving the cluster dark reads as "the
@@ -986,8 +990,18 @@ void KombiNav::tick(double now) {
     }
     markShown(core_->shown() || core_->sentAny());
     picturePriorityTick(now);
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
-    if (yield_enabled_) startWatch(now);
+    const bool active = enabled_ || media_enabled_ || clock_enabled_;
+    if (active && yield_enabled_) startWatch(now);
+    if (terminal_) {
+        hudterm::FactoryRoute route = hudterm::kRouteUnknown;
+        if (active && yield_enabled_ && watch_pid_ > 0) {
+            pthread_mutex_lock(&watch_mu_);
+            route = watch_.state(now);
+            pthread_mutex_unlock(&watch_mu_);
+        }
+        terminal_->setFactoryRoute(route);
+    }
+    if (!active) return;
 
     NavMessages m;
     double last_msg;
@@ -1037,9 +1051,13 @@ void KombiNav::tick(double now) {
     if (m.has_status) prev_guidance_ = guidance;
     // The cluster's own transport sees the factory navigation drawing (the 6WA): never optional, and released only by
     // the navigation finishing, not by a new Android Auto route.
-    if (display_->factoryActive()) factory = true;
+    const char* yieldWhy = "iDrive route active";
+    if (!factory && display_->factoryActive()) {
+        factory = true;
+        yieldWhy = "factory navigation on the HUD";
+    }
     if (factory) {
-        core_->yieldToFactory();
+        core_->yieldToFactory(yieldWhy);
         markShown(false, true);
         return;
     }
