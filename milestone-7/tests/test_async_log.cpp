@@ -4,6 +4,7 @@
 // whole lines from many threads, the final copy when the USB setting reads off, and stop().
 #include "async_log.hpp"
 #include <assert.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -288,28 +289,58 @@ static void testOtherProcessRotated() {
 }
 
 // A rotation that cannot happen (here: the directory is read-only, so the rename fails) leaves the current file
-// where it is, drops what does not fit (counted), and the log carries on once rotation works again.
+// where it is and drops what does not fit (counted). The first failure warns once, on the console and the copy target
+// (the full RAM file cannot hold it); the first rotation that works opens the fresh file with what the streak cost,
+// and the next streak warns again.
 static void testRotationFails() {
     if (geteuid() == 0) return;   // root ignores the read-only directory
     clean();
+    const char* const console = "/tmp/nbt_alog_test/console.log";
     alog::Config c = baseConfig();
-    c.ram_max = 64;
+    c.ram_max = 200;
+    c.forced_path = kForced;
+    c.console_fd = open(console, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    assert(c.console_fd >= 0);
     assert(alog::start(c));
-    alog::write("0123456789012345678901234567890123456789\n", 41);
+    usleep(50 * 1000);   // copy target open (its "[Log] log file" line is in the RAM file now)
+    const long opened = fileSize(kRam);
+    assert(opened > 0 && opened < 150);
+    const std::string first = std::string((size_t)(189 - opened), 'a') + "\n";   // 190 of 200 bytes
+    alog::write(first.data(), first.size());
     usleep(50 * 1000);
     assert(chmod(kDir, 0555) == 0);
     alog::write("does not fit 0123456789012345678901234567\n", 42);
     usleep(50 * 1000);
     alog::write("still does not fit 012345678901234567890\n", 41);
+    usleep(100 * 1000);
+    assert(chmod(kDir, 0755) == 0);
+    assert(fileSize(kRam) == 190 && fileSize(kOld) < 0);   // never unlinked or renamed away
+    const char* const warn = "[Log] RAM log rotation failed (Permission denied): lines that don't fit are dropped";
+    assert(count(slurp(console), warn) == 1);   // once per streak, however many batches fail
+    assert(count(slurp(kForced), warn) == 1);
+    alog::write("fits after a rotation 012345678901234567\n", 41);
+    usleep(50 * 1000);
+    const std::string fresh = slurp(kRam);
+    const size_t nl = fresh.find('\n');
+    assert(fresh.find("[Log] RAM log rotation works again after ") == 0);
+    assert(fresh.find(" s: 2 line(s), 83 bytes dropped in that time\n") == nl - 44);
+    assert(fresh.substr(nl + 1) == "fits after a rotation 012345678901234567\n");
+    assert(fresh.find(warn) == std::string::npos);   // the console and the copy got it, so it is not repeated
+    // Second streak: warns again.
+    assert(chmod(kDir, 0555) == 0);
+    const std::string big = std::string(99, 'b') + "\n";
+    alog::write(big.data(), big.size());
     usleep(50 * 1000);
     assert(chmod(kDir, 0755) == 0);
-    assert(fileSize(kRam) == 41 && fileSize(kOld) < 0);   // never unlinked or renamed away
-    alog::write("fits after a rotation 012345678901234567\n", 41);
+    alog::write(big.data(), big.size());   // does not fit either: the rotation that works again
     alog::stop(2000);
+    close(c.console_fd);
+    assert(count(slurp(console), warn) == 2);
+    assert(count(slurp(kForced), warn) == 2);
+    assert(count(slurp(kForced), "1 line(s), 100 bytes dropped in that time") == 1);
     const alog::Stats st = alog::stats();
-    assert(st.ram_rotations == 1 && st.ram_discarded == 83);
-    assert(slurp(kOld) == "0123456789012345678901234567890123456789\n");
-    assert(slurp(kRam) == "fits after a rotation 012345678901234567\n");
+    assert(st.ram_rotations == 2 && st.ram_discarded == 183);
+    assert(slurp(kOld).find("fits after a rotation") != std::string::npos);
 }
 
 // fflush(stdout) (alog::flush): the calling thread's unfinished line is queued at once.
