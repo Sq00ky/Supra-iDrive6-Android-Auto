@@ -113,7 +113,7 @@ LANG_TEXTS = {
            13: "Connessione...", 14: "Apri Android Auto", 15: "Avvio automatico", 16: "Informazioni", 23: "Impostazioni", 24: "Android Auto via USB", 25: "Usa il GPS del telefono", 26: "Usa la rete Wi-Fi Direct (password propria)", 27: "Usa l'audio nativo invece del Bluetooth", 28: "Ripristina comandi multimediali nativi (beta)", 29: "Installa regole PF", 30: "Verifica regole PF", 31: "Disinstalla regole PF", 32: "Scrittura regole...", 33: "Regole scritte correttamente", 34: "Regole attive", 35: "Verifica regole...", 36: "Regole presenti", 37: "Regole presenti, non attive", 38: "Regole assenti", 39: "Rimozione regole...", 40: "Regole rimosse correttamente", 41: "Filtro disattivato, come prima", 42: "Fatto, non attivo - vedi log", 43: "Errore - vedi log", 44: "Compatibilita CarPlay"},
     "pt": { 100011: "Estilo do cartão", 100012: "Cartão de mídia sem rota", 100013: "Minimalista", 100014: "Capa quadrada", 100009: "Painel do quadrante", 100010: "Dia e hora sem música", 57: "Mostrar o rádio do iDrive no Android Auto", 54: "Reiniciar o iDrive", 55: "Prima outra vez para reiniciar o iDrive", 56: "A reiniciar o iDrive...", 53: "Desativar fonte de áudio de entretenimento", 52: "Instruções de navegação misturadas na música", 51: "Gesto de dois dedos: silenciar", 49: "Titulo da musica no painel", 340: "Sem Wi-Fi utilizavel no carro: use USB", 341: "Wi-Fi Direct indisponivel: defina o SSID", 339: "A aguardar dispositivo Bluetooth", 335: "A aguardar o telefone por Wi-Fi Direct", 336: "Sem Bluetooth: apague o telefone no carro e emparelhe", 337: "Telefone sem Wi-Fi: apague-o no carro e emparelhe", 338: "O carro recusa o telefone: coding-requirements.md (GitHub)", 48: "Avisos pela radio (BT, beta)", 22: "Mostrar avisos do iDrive", 21: "Mostrar navegacao no painel/HUD", 47: "Desativar registo (teste de desempenho)", 45: "Versao", 46: "Indicacoes a qualquer distancia", 20: "Mostrar mudancas de modo de conducao", 19: "A tecla MENU abre o iDrive", 2: "Android Auto: A ligar...", 18: "Guardar registos em USB", 10: "Iniciar Android Auto", 11: "Forcar paragem", 12: "Reiniciar",
            13: "A ligar...", 14: "Abrir Android Auto", 15: "Iniciar automaticamente", 16: "Sobre", 23: "Definicoes", 24: "Android Auto por USB", 25: "Usar o GPS do telefone", 26: "Usar a rede Wi-Fi Direct (palavra-passe propria)", 27: "Usar audio nativo em vez de Bluetooth", 28: "Restaurar controlos multimedia nativos (beta)", 29: "Instalar regras PF", 30: "Verificar regras PF", 31: "Desinstalar regras PF", 32: "A escrever regras...", 33: "Regras escritas com sucesso", 34: "Regras ativas", 35: "A verificar regras...", 36: "Regras instaladas", 37: "Regras instaladas, nao ativas", 38: "Regras nao instaladas", 39: "A remover regras...", 40: "Regras removidas com sucesso", 41: "Filtro desligado, como antes", 42: "Feito, nao ativo - ver registo", 43: "Falhou - ver registo", 44: "Compatibilidade CarPlay"},
-    "pl": { 100011: "Styl karty multimediów", 100012: "Karta multimediów bez trasy", 100013: "Minimalny", 100014: "Kwadratowa okładka", 100009: "Panel w zegarach", 100010: "Dzień i godzina bez muzyki", 57: "Pokaż radio iDrive w Android Auto", 54: "Uruchom ponownie iDrive", 55: "Nacisnij ponownie, aby uruchomic iDrive", 56: "Ponowne uruchamianie iDrive...", 321: "Łączenie z telefonem...", 322: "Połączono", 323: "Czekam na telefon", 324: "Android Auto: brak Wi-Fi Direct, użyj USB", 325: "Android Auto: brak sieci CarPlay, używam Wi-Fi Direct", 326: "Czekam na telefon w sieci CarPlay Wi-Fi", 327: "Brak CarPlay: włącz Wi-Fi Direct", 328: "Brak CarPlay i Wi-Fi Direct: użyj USB", 329: "Połączono przez Wi-Fi", 330: "Połączono przez USB", 331: "Łączenie z telefonem...", 332: "Czekam na telefon przez USB", 333: "Czekam: CarPlay Wi-Fi", 334: "Brak CarPlay: włącz Wi-Fi Direct", 400: "Profile HUD", 404: "Seria G/Supra", 405: "Seria F (6WA)", 406: "6WB (brak sterownika)", 407: "Rozszerzony zestaw znaków w HUD", 408: "Seria F (6WA-F15)", 53: "Wyłącz źródło dźwięku Rozrywka", 52: "Komunikaty nawigacji miksowane z muzyką", 51: "Gest dwoma palcami: wycisz", 49: "Tytuł utworu na zegarach", 340: "Brak użytecznego Wi-Fi w aucie: użyj USB", 341: "Wi-Fi Direct nieużywalne: ustaw SSID ręcznie", 339: "Czekam na urządzenie Bluetooth", 335: "Czekam na telefon przez Wi-Fi Direct", 336: "Brak Bluetooth: usuń telefon w aucie i sparuj ponownie", 337: "Telefon nie w Wi-Fi: usuń go w aucie, sparuj ponownie", 338: "Auto odrzuca telefon: coding-requirements.md (GitHub)", 48: "Komunikaty głosowe przez radio (BT, beta)", 22: "Pokazuj ostrzeżenia iDrive", 21: "Pokazuj nawigację na zegarach/HUD", 47: "Wyłącz zapis logów (test wydajności)", 45: "Wersja", 46: "Pokazuj wskazówki niezależnie od odległości", 20: "Pokazuj zmiany trybu jazdy", 19: "Przycisk MENU otwiera iDrive", 2: "Android Auto: Łączenie...", 18: "Zapisuj logi na USB", 10: "Uruchom Android Auto", 11: "Wymuś zatrzymanie", 12: "Uruchom ponownie", 1: "Android Auto",
+    "pl": { 100011: "Styl karty multimediów", 100012: "Karta multimediów bez trasy", 100013: "Minimalny", 100014: "Kwadratowa okładka", 100009: "Panel w zegarach", 100010: "Dzień i godzina bez muzyki", 57: "Pokaż radio iDrive w Android Auto", 54: "Uruchom ponownie iDrive", 55: "Naciśnij ponownie, aby uruchomić iDrive", 56: "Ponowne uruchamianie iDrive...", 321: "Łączenie z telefonem...", 322: "Połączono", 323: "Czekam na telefon", 324: "Android Auto: brak Wi-Fi Direct, użyj USB", 325: "Android Auto: brak sieci CarPlay, używam Wi-Fi Direct", 326: "Czekam na telefon w sieci CarPlay Wi-Fi", 327: "Brak CarPlay: włącz Wi-Fi Direct", 328: "Brak CarPlay i Wi-Fi Direct: użyj USB", 329: "Połączono przez Wi-Fi", 330: "Połączono przez USB", 331: "Łączenie z telefonem...", 332: "Czekam na telefon przez USB", 333: "Czekam: CarPlay Wi-Fi", 334: "Brak CarPlay: włącz Wi-Fi Direct", 400: "Profile HUD", 404: "Seria G/Supra", 405: "Seria F (6WA)", 406: "6WB (brak sterownika)", 407: "Rozszerzony zestaw znaków w HUD", 408: "Seria F (6WA-F15)", 409: "Seria F (6WA-F30)", 53: "Wyłącz źródło dźwięku Rozrywka", 52: "Komunikaty nawigacji miksowane z muzyką", 51: "Gest dwoma palcami: wycisz", 49: "Tytuł utworu na zegarach", 340: "Wi-Fi w aucie niedostępne. Użyj USB", 341: "Wi-Fi Direct niedostępne. Ustaw SSID ręcznie", 339: "Czekam na urządzenie Bluetooth", 335: "Czekam na telefon przez Wi-Fi Direct", 336: "Brak Bluetooth: usuń telefon w aucie i sparuj ponownie", 337: "Telefon poza siecią Wi-Fi. Usuń go w iDrive i sparuj ponownie", 338: "Auto odrzuca telefon: coding-requirements.md (GitHub)", 48: "Komunikaty głosowe przez radio (BT, beta)", 22: "Pokazuj ostrzeżenia iDrive", 21: "Pokazuj nawigację na zegarach/HUD", 47: "Wyłącz zapis logów (test wydajności)", 45: "Wersja", 46: "Pokazuj wskazówki niezależnie od odległości", 20: "Pokazuj zmiany trybu jazdy", 19: "Przycisk MENU otwiera iDrive", 2: "Android Auto: Łączenie...", 18: "Zapisuj logi na USB", 10: "Uruchom Android Auto", 11: "Wymuś zatrzymanie", 12: "Uruchom ponownie", 1: "Android Auto",
            13: "Łączenie...", 14: "Otwórz Android Auto", 15: "Uruchamiaj automatycznie", 16: "Informacje", 23: "Ustawienia", 24: "Android Auto przez USB", 25: "Używaj GPS telefonu", 26: "Używaj sieci Wi-Fi Direct (własne hasło)", 27: "Używaj natywnego audio zamiast Bluetooth", 28: "Przywróć natywne sterowanie multimediami (beta)", 29: "Zainstaluj reguły PF", 30: "Sprawdź reguły PF", 31: "Odinstaluj reguły PF", 32: "Zapisywanie reguł...", 33: "Reguły zapisane pomyślnie", 34: "Reguły aktywne", 35: "Sprawdzanie reguł...", 36: "Reguły zainstalowane", 37: "Reguły zainstalowane, ale nieaktywne", 38: "Brak zainstalowanych reguł", 39: "Usuwanie reguł...", 40: "Reguły usunięte pomyślnie", 41: "Filtr pakietów wyłączony, jak wcześniej", 42: "Gotowe, reguły nieaktywne - sprawdź log", 43: "Błąd - sprawdź log", 44: "Zgodność z CarPlay",
            17: "NBT-AAD: natywne, bezprzewodowe Android Auto dla NBT Evo.\\nAutor: nanaisu.\\nWspółtwórcy: @houssems, @tom-pryor, @dn00, @sabifa,\\n@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY, @ryseek.\\ngithub.com/Sq00ky/Supra-iDrive6-Android-Auto\\nBezpłatne. Jeśli za to zapłaciłeś, zostałeś oszukany."},
 "hu": { 100011: "Médiakártya stílusa", 100012: "Médiakártya útvonal nélkül", 100013: "Minimális", 100014: "Négyzetes borító", 100009: "Műszerfal panel", 100010: "Nap és idő, ha nincs zene", 54: "iDrive újraindítása", 55: "Nyomd meg újra az iDrive újraindításához", 56: "iDrive újraindítása...", 
@@ -279,9 +279,9 @@ LANG_TEXTS = {
 # Settings submenus (rhmiapp-107): the five page rows / titles, and the media card box that names the cluster map
 # profile it needs. ASCII only, like the overrides above. Order: de, es, fr, it, pt, ru, pl, hu, tr.
 SUBMENU_TEXTS = {
-    100015: ("Verbindung", "Conexion", "Connexion", "Connessione", "Ligacao", "Подключение", "Polaczenie",
+    100015: ("Verbindung", "Conexion", "Connexion", "Connessione", "Ligacao", "Подключение", "Połączenie",
              "Kapcsolat", "Baglanti"),
-    100016: ("Audio", "Audio", "Audio", "Audio", "Audio", "Звук", "Dzwiek", "Hang", "Ses"),
+    100016: ("Audio", "Audio", "Audio", "Audio", "Audio", "Звук", "Dźwięk", "Hang", "Ses"),
     100017: ("Display & Bedienung", "Pantalla y controles", "Ecran et commandes", "Schermo e comandi",
              "Ecra e controlos", "Экран и управление", "Ekran i sterowanie", "Kijelzo es vezerles",
              "Ekran ve kontroller"),
@@ -298,18 +298,18 @@ for _i, _lang in enumerate(SUBMENU_LANGS):
 # distance, off). Same order and ASCII rule as SUBMENU_TEXTS.
 NAV_APPROACH_TEXTS = {
     100020: ("Abbiegehinweise anzeigen", "Mostrar indicaciones", "Afficher les directions", "Mostra indicazioni",
-             "Mostrar indicacoes", "Показ подсказок", "Pokazuj wskazowki", "Navigacios utasitasok",
+             "Mostrar indicacoes", "Показ подсказок", "Pokazuj wskazówki", "Navigacios utasitasok",
              "Yonlendirmeleri goster"),
     100021: ("Wie iDrive-Navigation (Standard)", "Como navegacion iDrive (estandar)", "Comme la nav. iDrive (par defaut)",
              "Come navigazione iDrive (default)", "Como a navegacao iDrive (padrao)", "Как в навигации iDrive (по умолч.)",
-             "Jak nawigacja iDrive (domyslnie)", "Mint az iDrive navigacio (alap)", "iDrive navigasyonu gibi (varsayilan)"),
+             "Jak w nawigacji iDrive (domyślnie)", "Mint az iDrive navigacio (alap)", "iDrive navigasyonu gibi (varsayilan)"),
     100022: ("Kurz vor dem Abbiegen", "Poco antes del giro", "Peu avant le virage", "Poco prima della svolta",
-             "Pouco antes da curva", "Незадолго до поворота", "Krotko przed skretem", "Rovid idovel a kanyar elott",
+             "Pouco antes da curva", "Незадолго до поворота", "Krótko przed skrętem", "Rovid idovel a kanyar elott",
              "Donusten kisa sure once"),
     100023: ("Auf der letzten Meile", "En la ultima milla", "Dans le dernier mile", "Nell'ultimo miglio",
              "Na ultima milha", "На последней миле", "Na ostatniej mili", "Az utolso merfoldon", "Son milde"),
     100024: ("Ohne Entfernungslimit", "A cualquier distancia", "A toute distance", "A qualsiasi distanza",
-             "A qualquer distancia", "На любом расстоянии", "Niezaleznie od odleglosci", "Tavolsagtol fuggetlenul",
+             "A qualquer distancia", "На любом расстоянии", "Niezależnie od odległości", "Tavolsagtol fuggetlenul",
              "Her mesafede"),
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
@@ -318,13 +318,13 @@ for _i, _lang in enumerate(SUBMENU_LANGS):
 # Display density page (state 28): its title and the reset row (the step rows are numbers). Same order as SUBMENU_TEXTS.
 DPI_TEXTS = {
     100025: ("Anzeigedichte (DPI)", "Densidad de pantalla (DPI)", "Densite d'affichage (DPI)", "Densita schermo (DPI)",
-             "Densidade de ecra (DPI)", "Плотность экрана (DPI)", "Gestosc ekranu (DPI)", "Kepernyo suruseg (DPI)",
+             "Densidade de ecra (DPI)", "Плотность экрана (DPI)", "Gęstość ekranu (DPI)", "Kepernyo suruseg (DPI)",
              "Ekran yogunlugu (DPI)"),
     100030: ("Auf Standard zuruecksetzen", "Restablecer valor predeterminado", "Valeur par defaut", "Ripristina predefinito",
-             "Repor predefinicao", "Сбросить по умолчанию", "Przywroc domyslne", "Alapertek visszaallitasa",
+             "Repor predefinicao", "Сбросить по умолчанию", "Przywróć domyślne", "Alapertek visszaallitasa",
              "Varsayilana sifirla"),
     100031: ("Wert eingeben", "Introducir un valor", "Saisir une valeur", "Inserisci un valore", "Introduzir um valor",
-             "Ввести значение", "Wpisz wartosc", "Ertek megadasa", "Deger girin"),
+             "Ввести значение", "Wpisz wartość", "Ertek megadasa", "Deger girin"),
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in DPI_TEXTS.items():
@@ -335,21 +335,21 @@ KEYS_TEXTS = {
     100034: ("Controller-Tasten", "Botones del controlador", "Touches du controleur", "Tasti del controller",
              "Botoes do comando", "Кнопки контроллера", "Przyciski kontrolera", "Kontroller gombjai", "Kumanda tuslari"),
     100035: ("Standardbelegung", "Distribucion estandar", "Disposition standard", "Disposizione standard",
-             "Disposicao padrao", "Стандартная раскладка", "Uklad standardowy", "Alap kiosztas", "Standart duzen"),
+             "Disposicao padrao", "Стандартная раскладка", "Układ standardowy", "Alap kiosztas", "Standart duzen"),
     100036: ("ID4-Belegung", "Distribucion ID4", "Disposition ID4", "Disposizione ID4", "Disposicao ID4",
-             "Раскладка ID4", "Uklad ID4", "ID4 kiosztas", "ID4 duzeni"),
-    100037: ("Anruf", "Llamada", "Appel", "Chiamata", "Chamada", "Звонок", "Polaczenie", "Hivas", "Arama"),
+             "Раскладка ID4", "Układ ID4", "ID4 kiosztas", "ID4 duzeni"),
+    100037: ("Anruf", "Llamada", "Appel", "Chiamata", "Chamada", "Звонок", "Połączenie", "Hivas", "Arama"),
     100038: ("Medien", "Multimedia", "Media", "Media", "Midia", "Медиа", "Multimedia", "Media", "Medya"),
     100039: ("Navigation", "Navegacion", "Navigation", "Navigazione", "Navegacao", "Навигация", "Nawigacja",
              "Navigacio", "Navigasyon"),
     100040: ("Wiedergabe / Pause", "Reproducir / Pausa", "Lecture / Pause", "Riproduci / Pausa", "Reproduzir / Pausa",
-             "Воспроизведение / пауза", "Odtwarzaj / Pauza", "Lejatszas / Szunet", "Oynat / Duraklat"),
+             "Воспроизведение / пауза", "Odtwarzanie / pauza", "Lejatszas / Szunet", "Oynat / Duraklat"),
     100041: ("Naechster Titel", "Pista siguiente", "Piste suivante", "Brano successivo", "Faixa seguinte",
-             "Следующий трек", "Nastepny utwor", "Kovetkezo szam", "Sonraki parca"),
+             "Следующий трек", "Następny utwór", "Kovetkezo szam", "Sonraki parca"),
     100042: ("Vorheriger Titel", "Pista anterior", "Piste precedente", "Brano precedente", "Faixa anterior",
-             "Предыдущий трек", "Poprzedni utwor", "Elozo szam", "Onceki parca"),
+             "Предыдущий трек", "Poprzedni utwór", "Elozo szam", "Onceki parca"),
     100043: ("Sprachassistent", "Asistente de voz", "Assistant vocal", "Assistente vocale", "Assistente de voz",
-             "Голосовой ассистент", "Asystent glosowy", "Hangasszisztens", "Sesli asistan"),
+             "Голосовой ассистент", "Asystent głosowy", "Hangasszisztens", "Sesli asistan"),
     100044: ("Nur iDrive, nicht Android Auto", "Solo iDrive, no Android Auto", "iDrive seul, pas Android Auto",
              "Solo iDrive, non Android Auto", "So iDrive, nao Android Auto", "Только iDrive, не Android Auto",
              "Tylko iDrive, nie Android Auto", "Csak iDrive, nem Android Auto", "Sadece iDrive, Android Auto degil"),
@@ -359,12 +359,12 @@ KEYS_TEXTS = {
              "Premi il tasto del controller che vuoi usare.\\nNota: iDrive apre prima la schermata di quel tasto, poi torna questo menu.\\nBACK o MENU: annulla",
              "Prima o botao do comando que pretende.\\nNota: o iDrive abre primeiro o ecra desse botao e depois este menu volta.\\nBACK ou MENU: cancelar",
              "Нажмите нужную кнопку контроллера.\\nВнимание: iDrive сначала откроет экран этой кнопки, затем вернётся это меню.\\nBACK или MENU: отмена",
-             "Nacisnij wybrany przycisk kontrolera.\\nUwaga: iDrive najpierw otworzy ekran tego przycisku, potem wroci to menu.\\nBACK lub MENU: anuluj",
+             "Naciśnij wybrany przycisk kontrolera.\\niDrive najpierw otworzy ekran przypisany do przycisku, a potem wróci do tego menu.\\nBACK lub MENU: anuluj",
              "Nyomja meg a kivant kontroller gombot.\\nMegjegyzes: az iDrive eloszor a gomb sajat kepernyojet nyitja meg, utana visszater ez a menu.\\nBACK vagy MENU: megse",
              "Istediginiz kumanda tusuna basin.\\nNot: iDrive once o tusun kendi ekranini acar, sonra bu menu geri gelir.\\nBACK veya MENU: iptal"),
     100046: ("Gespeichert.\\nBACK: zurueck zur Liste", "Guardado.\\nBACK: volver a la lista", "Enregistre.\\nBACK : retour a la liste",
              "Salvato.\\nBACK: torna all'elenco", "Guardado.\\nBACK: voltar a lista", "Сохранено.\\nBACK: назад к списку",
-             "Zapisano.\\nBACK: powrot do listy", "Mentve.\\nBACK: vissza a listahoz", "Kaydedildi.\\nBACK: listeye don"),
+             "Zapisano.\\nBACK: powrót do listy", "Mentve.\\nBACK: vissza a listahoz", "Kaydedildi.\\nBACK: listeye don"),
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in KEYS_TEXTS.items():
@@ -375,10 +375,10 @@ TEMPS_TEXTS = {   # SUBMENU_LANGS order: de, es-ES, fr-FR, it, pt, ru, pl, hu, t
              "Temperatury zamiast mapy", "Homersekletek terkep helyett", "Harita yerine sicakliklar"),
     100048: ("Temperaturen in Fahrenheit", "Temperaturas en Fahrenheit", "Temperatures en Fahrenheit",
              "Temperature in Fahrenheit", "Temperaturas em Fahrenheit", "Температуры в Фаренгейтах",
-             "Temperatury w Fahrenheitach", "Homerseklet Fahrenheitben", "Sicakliklar Fahrenheit olarak"),
+             "Temperatury w °F", "Homerseklet Fahrenheitben", "Sicakliklar Fahrenheit olarak"),
     100049: ("Medienkarte vor Navigation", "Multimedia antes que navegacion", "Carte media avant la navigation",
              "Scheda media prima del navigatore", "Cartao de midia antes da navegacao", "Медиакарточка важнее навигации",
-             "Karta multimediow przed nawigacja", "Mediakartya a navigacio elott", "Medya karti navigasyondan once"),
+             "Karta multimediów przed nawigacją", "Mediakartya a navigacio elott", "Medya karti navigasyondan once"),
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in TEMPS_TEXTS.items():
@@ -389,11 +389,34 @@ MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "it": "Scheda media senza percorso (serve un profilo mappa)",
               "pt": "Cartao de midia sem rota (requer perfil de mapa)",
               "ru": "Медиакарточка без маршрута (нужен профиль карты)",
-              "pl": "Karta multimediow bez trasy (wymaga profilu mapy)",
+              "pl": "Karta multimediów bez trasy (wymaga profilu mapy)",
               "hu": "Mediakartya utvonal nelkul (kartenprofil szukseges)",
               "tr": "Rota yokken medya karti (harita profili gerekir)"}
 for _lang, _text in MEDIA_CARD.items():
     LANG_TEXTS[_lang][100012] = _text
+LANG_TEXTS["pl"].update({
+    342: "Auto odrzuciło połączenie. Włącz dźwięk Bluetooth w telefonie (Audio)",
+    100001: "Rolls-Royce IC High HUD",
+    100002: "BMW serii F – HUD 6WB",
+    100003: "BMW serii F – HUD 6WB (układ NBT)",
+    100004: "Profil mapy na zegarach",
+    100005: "Wyłączony",
+    100006: "Automatyczny",
+})
+# Manufacturer page, automatic choice and favourites visibility.
+TEXTS.update({100050: "Car manufacturer", 100051: "Auto", 100052: "Disable Favorites Bar"})
+for lang, labels in {
+    "de": ("Fahrzeughersteller", "Automatisch", "Favoritenleiste ausblenden"),
+    "es-ES": ("Fabricante del vehículo", "Automático", "Ocultar barra de favoritos"),
+    "fr-FR": ("Constructeur automobile", "Automatique", "Masquer la barre des favoris"),
+    "it": ("Costruttore del veicolo", "Automatico", "Nascondi barra dei preferiti"),
+    "pt": ("Fabricante do veículo", "Automático", "Ocultar barra de favoritos"),
+    "ru": ("Производитель автомобиля", "Автоматически", "Скрыть панель избранного"),
+    "pl": ("Producent samochodu", "Automatycznie", "Wyłącz pasek ulubionych"),
+    "hu": ("Autógyártó", "Automatikus", "Kedvencek sávjának elrejtése"),
+    "tr": ("Araç üreticisi", "Otomatik", "Favoriler çubuğunu gizle"),
+}.items():
+    LANG_TEXTS[lang].update(dict(zip((100050, 100051, 100052), labels)))
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:

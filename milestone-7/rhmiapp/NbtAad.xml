@@ -172,6 +172,9 @@
 
       <!-- rhmiapp-96: live nbt-aad status on the Settings page, and the car manufacturer choice. -->
       <raDataModel id="430" modelType="Richtext"/>
+      <textIdModel id="442" textId="100050"><synonyms/></textIdModel>
+      <textIdModel id="443" textId="100051"><synonyms/></textIdModel>
+      <textIdModel id="444" textId="100052"><synonyms/></textIdModel>
       <raBoolModel id="450"/>
       <raBoolModel id="451"/>
       <raBoolModel id="452"/>
@@ -502,10 +505,10 @@
       </hmiState>
 
       <!-- Car manufacturer: reached from Connection (state 22); BACK returns there. -->
-      <hmiState id="18" parentId="22" text="Car manufacturer">
+      <hmiState id="18" parentId="22" text="Car manufacturer" textModel="442">
         <properties><property id="24" value="3"/></properties>
         <components>
-          <radiobutton action="421" id="462" model="450" text="Auto"/>
+          <radiobutton action="421" id="462" model="450" text="Auto" textModel="443"/>
           <radiobutton action="422" id="463" model="451" text="BMW"/>
           <radiobutton action="423" id="464" model="452" text="Toyota"/>
           <radiobutton action="424" id="465" model="453" text="MINI"/>
@@ -561,7 +564,7 @@
           <checkbox action="87" id="90" model="88" text="Use Phone GPS" textModel="89"/>
           <checkbox action="159" id="162" model="160" text="CarPlay compatibility" textModel="161"/>
           <!-- A page of its own: hmiAction 420 -> state 18. -->
-          <button action="420" id="461" text="Car manufacturer"/>
+          <button action="420" id="461" model="442" text="Car manufacturer"/>
         </components>
       </hmiState>
       <hmiState id="23" parentId="14" text="Audio" textModel="1601">
@@ -580,7 +583,7 @@
         <components>
           <checkbox action="27" id="68" model="42" text="MENU key opens iDrive" textModel="43"/>
           <checkbox action="474" id="477" model="475" text="Switch 2 Finger Gesture to Mute" textModel="476"/>
-          <checkbox action="248" id="249" model="250" text="Disable Favorites Bar"/>
+          <checkbox action="248" id="249" model="250" text="Disable Favorites Bar" textModel="444"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
           <button action="1630" id="1631" model="1632" text="Display density (DPI)"/>
