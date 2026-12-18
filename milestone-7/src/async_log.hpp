@@ -58,6 +58,9 @@ struct Config {
     Config();
 };
 
+// main.cpp claims the single-instance control port before this, so a second start from the iDrive menu never opens
+// the running daemon's log. Two writers on one RAM log (NBT_CTL=0, a restart during the old one's teardown, children
+// on fd 1) are still safe: the size comes from the file, and a rotation renames only the file that is still current.
 bool start(const Config& cfg);   // false: the RAM log could not be created (printf then goes to stdout as before)
 bool active();
 
@@ -67,15 +70,22 @@ int vprintf(const char* fmt, va_list ap);
 
 // The daemon is quitting: copy everything to the stick and fsync now (returns at once; the copier does it).
 void urgentFlush();
+// fflush(stdout) from the daemon: the calling thread's unfinished line goes into the queue now.
+void flush();
 // Final drain: RAM log written, USB copied and fsync'd, threads stopped; at most max_ms. Later printf goes to fd 1.
 void stop(uint32_t max_ms);
 
-// Fatal signal (async-signal-safe, best effort): the queued bytes, then last (the crash report), go to the RAM log
-// (and the console); then the copier's backlog, report included, goes to the stick and is fsync'd.
+// Fatal signal (async-signal-safe, best effort): the queued bytes, the crashing thread's unfinished line, then last
+// (the crash report), go to the RAM log (and the console); then the copier's backlog, report included, goes to the
+// stick and is fsync'd. The report is never dropped: with NBT_RAM_LOG=0 and no copy it still goes to the RAM log
+// file (queued lines do not), and before start() or after stop() it goes to fd 1.
 void crashDrain(const char* last, size_t n);
 
 struct Stats {
-    uint64_t lines_dropped, bytes_dropped, ram_bytes, usb_bytes, usb_skipped;
+    uint64_t lines_dropped, bytes_dropped;
+    uint64_t ram_bytes;       // written to the RAM log
+    uint64_t ram_discarded;   // not written: NBT_RAM_LOG=0 without a copy open, or a rotation that failed
+    uint64_t usb_bytes, usb_skipped;   // usb_skipped: bytes the copier was too far behind to copy
     uint32_t ram_rotations, usb_fsyncs;
 };
 Stats stats();

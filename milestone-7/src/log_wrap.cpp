@@ -97,7 +97,11 @@ void __wrap_perror(const char* s) {
     alog::write("\n", 1);
 }
 
-// The log queue needs no flush. Anything that reached the stdio buffer some other way (a putc macro, say) goes to
+// fflush(stdout/stderr) pushes the calling thread's unfinished line into the queue (a "waiting... " prompt before a
+// long block is seen at once). Anything that reached the stdio buffer some other way (a putc macro, say) goes to
 // fd 1, which is the RAM log, so the real flush is cheap and kept.
-int __wrap_fflush(FILE* f) { return __real_fflush(f); }
+int __wrap_fflush(FILE* f) {
+    if ((f == stdout || f == stderr || f == NULL) && alog::active()) alog::flush();
+    return __real_fflush(f);
+}
 } // extern "C"

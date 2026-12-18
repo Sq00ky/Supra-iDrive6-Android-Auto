@@ -150,10 +150,12 @@ void addFile(int rfd, uint64_t off) {   // g_mx held; off: where the copier star
     RFile f;
     f.fd = rfd; f.gen = ++g_gen; f.off = off;
     if (g_nfiles == kMaxFiles) {   // only when the copier holds the oldest: drop the one after it
+        struct stat st;            // what the copier had not copied from it is lost on USB (bytes, like below)
+        if (g_target_fd >= 0 && fstat(g_files[1].fd, &st) == 0 && (uint64_t)st.st_size > g_files[1].off)
+            g_stats.usb_skipped += (uint64_t)st.st_size - g_files[1].off;
         close(g_files[1].fd);
         for (int i = 1; i + 1 < g_nfiles; ++i) g_files[i] = g_files[i + 1];
         --g_nfiles;
-        ++g_stats.usb_skipped;
     }
     g_files[g_nfiles++] = f;
     // Keep two (current + old) unless the copier is reading the oldest; with no USB target it never is.
@@ -169,20 +171,49 @@ void addFile(int rfd, uint64_t off) {   // g_mx held; off: where the copier star
     }
 }
 
-void rotate() {
-    unlink(g_old_path);
-    rename(g_cfg.ram_path, g_old_path);
-    int fd = openRam(g_cfg.ram_path, true);
-    if (fd < 0) return;   // keep appending to the renamed file
+long fdSize(int fd) {
+    struct stat st;
+    return fstat(fd, &st) == 0 ? (long)st.st_size : -1;
+}
+
+// The RAM log is shared: a second nbt-aad (NBT_CTL=0, or a restart while the old one is still in its teardown) and
+// children started with fd 1 (system()) append to the same file. So the size comes from the file, not from a count of
+// our own bytes, and a rotation only renames the file if it is still the one at ram_path; if another process rotated
+// first, this one just opens the new file. rename() replaces nbt-aad.old.log in one step, and never touches the
+// file we write to unless it moves it away; if the fresh file cannot be created, it is moved back. false: no new
+// file (keep appending to the current one).
+bool rotate() {
+    struct stat cur, at_path;
+    const bool ours = fstat(g_ram_fd, &cur) == 0 && stat(g_cfg.ram_path, &at_path) == 0 &&
+                      cur.st_ino == at_path.st_ino && cur.st_dev == at_path.st_dev;
+    if (ours && rename(g_cfg.ram_path, g_old_path) != 0) return false;
+    int fd = openRam(g_cfg.ram_path, false);   // no truncation: another process may already have written to it
+    if (fd < 0) {
+        if (ours) rename(g_old_path, g_cfg.ram_path);
+        return false;
+    }
     int rfd = open(g_cfg.ram_path, O_RDONLY);
     if (g_cfg.dup_stdio) { dup2(fd, 1); dup2(fd, 2); }
     close(g_ram_fd);
     g_ram_fd = fd;
-    g_ram_used = 0;
+    const long sz = fdSize(fd);
+    g_ram_used = sz > 0 ? sz : 0;
     pthread_mutex_lock(&g_mx);
-    ++g_stats.ram_rotations;
+    if (ours) ++g_stats.ram_rotations;
     if (rfd >= 0) addFile(rfd, 0);
     pthread_mutex_unlock(&g_mx);
+    return true;
+}
+
+// Before each batch (two stat calls on the RAM disk): if our file is no longer the one at ram_path (another process
+// rotated it, or it was deleted), move to the file that is there now; then take the real size of the file.
+void syncRamFile() {
+    struct stat cur, at_path;
+    if (fstat(g_ram_fd, &cur) != 0) return;
+    if (stat(g_cfg.ram_path, &at_path) != 0 || cur.st_ino != at_path.st_ino || cur.st_dev != at_path.st_dev) {
+        if (rotate()) return;   // rotate() took the new file's size
+    }
+    g_ram_used = (long)cur.st_size;
 }
 
 bool ramWanted() {   // NBT_RAM_LOG=0: only as the staging file of an open USB / NBT_LOG_FILE copy
@@ -195,10 +226,18 @@ bool ramWanted() {   // NBT_RAM_LOG=0: only as the staging file of an open USB /
 
 void ramWrite(const char* p, size_t n) {
     if (g_cfg.console_fd >= 0) writeAll(g_cfg.console_fd, p, n);
-    if (g_ram_fd < 0 || !ramWanted()) return;
+    if (g_ram_fd < 0) return;
+    if (!ramWanted()) {   // NBT_RAM_LOG=0 and no copy open: thrown away (counted apart, not as logged)
+        pthread_mutex_lock(&g_mx);
+        g_stats.ram_discarded += n;
+        pthread_mutex_unlock(&g_mx);
+        return;
+    }
+    syncRamFile();
     // Never past ram_max per file: what fits, up to its last whole line, then a fresh file for the rest.
     const char* q = p;
     size_t left = n;
+    size_t written = 0;
     while (left) {
         const size_t room = g_ram_used < g_cfg.ram_max ? (size_t)(g_cfg.ram_max - g_ram_used) : 0;
         size_t k = left;
@@ -207,24 +246,43 @@ void ramWrite(const char* p, size_t n) {
             for (size_t i = room; i > 0; --i) if (q[i - 1] == '\n') { k = i; break; }
             if (!k && g_ram_used == 0) k = room;   // one line longer than a whole file: cut it
         }
-        if (k && writeAll(g_ram_fd, q, k)) g_ram_used += (long)k;
+        if (k && writeAll(g_ram_fd, q, k)) { g_ram_used += (long)k; written += k; }
         q += k;
         left -= k;
-        if (left) {
-            const int before = g_ram_fd;
-            rotate();
-            if (g_ram_fd == before && g_ram_used) break;   // could not rotate: drop the rest rather than overrun
-        }
+        if (left && !rotate() && g_ram_used) break;   // could not rotate: drop the rest rather than overrun
     }
     pthread_mutex_lock(&g_mx);
-    g_stats.ram_bytes += n;
-    g_pending += n;
+    g_stats.ram_bytes += written;
+    g_stats.ram_discarded += n - written;
+    g_pending += written;
     if (g_pending >= g_cfg.copy_bytes && g_target_fd >= 0) {   // size bucket full: copy before the interval ends
         g_pending = 0;
         g_kick = true;
         pthread_cond_signal(&g_ccond);
     }
     pthread_mutex_unlock(&g_mx);
+}
+
+// Empties the queue into the RAM log; lines dropped since the last pop are counted and said right after the lines
+// that did fit. The writer thread, and stop() once the writer is gone.
+void drainRing(char* buf, size_t size) {
+    uint32_t dl = 0;
+    uint64_t db = 0;
+    size_t n;
+    while ((n = g_ring->pop(buf, size, &dl, &db)) > 0 || dl) {
+        if (n) ramWrite(buf, n);
+        if (dl) {
+            char m[128];
+            int k = snprintf(m, sizeof(m), "[Log] queue full: %u line(s), %llu bytes dropped\n", dl,
+                             (unsigned long long)db);
+            pthread_mutex_lock(&g_mx);
+            g_stats.lines_dropped += dl;
+            g_stats.bytes_dropped += db;
+            pthread_mutex_unlock(&g_mx);
+            if (k > 0) ramWrite(m, (size_t)k);
+            dl = 0;
+        }
+    }
 }
 
 void* writerMain(void*) {
@@ -234,23 +292,7 @@ void* writerMain(void*) {
         if (!g_wstop && g_ring->used() == 0) waitMs(&g_wcond, g_cfg.writer_ms);
         const bool stopping = g_wstop;
         pthread_mutex_unlock(&g_mx);
-        uint32_t dl = 0;
-        uint64_t db = 0;
-        size_t n;
-        while ((n = g_ring->pop(buf, kChunk, &dl, &db)) > 0 || dl) {
-            if (n) ramWrite(buf, n);
-            if (dl) {
-                char m[128];
-                int k = snprintf(m, sizeof(m), "[Log] queue full: %u line(s), %llu bytes dropped\n", dl,
-                                 (unsigned long long)db);
-                pthread_mutex_lock(&g_mx);
-                g_stats.lines_dropped += dl;
-                g_stats.bytes_dropped += db;
-                pthread_mutex_unlock(&g_mx);
-                if (k > 0) ramWrite(m, (size_t)k);
-                dl = 0;
-            }
-        }
+        drainRing(buf, kChunk);
         if (stopping) break;
     }
     free(buf);
@@ -521,8 +563,7 @@ void stop(uint32_t max_ms) {
     g_active = false;   // from here printf goes straight to fd 1 (the RAM log)
     if (wdone) {        // anything queued after the writer's last look
         char buf[4096];
-        size_t n;
-        while ((n = g_ring->pop(buf, sizeof(buf))) > 0) ramWrite(buf, n);
+        drainRing(buf, sizeof(buf));
         pthread_join(g_writer, NULL);
     }
     if (g_have_copier) {
@@ -541,18 +582,36 @@ void stop(uint32_t max_ms) {
     }
 }
 
+void flush() {
+    if (g_active) flushLine(lineBuf());
+}
+
 void crashDrain(const char* last, size_t n) {
-    if (!g_active || !g_ring) return;
+    ssize_t w;
+    if (!g_active || !g_ring) {   // not started, or after stop(): fd 1 is the RAM log (dup_stdio) or the old stdout
+        if (n) w = ::write(1, last, n);
+        (void)w;
+        return;
+    }
+    // Queued lines go to the RAM log only when it is kept (NBT_RAM_LOG=0 without a copy throws them away); the report
+    // itself always goes somewhere: the RAM log, else fd 1 when it points there (dup_stdio), and the console.
     const int ram = !g_cfg.ram_enabled && g_target_fd < 0 ? -1 : g_ram_fd >= 0 ? g_ram_fd : 1;
+    const int report = ram >= 0 ? ram : g_cfg.dup_stdio ? 1 : -1;
     const char *a, *b;
     size_t an, bn;
     g_ring->spans(&a, &an, &b, &bn);
-    const int fds[2] = { ram, g_cfg.console_fd };
+    // The crashing thread's unfinished line (printf without '\n' yet): no allocation here, only a lookup.
+    const LineBuf* lb = g_key_ok ? static_cast<const LineBuf*>(pthread_getspecific(g_key)) : NULL;
+    const size_t ln = lb ? lb->n : 0;
+    const int fds[2] = { report, g_cfg.console_fd };
+    const bool queued[2] = { ram >= 0, true };   // the console gets every line anyway (ramWrite)
     for (int i = 0; i < 2; ++i) {
         if (fds[i] < 0) continue;
-        ssize_t w;
-        if (an) w = ::write(fds[i], a, an);
-        if (bn) w = ::write(fds[i], b, bn);
+        if (queued[i]) {
+            if (an) w = ::write(fds[i], a, an);
+            if (bn) w = ::write(fds[i], b, bn);
+            if (ln) { w = ::write(fds[i], lb->b, ln); w = ::write(fds[i], "\n", 1); }
+        }
         if (n) w = ::write(fds[i], last, n);
         (void)w;
     }

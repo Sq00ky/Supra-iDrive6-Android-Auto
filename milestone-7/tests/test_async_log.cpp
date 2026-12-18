@@ -263,6 +263,120 @@ static void testRamDisabled() {
     const std::string usb = slurp(kUsbLog);
     assert(usb.find("kept\n") != std::string::npos && usb.find("not kept") == std::string::npos);
     alog::stop(2000);
+    assert(alog::stats().ram_discarded >= 9);   // "not kept" is counted as thrown away, not as logged
+}
+
+// Another process rotated the shared RAM log (a second nbt-aad): this one moves to the new file, does not rename
+// again (which would push the other's file out), and does not count it as its own rotation.
+static void testOtherProcessRotated() {
+    clean();
+    alog::Config c = baseConfig();
+    assert(alog::start(c));
+    alog::write("before\n", 7);
+    usleep(50 * 1000);
+    assert(rename(kRam, kOld) == 0);   // what the other process's rotation does
+    FILE* f = fopen(kRam, "w");
+    assert(f);
+    fputs("other process\n", f);
+    fclose(f);
+    alog::write("after\n", 6);
+    alog::stop(2000);
+    const std::string ram = slurp(kRam), old = slurp(kOld);
+    assert(old == "before\n");
+    assert(ram == "other process\nafter\n");
+    assert(alog::stats().ram_rotations == 0);
+}
+
+// A rotation that cannot happen (here: the directory is read-only, so the rename fails) leaves the current file
+// where it is, drops what does not fit (counted), and the log carries on once rotation works again.
+static void testRotationFails() {
+    if (geteuid() == 0) return;   // root ignores the read-only directory
+    clean();
+    alog::Config c = baseConfig();
+    c.ram_max = 64;
+    assert(alog::start(c));
+    alog::write("0123456789012345678901234567890123456789\n", 41);
+    usleep(50 * 1000);
+    assert(chmod(kDir, 0555) == 0);
+    alog::write("does not fit 0123456789012345678901234567\n", 42);
+    usleep(50 * 1000);
+    alog::write("still does not fit 012345678901234567890\n", 41);
+    usleep(50 * 1000);
+    assert(chmod(kDir, 0755) == 0);
+    assert(fileSize(kRam) == 41 && fileSize(kOld) < 0);   // never unlinked or renamed away
+    alog::write("fits after a rotation 012345678901234567\n", 41);
+    alog::stop(2000);
+    const alog::Stats st = alog::stats();
+    assert(st.ram_rotations == 1 && st.ram_discarded == 83);
+    assert(slurp(kOld) == "0123456789012345678901234567890123456789\n");
+    assert(slurp(kRam) == "fits after a rotation 012345678901234567\n");
+}
+
+// fflush(stdout) (alog::flush): the calling thread's unfinished line is queued at once.
+static void testFlushPartialLine() {
+    clean();
+    alog::Config c = baseConfig();
+    assert(alog::start(c));
+    alog::write("waiting for Y... ", 17);
+    alog::flush();
+    usleep(50 * 1000);
+    assert(slurp(kRam) == "waiting for Y... ");
+    alog::write("done\n", 5);
+    alog::stop(2000);
+    assert(slurp(kRam) == "waiting for Y... done\n");
+}
+
+// Runs fn with fd 1 on path (crashDrain writes there), then puts stdout back.
+static void withStdoutOn(const char* path, void (*fn)()) {
+    fflush(stdout);
+    const int saved = dup(1);
+    FILE* f = fopen(path, "a");
+    assert(saved >= 0 && f);
+    dup2(fileno(f), 1);
+    fclose(f);
+    fn();
+    dup2(saved, 1);
+    close(saved);
+}
+
+static void crashReport() { alog::crashDrain("[CRASH] report\n", 15); }
+
+// The crash report is never dropped: after stop() it goes to fd 1; with NBT_RAM_LOG=0 and no copy open it still
+// goes to the RAM log file (fd 1 there), while the queued lines are not kept; the crashing thread's half line goes
+// out before it.
+static void testCrashReportAlwaysWritten() {
+    clean();
+    const char* const out = "/tmp/nbt_alog_test/stdout.log";
+    alog::Config c = baseConfig();
+    assert(alog::start(c));
+    alog::stop(2000);
+    withStdoutOn(out, &crashReport);
+    assert(slurp(out) == "[CRASH] report\n");
+
+    clean();
+    struct Run {
+        static void ramOff() {
+            alog::Config c = baseConfig();
+            c.ram_enabled = false;
+            c.dup_stdio = true;   // fd 1 -> the RAM log, as when the plugin starts the daemon
+            assert(alog::start(c));
+            alog::write("queued, not kept\n", 17);
+            alog::crashDrain("[CRASH] report\n", 15);
+            alog::stop(2000);
+        }
+        static void halfLine() {
+            alog::Config c = baseConfig();
+            assert(alog::start(c));
+            alog::write("half a li", 9);
+            alog::crashDrain("[CRASH] report\n", 15);
+            alog::stop(2000);
+        }
+    };
+    withStdoutOn("/tmp/nbt_alog_test/ignored.log", &Run::ramOff);
+    assert(slurp(kRam) == "[CRASH] report\n");
+    clean();
+    Run::halfLine();
+    assert(slurp(kRam).find("half a li\n[CRASH] report\n") == 0);
 }
 
 int main() {
@@ -272,6 +386,10 @@ int main() {
     testRestartsAppend();
     testEarlierRunsCountTowardsLimit();
     testRamDisabled();
+    testOtherProcessRotated();
+    testRotationFails();
+    testFlushPartialLine();
+    testCrashReportAlwaysWritten();
     int rc = system("rm -rf /tmp/nbt_alog_test");
     (void)rc;
     printf("test_async_log: OK\n");

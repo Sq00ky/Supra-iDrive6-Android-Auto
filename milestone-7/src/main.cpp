@@ -569,34 +569,45 @@ static void* ctlThread(void*) {
     return NULL;
 }
 
+// Single instance, in two steps around the log start. ctlClaim() runs before startLog(), so a second start from the
+// iDrive menu forwards its request and exits without ever opening the running daemon's RAM log (two processes
+// appending to and rotating one log). It prints nothing: its result is said by ctlStart(), in the log.
 // Returns false when another instance is running (request forwarded, caller exits).
-static bool ctlClaimOrForward() {
-    if (nbt::envFlag("NBT_CTL") == 0) { printf("[Ctl] NBT_CTL=0: single-instance control port off.\n"); return true; }
+static const char* g_ctlNote = NULL;   // why there is no control port (said by ctlStart)
+static int g_ctlErr = 0;
+static bool ctlClaim() {
+    if (nbt::envFlag("NBT_CTL") == 0) { g_ctlNote = "NBT_CTL=0: single-instance control port off"; return true; }
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_port = htons(ctlPort());
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) { printf("[Ctl] socket failed (errno %d): continuing without control port.\n", errno); return true; }
-    if (bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
-        g_ctlFd = fd;
-        pthread_t t;
-        if (pthread_create(&t, NULL, &ctlThread, NULL) == 0) pthread_detach(t);
-        printf("[Ctl] control port 127.0.0.1:%u (single instance).\n", (unsigned)ctlPort());
-        return true;
-    }
+    if (fd < 0) { g_ctlErr = errno; g_ctlNote = "socket failed"; return true; }
+    if (bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0) { g_ctlFd = fd; return true; }
     int e = errno;
     if (e == EADDRINUSE) {
         const char* req = "show";
         sendto(fd, req, strlen(req), 0, (struct sockaddr*)&a, sizeof(a));
         close(fd);
-        printf("[Ctl] nbt-aad is already running: asked it to come to the front. Exiting.\n");
         return false;
     }
     close(fd);
-    printf("[Ctl] bind failed (errno %d): continuing without control port.\n", e);
+    g_ctlErr = e;
+    g_ctlNote = "bind failed";
     return true;
+}
+
+// After the banner: serve the port ctlClaim() bound, or say why there is none.
+static void ctlStart() {
+    if (g_ctlFd < 0) {
+        if (g_ctlErr) printf("[Ctl] %s (errno %d): continuing without control port.\n", g_ctlNote, g_ctlErr);
+        else if (g_ctlNote) printf("[Ctl] %s.\n", g_ctlNote);
+        return;
+    }
+    pthread_t t;
+    if (pthread_create(&t, NULL, &ctlThread, NULL) == 0) pthread_detach(t);
+    printf("[Ctl] control port 127.0.0.1:%u (single instance).\n", (unsigned)ctlPort());
 }
 
 
@@ -2720,6 +2731,10 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     nbt::installProcessGuards();   // first: line-buffered stdout, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)
+    if (!ctlClaim()) {   // a daemon is already running (second start from the iDrive menu): its log is left alone
+        printf("[Ctl] nbt-aad is already running: asked it to come to the front. Exiting.\n");
+        return 0;
+    }
     startLog();                    // NBT_LOG_FILE=<path> copies the log there instead of to a USB stick
     printf("====================================================\n");
     printf("  NBT-AAD: Native Wireless Android Auto Daemon      \n");
@@ -2741,7 +2756,7 @@ int main(int argc, char* argv[]) {
     printf("----------------------------------------------------\n");
     logSettingsAtStart();
 
-    if (!ctlClaimOrForward()) { nbt::alog::stop(1000); return 0; }   // a daemon is already running (second start from the iDrive menu)
+    ctlStart();
 
     signal(SIGINT,  signalHandler);
     signal(SIGTERM, signalHandler);
@@ -3571,10 +3586,11 @@ int main(int argc, char* argv[]) {
            g_cpYielded ? ": yielded to CarPlay (decoder context, windows and window group released)" : "");
     {
         const nbt::alog::Stats ls = nbt::alog::stats();
-        printf("[Log] this run: %llu bytes logged, %llu lines dropped (queue full), %llu bytes copied to USB, "
-               "%llu not copied (copier a whole file behind), %u RAM rotations\n", (unsigned long long)ls.ram_bytes,
-               (unsigned long long)ls.lines_dropped, (unsigned long long)ls.usb_bytes,
-               (unsigned long long)ls.usb_skipped, ls.ram_rotations);
+        printf("[Log] this run: %llu bytes logged to RAM, %llu not kept (NBT_RAM_LOG=0 without a copy, or a failed "
+               "rotation), %llu lines dropped (queue full), %llu bytes copied to USB, %llu not copied (copier a whole "
+               "file behind), %u RAM rotations\n", (unsigned long long)ls.ram_bytes,
+               (unsigned long long)ls.ram_discarded, (unsigned long long)ls.lines_dropped,
+               (unsigned long long)ls.usb_bytes, (unsigned long long)ls.usb_skipped, ls.ram_rotations);
     }
     nbt::alog::stop(1500);   // last lines to RAM, USB copy fsync'd; bounded (SIGKILL comes 10 s after quit)
     fflush(stdout);
