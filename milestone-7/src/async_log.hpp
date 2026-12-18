@@ -16,10 +16,12 @@
 //                          (two files, at most ~10 MB). A restart appends to the same file: only the size limit
 //                          rotates, so restarting nbt-aad does not push the earlier log out. Also echoes to a terminal /
 //                          redirect the daemon was started on
-//   copier thread       -> copies the RAM log to the USB stick (or NBT_LOG_FILE) every 2 s or once 64 KB are waiting,
-//                          fsyncs every 2 s; owns the stick checks (flag, mount), so a slow or stuck stick only ever
-//                          stalls this thread. A stick plugged in later gets this run's log from its start (as far
-//                          as the two RAM files still hold it).
+//   copier thread       -> appends what is new in the RAM log to the USB stick (or NBT_LOG_FILE): it keeps its
+//                          position in each RAM file and writes only the bytes added since the last copy, never a
+//                          whole file again; every 2 s or once 64 KB are waiting, fsync every 2 s. Owns the stick
+//                          checks (flag, mount), so a slow or stuck stick only ever stalls this thread. A stick
+//                          plugged in later first catches up from this run's first line (as far as the two RAM files
+//                          still hold it), then gets only new lines.
 //
 // Power-down: the head unit gives no signal before the power goes (its log ends without a shutdown), so at most the
 // last ~2 s can be lost. A quit / SIGTERM triggers an immediate copy + fsync (urgentFlush) before the slow teardown,

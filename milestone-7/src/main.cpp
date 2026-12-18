@@ -2503,8 +2503,8 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
 extern "C" __attribute__((used)) const char kNbtAadVersionTag[] = "NBT-AAD-VERSION=" NBT_AAD_BUILD;
 // ---- log (async_log.hpp) ----------------------------------------------------------------------------------------
 // printf & co. go into a queue (log_wrap.cpp); a writer thread appends them to the RAM log /dev/shmem/nbt-aad.log
-// (kept across restarts; 5 MB, then nbt-aad.old.log: at most two files) and a copier thread copies the RAM log to the
-// USB stick ("Save logs to USB" checkbox, usb_log.hpp) or to NBT_LOG_FILE every 2 s, fsync every 2 s. No
+// (kept across restarts; 5 MB, then nbt-aad.old.log: at most two files) and a copier thread appends the lines added since its
+// last copy to the USB stick ("Save logs to USB" checkbox, usb_log.hpp) or to NBT_LOG_FILE every 2 s, fsync every 2 s. No
 // worker thread waits on the stick or the RAM disk; a full queue drops lines and says so. Started by the iDrive app or the plugin (stdout /dev/null,
 // the plugin's nbt-aad-stdout.log, or the RAM log itself from an older plugin), fds 1 and 2 become the RAM log; from
 // a shell the terminal / the user's redirect also gets every line.

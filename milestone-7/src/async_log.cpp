@@ -468,8 +468,8 @@ bool openTarget(const char* path, const char* why) {
     if (fd < 0) return false;
     snprintf(g_target_path, sizeof(g_target_path), "%s", path);
     char head[400];
-    int k = snprintf(head, sizeof(head), "---- nbt-aad log appended to %s (%s; copied from the RAM log %s every %u ms, "
-                     "fsync every %u ms) ----\n", path, why, g_cfg.ram_path, g_cfg.copy_ms, g_cfg.fsync_ms);
+    int k = snprintf(head, sizeof(head), "---- nbt-aad log appended to %s (%s; new lines from the RAM log %s appended "
+                     "every %u ms, fsync every %u ms) ----\n", path, why, g_cfg.ram_path, g_cfg.copy_ms, g_cfg.fsync_ms);
     if (k > 0) writeAll(fd, head, (size_t)k);
     pthread_mutex_lock(&g_mx);
     g_target_fd = fd;
