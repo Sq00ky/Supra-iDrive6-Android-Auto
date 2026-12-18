@@ -172,4 +172,11 @@ for choice in ('readVehicleChoice()', 'clusterChoice()', 'favouriteDisabledPath(
 for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
     body = source.split(focus, 1)[1].split('\n}\n', 1)[0]
     assert 'settingsBackOnMainPage();' in body, ('Settings visit not closed in', focus)
+# The radio tile and Bluetooth source switch live on the same page and use distinct labels.
+audio = main.find("hmiStates/hmiState[@id='23']/components")
+bt = audio.find("checkbox[@action='181']")
+assert handlers[bt.get('action')] == 'onBtAutoSourceToggle'
+assert main.find("models/textIdModel[@id='183']").get('textId') == '58'
+assert bt.get('textModel') == '183' and bt.get('model') == '182'
+assert 'kNoBtAutoSourceFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0]
 print('test_rhmi_actions: all passed')
