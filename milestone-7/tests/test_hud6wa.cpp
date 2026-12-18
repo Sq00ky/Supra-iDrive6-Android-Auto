@@ -352,6 +352,31 @@ static void testUnicodeFallback() {
     assert(d.idleText("\xea\xb0\x80 Song") == "Song");
 }
 
+static void testPolishGermanRoad() {
+    const std::string street = u8"ĄĆĘŁŃÓŚŹŻ äöü ßẞ";
+    const NavView v = view(8, street.c_str(), "300", 1, 300);
+    assert(kombinav::hudTexts(v, k6wa, kTextLatin).street == street);
+    assert(kombinav::hudTexts(v, k6wa, kTextAll).street == street);
+    assert(kombinav::hudTexts(v, k6waF15, kTextLatin).street == street);
+    assert(kombinav::hudTexts(v, k6waF30, kTextLatin).street == street);
+    assert(kombinav::hudTexts(v, k6waF30, kTextAll).street == street);
+    assert(kombinav::hudTexts(v, k6wa, kTextLatin, false).street == "ACELNOSZZ aeoeue ssSS");
+
+    setenv("NBT_HUD_UNICODE", "0", 1);
+    FakePort port;
+    Hud6waDisplay d(port, k6wa, false);
+    unsetenv("NBT_HUD_UNICODE");
+    d.setSettings(arrows());
+    assert(d.textScripts() == kTextLatin);
+    assert(d.idleText(u8"Müller") == "Mueller");
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(streetSent(port.batches.back(), k6wa.street) == street);
+    port.refusedHandle = k6wa.street;
+    port.refusals = 1;
+    assert(d.showManeuver(v, 1, false, false) == ClusterDisplay::kOk);
+    assert(streetSent(port.batches.back(), k6wa.street) == "ACELNOSZZ aeoeue ssSS");
+}
+
 static void testShowBatches() {
     g_log.clear();
     FakePort port;
@@ -5477,6 +5502,7 @@ int main() {
     testFarPicture();
     testTexts();
     testUnicodeFallback();
+    testPolishGermanRoad();
     testShowBatches();
     testLineWidth();
     testF15Batches();

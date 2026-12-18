@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test: the audio settings (audio/config.hpp): defaults, ranges and parsing of each, and the audio mode.
 #include "audio/config.hpp"
+#include "nbt_env.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +20,7 @@ static const char* const kVars[] = {
     "NBT_BROWSER_RESAMPLER_FILE", "NBT_BROWSER_REFOCUS", "NBT_BROWSER_ASOUND", "NBT_BROWSER_PCM", "NBT_BROWSER_FRAG",
     "NBT_BROWSER_FRAGS", "NBT_DUCK_DB", "NBT_DUCK_ATTACK_MS", "NBT_DUCK_RELEASE_MS", "NBT_DUCK_HOLD_MS",
     "NBT_MEDIA_GAIN_DB", "NBT_GUIDANCE_GAIN_DB", "NBT_SYSTEM_GAIN_DB", "NBT_AA_DEFER_ACKS", "NBT_AA_UNDERFLOW_REPORT",
-    "NBT_BT_SRC", "NBT_BT_SINK", "NBT_BT_CONN", "NBT_BT_ROUTE_DELAY_MS", "NBT_BT_REFOCUS", "NBT_BT_RELEASE",
+    "NBT_BT_AUTO_SOURCE", "NBT_BT_SRC", "NBT_BT_SINK", "NBT_BT_CONN", "NBT_BT_ROUTE_DELAY_MS", "NBT_BT_REFOCUS", "NBT_BT_RELEASE",
     "NBT_SDR_DROP", "NBT_SPEECH", "NBT_SPEECH_EP", "NBT_SPEECH_SRC", "NBT_SPEECH_SINK",
 };
 
@@ -174,6 +175,16 @@ int main() {
         CHECK(c.src == 0x3a && c.sink == 0x1 && c.conn == 0xc7);
         CHECK(d.src == 0x3a && d.sink == 0x1 && d.conn == 0xc7);
         CHECK(c.route_delay_ms == 1500 && d.route_delay_ms == 1500);
+        CHECK(d.auto_source);
+        CHECK(btAutoSourceSetting(-1, false));
+        CHECK(!btAutoSourceSetting(-1, true));
+        CHECK(btAutoSourceSetting(1, true));
+        CHECK(!btAutoSourceSetting(0, false));
+        setenv("NBT_BT_AUTO_SOURCE", "0", 1);
+        CHECK(!readBtConfig().auto_source);
+        setenv("NBT_BT_AUTO_SOURCE", "1", 1);
+        CHECK(readBtConfig().auto_source);
+        unsetenv("NBT_BT_AUTO_SOURCE");
         CHECK(c.refocus && d.refocus);
         CHECK(!c.release && !d.release);
         CHECK(same(c.sdr_drop, "9") && same(d.sdr_drop, "9"));
