@@ -53,6 +53,9 @@
       <raAction id="1518"/>
       <raAction id="1514"/>
       <raAction id="174"/>
+      <hmiAction id="431" target="55"/>
+      <raAction id="432"/>
+      <raAction id="434"/>
       <hmiAction id="25" target="12"/>
       <hmiAction id="81" target="15"/>
       <hmiAction id="80" target="14"/>
@@ -221,6 +224,11 @@
       </textIdModel>
       <raBoolModel id="175"/>
       <raBoolModel id="177"/>
+      <textIdModel id="435" textId="435"><synonyms/></textIdModel>
+      <textIdModel id="436" textId="436"><synonyms/></textIdModel>
+      <textIdModel id="438" textId="438"><synonyms/></textIdModel>
+      <raBoolModel id="439"/>
+      <raBoolModel id="441"/>
       <textIdModel id="178" textId="48">
         <synonyms/>
       </textIdModel>
@@ -583,6 +591,7 @@
           <checkbox action="248" id="249" model="250" text="Disable Favorites Bar"/>
           <checkbox action="28" id="69" model="44" text="Show driving mode changes" textModel="45"/>
           <checkbox action="30" id="73" model="48" text="Show iDrive warnings" textModel="49"/>
+          <button action="431" id="262" model="435" text="Volume bar style"/>
           <button action="1630" id="1631" model="1632" text="Display density (DPI)"/>
           <button action="1670" id="1671" model="1672" text="Controller buttons"/>
         </components>
@@ -812,6 +821,12 @@
               <property id="2" value="false"/>
             </properties>
           </list>
+        </components>
+      </hmiState>
+      <hmiState id="55" parentId="24" text="Volume bar style" textModel="435">
+        <components>
+          <radiobutton action="434" id="265" model="441" text="Classic (AA style)" textModel="438"/>
+          <radiobutton action="432" id="263" model="439" text="With labels (BMW style)" textModel="436"/>
         </components>
       </hmiState>
     </hmiStates>
