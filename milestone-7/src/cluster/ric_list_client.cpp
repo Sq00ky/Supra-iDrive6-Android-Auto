@@ -5,6 +5,7 @@
 #include "cluster/ric_list_client.hpp"
 #include "cluster/bidi.hpp"
 #include "nbt_env.hpp"
+#include "idrive_language.hpp"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -695,9 +696,10 @@ bool KombiListClient::paint(const std::string& title, const std::string& artist,
     (void)album;      // the three rows are Previous / title / Next: the artist moved into the header when it fits
     std::string texts[4];
     texts[0] = headerRow(source, artist, ids_.maxText, rtlChars_);
-    texts[1] = fitText("Previous", ids_.maxText);
+    const TrackActionLabels& labels = trackActionLabels(readIdriveLanguage());
+    texts[1] = fitText(labels.previous, ids_.maxText);
     texts[2] = titleRow(title, ids_.maxText, rtlChars_);
-    texts[3] = fitText("Next", ids_.maxText);
+    texts[3] = fitText(labels.next, ids_.maxText);
     pthread_mutex_lock(&mu_);
     const unsigned row = cursorRow_;
     pthread_mutex_unlock(&mu_);
