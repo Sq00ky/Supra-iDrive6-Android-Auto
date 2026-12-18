@@ -23,9 +23,9 @@ using namespace hudterm;
 
 // Which letters the street and idle texts keep (cluster/hudterm.hpp TextScripts). By default the extended set: every
 // script with no ASCII form (Hangul, CJK, Cyrillic, Greek, ...), as the factory navigation shows the market's own names
-// in the same HUD; a text the font refuses falls back to Latin by itself (health()). ASCII only when the Settings box
-// "Extended character set in HUD" is unticked (flag hud-ascii) or NBT_HUD_UNICODE=0 (the env wins: =1 keeps the
-// extended set even with the box unticked). With ASCII only, NBT_HUD_CYRILLIC=1 still lets Cyrillic through.
+// in the same HUD. When the extended set is off (flag hud-ascii or NBT_HUD_UNICODE=0), keep PL/DE road accents;
+// NBT_HUD_CYRILLIC=1 can also keep Cyrillic. The env wins over the Settings box. A font refusal triggers plain text
+// through health(), regardless of the initial script setting.
 static bool envOff(const char* e) {
     return e && *e && (strcmp(e, "0") == 0 || strcmp(e, "off") == 0 || strcmp(e, "no") == 0 || strcmp(e, "false") == 0);
 }
@@ -59,9 +59,9 @@ const char* hudUnitText(int aa_unit) {
 // then, rather than a character its font may not have.
 HudTexts hudTexts(const NavView& v, const HudProfile& p) { return hudTexts(v, p, hudTextScripts()); }
 
-HudTexts hudTexts(const NavView& v, const HudProfile& p, int scripts) {
+HudTexts hudTexts(const NavView& v, const HudProfile& p, int scripts, bool preservePolishGerman) {
     HudTexts t;
-    t.street = toClusterText(v.road, p.streetPunct, p.streetChars, false, scripts);
+    t.street = toClusterText(v.road, p.streetPunct, p.streetChars, false, scripts, preservePolishGerman);
     if (v.dist_text != "-") t.distance = toClusterText(v.dist_text, ".", p.distanceChars, true);
     if (!t.distance.empty()) t.unit = hudUnitText(v.aa_unit);
     return t;
@@ -110,7 +110,7 @@ Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow, unsig
       near_(false), near_shown_(false), bmw_rb_(false), bmw_rb_has_angle_(false), bmw_rb_angle_(0), bmw_rb_cw_(false),
       bmw_turn_(false), bmw_turn_type_(0), bmw_turn_has_angle_(false), bmw_turn_angle_(0), near_m_(0),
       stage_(0), stage_shown_(0), route_visible_(p.routeB), route_dirty_(false), lane_visible_(p.laneB),
-      lanes_dirty_(false), idle_(false), idle_t_(0), scripts_(hudTextScripts()), refusals_seen_(0) {}
+      lanes_dirty_(false), idle_(false), idle_t_(0), scripts_(hudTextScripts()), ascii_fallback_(false), refusals_seen_(0) {}
 
 void Hud6waDisplay::log(const char* fmt, ...) {
     char buf[320];
@@ -146,9 +146,10 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
     uint32_t refusals = port_.textRefusals(&refusedHandle);
     if (refusals != refusals_seen_) {
         refusals_seen_ = refusals;
-        if (scripts_ != kTextLatin && refusedHandle == p_.street && hasNonAscii(shown_.street)) {   // maneuver or idle
+        if (!ascii_fallback_ && refusedHandle == p_.street && hasNonAscii(shown_.street)) {   // maneuver or idle
             scripts_ = kTextLatin;
-            log("the cluster refused a street text with non-Latin letters: Latin letters only from now on");
+            ascii_fallback_ = true;
+            log("the cluster refused a street text with non-ASCII letters: Latin letters only from now on");
             if (sent_any_ && !shadow_) {
                 redraw_ = true;
                 fresh_ = true;
@@ -787,7 +788,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         held_ = true;
         return kOk;
     }
-    HudTexts t = hudTexts(v, p_, scripts_);
+    HudTexts t = hudTexts(v, p_, scripts_, !ascii_fallback_);
     ShapeSpec spec = shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle);
     bool far = farNow() && !close_;
     Picture farLanesPic;
@@ -1127,7 +1128,7 @@ Batch Hud6waDisplay::pictureWithBar(const char* label, const Picture& pic, const
 ClusterDisplay::Result Hud6waDisplay::updateDistance(const NavView& v, double) {
     Result r = health(NULL);
     if (r != kOk || port_.status() == kNavActive) return r;
-    HudTexts t = hudTexts(v, p_, scripts_);
+    HudTexts t = hudTexts(v, p_, scripts_, !ascii_fallback_);
     Batch b("distance");
     const uint16_t dh = far_panel_ && hasFarPanel() ? p_.farDistance : p_.distance;
     const uint16_t uh = far_panel_ && hasFarPanel() ? p_.farUnit : p_.unit;
