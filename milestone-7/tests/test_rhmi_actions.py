@@ -10,7 +10,7 @@ from zipfile import ZipFile
 root = Path(__file__).resolve().parents[1]
 source = (root / 'rhmiapp/nbt_aad_app.cpp').read_text()
 constants = dict(re.findall(r'const unsigned\s+(\w+)\s*=\s*(\d+)\s*;', source))
-registrations = re.findall(r'addAction\(self,\s*(\w+),\s*&([\w<>-]+)\)', source)
+registrations = re.findall(r'addAction\(self,\s*(\w+),\s*&([\w<>:-]+)\)', source)
 handlers = {}
 for action, callback in registrations:
     action = constants.get(action, action)
@@ -169,6 +169,10 @@ back = source.split('void settingsBackOnMainPage() {', 1)[1].split('\n}\n', 1)[0
 for choice in ('readVehicleChoice()', 'clusterChoice()', 'favouriteDisabledPath()', 'navApproachChoice()',
                'mapProfileNow()', 'dpiSaved()', 'keysFileText()'):
     assert choice in back, ('Settings choice not compared on the way out', choice)
+assert main.find("hmiStates/hmiState[@id='24']/components/button[@action='431']") is not None
+assert main.find("actions/hmiAction[@id='431']").get('target') == '55'
+assert handlers['432'] == 'onVolumeStylePick<nbt::kVolumeBmwMode>'
+assert handlers['434'] == 'onVolumeStylePick<nbt::kVolumeClassicMode>'
 for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
     body = source.split(focus, 1)[1].split('\n}\n', 1)[0]
     assert 'settingsBackOnMainPage();' in body, ('Settings visit not closed in', focus)

@@ -396,6 +396,27 @@ for _lang, _text in MEDIA_CARD.items():
     LANG_TEXTS[_lang][100012] = _text
 LANG_TEXTS["es-US"] = LANG_TEXTS["es-ES"]
 LANG_TEXTS["fr-CA"] = LANG_TEXTS["fr-FR"]
+VOLUME_STYLE_TEXTS = {
+    "en-UK": ("Volume bar style", "With labels (BMW style)", "Classic (AA style)"),
+    "en-US": ("Volume bar style", "With labels (BMW style)", "Classic (AA style)"),
+    "de": ("Stil der Lautstärkeanzeige", "Mit Beschriftung (BMW-Stil)", "Klassisch (AA-Stil)"),
+    "es-ES": ("Estilo de la barra de volumen", "Con etiquetas (estilo BMW)", "Clásico (estilo AA)"),
+    "es-US": ("Estilo de la barra de volumen", "Con etiquetas (estilo BMW)", "Clásico (estilo AA)"),
+    "fr-FR": ("Style de la barre de volume", "Avec libellés (style BMW)", "Classique (style AA)"),
+    "fr-CA": ("Style de la barre de volume", "Avec libellés (style BMW)", "Classique (style AA)"),
+    "it": ("Stile della barra del volume", "Con etichette (stile BMW)", "Classico (stile AA)"),
+    "pt": ("Estilo da barra de volume", "Com etiquetas (estilo BMW)", "Clássico (estilo AA)"),
+    "ru": ("Стиль шкалы громкости", "С подписями (стиль BMW)", "Классический (стиль AA)"),
+    "hu": ("Hangerősáv stílusa", "Felirattal (BMW-stílus)", "Klasszikus (AA-stílus)"),
+    "pl": ("Styl paska głośności", "Z etykietami (Styl BMW)", "Klasyczny (Styl AA)"),
+    "tr": ("Ses seviyesi çubuğunun stili", "Etiketli (BMW tarzı)", "Klasik (AA tarzı)"),
+}
+
+TEXTS.update(dict(zip((435, 436, 438), VOLUME_STYLE_TEXTS["en-UK"])))
+for lang in LANGS:
+    texts = LANG_TEXTS.setdefault(lang, {})
+    texts.update(dict(zip((435, 436, 438), VOLUME_STYLE_TEXTS[lang])))
+
 with zipfile.ZipFile(os.path.join(HERE, "NbtAad_ALL_Texts.zip"), "w", zipfile.ZIP_DEFLATED) as z:
     for lang, langname in LANGS.items():
         texts = dict(TEXTS)
