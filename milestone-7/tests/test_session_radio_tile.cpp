@@ -458,17 +458,42 @@ static void testSlideIsSquared() {
     std::vector<uint8_t> jpg;
     assert(encodeJpeg(px, 320, 240, 3, 95, jpg));
 
-    dab(tap, kMostFktSlide, slide(0x07, jpg, 0x80));
+    FILE* cap = tmpfile();
+    assert(cap != NULL);
+    fflush(stdout);
+    const int savedOut = dup(STDOUT_FILENO);
+    assert(savedOut >= 0 && dup2(fileno(cap), STDOUT_FILENO) >= 0);
 
+    dab(tap, kMostFktSlide, slide(0x07, jpg, 0x80));
     const RadioState first = tap.snapshot();
+    dab(tap, kMostFktSlide, slide(0x07, jpg, 0x01));
+    const RadioState second = tap.snapshot();
+
+    fflush(stdout);
+    assert(dup2(savedOut, STDOUT_FILENO) >= 0);
+    close(savedOut);
+
+    rewind(cap);
+    std::string logged;
+    char buf[256];
+    size_t got = 0;
+    while ((got = fread(buf, 1, sizeof(buf), cap)) > 0) logged.append(buf, got);
+    fclose(cap);
+
+    int slideLines = 0;
+    size_t pos = 0;
+    while ((pos = logged.find("[RadioSlide]", pos)) != std::string::npos) {
+        ++slideLines;
+        pos += 12;
+    }
+    assert(slideLines == 1);
+
     assert(!first.dab.slide.empty());
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     assert(decodeRgb(&first.dab.slide[0], first.dab.slide.size(), rgb, w, h));
     assert(w == 320 && h == 320);
 
-    dab(tap, kMostFktSlide, slide(0x07, jpg, 0x01));
-    const RadioState second = tap.snapshot();
     assert(second.dab.slide == first.dab.slide);
     assert(second.generation == first.generation);
 }

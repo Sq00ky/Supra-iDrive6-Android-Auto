@@ -3,6 +3,7 @@
 #include "radio/slide_square.hpp"
 
 #include <limits.h>
+#include <new>
 #include <string.h>
 
 #define STB_IMAGE_STATIC
@@ -159,37 +160,43 @@ SquareSlide squareSlide(const uint8_t* jpeg, size_t len) {
     h = dh;
 
     const int side = w > h ? w : h;
-    std::vector<uint8_t> canvas((size_t)side * (size_t)side * 3);
-    if (w > h) {
-        const int rows = h >= 2 ? 2 : 1;
-        uint8_t topColor[3], bottomColor[3];
-        edgeMedianRgb(img.px, w, 0, w, 0, rows, topColor);
-        edgeMedianRgb(img.px, w, 0, w, h - rows, h, bottomColor);
-        const int top = (side - h) / 2;
-        const int bottom = side - top - h;
-        fillSpan(&canvas[0], top * side, topColor);
-        memcpy(&canvas[(size_t)top * (size_t)side * 3], img.px, (size_t)w * (size_t)h * 3);
-        fillSpan(&canvas[(size_t)(top + h) * (size_t)side * 3], bottom * side, bottomColor);
-    } else {
-        const int cols = w >= 2 ? 2 : 1;
-        uint8_t leftColor[3], rightColor[3];
-        edgeMedianRgb(img.px, w, 0, cols, 0, h, leftColor);
-        edgeMedianRgb(img.px, w, w - cols, w, 0, h, rightColor);
-        const int left = (side - w) / 2;
-        const int right = side - left - w;
-        for (int y = 0; y < h; ++y) {
-            uint8_t* dst = &canvas[(size_t)y * (size_t)side * 3];
-            fillSpan(dst, left, leftColor);
-            memcpy(dst + (size_t)left * 3, img.px + (size_t)y * (size_t)w * 3, (size_t)w * 3);
-            fillSpan(dst + (size_t)(left + w) * 3, right, rightColor);
-        }
-    }
-    img.reset();
-
     out.srcW = w;
     out.srcH = h;
-    out.jpeg.reserve(len);
-    if (!encodeJpeg(canvas, side, side, 3, kSlideJpegQuality, out.jpeg)) {
+    try {
+        std::vector<uint8_t> canvas((size_t)side * (size_t)side * 3);
+        if (w > h) {
+            const int rows = h >= 2 ? 2 : 1;
+            uint8_t topColor[3], bottomColor[3];
+            edgeMedianRgb(img.px, w, 0, w, 0, rows, topColor);
+            edgeMedianRgb(img.px, w, 0, w, h - rows, h, bottomColor);
+            const int top = (side - h) / 2;
+            const int bottom = side - top - h;
+            fillSpan(&canvas[0], top * side, topColor);
+            memcpy(&canvas[(size_t)top * (size_t)side * 3], img.px, (size_t)w * (size_t)h * 3);
+            fillSpan(&canvas[(size_t)(top + h) * (size_t)side * 3], bottom * side, bottomColor);
+        } else {
+            const int cols = w >= 2 ? 2 : 1;
+            uint8_t leftColor[3], rightColor[3];
+            edgeMedianRgb(img.px, w, 0, cols, 0, h, leftColor);
+            edgeMedianRgb(img.px, w, w - cols, w, 0, h, rightColor);
+            const int left = (side - w) / 2;
+            const int right = side - left - w;
+            for (int y = 0; y < h; ++y) {
+                uint8_t* dst = &canvas[(size_t)y * (size_t)side * 3];
+                fillSpan(dst, left, leftColor);
+                memcpy(dst + (size_t)left * 3, img.px + (size_t)y * (size_t)w * 3, (size_t)w * 3);
+                fillSpan(dst + (size_t)(left + w) * 3, right, rightColor);
+            }
+        }
+        img.reset();
+
+        out.jpeg.reserve(len);
+        if (!encodeJpeg(canvas, side, side, 3, kSlideJpegQuality, out.jpeg)) {
+            out.result = SquareSlide::kEncodeFailed;
+            return out;
+        }
+    } catch (const std::bad_alloc&) {
+        out.jpeg.clear();
         out.result = SquareSlide::kEncodeFailed;
         return out;
     }
