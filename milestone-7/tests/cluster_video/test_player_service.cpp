@@ -26,6 +26,25 @@ int main() {
     assert(mkdtemp(folder));
     char path[256];
     snprintf(path, sizeof(path), "%s/kombi-player", folder);
+    // Installation failures stay blocked even if the file is repaired mid-session.
+    // Turning the map off or ending the session allows a fresh attempt.
+    PlayerService missing(path);
+    assert(!missing.tick(true, true, 0));
+    script(path, "exit 0");
+    assert(!missing.tick(true, true, 60000));
+    assert(!missing.tick(true, false, 60001));
+    assert(missing.tick(true, true, 60002));
+    wait_for_exit(missing, 60003);
+
+    assert(!chmod(path, 0600));
+    PlayerService inaccessible(path);
+    assert(!inaccessible.tick(true, true, 0));
+    assert(!chmod(path, 0700));
+    assert(!inaccessible.tick(true, true, 60000));
+    assert(!inaccessible.tick(false, true, 60001));
+    assert(inaccessible.tick(true, true, 60002));
+    wait_for_exit(inaccessible, 60003);
+
     script(path, "exit 1");
     PlayerService service(path);
     assert(service.tick(true, true, 0));
@@ -51,5 +70,5 @@ int main() {
     assert(!service.tick(false, true, 1001003));
     unlink(path);
     rmdir(folder);
-    puts("AA_PLAYER_SERVICE_OK runtime recovery, cleanup latch, off, session end");
+    puts("AA_PLAYER_SERVICE_OK installation failures, runtime recovery, cleanup latch, off, session end");
 }

@@ -20,6 +20,13 @@ In Android Auto settings, open **Cluster map profile**. **Off** disables the sec
 **Automatic** follows the recognized Ethernet sink geometry. Select an explicit profile when the
 cluster model or the HUD terminal layout is known.
 
+Set `NBT_CLUSTER_ROUTE_ONLY=1` in `nbt-aad.env` to request video only while
+Android Auto reports active guidance. The saved profile stays selected when a
+route ends. Idle video and the video media card are disabled in this mode,
+so the normal idle title or clock can return. By default video can also run
+while browsing the map without a route. A missing player leaves the ordinary
+navigation and media settings available in either mode.
+
 | Profile | Destination and native map area |
 | --- | --- |
 | BMW G30 | IC High cluster (620 × 313) and HUD (277 × 160), following factory display selection |
@@ -28,7 +35,22 @@ cluster model or the HUD terminal layout is known.
 | BMW F-series 6WB HUD | 250 × 116 junction-view slot on the classic HUD terminal |
 | BMW F-series 6WB NBT HUD | 184 × 89 junction-view slot on the NBT-coded HUD terminal |
 
+With the explicit Toyota Supra (J29) map profile, enable **Show navigation in
+HUD/gauge cluster** and the car's own HUD navigation preference to mirror the
+next AA turn as a native arrow. The player updates only the current maneuver.
+It clears the arrow when the route ends. Automatic stays map-only because
+other clusters can request the same inset. G30 High uses its factory choice
+of one display at a time.
+
 The two F-series profiles require factory HUD navigation and a registered MOST terminal.
+For both layouts the player sends up to eight segments together, then waits for
+every acknowledgement. A refusal or a timeout switches to serial sends. Set
+`NBT_KOMBI_MOST_SERIAL=1` to start in serial mode. Serial mode can be too
+slow to display a moving map before the freshness limit.
+When replacement pixels are waiting, transfers older than three seconds are
+discarded and the previous picture is hidden after six seconds. The player logs
+transfer time and segment count so a drive can distinguish slow transfers from
+delays before a bitmap reaches the sender.
 The hardware decoder produces the same aspect-fitted Android Auto image as for IC High.
 The player filters that image into the terminal's native row count, compresses it as a MOST
 bitmap and displays it after the terminal acknowledges every segment. The terminal's
@@ -177,11 +199,11 @@ during the AA session. The saved choice lives at `/var/opt/aa/kombi-video`.
 Older values `0` and `1` select Off and Automatic. `NBT_CLUSTER` selects
 the separate turn-arrow driver.
 
-The map and that turn-arrow driver both write the factory Guidance graph, so only one of them may: while a
-profile is selected and its player can run, the arrows, the now-playing line and the day/time line stay off
-(`arrows off (the Cluster map profile owns it)`). A profile whose player is missing or not executable can draw
-nothing, so it does not take the graph away: the arrows stay on and the log names the player that is missing
-(`cluster/guidance_owner.hpp`, #448, #452).
+The map and the turn-arrow driver share the factory Guidance graph. Arrows, the song title and
+the clock remain available until the daemon starts sending video or a card to the player.
+If `kombi-player` is missing or lacks execute permission, the log identifies the path and normal
+guidance stays available. After fixing the installation, switch the map profile off and back on
+or start a new Android Auto session to try again.
 
 ## J29 port and factory captures
 
@@ -270,6 +292,15 @@ finishes that exact transaction before sending cleanup. Cleanup ignores the
 stop signal but remains bounded; malformed or unrelated replies fail closed.
 
 ## Output contract and validation
+
+The video worker keeps the iDrive route watcher running. A reported factory
+route suspends presentation. Its matching end restores the resource and the
+latest picture on the currently selected display. During takeover, closing
+Android Auto leaves the factory graph alone. A repeated display request after
+one second without a post also refreshes the picture. Warnings which emit
+neither event still need a head-unit trace. No periodic guidance takeover is
+attempted. The optional control byte after the v1 service greeting protects
+older players from receiving new loopback messages.
 
 The verified precursor deployment used a G30 with NBT EVO **007.039.008 /
 ID5_2111**. Its native profile reserves an 800×480 resource, colour depth 0 and

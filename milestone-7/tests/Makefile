@@ -97,6 +97,8 @@ SRC_test_input_activity    := src/car/input_activity.cpp src/car/ccs_input.cpp s
 SRC_test_kombi_graph       :=
 SRC_test_kombi_nav         := $(SRC_KOMBI_NAV)
 SRC_test_kombi_nav_msg     :=
+SRC_test_map_guidance      := $(SRC_KOMBI_NAV)
+$(OUT)/test_map_guidance: CXXFLAGS += -DNBT_CLUSTER_VIDEO
 SRC_test_lm_geometry       :=
 SRC_test_media_ack         :=
 SRC_test_media_msgs        :=
@@ -106,6 +108,7 @@ SRC_test_mfl               :=
 SRC_test_mmr_launch        :=
 SRC_test_mmr_pps           :=
 SRC_test_most_client       := src/most/client.cpp tests/fake_dsi_client.cpp
+SRC_test_sixwb_bus         := src/cluster/video/sixwb_bus.cpp $(SRC_test_most_client)
 SRC_test_most_consumers    := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp \
                              src/car/ccs_input.cpp src/car/input_activity.cpp src/car/volume_input.cpp \
                              src/car/gps.cpp src/car/geoid.cpp src/car/vehicle.cpp
