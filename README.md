@@ -32,6 +32,10 @@ Ronnie started with wireless projection on the Toyota GR Supra (J29). The projec
 
 > **NBT-AAD is free.** Get official builds from [GitHub Releases](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases). Do not pay a reseller. See the [license and bundling terms](#credits-and-license).
 
+## Overview
+
+I'm a believer of humans writing things, but this is well beyond my skillset, so I (me, Ronnie) am writing this (the words on the page you're reading). I'm not a C-dev, but I do know these things can be done... So... This repository contains code for the J29 Toyota Supra to run Android Auto natively on the NBT Evo head unit. Yeah, talk about a big one. I'll preface it with this: Big screw you to all the companies who have profited for **years** on MMI units. You could have drove innovation, yet you chose to implement a "just good enough" solution to get people to bite. Okay, now that that's out of the way...
+
 ## In the car
 
 ### Android Auto and iDrive
@@ -102,6 +106,11 @@ Check **Navigation → Settings → Position and software version → Software v
 | **Experimental** | **Wheel speed, gear and parking brake** · Implemented, with limited in-car validation. Manual gearbox values are unknown. |
 | **Unsupported** | **Dedicated F-series 6WB arrow driver in v1.9.133** · The [separate test build](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/pull/468) is outside this release. |
 | **Unsupported** | **Bench setups, retrofits and ID4/ID5 conversions** · The author cannot provide support or guarantee compatibility, even where individual owners report success. |
+
+### A Note on Bench Setups & Retrofits
+
+I cannot provide support for bench setups. I cannot provide support for retrofits. I cannot guarantee hardware compatibility. I'm not familiar enough with 4 -> 6, or 5 -> 6, and cannot verify the hardware will work. I need to test on things I have easy access to, and I just don't have that hardware.
+I went through maybe 60-90 rounds of testing on my real car, and I cannot do that with you remotely.
 
 ## Getting started
 
@@ -183,7 +192,7 @@ See the [protocol walkthrough](milestone-7/readme.md#how-it-works), [cluster vid
 
 ## Credits and license
 
-Created by **Ronnie (nanaisu / [Sq00ky](https://github.com/Sq00ky))**. The [iDrive About screen](milestone-7/rhmiapp/make_db.py) credits houssems, tom-pryor, dn00, sabifa, ryanriccio1, pstryju, owenashurst, BobW5, DreckSoft, FreZZZeR, LeongKY and ryseek. Thanks to [all contributors](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/graphs/contributors) and everyone testing in their cars. [Buy Ronnie a drink](https://paypal.me/banananaisu) if you’d like. Donations are optional.
+Created by **Ronnie (nanaisu / [Sq00ky](https://github.com/Sq00ky))**. The [iDrive About screen](milestone-7/rhmiapp/make_db.py) credits houssems, tom-pryor, dn00, sabifa, ryanriccio1, pstryju, owenashurst, BobW5, DreckSoft, FreZZZeR, LeongKY and ryseek. Thanks to [all contributors](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/graphs/contributors) and everyone testing in their cars.
 
 **[PolyForm Noncommercial License 1.0.0](LICENSE.md)** · `SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0`
 
@@ -194,3 +203,8 @@ Keep the license terms or their URL and required notices with redistributed copi
 **Selling NBT-AAD or bundling it with anything sold is prohibited.** TurboCode is the only bundler authorized by the author, in recognition of free SSH unlocks and guidance on native integration. If someone charged you for NBT-AAD, [report the seller](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/issues) with [supporting evidence](WALL-OF-SHAME.md).
 
 Android Auto is a trademark of Google LLC. BMW, iDrive, MINI, Toyota and GR Supra belong to their respective owners. This independent project has no affiliation with or endorsement from those companies.
+
+## Feeling Generous?
+
+I don't charge for this project, I don't charge for deployments, if this has helped you and you're feeling generous, here's my paypal: https://paypal.me/banananaisu
+Please do not feel obligated to send me anything. I've had a couple people ask, if it makes you feel better, you can buy me a drink. I like Red Wine & Bourbon :) My goal in this was never to make any money. It is to provide a cheap/low cost solution so we don't have to deal with MMI products & don't have to deal with people selling native Android Auto integrations.
