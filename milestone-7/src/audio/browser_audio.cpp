@@ -35,6 +35,11 @@ const uint32_t kOutCh = AsoundDevice::kChannels;
 const int kAudibleLevel = 64;        // |sample| above this (about -54 dBFS) counts as sound for ducking / idle
 const uint32_t kLeadMs = 150;        // never run more than this ahead of real time
 const uint32_t kWaitStepMs = 2;             // waiting for late input is checked this often
+// Media start cushion (NBT_BROWSER_MEDIA_PREROLL_MS): the hold ends at most this much past the target time, or once
+// the queue has not grown for kMediaStartStallMs (the phone sends a frame every 42.7 ms, so 150 ms without one means it
+// has used its ack window or paused).
+const uint32_t kMediaStartExtraMs = 250;
+const uint32_t kMediaStartStallMs = 150;
 const size_t kFadeFrames = 32;              // ~0.7 ms fade at a real gap (padding, end of a prompt)
 
 static size_t pendingSamples(const StreamInput::Mix& mix) {
@@ -88,6 +93,7 @@ BrowserAudio::BrowserAudio()
     waited_blocks_ = waited_ms_ = 0;
     waited_blocks_total_ = 0;
     preroll_ms_ = 60;
+    media_preroll_ms_ = 350;
     drift_on_ = true;
     drift_pi_on_ = true;
     drift_reset_ = false;
@@ -172,6 +178,11 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
     preroll_ms_ = cfg.preroll_ms;
     printf("[Browser] pre-roll %u ms per stream%s, late-input wait up to %u ms (NBT_BROWSER_PREROLL_MS / "
            "NBT_BROWSER_WAIT_MS)\n", preroll_ms_, preroll_ms_ ? "" : " (off)", wait_ms_);
+    media_preroll_ms_ = cfg.media_preroll_ms;
+    if (media_preroll_ms_ > preroll_ms_)
+        printf("[Browser] media start cushion: after each media START, hold until %u ms is queued (at most %u ms, or "
+               "until the phone stops sending; NBT_BROWSER_MEDIA_PREROLL_MS); a dry-out mid-stream holds %u ms\n",
+               media_preroll_ms_, media_preroll_ms_ + kMediaStartExtraMs, preroll_ms_);
     drift_on_ = cfg.drift;
     prio_want_ = cfg.prio;
     {
@@ -698,6 +709,9 @@ void BrowserAudio::mixerLoop() {
     }
     for (int s = 0; s < NSTREAMS; ++s) {
         stream_[s].mix.gate.configure((size_t)preroll_ms_ * dev_.rate() / 1000u, preroll_ms_);
+        if (s == MEDIA && media_preroll_ms_ > preroll_ms_)
+            stream_[s].mix.gate.setStartCushion((size_t)media_preroll_ms_ * dev_.rate() / 1000u,
+                                                media_preroll_ms_ + kMediaStartExtraMs, kMediaStartStallMs);
         stream_[s].mix.seen_seq = stream_[s].in.start_seq;
     }
     // One mixer block = one device fragment: the shim puts every write into a buffer slot of its own (one fragment
@@ -801,6 +815,13 @@ void BrowserAudio::mixerLoop() {
                 stream_[s].mix.guard.onPulled(live[s], got / kOutCh, block);
                 checkUnderflow(s, live[s], got, block * kOutCh, now);
                 stream_[s].mix.gate.onPulled(live[s], got / kOutCh);
+            }
+            PrerollGate::StartHold sh;
+            if (stream_[MEDIA].mix.gate.takeStartHold(&sh)) {
+                static const char* const kWhy[] = { "target reached", "timed out", "the phone stopped sending (ack window)" };
+                printf("[Browser] media start cushion: %u ms queued after holding %u ms (%s)\n",
+                       (unsigned)((uint64_t)sh.frames * 1000u / dev_.rate()), sh.held_ms,
+                       kWhy[sh.why >= 0 && sh.why <= 2 ? sh.why : 0]);
             }
         }
 

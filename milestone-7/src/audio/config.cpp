@@ -18,7 +18,7 @@ int envInt(const char* name, int def) {
 } // namespace
 
 BrowserConfig::BrowserConfig()
-    : ent(true), a2i_ep(kBrowserEntEndpoint), conn(kBrowserEntConn), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
+    : ent(true), a2i_ep(kBrowserEntEndpoint), conn(kBrowserEntConn), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60), media_preroll_ms(350),
       drift(true), drift_pi(true), prio(15), resampler_linear(false), speex_q(5), resampler_file("/tmp/nbt_resampler"),
       refocus(true), shim_path("/opt/mm/lib/libasound/libasound.so"), pcm(NULL), frag(4096), frags(5), duck_db(-12),
       duck_attack_ms(80), duck_release_ms(500), duck_hold_ms(600), media_gain_db(0), guidance_gain_db(0),
@@ -52,6 +52,10 @@ BrowserConfig readBrowserConfig() {
     // Pre-roll: a started stream plays once this much is queued (or its first audio has waited this long). The phone
     // sends in real time, so without it a stream has no cushion and every late frame is a hole.
     c.preroll_ms = (uint32_t)envRange("NBT_BROWSER_PREROLL_MS", 60, 0, 200);
+    // Media start cushion: after a media START, hold until this much is queued. Up to 600 ms: the default ack window
+    // (16 frames, 683 ms) lets the phone get that far ahead; with a smaller window the hold ends when the phone stops
+    // sending (playout.hpp PrerollGate).
+    c.media_preroll_ms = (uint32_t)envRange("NBT_BROWSER_MEDIA_PREROLL_MS", 350, 0, 600);
     c.drift = envFlag("NBT_BROWSER_DRIFT") != 0;   // unset (-1) or on (1): correct media clock drift
     {
         // Which loop sets the trim: pi (default: holds the queue on target, its integral reads the phone's clock

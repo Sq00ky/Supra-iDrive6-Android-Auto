@@ -14,7 +14,7 @@ static int fails = 0;
 static const char* const kVars[] = {
     "NBT_AUDIO_MODE", "NBT_AUDIO_BT",
     "NBT_BROWSER_ENT", "NBT_BROWSER_ENT_EP", "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
-    "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_DRIFT",
+    "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_MEDIA_PREROLL_MS", "NBT_BROWSER_DRIFT",
     "NBT_BROWSER_DRIFT_LOOP", "NBT_BROWSER_PRIO", "NBT_BROWSER_RESAMPLER", "NBT_BROWSER_SPEEX_Q",
     "NBT_BROWSER_RESAMPLER_FILE", "NBT_BROWSER_REFOCUS", "NBT_BROWSER_ASOUND", "NBT_BROWSER_PCM", "NBT_BROWSER_FRAG",
     "NBT_BROWSER_FRAGS", "NBT_DUCK_DB", "NBT_DUCK_ATTACK_MS", "NBT_DUCK_RELEASE_MS", "NBT_DUCK_HOLD_MS",
@@ -56,6 +56,7 @@ int main() {
         CHECK(c.prompt_idle_ms == 1000 && d.prompt_idle_ms == 1000);
         CHECK(c.wait_ms == 30 && d.wait_ms == 30);
         CHECK(c.preroll_ms == 60 && d.preroll_ms == 60);
+        CHECK(c.media_preroll_ms == 350 && d.media_preroll_ms == 350);
         CHECK(c.drift && d.drift);
         CHECK(c.drift_pi && d.drift_pi);
         CHECK(c.prio == 15 && d.prio == 15);
@@ -329,6 +330,19 @@ int main() {
         CHECK(readBrowserConfig().speech.hold_ms == 0);
         setenv("NBT_SPEECH_HOLD_MS", "abc", 1);
         CHECK(readBrowserConfig().speech.hold_ms == 500);
+        clearAll();
+    }
+
+    // NBT_BROWSER_MEDIA_PREROLL_MS: 350, clamped to 0..600 (the default 16-frame ack window is 683 ms: a hold
+    // can't queue more than the phone may send unacked).
+    {
+        clearAll();
+        setenv("NBT_BROWSER_MEDIA_PREROLL_MS", "0", 1);
+        CHECK(readBrowserConfig().media_preroll_ms == 0);
+        setenv("NBT_BROWSER_MEDIA_PREROLL_MS", "450", 1);
+        CHECK(readBrowserConfig().media_preroll_ms == 450);
+        setenv("NBT_BROWSER_MEDIA_PREROLL_MS", "2000", 1);
+        CHECK(readBrowserConfig().media_preroll_ms == 600);
         clearAll();
     }
 

@@ -641,6 +641,78 @@ int main() {
         CHECK(g.totalHolds() == 0);
     }
 
+    // 18b. Start cushion: after a START the gate holds for the larger media target; a dry-out mid-stream holds only
+    //      for the normal one. The start hold also ends when the queue stops growing (the phone's ack window).
+    {
+        PrerollGate g;
+        g.configure(2880, 60);                       // 60 ms at 48 kHz
+        g.setStartCushion(16800, 600, 150);          // 350 ms, at most 600 ms, 150 ms without growth
+        PrerollGate::StartHold sh;
+        CHECK(!g.takeStartHold(&sh));
+        CHECK(!g.ready(true, 2048, 1000));           // one frame queued
+        CHECK(!g.ready(true, 4096, 1043));           // 85 ms: over the normal target, still held
+        CHECK(!g.ready(true, 14336, 1300));          // 299 ms
+        CHECK(g.ready(true, 16384 + 2048, 1350));    // 384 ms: plays
+        CHECK(g.takeStartHold(&sh) && sh.why == 0 && sh.held_ms == 350 && sh.frames == 18432);
+        CHECK(!g.takeStartHold(&sh));                // once
+        g.onPulled(true, 0);                         // ran empty mid-stream: normal hold only
+        CHECK(!g.ready(true, 2048, 2000));
+        CHECK(g.ready(true, 2048, 2060));            // 60 ms waited: plays, not a start hold
+        CHECK(!g.takeStartHold(&sh));
+
+        g.restart();                                 // a new START: the phone stops at 8 frames (its window)
+        CHECK(!g.ready(true, 2048, 3000));
+        CHECK(!g.ready(true, 8192, 3128));
+        CHECK(!g.ready(true, 8192, 3200));
+        CHECK(g.ready(true, 8192, 3278));            // no growth for 150 ms: plays with what it has
+        CHECK(g.takeStartHold(&sh) && sh.why == 2 && sh.held_ms == 278);
+
+        g.restart();                                 // growing slowly: the 600 ms cap
+        size_t q = 1000;
+        uint64_t t = 4000;
+        while (!g.ready(true, q, t)) { t += 100; q += 1000; }
+        CHECK(t == 4600 && g.takeStartHold(&sh) && sh.why == 1);
+
+        g.restart();
+        CHECK(g.ready(false, 0, 5000));              // STOP: never held
+        PrerollGate n;                               // start target not above the normal one: plain gate
+        n.configure(2880, 60);
+        n.setStartCushion(1000, 600, 150);
+        CHECK(!n.ready(true, 2048, 1000) && n.ready(true, 2880, 1001) && !n.takeStartHold(&sh));
+    }
+
+    // 18c. The gap the car hears (2026-12-13): the phone sends one 42.7 ms frame per period in real time, with no
+    //      burst, then nothing for 330 ms (video ahead of the audio in the one TCP stream), then the late frames at
+    //      once. The queue the stream starts with is the cushion: 60 ms runs dry, 350 ms does not.
+    {
+        for (int pass = 0; pass < 2; ++pass) {
+            const uint32_t start_ms = pass ? 350u : 60u;
+            PrerollGate g;
+            g.configure(2880, 60);
+            if (pass) g.setStartCushion((size_t)start_ms * 48u, start_ms + 250u, 150u);
+            double ring = 0, next = 1000, played = 0;
+            int empty = 0;
+            bool open_seen = false;
+            for (int t = 1000; t < 12000; ++t) {
+                const bool in_gap = t >= 6000 && t < 6330;
+                while (!in_gap && t >= next) { ring += 2048; next += 2048.0 / 48.0; }
+                if (t % 21 == 0) {                   // one 1008-frame block every 21 ms
+                    if (g.ready(true, (size_t)ring, (uint64_t)t)) {
+                        open_seen = true;
+                        const double got = ring < 1008 ? ring : 1008;
+                        ring -= got;
+                        played += got;
+                        g.onPulled(true, (size_t)got);
+                        if (got == 0 && t > 1500) ++empty;
+                    }
+                }
+            }
+            CHECK(open_seen && played > 0);
+            if (pass) CHECK(empty == 0);
+            else CHECK(empty > 0);
+        }
+    }
+
     // 19. A prompt as the car plays it: the phone sends in real time with no burst and the shim never blocks. The old
     //     rules (no pre-roll, waits only after a blocked write) leave the stream without a cushion, so late frames
     //     become holes (the car's "857 of 1024"). Pre-roll alone removes most; with the lead rule the waits cover
