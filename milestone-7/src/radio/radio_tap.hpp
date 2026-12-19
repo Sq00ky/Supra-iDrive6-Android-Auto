@@ -5,12 +5,15 @@
 #include "radio/cds_tuner.hpp"
 #include "radio/radio_state.hpp"
 #include "radio/radio_text_log.hpp"
+#include "radio/slide_square.hpp"
 #include "radio/wall_time.hpp"
 
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string>
+#include <time.h>
+#include <vector>
 
 namespace nbt {
 
@@ -22,8 +25,14 @@ class RadioTap {
 public:
     typedef void (*ChangeCb)(void* user);   // DSI, control or main thread; must not block
 
-    RadioTap() : cb_(NULL), user_(NULL) { pthread_mutex_init(&mu_, NULL); }
-    ~RadioTap() { pthread_mutex_destroy(&mu_); }
+    RadioTap() : cb_(NULL), user_(NULL) {
+        pthread_mutex_init(&mu_, NULL);
+        pthread_mutex_init(&slideMu_, NULL);
+    }
+    ~RadioTap() {
+        pthread_mutex_destroy(&slideMu_);
+        pthread_mutex_destroy(&mu_);
+    }
 
     // Before the client's start(). False: a route could not be added.
     bool attach(most::Client& c, ChangeCb cb, void* user);
@@ -38,12 +47,19 @@ public:
     // nowMs: CLOCK_MONOTONIC ms, the session's clock. One [RadioText] line per changed text; on a visible change (or a
     // DL+ that ends a wait) one [RadioTap] line unless it repeats the last printed one, then the callback.
     void apply(uint8_t fblock, uint16_t fkt, const uint8_t* p, size_t n, uint32_t nowMs) {
+        std::vector<uint8_t> slideMsg;
+        const uint8_t* stateP = p;
+        size_t stateN = n;
+        if (fblock == kMostFBlockDabTuner && fkt == kMostFktSlide && prepareSlide(p, n, slideMsg)) {
+            stateP = &slideMsg[0];
+            stateN = slideMsg.size();
+        }
         char desc[512];
         std::string textBody, idTag;
         bool printTap = false;
         pthread_mutex_lock(&mu_);
         const bool textCh = radioTextLogBody(textLog_, fblock, fkt, p, n, textBody);
-        const bool ch = applyMost(state_, fblock, fkt, p, n, nowMs);
+        const bool ch = applyMost(state_, fblock, fkt, stateP, stateN, nowMs);
         if (textCh) {
             idTag = stationId(fblock == kMostFBlockDabTuner ? state_.dab : state_.fm, fblock == kMostFBlockFmTuner);
             lastTap_.clear();
@@ -145,7 +161,72 @@ private:
         }
     }
 
+    static unsigned monoDiffMs(const struct timespec& a, const struct timespec& b) {
+        const long long ms = (long long)(b.tv_sec - a.tv_sec) * 1000LL + (long long)(b.tv_nsec - a.tv_nsec) / 1000000LL;
+        return ms > 0 ? (unsigned)ms : 0u;
+    }
+
+    static void formatSlideLog(const SquareSlide& sq, size_t inBytes, unsigned ms, char* buf, size_t sz) {
+        switch (sq.result) {
+        case SquareSlide::kPadded: {
+            const int side = sq.srcW > sq.srcH ? sq.srcW : sq.srcH;
+            snprintf(buf, sz, "%dx%d -> %dx%d, %u -> %u bytes, %u ms", sq.srcW, sq.srcH, side, side, (unsigned)inBytes,
+                     (unsigned)sq.jpeg.size(), ms);
+            return;
+        }
+        case SquareSlide::kAlreadySquare:
+            snprintf(buf, sz, "%dx%d square, sent as is", sq.srcW, sq.srcH);
+            return;
+        case SquareSlide::kTooLarge:
+            snprintf(buf, sz, "%dx%d too large, sent as is", sq.srcW, sq.srcH);
+            return;
+        case SquareSlide::kEncodeFailed:
+            snprintf(buf, sz, "%dx%d encode failed, sent as is", sq.srcW, sq.srcH);
+            return;
+        case SquareSlide::kUndecodable:
+        default:
+            snprintf(buf, sz, "not decodable (%u bytes), sent as is", (unsigned)inBytes);
+            return;
+        }
+    }
+
+    // Squares an accepted DAB C43 slide outside mu_, caching the last input so the tuner's duplicate arrives free.
+    bool prepareSlide(const uint8_t* p, size_t n, std::vector<uint8_t>& msg) {
+        int id = -1;
+        const uint8_t* img = NULL;
+        size_t len = 0;
+        if (!decodeSlide(p, n, id, img, len)) return false;
+        pthread_mutex_lock(&mu_);
+        const bool accept = radio_detail::acceptSlide(state_, id);
+        pthread_mutex_unlock(&mu_);
+        if (!accept) return false;
+
+        char log[128];
+        log[0] = '\0';
+        pthread_mutex_lock(&slideMu_);
+        if (radio_detail::setImg(slideIn_, img, len)) {
+            struct timespec t0, t1;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            SquareSlide sq = squareSlide(img, len);
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            formatSlideLog(sq, len, monoDiffMs(t0, t1), log, sizeof(log));
+            slideOut_.clear();
+            if (sq.result == SquareSlide::kPadded) slideOut_.swap(sq.jpeg);
+        }
+        const bool padded = !slideOut_.empty();
+        if (padded) {
+            msg.reserve(4 + slideOut_.size());
+            msg.assign(p, p + 4);
+            msg.insert(msg.end(), slideOut_.begin(), slideOut_.end());
+        }
+        pthread_mutex_unlock(&slideMu_);
+        if (log[0]) printf("[RadioSlide] %s %s\n", WallTime().hms, log);
+        return padded;
+    }
+
     pthread_mutex_t mu_;
+    pthread_mutex_t slideMu_;
+    std::vector<uint8_t> slideIn_, slideOut_;
     RadioState state_;
     RadioTextLog textLog_;
     std::string lastTap_;   // [RadioTap] body printed last, cleared by a [RadioText] line
