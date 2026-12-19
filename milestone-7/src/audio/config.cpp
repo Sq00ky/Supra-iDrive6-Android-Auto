@@ -54,7 +54,7 @@ BrowserConfig readBrowserConfig() {
     c.preroll_ms = (uint32_t)envRange("NBT_BROWSER_PREROLL_MS", 60, 0, 200);
     // Media start cushion: after a media START, hold until this much is queued. Up to 600 ms: the default ack window
     // (16 frames, 683 ms) lets the phone get that far ahead; with a smaller window the hold ends when the phone stops
-    // sending (playout.hpp PrerollGate).
+    // at it (playout.hpp PrerollGate).
     c.media_preroll_ms = (uint32_t)envRange("NBT_BROWSER_MEDIA_PREROLL_MS", 350, 0, 600);
     c.drift = envFlag("NBT_BROWSER_DRIFT") != 0;   // unset (-1) or on (1): correct media clock drift
     {

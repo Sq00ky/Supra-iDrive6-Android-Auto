@@ -119,6 +119,7 @@ public:
 
     // Mixer thread (internal).
     void mixerLoop();
+    size_t mediaStallFloor() const;
     void routeGranted();
     void releaseDone();
     // CLOCK_MONOTONIC ms, truncated to 32 bits (the iDrive app's nowMs() clock), of the last "audioconn -b" we ran;

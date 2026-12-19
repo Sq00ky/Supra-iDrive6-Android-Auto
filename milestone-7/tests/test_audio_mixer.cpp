@@ -660,12 +660,30 @@ int main() {
         CHECK(g.ready(true, 2048, 2060));            // 60 ms waited: plays, not a start hold
         CHECK(!g.takeStartHold(&sh));
 
-        g.restart();                                 // a new START: the phone stops at 8 frames (its window)
+        g.restart();                                 // a new START: no stall floor (acks on arrival): no stall exit
+        CHECK(!g.ready(true, 2048, 3000));
+        CHECK(!g.ready(true, 8192, 3128));
+        CHECK(!g.ready(true, 8192, 3400));           // 272 ms without growth: still held
+        CHECK(g.ready(true, 8192, 3600));            // the 600 ms cap
+        CHECK(g.takeStartHold(&sh) && sh.why == 1 && sh.longest_gap_ms == 472);
+
+        g.setStallFloor(7000);                       // a window of 4 frames (8192 output frames) less one frame
+        g.restart();                                 // the phone stops at its window: blocked on acks
         CHECK(!g.ready(true, 2048, 3000));
         CHECK(!g.ready(true, 8192, 3128));
         CHECK(!g.ready(true, 8192, 3200));
-        CHECK(g.ready(true, 8192, 3278));            // no growth for 150 ms: plays with what it has
-        CHECK(g.takeStartHold(&sh) && sh.why == 2 && sh.held_ms == 278);
+        CHECK(g.ready(true, 8192, 3278));            // no growth for 150 ms at the floor: plays with what it has
+        CHECK(g.takeStartHold(&sh) && sh.why == 2 && sh.held_ms == 278 && sh.longest_gap_ms == 150);
+
+        g.setStallFloor(15 * 2048);                  // the default window, 16 frames, less one
+        g.restart();                                 // a gap below the floor (code review: 330 ms at 160 ms queued)
+        CHECK(!g.ready(true, 2048, 5000));
+        CHECK(!g.ready(true, 7680, 5160));           // 160 ms queued, then the phone pauses
+        CHECK(!g.ready(true, 7680, 5310));           // 150 ms without growth, but below the floor: still held
+        CHECK(!g.ready(true, 7680, 5470));
+        CHECK(g.ready(true, 7680 + 8 * 2048, 5490)); // its late frames at once: the target, not 160 ms
+        CHECK(g.takeStartHold(&sh) && sh.why == 0 && sh.longest_gap_ms == 310);
+        g.setStallFloor(0);
 
         g.restart();                                 // growing slowly: the 600 ms cap
         size_t q = 1000;
