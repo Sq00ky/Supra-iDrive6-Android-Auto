@@ -36,8 +36,9 @@ public:
     void setDeferred(bool on) { defer_ = on; }
     void setUnderflowReports(bool on) { underflow_ = on; }
 
-    // The ack window audio sinks get (NBT_AA_MAX_UNACKED, default 10, 4..64): how many frames the phone may have
-    // unacked. The drift loop's target cap covers it too.
+    // The ack window audio sinks get (NBT_AA_MAX_UNACKED, default 16, 4..64): how many frames the phone may have
+    // unacked. The drift loop's target cap covers it too. 16 media frames = 683 ms, under the 1000 ms forced ack;
+    // with 10 (the original value) the phone could keep only ~427 ms queued, and a 300+ ms gap in its sending ran dry.
     static uint32_t window();
 
     // Session start (before the session thread runs): this session's settings, ledgers and counters afresh.
@@ -71,7 +72,7 @@ private:
 
     bool defer_;                         // setDeferred(); copied to session_defer_ at startSession()
     bool session_defer_;                 // this session (session thread)
-    uint32_t max_unacked_;               // NBT_AA_MAX_UNACKED (default 10)
+    uint32_t max_unacked_;               // NBT_AA_MAX_UNACKED (default 16)
     uint64_t force_ns_;                  // NBT_AA_ACK_FORCE_MS in ns (0 = never force)
     bool ack_times_;                     // NBT_AA_ACK_TIMES (default on)
     MediaAckLedger ledger_[AUDIO_NSTREAMS];   // per AudioStream, guarded by mutex_

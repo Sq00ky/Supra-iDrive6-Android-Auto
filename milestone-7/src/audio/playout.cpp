@@ -58,23 +58,44 @@ bool waitIsSafe(bool last_write_blocked, int64_t lead_ms, uint32_t budget_ms, ui
 }
 
 PrerollGate::PrerollGate()
-    : target_(0), hold_ms_(0), open_(true), since_ms_(0), holds_(0), total_holds_(0) {}
+    : target_(0), start_target_(0), cur_target_(0), stall_floor_(0), hold_ms_(0), start_hold_ms_(0), cur_hold_ms_(0),
+      stall_ms_(0), longest_gap_ms_(0), open_(true), start_hold_(false), since_ms_(0), last_avail_(0), grew_ms_(0), holds_(0), total_holds_(0),
+      have_start_(false) {
+    last_start_.frames = 0; last_start_.held_ms = 0; last_start_.why = 0; last_start_.longest_gap_ms = 0;
+}
 
 void PrerollGate::configure(size_t target_frames, uint32_t hold_ms) {
     target_ = target_frames;
     hold_ms_ = hold_ms;
+    start_target_ = 0;
+    start_hold_ms_ = 0;
+    stall_ms_ = 0;
+    restart();
+}
+
+void PrerollGate::setStartCushion(size_t start_frames, uint32_t start_hold_ms, uint32_t stall_ms) {
+    start_target_ = start_frames;
+    start_hold_ms_ = start_hold_ms;
+    stall_ms_ = stall_ms;
     restart();
 }
 
 void PrerollGate::restart() {
-    open_ = (target_ == 0);
+    start_hold_ = start_target_ > target_;
+    cur_target_ = start_hold_ ? start_target_ : target_;
+    cur_hold_ms_ = start_hold_ ? start_hold_ms_ : hold_ms_;
+    open_ = (cur_target_ == 0);
     since_ms_ = 0;
+    last_avail_ = 0;
+    grew_ms_ = 0;
+    longest_gap_ms_ = 0;
 }
 
 void PrerollGate::reset() {
     restart();
     holds_ = 0;
     total_holds_ = 0;
+    have_start_ = false;
 }
 
 bool PrerollGate::ready(bool started, size_t avail_frames, uint64_t now_ms) {
@@ -83,20 +104,48 @@ bool PrerollGate::ready(bool started, size_t avail_frames, uint64_t now_ms) {
         return true;
     }
     if (open_) return true;
-    if (avail_frames == 0) { since_ms_ = 0; return false; }
-    if (since_ms_ == 0) since_ms_ = now_ms ? now_ms : 1;
-    if (avail_frames >= target_ || now_ms - since_ms_ >= (uint64_t)hold_ms_) {
-        open_ = true;
-        since_ms_ = 0;
-        ++holds_;
-        ++total_holds_;
-        return true;
+    if (avail_frames == 0) { since_ms_ = 0; last_avail_ = 0; longest_gap_ms_ = 0; return false; }
+    if (since_ms_ == 0) { since_ms_ = now_ms ? now_ms : 1; grew_ms_ = since_ms_; last_avail_ = avail_frames; }
+    if (avail_frames > last_avail_) { last_avail_ = avail_frames; grew_ms_ = now_ms; }
+    const uint64_t gap = now_ms - grew_ms_;   // since the queue last grew
+    if (gap > longest_gap_ms_) longest_gap_ms_ = (uint32_t)gap;
+    int why = -1;
+    if (avail_frames >= cur_target_) why = 0;
+    else if (now_ms - since_ms_ >= (uint64_t)cur_hold_ms_) why = 1;
+    else if (start_hold_ && stall_ms_ && stall_floor_ && avail_frames >= stall_floor_ && gap >= (uint64_t)stall_ms_)
+        why = 2;
+    if (why < 0) return false;
+    if (start_hold_) {
+        last_start_.frames = avail_frames;
+        last_start_.held_ms = (uint32_t)(now_ms - since_ms_);
+        last_start_.why = why;
+        last_start_.longest_gap_ms = longest_gap_ms_;
+        have_start_ = true;
     }
-    return false;
+    open_ = true;
+    start_hold_ = false;
+    since_ms_ = 0;
+    ++holds_;
+    ++total_holds_;
+    return true;
 }
 
 void PrerollGate::onPulled(bool started, size_t got_frames) {
-    if (started && open_ && target_ && got_frames == 0) { open_ = false; since_ms_ = 0; }
+    if (started && open_ && target_ && got_frames == 0) {   // ran empty: hold again, for the normal target only
+        open_ = false;
+        start_hold_ = false;
+        cur_target_ = target_;
+        cur_hold_ms_ = hold_ms_;
+        since_ms_ = 0;
+        last_avail_ = 0;
+    }
+}
+
+bool PrerollGate::takeStartHold(StartHold* out) {
+    if (!have_start_) return false;
+    have_start_ = false;
+    if (out) *out = last_start_;
+    return true;
 }
 
 } // namespace nbt

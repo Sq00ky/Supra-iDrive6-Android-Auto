@@ -60,10 +60,25 @@ bool waitIsSafe(bool last_write_blocked, int64_t lead_ms, uint32_t budget_ms, ui
 // A stream that runs empty while playing (a whole block with no audio) is held again to rebuild the cushion; a short
 // block is not, since the phone's next frame comes on its own clock and the cushion recovers by itself.
 // A stopped stream is never held, so the tail of a prompt plays out.
+// Start cushion (media): after a START the gate can hold for a larger target than after a dry-out. The queue the
+// phone keeps is set by how much it has queued when playback begins, since afterwards it sends in real time; a
+// stream that starts with ~190 ms queued (car 2026-12-13, after every Assistant session) runs dry on each 300+ ms gap
+// in the phone's sending, where ~400 ms survives them. A start hold also ends when the queue stops growing for
+// stall_ms once it holds at least the stall floor: about the phone's ack window (deferred acks: nothing is acked while
+// held), so a phone that stopped there is blocked on acks and sends no more. Below the floor a stop is only a gap in
+// the phone's sending (300+ ms gaps are normal), and opening then would start with the small cushion the hold is for.
+// A dry-out mid-stream is held only for the normal target: that silence is already heard, and the phone's catch-up
+// burst refills the queue.
 class PrerollGate {
 public:
     PrerollGate();
-    void configure(size_t target_frames, uint32_t hold_ms);   // target 0 = off: every stream plays at once
+    void configure(size_t target_frames, uint32_t hold_ms);   // target 0 = off: plays at once (but see setStartCushion)
+    // After a START: hold for start_frames (at most start_hold_ms, or until no growth for stall_ms) instead of the
+    // normal target. start_frames 0 = the normal target. Call after configure().
+    void setStartCushion(size_t start_frames, uint32_t start_hold_ms, uint32_t stall_ms);
+    // The stall exit applies only once at least this many output frames are queued (the phone's ack window less a
+    // frame); 0 = no stall exit (acks on arrival: the phone is never blocked on them). Can change at any time.
+    void setStallFloor(size_t frames) { stall_floor_ = frames; }
     void restart();                                            // a new START: hold this stream again
     void reset();                                              // session ended: restart() and clear the counters
     // Before a block: true = mix this stream now. started = between START and STOP; avail = output frames queued.
@@ -75,13 +90,27 @@ public:
     uint64_t totalHolds() const { return total_holds_; }    // since the session started
     void resetInterval() { holds_ = 0; }
 
+    // The last start hold that ended (for the log): true once per start hold.
+    struct StartHold {
+        size_t frames;      // output frames queued when it opened
+        uint32_t held_ms;   // from the first queued audio to opening
+        int why;            // 0 = reached the target, 1 = timed out, 2 = stopped growing at the stall floor
+        uint32_t longest_gap_ms;   // longest time the queue did not grow during the hold (gaps in the phone's sending)
+    };
+    bool takeStartHold(StartHold* out);
+
 private:
-    size_t target_;
-    uint32_t hold_ms_;
-    bool open_;
+    size_t target_, start_target_, cur_target_;
+    size_t stall_floor_;
+    uint32_t hold_ms_, start_hold_ms_, cur_hold_ms_, stall_ms_, longest_gap_ms_;
+    bool open_, start_hold_;
     uint64_t since_ms_;   // when the first queued audio of the current hold was seen (0 = nothing queued yet)
+    size_t last_avail_;
+    uint64_t grew_ms_;    // when avail last grew during the current hold
     uint32_t holds_;
     uint64_t total_holds_;
+    bool have_start_;
+    StartHold last_start_;
 };
 
 // Output frames that queued input will give after conversion: ring bytes at src_rate / src_ch, plus already
