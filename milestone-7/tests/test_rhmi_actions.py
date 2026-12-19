@@ -90,6 +90,15 @@ settings = next(s for s in main.find('hmiStates') if s.get('id') == '23')   # Se
 assert radio in list(settings.iter('checkbox')), 'radio tile checkbox is not on the Settings page'
 assert 'kRadioTileFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0], \
     'the radio tile flag is not in kSettingsFlags: leaving Settings would not restart nbt-aad'
+# The 48 kHz checkbox: Settings > Audio, its own handler and text, and a restart on the way out (nbt-aad reads the
+# flag at start).
+ent48 = next(c for c in main.iter('checkbox') if c.get('text') == 'Entertainment audio at 48 kHz')
+assert handlers[ent48.get('action')] == 'onEnt48kToggle'
+assert english[text_models[ent48.get('textModel')]] == ent48.get('text')
+assert main.find(f"models/raBoolModel[@id='{ent48.get('model')}']") is not None
+assert ent48 in list(settings.iter('checkbox')), '48 kHz checkbox is not on the Settings > Audio page'
+assert 'kEnt48kFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0], \
+    'the 48 kHz flag is not in kSettingsFlags: leaving Settings would not restart nbt-aad'
 
 # Display density (DPI): a page of its own under Screen & controls, a value line and five rows.
 row = next(c for c in main.iter('button') if c.get('text') == 'Display density (DPI)')
