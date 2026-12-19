@@ -42,7 +42,7 @@ const uint32_t AsoundDevice::kChannels;
 AsoundDevice::AsoundDevice()
     : shim_path_(NULL), want_rate_(48000), force_rate_(0), pcm_sel_(NULL), frag_cfg_(4096), frags_cfg_(5),
       a2i_ep_(NULL), a2i_(NULL), a2i_fallback_(false), a2i_rate_(A2I_SAMPLE_RATE_44K),
-      pace_writes_(0), pace_ms_(0), pace_seen_(false), pace_done_(false), lib_(NULL),
+      pace_writes_(0), pace_ms_(0), pace_sum_writes_(0), pace_sum_ms_(0), pace_seen_(false), pace_done_(false), lib_(NULL),
       pcm_(NULL), rate_(0), frag_bytes_(0),
       write_errors_(0), prepares_(0), writes_(0), writes_blocked_(0), lead_min_(0), lead_max_(0), lead_seen_(false) {
     memset(fn_, 0, sizeof(fn_));
@@ -108,24 +108,27 @@ bool AsoundDevice::openA2i() {
 }
 
 // The A2I worker writes one buffer whenever the input takes one (silence when it runs short), so buffers written
-// over time is the rate the input really plays at. Measured from the first call after the open, judged once it has
-// run kPaceCheckMs: a short window can be off by a few tenths of a percent from scheduling alone.
+// over time is the rate the input really plays at - but only while the car is taking buffers. Paused, before the
+// source is granted, or with the car holding off buffers, the worker waits and the count would read low. So only the
+// intervals between two calls with AA media playing throughout count; they are added up and judged once they make
+// kPaceCheckMs: a short window can be off by a few tenths of a percent from scheduling alone.
 static const uint64_t kPaceCheckMs = 30000;
 static const double kPaceTolerance = 0.005;   // 0.5 %; 48000 played at 44100 is 8 % off
 
-bool AsoundDevice::a2iPaceOff(uint64_t now_ms, double* fps) {
+bool AsoundDevice::a2iPaceOff(uint64_t now_ms, bool playing, double* fps) {
     if (!a2i_ || pace_done_) return false;
     const uint32_t w = a2i_->writes();
-    if (!pace_seen_) {
-        pace_writes_ = w;
-        pace_ms_ = now_ms;
-        pace_seen_ = true;
-        return false;
+    if (pace_seen_ && playing && w >= pace_writes_ && now_ms > pace_ms_) {
+        pace_sum_writes_ += w - pace_writes_;
+        pace_sum_ms_ += now_ms - pace_ms_;
     }
-    if (now_ms < pace_ms_ + kPaceCheckMs || w < pace_writes_) return false;
+    pace_writes_ = w;   // the next interval starts here, counted or not
+    pace_ms_ = now_ms;
+    pace_seen_ = true;
+    if (pace_sum_ms_ < kPaceCheckMs) return false;
     pace_done_ = true;
-    const double f = (double)(w - pace_writes_) * (A2I_BUFFER_SIZE_STEREO / (kChannels * 2u)) * 1000.0 /
-                     (double)(now_ms - pace_ms_);
+    const double f = (double)pace_sum_writes_ * (A2I_BUFFER_SIZE_STEREO / (kChannels * 2u)) * 1000.0 /
+                     (double)pace_sum_ms_;
     *fps = f;
     const double off = rate_ ? f / (double)rate_ - 1.0 : 0.0;
     return off > kPaceTolerance || off < -kPaceTolerance;
@@ -158,6 +161,8 @@ bool AsoundDevice::openA2iAt(uint32_t rate) {
     rate_ = rate;
     frag_bytes_ = kA2iFragBytes;
     pace_seen_ = pace_done_ = false;
+    pace_sum_writes_ = 0;
+    pace_sum_ms_ = 0;
     printf("[Browser] device setup: A2I input %s, %u Hz x%u, %u-byte blocks, %u-byte queue (Entertainment source)\n",
            a2i_ep_, (unsigned)rate_, (unsigned)kChannels, (unsigned)frag_bytes_, (unsigned)kA2iQueueBytes);
     return true;

@@ -42,11 +42,12 @@
 //                        it with silence (default 30, max 60, 0 = pad at once). Only while the device is full (the
 //                        previous write blocked), so it still holds ~92 ms and waits cannot add up.
 //   NBT_BROWSER_ENT_RATE 44100 / 48000: the Entertainment input's rate, over the Settings checkbox "Entertainment
-//                        audio at 48 kHz" (default 44100, config.hpp entRateSetting). At 48000 the phone's 48 kHz media
-//                        is copied without resampling, and drift correction is off unless NBT_BROWSER_DRIFT=1.
+//                        audio at 48 kHz" (default 44100, config.hpp entRateSetting). Media at the input's rate
+//                        (48 kHz media at 48000) is copied without resampling, and drift correction is off unless
+//                        NBT_BROWSER_DRIFT=1; media at any other rate is resampled with drift correction, as before.
 //   NBT_BROWSER_DRIFT    0 = no clock-drift correction for AA media (default on: after learning the level the phone
 //                        keeps queued for 10 s, the media resampler is trimmed by up to +/-500 ppm to hold it; off
-//                        by default with the Entertainment input at 48000, 1 = on anyway). With it off, a backlog is
+//                        by default while the media's rate matches the Entertainment input's, 1 = on anyway). With it off, a backlog is
 //                        played off by the catch-up instead (media_catchup.hpp)
 //   NBT_BROWSER_CATCHUP_PPM  how much faster the catch-up plays (default 5000 = 0.5 %, 0..20000; 0 = drops only)
 //   NBT_BROWSER_CATCHUP_FLOOR_MS  the catch-up never aims below this queue (default 400, 100..900)
@@ -196,8 +197,10 @@ private:
     DriftControl drift_;                       // media clock-drift trim (mixer thread)
     DriftPi drift_pi_;                         // its proportional-integral version, fed drift_'s error (mixer thread)
     bool drift_pi_on_;                         // NBT_BROWSER_DRIFT_LOOP: pi (default) applies drift_pi_, p drift_
-    bool drift_on_;                            // NBT_BROWSER_DRIFT (default on; off with a 48 kHz input)
-    bool drift_auto_;                          // NBT_BROWSER_DRIFT unset: openPcm() may turn it back on
+    bool drift_on_;                            // NBT_BROWSER_DRIFT (default on; off when media matches the A2I rate)
+    bool drift_auto_;                          // NBT_BROWSER_DRIFT unset: autoDrift() chooses from the rates
+    void autoDrift();                          // drift off only for media copied as it is to the Entertainment input
+    bool pace_break_;                          // AA media not playing at some block since the last stats (pace check)
     bool backlog_trim_cfg_;                    // NBT_BROWSER_BACKLOG_TRIM
     int catchup_ppm_cfg_;                      // NBT_BROWSER_CATCHUP_PPM (for the log)
     void setDrift(bool on);                    // drift loop + backlog trim, or the catch-up

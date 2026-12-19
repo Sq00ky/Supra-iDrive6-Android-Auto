@@ -90,6 +90,7 @@ BrowserAudio::BrowserAudio()
     preroll_ms_ = 60;
     drift_on_ = true;
     drift_auto_ = true;
+    pace_break_ = true;
     drift_pi_on_ = true;
     drift_reset_ = false;
     drift_applied_ = 0;
@@ -265,12 +266,7 @@ bool BrowserAudio::openPcm() {
         conn_ = kBrowserConnDefault;   // the shim feeds input_stereo_3, i.e. the browser source
         printf("[Browser] route moved back to the browser source: connection 0x%x\n", conn_);
     }
-    if (drift_auto_ && !drift_on_ && dev_.rate() != 48000) {
-        // Drift correction was left off for a 48 kHz input, but the device opened at another rate: the media is
-        // resampled anyway, so the drift loop holds the queue as usual.
-        printf("[Browser] the device opened at %u Hz, not 48000: media drift correction back on\n", dev_.rate());
-        setDrift(true);
-    }
+    autoDrift();   // the device rate is known now (and whether it is the Entertainment input or the shim)
     for (int s = 0; s < NSTREAMS; ++s) {
         stream_[s].mix.rs_rate = stream_[s].in.src_rate;
         stream_[s].mix.rs.configure(stream_[s].mix.rs_rate, audioSourceChannels(s), dev_.rate(), kOutCh);
@@ -546,7 +542,7 @@ void BrowserAudio::refocus(const char* why) {
 // ---------------------------------------------------------------------------------------------------------------
 
 // Drift correction on: the drift loop and the backlog trim; off: the catch-up (both only with
-// NBT_BROWSER_BACKLOG_TRIM). init(), and openPcm() on the mixer thread before any audio.
+// NBT_BROWSER_BACKLOG_TRIM). init(), and autoDrift() on the mixer thread.
 void BrowserAudio::setDrift(bool on) {
     drift_on_ = on;
     backlog_trim_on_ = backlog_trim_cfg_ && drift_on_;
@@ -562,6 +558,27 @@ void BrowserAudio::setDrift(bool on) {
                catchup_.config().hard_ms, catchup_.config().min_target_ms);
     else
         printf("[Browser] media backlog trim: %s (NBT_BROWSER_BACKLOG_TRIM)\n", backlog_trim_on_ ? "on" : "off");
+}
+
+// NBT_BROWSER_DRIFT unset: drift correction is off only where AA media can be copied as it is, i.e. on the
+// Entertainment input (A2I) with the phone's media at the rate the input was opened at. Anything else is resampled -
+// upstream's 44100 Hz input with 48000 Hz media, a phone that sends 44100 to a 48000 input, or the shim after the A2I
+// input failed (the browser source always had drift correction) - and the drift loop holds the queue. Checked on
+// every block, so a rate the phone declares at a stream start, or that the timestamps reveal, switches it; the
+// switch goes through drift_reset_ (trim back to 0, levels learned afresh). Mixer thread only.
+void BrowserAudio::autoDrift() {
+    if (!drift_auto_ || !dev_.isOpen()) return;
+    const uint32_t media = stream_[MEDIA].in.src_rate;
+    const bool copy = dev_.usesA2i() && media == dev_.rate();
+    if (copy == !drift_on_) return;
+    if (copy)
+        printf("[Browser] AA media %u Hz = the Entertainment input's %u Hz: copied as it is, drift correction off\n",
+               (unsigned)media, dev_.rate());
+    else
+        printf("[Browser] AA media %u Hz, %s %u Hz: resampled, drift correction on\n", (unsigned)media,
+               dev_.usesA2i() ? "the Entertainment input" : "the shim (not the Entertainment input)", dev_.rate());
+    setDrift(!copy);
+    drift_reset_ = true;
 }
 
 // Catch-up over: trim 0, and the media resampler rebuilt so 48 kHz media is copied again (speex keeps filtering once
@@ -631,7 +648,9 @@ void BrowserAudio::logStats(bool force) {
     // media queue grows) is logged; one that keeps its rate is not.
     {
         double fps = 0.0;
-        if (dev_.a2iPaceOff(now, &fps))
+        const bool playing = !pace_break_;   // AA media played through this whole interval (mixer loop)
+        pace_break_ = false;
+        if (dev_.a2iPaceOff(now, playing, &fps))
             printf("[Browser] WARNING: the A2I input takes %.0f frames/s, opened at %u Hz (%+.2f %%): it does not play "
                    "at that rate%s\n", fps, (unsigned)dev_.rate(), dev_.rate() ? (fps / dev_.rate() - 1.0) * 100.0 : 0.0,
                    dev_.rate() == 48000 ? "; untick 'Entertainment audio at 48 kHz'" : "");
@@ -817,6 +836,7 @@ void BrowserAudio::mixerLoop() {
 
         // Until the car grants the source, keep the device fed with silence and leave the AA audio queued.
         const bool play = routedForPlayback();
+        if (!play || !stream_[MEDIA].in.started) pace_break_ = true;   // the A2I pace check skips this interval
         bool have[NSTREAMS] = { false, false, false };
         bool loud[NSTREAMS] = { false, false, false };
         if (play) {
@@ -870,6 +890,7 @@ void BrowserAudio::mixerLoop() {
 
         // Media clock drift: once per block while media plays, hold its queue at the level the phone keeps by
         // trimming the media resampler (DriftControl). Reset at every media start / stop.
+        autoDrift();   // the media rate may have changed (declared at a start, or measured from the timestamps)
         if (drift_reset_) {
             drift_reset_ = false;
             drift_.reset();
@@ -882,8 +903,34 @@ void BrowserAudio::mixerLoop() {
             // Drift correction off (48 kHz input): no drift loop holds the queue, so a backlog (after a dry-out, or clock drift) is
             // played off slightly fast through the resampler, then media goes back to being copied (media_catchup.hpp).
             const uint64_t in_bps = (uint64_t)stream_[MEDIA].in.src_rate * audioSourceChannels(MEDIA) * 2u;
-            const double fill_ms = (in_bps ? (double)stream_[MEDIA].in.ring->size() * 1000.0 / (double)in_bps : 0.0) +
-                                   (double)(pendingSamples(stream_[MEDIA].mix) / kOutCh) * 1000.0 / (double)dev_.rate();
+            double fill_ms = (in_bps ? (double)stream_[MEDIA].in.ring->size() * 1000.0 / (double)in_bps : 0.0) +
+                             (double)(pendingSamples(stream_[MEDIA].mix) / kOutCh) * 1000.0 / (double)dev_.rate();
+            // The level a start-up backlog is dropped to: what the deferred-ack window lets the phone keep queued
+            // (window x frame length + 60 ms, as the drift loop's cap), at least the floor. Never above the catch-up's
+            // own cap (900 ms): past the 1000 ms forced ack the window no longer holds the phone back, so a bigger
+            // NBT_AA_MAX_UNACKED does not mean more is kept queued, and the catch-up's cap is not raised for it.
+            uint32_t level_ms = 300u;   // the drift loop's default cap
+            const uint32_t frame_us = media_frame_us_;
+            if (ack_window_ && frame_us) level_ms = (uint32_t)((uint64_t)ack_window_ * frame_us / 1000u) + 60u;
+            if (level_ms < catchup_.config().min_target_ms) level_ms = catchup_.config().min_target_ms;
+            if (level_ms > catchup_.config().max_target_ms) level_ms = catchup_.config().max_target_ms;
+            // The backlog the route build leaves (backlog_trim.hpp) arrives while the catch-up is still learning, and
+            // would be learned as the level: drop it first, as the drift path does, then learn afresh.
+            if (catchup_.learning() && in_bps && (!backlog_trim_ms_ || now - backlog_trim_ms_ >= kBacklogTrimGapMs)) {
+                const size_t drop = mediaBacklogTrimBytes(fill_ms, level_ms, kBacklogSlackMs, in_bps,
+                                                          stream_[MEDIA].in.ring->size(), audioSourceChannels(MEDIA) * 2u);
+                if (drop) {
+                    const size_t gone = stream_[MEDIA].in.ring->skip(drop);
+                    consumed(MEDIA, gone);   // their acks go out now: the phone sends on from here
+                    backlog_trim_ms_ = now;
+                    ++backlog_trims_;
+                    printf("[Browser] media backlog: %.0f ms queued, level %u ms: dropped the oldest %u ms (#%u; "
+                           "NBT_BROWSER_BACKLOG_TRIM=0 keeps it)\n", fill_ms, level_ms,
+                           (unsigned)((uint64_t)gone * 1000u / in_bps), backlog_trims_);
+                    fill_ms -= (double)gone * 1000.0 / (double)in_bps;
+                    catchup_.reset();
+                }
+            }
             const bool was_learning = catchup_.learning();
             const MediaCatchup::Action a = catchup_.update(fill_ms, now);
             if (was_learning && !catchup_.learning())

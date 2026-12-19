@@ -76,7 +76,7 @@ public:
             last_hard_ = now_ms;
             ++hard_drops_;
             ema_ = target_;
-            if (active_) { active_ = false; a.finished = true; }
+            if (active_) { active_ = false; active_ms_total_ += now_ms - t_active_; a.finished = true; }
             return a;
         }
         if (cfg_.catchup_ppm <= 0) return a;

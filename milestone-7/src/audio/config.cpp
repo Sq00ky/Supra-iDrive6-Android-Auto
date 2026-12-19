@@ -61,10 +61,11 @@ BrowserConfig readBrowserConfig() {
     // sends in real time, so without it a stream has no cushion and every late frame is a hole.
     c.preroll_ms = (uint32_t)envRange("NBT_BROWSER_PREROLL_MS", 60, 0, 200);
     {
-        // Media clock-drift correction: on, except when the Entertainment input runs at 48 kHz. There the phone's
-        // 48 kHz media is copied as it is and a backlog is played off by the catch-up instead (media_catchup.hpp).
-        // NBT_BROWSER_DRIFT=1 / 0 wins either way. With the automatic choice the loop comes back on if the input
-        // opens at another rate after all (BrowserAudio::openPcm).
+        // Media clock-drift correction: on, except when the phone's media can be copied to the Entertainment input
+        // as it is (same rate, e.g. 48 kHz media with the input at 48 kHz); then a backlog is played off by the
+        // catch-up instead (media_catchup.hpp). This is only the starting guess: BrowserAudio::autoDrift() decides
+        // from the rate the input really opened at and the rate the phone's media really has, and switches when
+        // either changes. NBT_BROWSER_DRIFT=1 / 0 wins either way.
         const int d = envFlag("NBT_BROWSER_DRIFT");
         c.drift_auto = d < 0;
         c.drift = c.drift_auto ? !(c.a2i_ep && c.ent_rate == 48000) : d != 0;

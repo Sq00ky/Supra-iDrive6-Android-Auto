@@ -129,6 +129,20 @@ int main() {
         CHECK(d.learning() && !d.active() && d.catchups() == 1);
     }
 
+    {
+        // A hard drop that ends an active catch-up counts its time played fast.
+        MediaCatchup c;
+        uint64_t now = 0;
+        feed(c, now, 500, 11000);
+        feed(c, now, 900, 3000);
+        CHECK(c.active());
+        const uint64_t since = c.activeSince();
+        now += kBlock;
+        MediaCatchup::Action a = c.update(1700, now);
+        CHECK(a.drop_ms > 0.0 && a.finished && !c.active());
+        CHECK(c.activeMsTotal() == now - since);
+    }
+
     if (fails) { printf("test_media_catchup: %d failure(s)\n", fails); return 1; }
     printf("test_media_catchup OK\n");
     return 0;
