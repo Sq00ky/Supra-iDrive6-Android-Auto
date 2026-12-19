@@ -214,40 +214,34 @@ int main() {
         CHECK(kombiListDefault(true, "j29"));
         CHECK(!kombiListDefault(false, "j29"));
         CHECK(!kombiListDefault(true, "6wa") && !kombiListDefault(false, "6wb") && !kombiListDefault(true, NULL));
-        const char* from = "";
+        bool fromEnv = true;
         unsetenv("NBT_KOMBI_LIST");
-        CHECK(!applyKombiListDefault(false, "j29", NULL, &from) && !strcmp(from, "default") && !kombiListEnabled());
+        CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
         CHECK(readMflConfig().n == 4);                         // a BMW keeps the thumb-wheel press for #299 / 6wa-f15
         unsetenv("NBT_KOMBI_LIST");
-        CHECK(applyKombiListDefault(true, "j29", "", &from) && !strcmp(from, "default") && kombiListEnabled());
+        CHECK(applyKombiListDefault(true, "j29", &fromEnv) && !fromEnv && kombiListEnabled());
         CHECK(readMflConfig().n == 5);
         setenv("NBT_KOMBI_LIST", "1", 1);
-        CHECK(applyKombiListDefault(false, "6wb", NULL, &from) && !strcmp(from, "env"));   // asked for on a BMW: on
+        CHECK(applyKombiListDefault(false, "6wb", &fromEnv) && fromEnv);     // asked for on a BMW: on
         setenv("NBT_KOMBI_LIST", "0", 1);
-        CHECK(!applyKombiListDefault(true, "j29", NULL, &from) && !strcmp(from, "env"));   // asked off on the Supra: off
+        CHECK(!applyKombiListDefault(true, "j29", &fromEnv) && fromEnv);     // asked off on the Supra: off
         setenv("NBT_KOMBI_LIST", "junk", 1);
-        CHECK(!applyKombiListDefault(false, "j29", NULL, &from) && !strcmp(from, "default") && !kombiListEnabled());
+        CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
         unsetenv("NBT_KOMBI_LIST");
     }
-    // #472: the Settings checkbox (kombi-list = 1 / 0) beats the car's default, nbt-aad.env beats the checkbox.
+    // #472: the HUD profile BMW G-series (g30) has an Ethernet KOMBI, so the list is on by default whatever the make
+    // says; nbt-aad.env still wins. "j29" from an unset profile still needs the Toyota head unit.
     {
-        const char* from = "";
+        CHECK(kombiListDefault(false, "g30") && kombiListDefault(true, "g30"));
+        CHECK(!kombiListDefault(false, "G30") && !kombiListDefault(false, "g3") && !kombiListDefault(false, ""));
+        bool fromEnv = true;
         unsetenv("NBT_KOMBI_LIST");
-        CHECK(applyKombiListDefault(false, "j29", "1", &from) && !strcmp(from, "settings") && kombiListEnabled());
-        CHECK(readMflConfig().n == 5);                         // ticked on a G-series: the thumb-wheel press is bound
-        unsetenv("NBT_KOMBI_LIST");
-        CHECK(!applyKombiListDefault(true, "j29", "0", &from) && !strcmp(from, "settings") && !kombiListEnabled());
-        CHECK(readMflConfig().n == 4);                         // unticked on the Supra
+        CHECK(applyKombiListDefault(false, "g30", &fromEnv) && !fromEnv && kombiListEnabled());
+        CHECK(readMflConfig().n == 5);                         // the thumb-wheel press is bound for the list
         setenv("NBT_KOMBI_LIST", "0", 1);
-        CHECK(!applyKombiListDefault(false, "j29", "1", &from) && !strcmp(from, "env") && !kombiListEnabled());
-        setenv("NBT_KOMBI_LIST", "1", 1);
-        CHECK(applyKombiListDefault(true, "j29", "0", &from) && !strcmp(from, "env") && kombiListEnabled());
+        CHECK(!applyKombiListDefault(false, "g30", &fromEnv) && fromEnv && !kombiListEnabled());
+        CHECK(readMflConfig().n == 4);
         unsetenv("NBT_KOMBI_LIST");
-        CHECK(applyKombiListDefault(true, "j29", "junk", &from) && !strcmp(from, "default"));   // unreadable file
-        unsetenv("NBT_KOMBI_LIST");
-        // The box: the saved choice, else the default nbt-aad wrote; unticked before nbt-aad ever ran.
-        CHECK(kombiListBoxTicked("", "1") && !kombiListBoxTicked("", "0") && !kombiListBoxTicked("", ""));
-        CHECK(kombiListBoxTicked("1", "0") && !kombiListBoxTicked("0", "1") && kombiListBoxTicked("junk", "1"));
     }
 
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }

@@ -364,6 +364,9 @@ const unsigned    kAboutModel      = 37;
 // HUD profile (rhmiapp-82): radio buttons, BMW's own pattern (SecurityMenu.xml:1159). The
 // choice is one word in /var/opt/aa/cluster; nbt-aad reads it when NBT_CLUSTER is unset. 6WB has no display
 // driver yet, so it is offered with that stated and the daemon says so rather than quietly doing 6WA's job.
+// BMW G-series (g30, #472) draws the arrows exactly like Toyota Supra (J29) - same Ethernet KOMBI, endpoint and
+// handle (cluster/profiles/guidance.hpp) - and also turns the now playing list on by default (nbt_env.hpp
+// kombiListDefault()), which j29 cannot: an unset profile reads j29 on every F-series car too.
 const char* const kClusterFlag       = "cluster";
 const unsigned    kClusterState      = 54;
 // Car manufacturer choice (rhmiapp-96): /var/opt/aa/vehicle -> the daemon exports NBT_VEHICLE at start, and
@@ -377,8 +380,9 @@ const unsigned    kVehicleModels[5]  = { 450, 451, 452, 453, 454 };
 const unsigned    kVehicleState      = 18;
 const unsigned    kStatusModel       = 430;
 std::string g_vehicleAtEntry;
-const unsigned    kClusterModels[]  = { 401, 402, 403, 455, 483 };
-const char* const kClusterValues[]  = { "j29", "6wa", "6wb", "6wa-f15", "6wa-f30" };
+// Index = the stored choice's position: append new profiles at the end (kF15Choice and the handlers count on it).
+const unsigned    kClusterModels[]  = { 401, 402, 403, 455, 483, 1746 };
+const char* const kClusterValues[]  = { "j29", "6wa", "6wb", "6wa-f15", "6wa-f30", "g30" };
 const int kClusterCount = sizeof(kClusterValues) / sizeof(kClusterValues[0]);
 const unsigned    kAboutText       = 17;
 // "Save logs to USB" checkbox (rhmiapp-10): <checkbox action="26" model="38"> in hmiState 14, flag
@@ -539,12 +543,6 @@ const char* const kKombiTempsFFlag     = "kombi-temps-f";
 const unsigned    kActKombiCardFirst   = 1741;
 const unsigned    kKombiCardFirstModel = 1742;
 const char* const kKombiCardFirstFlag  = "kombi-card-first";
-// "Now playing list in HUD/cluster (G series / Supra)" on the Cluster & HUD page (#472): <checkbox action="1745"
-// id="1748" model="1746" textModel="1747">. The choice is 1 or 0 in the data dir file kombi-list (nbt_env.hpp
-// kKombiListFileName), not an empty marker: without a choice the box shows the car's default, which nbt-aad writes to
-// kombi-list-default (on for a J29 Supra only). Read by nbt-aad at start; NBT_KOMBI_LIST in nbt-aad.env wins.
-const unsigned    kActKombiList     = 1745;
-const unsigned    kKombiListModel   = 1746;
 // "Switch 2 Finger Gesture to Mute", off by default: <checkbox action="474" id="477" model="475" textModel="476">.
 // Off: in native audio nbt-aad turns the two-finger gesture into next track. On: it sends nothing (two fingers is set
 // to mute in iDrive, which mutes by itself). Flag read by nbt-aad at every gesture (src/nbt_env.hpp
@@ -2461,6 +2459,7 @@ bool onCluster6wb(void*, const bmw::Parcel&) { return onClusterPick(2); }
 const int kF15Choice = 3;
 bool onCluster6waF15(void*, const bmw::Parcel&) { return onClusterPick(kF15Choice); }
 bool onCluster6waF30(void*, const bmw::Parcel&) { return onClusterPick(4); }
+bool onClusterG30(void*, const bmw::Parcel&) { return onClusterPick(5); }
 bool onClusterFocus(void*, const bmw::Parcel& p) {
     bool focused = false;
     p.readBool(focused);
@@ -3340,33 +3339,6 @@ bool onKombiCardFirstToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     if (g_runApp) showKombiPriority(g_runApp);
     return true;
 }
-bool g_kombiListShown = false;
-bool kombiListOn() {
-    char saved[16], def[16];
-    nbt::flagText(nbt::kKombiListFileName, saved, sizeof(saved));
-    nbt::flagText(nbt::kKombiListDefaultFileName, def, sizeof(def));
-    return nbt::kombiListBoxTicked(saved, def);
-}
-void showKombiList(bmw::PluginApp* app) {
-    app->updateModel(kKombiListModel, kombiListOn());
-    g_kombiListShown = true;
-}
-bool onKombiListToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
-    const bool on = !kombiListOn();
-    const nbt::FilePath file = nbt::dataFile(nbt::kKombiListFileName);
-    nbt::makeDataDir();
-    FILE* f = fopen(file.c_str(), "w");
-    if (!f) {
-        alog("cluster list: cannot write %s (errno %d)", file.c_str(), errno);
-    } else {
-        fprintf(f, "%d\n", on ? 1 : 0);
-        fclose(f);
-        alog("menu: Now playing list in HUD/cluster -> %s (applies when Settings is left: nbt-aad restarts; "
-             "NBT_KOMBI_LIST in nbt-aad.env wins)", on ? "on" : "off");
-    }
-    if (g_runApp) showKombiList(g_runApp);
-    return true;
-}
 void showCardStyle(bmw::PluginApp* app) {
     const bool square = nbt::flagSet(kKombiCardSquareFlag);
     app->updateModel(1551, !square);
@@ -3819,7 +3791,6 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_kombiMediaShown) showKombiMedia(app);
     if (!g_kombiClockShown) showKombiClock(app);
     if (!g_kombiCardShown) { showKombiCard(app); showCardStyle(app); }
-    if (!g_kombiListShown) showKombiList(app);
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
@@ -4024,9 +3995,8 @@ const char* const kSettingsFlags[] = {
 };
 // Every Settings control restarts nbt-aad on the way out when it changed: the flag files above, plus the choices
 // that are not plain flags (compared in settingsBackOnMainPage): car manufacturer, HUD profile, favourites bar,
-// Show directions, now playing list, cluster map profile, display density (DPI), controller buttons.
-// tests/test_rhmi_actions.py checks that every checkbox flag is listed. "The way out" is iDrive back on our menu
-// (state 10) or on Android Auto (state 13).
+// Show directions, cluster map profile, display density (DPI), controller buttons. tests/test_rhmi_actions.py checks that every
+// checkbox flag is listed. "The way out" is iDrive back on our menu (state 10) or on Android Auto (state 13).
 const size_t kSettingsFlagCount = sizeof(kSettingsFlags) / sizeof(kSettingsFlags[0]);
 bool settingFlagSet(const char* name) { return nbt::flagSet(name); }
 std::string g_setSnap;
@@ -4036,7 +4006,6 @@ time_t g_setSnapTime = 0;
 int g_clusterAtEntry = -1;
 bool g_favOffAtEntry = false;
 int g_navApproachAtEntry = 0;
-bool g_kombiListAtEntry = false;
 int g_dpiAtEntry = 0;
 std::string g_keysAtEntry;
 int g_mapAtEntry = -1;
@@ -4055,7 +4024,6 @@ void settingsPageEntered() {
     g_clusterAtEntry = clusterChoice();
     g_favOffAtEntry = fileExists(nbt::favouriteDisabledPath().c_str());
     g_navApproachAtEntry = navApproachChoice();
-    g_kombiListAtEntry = kombiListOn();
     g_dpiAtEntry = dpiSaved();
     g_keysAtEntry = keysFileText();
     g_mapAtEntry = mapProfileNow();
@@ -4089,11 +4057,6 @@ void settingsBackOnMainPage() {
         if (!diff.empty()) diff += ", ";
         diff += std::string("show directions ") + kNavApproachValues[g_navApproachAtEntry] + " -> " +
                 kNavApproachValues[navApproachNow];
-    }
-    const bool kombiListNow = kombiListOn();
-    if (kombiListNow != g_kombiListAtEntry) {
-        if (!diff.empty()) diff += ", ";
-        diff += kombiListNow ? "now playing list on" : "now playing list off";
     }
     const int mapNow = mapProfileNow();
     if (mapNow != g_mapAtEntry) {
@@ -4243,7 +4206,6 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
     case kSettingsClusterState:   // Cluster & HUD
         showKombiNav(app);
         showNavApproach(app);
-        showKombiList(app);
         showHudCyrillic(app);
         break;
     case kSettingsDiagState:      // Diagnostics
@@ -4355,6 +4317,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 413, &onCluster6wb);
     addAction(self, 415, &onCluster6waF15);
     addAction(self, 482, &onCluster6waF30);
+    addAction(self, 1745, &onClusterG30);
     addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
     addAction(self, 423, &onVehiclePick<2>); addAction(self, 424, &onVehiclePick<3>);
     addAction(self, 425, &onVehiclePick<4>);
@@ -4392,7 +4355,6 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActKombiCardFirst, &onKombiCardFirstToggle);
     addAction(self, 1547, &onCardStylePick<false>);
     addAction(self, 1548, &onCardStylePick<true>);
-    addAction(self, kActKombiList, &onKombiListToggle);
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);

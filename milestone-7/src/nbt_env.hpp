@@ -16,8 +16,8 @@ namespace nbt {
 // Unset, empty, or an unrecognised word returns -1 so the caller keeps its default.
 // 0 / off / no / false return 0. 1 / on / yes / true return 1.
 // A variable that is merely present does not turn a setting on.
-// onOffWord() is the same rule for a word from anywhere else (a settings file).
-inline int onOffWord(const char* e) {
+inline int envFlag(const char* name) {
+    const char* e = name ? getenv(name) : NULL;
     if (!e || !*e) return -1;
     if (strcmp(e, "0") == 0 || strcmp(e, "off") == 0 || strcmp(e, "no") == 0 ||
         strcmp(e, "false") == 0) return 0;
@@ -25,7 +25,6 @@ inline int onOffWord(const char* e) {
         strcmp(e, "true") == 0) return 1;
     return -1;
 }
-inline int envFlag(const char* name) { return onOffWord(name ? getenv(name) : NULL); }
 
 // Child processes (audioconn, LayerManagerControl, pfctl, arp, ifconfig) inherit our environment, which comes from
 // the HMI. Each of them was loading a graphics stack it never uses (`ldd:FATAL: Could not preload library
@@ -191,37 +190,27 @@ inline bool lciMediaKeysEnabled() {
 static const char* const kGestureMuteFlagName = "gesture-mute";
 inline bool gestureSkipEnabled() { return usbSettingOn(getenv("NBT_GESTURE_SKIP"), !flagSet(kGestureMuteFlagName)); }
 inline bool kombiTracksEnabled() { return usbSettingOn(getenv("NBT_KOMBI_TRACKS"), lciMediaKeysEnabled()); }
-// Now-playing list on the J29 cluster (cluster/ric_list_client.hpp, the HUD mirrors it). NBT_KOMBI_LIST=1 / 0 in
-// nbt-aad.env wins, then the iDrive Settings checkbox "Now playing list in HUD/cluster (G series / Supra)" (#472), then
-// the car's default: on for a J29 Supra only (#431). main() calls applyKombiListDefault() before anything reads it.
-// kombiListEnabled() itself treats unset as on, so whatever runs before that (or in a test) keeps the old meaning.
-// The checkbox saves 1 or 0 in the data dir file kombi-list instead of an empty marker, because the default depends on
-// the car: no file = the default, and a Supra can be unticked. nbt-aad writes that default to kombi-list-default so
-// the box shows it.
-static const char* const kKombiListFileName = "kombi-list";
-static const char* const kKombiListDefaultFileName = "kombi-list-default";
+// Now-playing list on the J29 / G-series cluster (cluster/ric_list_client.hpp, the HUD mirrors it). NBT_KOMBI_LIST=1 /
+// 0 in nbt-aad.env wins. Unset: on for a J29 Supra and for the HUD profile BMW G-series (#431, #472) - main() calls
+// applyKombiListDefault() before anything reads it. kombiListEnabled() itself treats unset as on, so whatever runs
+// before that (or in a test) keeps the old meaning.
 inline bool kombiListEnabled() { return envFlag("NBT_KOMBI_LIST") != 0; }
-// Pure (host-tested): the default without NBT_KOMBI_LIST and without a saved choice. A Toyota head unit (carplay.ini
-// Manufacturer) whose cluster profile is j29. The profile alone is not enough: clusterProfile() answers "j29" when
-// nothing is set, which is every F-series car without NBT_CLUSTER (#431: their KOMBI is on MOST, the TCP list never
-// connects).
+// Pure (host-tested): the default without NBT_KOMBI_LIST. The cluster profile g30 (Settings > Cluster & HUD > HUD
+// profiles > BMW G-series, or NBT_CLUSTER=g30: an Ethernet KOMBI, #472), or a Toyota head unit (carplay.ini
+// Manufacturer) whose profile is j29. j29 alone is not enough: clusterProfile() answers "j29" when nothing is set,
+// which is every F-series car without NBT_CLUSTER (#431: their KOMBI is on MOST, the TCP list never connects).
 inline bool kombiListDefault(bool toyota, const char* profile) {
-    return toyota && profile && !strcmp(profile, "j29");
+    if (!profile) return false;
+    return !strcmp(profile, "g30") || (toyota && !strcmp(profile, "j29"));
 }
-// Pure (host-tested): whether the checkbox is ticked - the saved choice, else the default nbt-aad wrote.
-inline bool kombiListBoxTicked(const char* savedText, const char* defaultText) {
-    const int saved = onOffWord(savedText);
-    return saved >= 0 ? saved == 1 : onOffWord(defaultText) == 1;
-}
-// Writes the checkbox's choice (savedText, the text of kombi-list) or the default into NBT_KOMBI_LIST when it is unset
-// (or not an on/off word), so every reader - the list client, the thumb-wheel press binding (car/mfl.hpp), the wheel
-// log - follows it. Returns whether the list is on; *from says what decided ("env", "settings", "default").
-inline bool applyKombiListDefault(bool toyota, const char* profile, const char* savedText, const char** from) {
-    const int env = envFlag("NBT_KOMBI_LIST");
-    if (env >= 0) { if (from) *from = "env"; return env == 1; }
-    const int saved = onOffWord(savedText);
-    if (from) *from = saved >= 0 ? "settings" : "default";
-    const bool on = saved >= 0 ? saved == 1 : kombiListDefault(toyota, profile);
+// Writes the default into NBT_KOMBI_LIST when it is unset (or not an on/off word), so every reader - the list client,
+// the thumb-wheel press binding (car/mfl.hpp), the wheel log - follows it. Returns whether the list is on and sets
+// *fromEnv when nbt-aad.env decided.
+inline bool applyKombiListDefault(bool toyota, const char* profile, bool* fromEnv) {
+    const int f = envFlag("NBT_KOMBI_LIST");
+    if (fromEnv) *fromEnv = f >= 0;
+    if (f >= 0) return f == 1;
+    const bool on = kombiListDefault(toyota, profile);
     setenv("NBT_KOMBI_LIST", on ? "1" : "0", 1);
     return on;
 }

@@ -78,16 +78,28 @@ for i, choice in enumerate(choices):
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
 assert not any(c.get('text') == 'Show directions at any distance' for c in main.iter('checkbox'))
 
-# Now playing list in HUD/cluster (NBT_KOMBI_LIST, #472): a checkbox on Cluster & HUD. It saves 1 / 0 instead of a
-# marker file (a J29 Supra has the list on by default), so it is compared on its own when Settings is left (below).
-klist = next(c for c in main.iter('checkbox') if (c.get('text') or '').startswith('Now playing list'))
-assert klist in list(main.find("hmiStates/hmiState[@id='25']").iter('checkbox')), 'now playing list is not on Cluster & HUD'
-assert handlers[klist.get('action')] == 'onKombiListToggle'
-assert klist.get('model') == constants['kKombiListModel']
-assert main.find(f"models/raBoolModel[@id='{klist.get('model')}']") is not None
-assert english[text_models[klist.get('textModel')]] == klist.get('text')
-refresh = source.split('case kSettingsClusterState:', 1)[1].split('break;', 1)[0]
-assert 'showKombiList(app);' in refresh, 'the now playing list box is not refreshed when its page opens'
+# HUD profiles (NBT_CLUSTER): one radio button per profile, its model at the same index of kClusterModels as its value
+# in kClusterValues. BMW G-series (g30, #472) is a choice of its own, so the now playing list can default on for it.
+hud = main.find("hmiStates/hmiState[@id='54']")
+assert hud.get('parentId') == '25' and english[text_models[hud.get('textModel')]] == 'HUD profiles'
+hud_choices = list(hud.iter('radiobutton'))
+assert [english[text_models[c.get('textModel')]] for c in hud_choices] == [
+    'Toyota Supra (J29)', 'BMW G-series', 'F-series (6WA)', 'F-Series (6WA-F15)', 'F-Series (6WA-F30)',
+    '6WB (no driver yet)']
+cluster_values = re.findall(r'"([\w-]+)"', re.search(r'kClusterValues\[\]\s*=\s*\{([^}]*)\}', source).group(1))
+cluster_models = re.findall(r'\d+', re.search(r'kClusterModels\[\]\s*=\s*\{([^}]*)\}', source).group(1))
+# The stored choice is found by its position: the older profiles keep theirs, new ones go at the end.
+assert cluster_values == ['j29', '6wa', '6wb', '6wa-f15', '6wa-f30', 'g30']
+assert len(cluster_models) == len(cluster_values)
+assert 'const int kF15Choice = 3;' in source
+for choice, value in zip(hud_choices, ['j29', 'g30', '6wa', '6wa-f15', '6wa-f30', '6wb']):
+    handler = handlers[choice.get('action')]
+    body = source.split(f'bool {handler}(void*, const bmw::Parcel&) {{', 1)[1].split('}', 1)[0]
+    index = re.search(r'onClusterPick\((\w+)\)', body).group(1)
+    index = 3 if index == 'kF15Choice' else int(index)
+    assert cluster_values[index] == value, (handler, index, value)
+    assert cluster_models[index] == choice.get('model'), (handler, cluster_models[index], choice.get('model'))
+    assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
 
 # The radio tile checkbox is opt-in: it must exist on the Settings > Audio page, be wired to its own handler and restart
 # nbt-aad on the way out like every other Settings control.
@@ -178,7 +190,7 @@ missing = sorted(f for f in toggled if f not in listed)
 assert not missing, ('checkbox flags that would not restart nbt-aad', missing)
 back = source.split('void settingsBackOnMainPage() {', 1)[1].split('\n}\n', 1)[0]
 for choice in ('readVehicleChoice()', 'clusterChoice()', 'favouriteDisabledPath()', 'navApproachChoice()',
-               'kombiListOn()', 'mapProfileNow()', 'dpiSaved()', 'keysFileText()'):
+               'mapProfileNow()', 'dpiSaved()', 'keysFileText()'):
     assert choice in back, ('Settings choice not compared on the way out', choice)
 for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
     body = source.split(focus, 1)[1].split('\n}\n', 1)[0]

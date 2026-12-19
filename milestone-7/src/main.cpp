@@ -655,19 +655,6 @@ static void applyVehicleChoice() {
     printf("[Car] vehicle from %s: %s\n", kVehicleChoiceFile, v);
 }
 
-// What the cluster list does on this car without a saved choice, for its Settings checkbox (nbt_env.hpp
-// kombiListBoxTicked()). Written only when it changed.
-static void writeKombiListDefault(bool on) {
-    char had[16];
-    const char* want = on ? "1" : "0";
-    if (nbt::flagText(nbt::kKombiListDefaultFileName, had, sizeof(had)) && !strcmp(had, want)) return;
-    nbt::makeDataDir();
-    FILE* f = fopen(nbt::dataFile(nbt::kKombiListDefaultFileName).c_str(), "w");
-    if (!f) { printf("[KombiList] cannot write %s: errno %d\n", nbt::kKombiListDefaultFileName, errno); return; }
-    fprintf(f, "%s\n", want);
-    fclose(f);
-}
-
 // A short machine token for the iDrive Settings page: the plugin turns it into a sentence. Written with the same
 // record as the UI state, so the two never disagree about whether nbt-aad is running.
 // <data dir>/bootguard (nbt_paths.hpp).
@@ -2825,17 +2812,14 @@ int main(int argc, char* argv[]) {
     {
         char clusterFlag[24];
         const char* prof = nbt::clusterProfile(clusterFlag, sizeof(clusterFlag));
-        const bool toyota = car.make == nbt::MAKE_TOYOTA;
-        writeKombiListDefault(nbt::kombiListDefault(toyota, prof));
-        char saved[16];
-        nbt::flagText(nbt::kKombiListFileName, saved, sizeof(saved));
-        const char* from = "default";
-        const bool on = nbt::applyKombiListDefault(toyota, prof, saved, &from);
+        bool fromEnv = false;
+        const bool on = nbt::applyKombiListDefault(car.make == nbt::MAKE_TOYOTA, prof, &fromEnv);
         printf("[KombiList] now playing list on the cluster: %s (%s)\n", on ? "on" : "off",
-               !strcmp(from, "env") ? "NBT_KOMBI_LIST in nbt-aad.env"
-               : !strcmp(from, "settings") ? "Settings > Cluster & HUD (kombi-list)"
-               : on ? "default on a J29: Settings > Cluster & HUD or NBT_KOMBI_LIST=0 turns it off"
-                    : "default off unless the car is a J29 Supra: Settings > Cluster & HUD or NBT_KOMBI_LIST=1 turns it on");
+               fromEnv ? "NBT_KOMBI_LIST in nbt-aad.env"
+               : on ? (strcmp(prof, "g30") ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
+                                           : "default with the HUD profile BMW G-series: NBT_KOMBI_LIST=0 turns it off")
+                    : "default off unless the car is a J29 Supra or the HUD profile is BMW G-series: NBT_KOMBI_LIST=1 "
+                      "turns it on");
     }
     g_carplayIni = car.iniPath;                 // "" = no carplay.ini: the status line says so
     printf("[Car] vehicle %s (%s; Manufacturer=%s, logo %s), screen %dx%d (%s), carplay.ini %s%s%s%s\n",
