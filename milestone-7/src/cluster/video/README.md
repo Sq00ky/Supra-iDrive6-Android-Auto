@@ -199,11 +199,11 @@ during the AA session. The saved choice lives at `/var/opt/aa/kombi-video`.
 Older values `0` and `1` select Off and Automatic. `NBT_CLUSTER` selects
 the separate turn-arrow driver.
 
-The map and that turn-arrow driver both write the factory Guidance graph, so only one of them may: while a
-profile is selected and its player can run, the arrows, the now-playing line and the day/time line stay off
-(`arrows off (the Cluster map profile owns it)`). A profile whose player is missing or not executable can draw
-nothing, so it does not take the graph away: the arrows stay on and the log names the player that is missing
-(`cluster/guidance_owner.hpp`, #448, #452).
+The map and the turn-arrow driver share the factory Guidance graph. Arrows, the song title and
+the clock remain available until the daemon starts sending video or a card to the player.
+If `kombi-player` is missing or lacks execute permission, the log identifies the path and normal
+guidance stays available. After fixing the installation, switch the map profile off and back on
+or start a new Android Auto session to try again.
 
 ## J29 port and factory captures
 
