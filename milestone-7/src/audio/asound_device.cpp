@@ -41,7 +41,8 @@ const uint32_t AsoundDevice::kChannels;
 
 AsoundDevice::AsoundDevice()
     : shim_path_(NULL), want_rate_(48000), force_rate_(0), pcm_sel_(NULL), frag_cfg_(4096), frags_cfg_(5),
-      a2i_ep_(NULL), a2i_(NULL), a2i_fallback_(false), lib_(NULL),
+      a2i_ep_(NULL), a2i_(NULL), a2i_fallback_(false), a2i_rate_(A2I_SAMPLE_RATE_44K),
+      pace_writes_(0), pace_ms_(0), pace_seen_(false), pace_done_(false), lib_(NULL),
       pcm_(NULL), rate_(0), frag_bytes_(0),
       write_errors_(0), prepares_(0), writes_(0), writes_blocked_(0), lead_min_(0), lead_max_(0), lead_seen_(false) {
     memset(fn_, 0, sizeof(fn_));
@@ -99,12 +100,44 @@ static const int kA2iWriteWaitMs = 500;   // longer = the worker is stuck: the w
 
 bool AsoundDevice::openA2i() {
     if (a2i_) return true;
+    if (openA2iAt(a2i_rate_)) return true;
+    if (a2i_rate_ == A2I_SAMPLE_RATE_44K) return false;
+    printf("[Browser] the A2I input %s refused %u Hz: trying 44100 Hz\n", a2i_ep_, (unsigned)a2i_rate_);
+    a2i_rate_ = A2I_SAMPLE_RATE_44K;   // for the rest of the run
+    return openA2iAt(a2i_rate_);
+}
+
+// The A2I worker writes one buffer whenever the input takes one (silence when it runs short), so buffers written
+// over time is the rate the input really plays at. Measured from the first call after the open, judged once it has
+// run kPaceCheckMs: a short window can be off by a few tenths of a percent from scheduling alone.
+static const uint64_t kPaceCheckMs = 30000;
+static const double kPaceTolerance = 0.005;   // 0.5 %; 48000 played at 44100 is 8 % off
+
+bool AsoundDevice::a2iPaceOff(uint64_t now_ms, double* fps) {
+    if (!a2i_ || pace_done_) return false;
+    const uint32_t w = a2i_->writes();
+    if (!pace_seen_) {
+        pace_writes_ = w;
+        pace_ms_ = now_ms;
+        pace_seen_ = true;
+        return false;
+    }
+    if (now_ms < pace_ms_ + kPaceCheckMs || w < pace_writes_) return false;
+    pace_done_ = true;
+    const double f = (double)(w - pace_writes_) * (A2I_BUFFER_SIZE_STEREO / (kChannels * 2u)) * 1000.0 /
+                     (double)(now_ms - pace_ms_);
+    *fps = f;
+    const double off = rate_ ? f / (double)rate_ - 1.0 : 0.0;
+    return off > kPaceTolerance || off < -kPaceTolerance;
+}
+
+bool AsoundDevice::openA2iAt(uint32_t rate) {
     A2IPlaybackStream* s = new A2IPlaybackStream("BrowserA2I", kA2iQueueBytes);
     A2IStreamConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.endpoint = a2i_ep_;
     cfg.fallback_endpoint = NULL;
-    cfg.sample_rate = A2I_SAMPLE_RATE_44K;
+    cfg.sample_rate = rate;
     cfg.channels = A2I_CHANNELS_STEREO;
     cfg.buffer_size = A2I_BUFFER_SIZE_STEREO;
     cfg.cookie_primary = A2I_COOKIE_LEGACY_PLAYBACK;   // what audioprobe opened /input_stereo_0 with on the car
@@ -122,8 +155,9 @@ bool AsoundDevice::openA2i() {
         return false;
     }
     a2i_ = s;
-    rate_ = A2I_SAMPLE_RATE_44K;
+    rate_ = rate;
     frag_bytes_ = kA2iFragBytes;
+    pace_seen_ = pace_done_ = false;
     printf("[Browser] device setup: A2I input %s, %u Hz x%u, %u-byte blocks, %u-byte queue (Entertainment source)\n",
            a2i_ep_, (unsigned)rate_, (unsigned)kChannels, (unsigned)frag_bytes_, (unsigned)kA2iQueueBytes);
     return true;

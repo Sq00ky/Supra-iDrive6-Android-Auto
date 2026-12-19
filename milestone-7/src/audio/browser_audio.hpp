@@ -41,8 +41,15 @@
 //   NBT_BROWSER_WAIT_MS  wait up to this long for a block of a playing stream that is a little late, instead of padding
 //                        it with silence (default 30, max 60, 0 = pad at once). Only while the device is full (the
 //                        previous write blocked), so it still holds ~92 ms and waits cannot add up.
+//   NBT_BROWSER_ENT_RATE 44100 / 48000: the Entertainment input's rate, over the Settings checkbox "Entertainment
+//                        audio at 48 kHz" (default 44100, config.hpp entRateSetting). At 48000 the phone's 48 kHz media
+//                        is copied without resampling, and drift correction is off unless NBT_BROWSER_DRIFT=1.
 //   NBT_BROWSER_DRIFT    0 = no clock-drift correction for AA media (default on: after learning the level the phone
-//                        keeps queued for 10 s, the media resampler is trimmed by up to +/-500 ppm to hold it)
+//                        keeps queued for 10 s, the media resampler is trimmed by up to +/-500 ppm to hold it; off
+//                        by default with the Entertainment input at 48000, 1 = on anyway). With it off, a backlog is
+//                        played off by the catch-up instead (media_catchup.hpp)
+//   NBT_BROWSER_CATCHUP_PPM  how much faster the catch-up plays (default 5000 = 0.5 %, 0..20000; 0 = drops only)
+//   NBT_BROWSER_CATCHUP_FLOOR_MS  the catch-up never aims below this queue (default 400, 100..900)
 //   NBT_DUCK_DB          media level while ducked, dB (default -12)
 //   NBT_DUCK_ATTACK_MS / NBT_DUCK_RELEASE_MS / NBT_DUCK_HOLD_MS   ramp down / up / hold (default 80 / 500 / 600)
 //   NBT_MEDIA_GAIN_DB / NBT_GUIDANCE_GAIN_DB / NBT_SYSTEM_GAIN_DB fixed per-stream gains (default 0)
@@ -57,6 +64,7 @@
 #include "audio/channels.hpp"
 #include "audio/config.hpp"
 #include "audio/drift.hpp"
+#include "audio/media_catchup.hpp"
 #include "audio/mixer.hpp"
 #include "audio/resampler.hpp"
 #include "audio/route_policy.hpp"
@@ -188,9 +196,16 @@ private:
     DriftControl drift_;                       // media clock-drift trim (mixer thread)
     DriftPi drift_pi_;                         // its proportional-integral version, fed drift_'s error (mixer thread)
     bool drift_pi_on_;                         // NBT_BROWSER_DRIFT_LOOP: pi (default) applies drift_pi_, p drift_
-    bool drift_on_;                            // NBT_BROWSER_DRIFT (default on)
+    bool drift_on_;                            // NBT_BROWSER_DRIFT (default on; off with a 48 kHz input)
+    bool drift_auto_;                          // NBT_BROWSER_DRIFT unset: openPcm() may turn it back on
+    bool backlog_trim_cfg_;                    // NBT_BROWSER_BACKLOG_TRIM
+    int catchup_ppm_cfg_;                      // NBT_BROWSER_CATCHUP_PPM (for the log)
+    void setDrift(bool on);                    // drift loop + backlog trim, or the catch-up
     volatile bool drift_reset_;                // set by the session thread at a media start
     int32_t drift_applied_;                    // trim currently set on the media resampler (mixer thread)
+    bool catchup_on_;                          // drift off + backlog trim: media catch-up (media_catchup.hpp)
+    MediaCatchup catchup_;                     // (mixer thread)
+    void endCatchupTrim();                     // trim 0 and back to copying (mixer thread)
     bool backlog_trim_on_;                     // NBT_BROWSER_BACKLOG_TRIM (default on; backlog_trim.hpp)
     uint64_t backlog_trim_ms_;                 // when the media backlog was last dropped (mixer thread)
     unsigned backlog_trims_;                   // media backlog drops this process (mixer thread)

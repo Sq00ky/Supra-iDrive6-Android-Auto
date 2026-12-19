@@ -89,10 +89,14 @@ BrowserAudio::BrowserAudio()
     waited_blocks_total_ = 0;
     preroll_ms_ = 60;
     drift_on_ = true;
+    drift_auto_ = true;
     drift_pi_on_ = true;
     drift_reset_ = false;
     drift_applied_ = 0;
+    catchup_on_ = false;
     backlog_trim_on_ = true;
+    backlog_trim_cfg_ = true;
+    catchup_ppm_cfg_ = 5000;
     backlog_trim_ms_ = 0;
     backlog_trims_ = 0;
     // StreamInput starts every field at 0 / false / NULL; the ring is allocated by init() (the object exists in every
@@ -173,6 +177,8 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
     printf("[Browser] pre-roll %u ms per stream%s, late-input wait up to %u ms (NBT_BROWSER_PREROLL_MS / "
            "NBT_BROWSER_WAIT_MS)\n", preroll_ms_, preroll_ms_ ? "" : " (off)", wait_ms_);
     drift_on_ = cfg.drift;
+    drift_auto_ = cfg.drift_auto;
+    backlog_trim_cfg_ = cfg.backlog_trim;
     prio_want_ = cfg.prio;
     {
         rs_engine_ = cfg.resampler_linear ? PcmResampler::LINEAR : PcmResampler::SPEEX;
@@ -192,14 +198,24 @@ bool BrowserAudio::init(const BrowserConfig& cfg) {
     drift_.configure(DriftConfig());
     drift_pi_.configure(DriftPiConfig());
     drift_pi_on_ = cfg.drift_pi;
-    if (drift_on_)
-        printf("[Browser] media drift loop: %s (NBT_BROWSER_DRIFT_LOOP)\n",
-               drift_pi_on_ ? "proportional-integral" : "proportional");
-    backlog_trim_on_ = cfg.backlog_trim && drift_on_;
-    printf("[Browser] media backlog trim: %s (NBT_BROWSER_BACKLOG_TRIM)\n", backlog_trim_on_ ? "on" : "off");
+    {
+        MediaCatchupConfig cc;
+        cc.catchup_ppm = cfg.catchup_ppm;
+        cc.min_target_ms = cfg.catchup_floor_ms;
+        catchup_.configure(cc);
+        catchup_ppm_cfg_ = cfg.catchup_ppm;
+    }
+    setDrift(drift_on_);
     refocus_ = cfg.refocus;
     dev_.configure(cfg.shim_path, cfg.want_rate, cfg.force_rate, cfg.pcm, cfg.frag, cfg.frags);
     dev_.setA2iEndpoint(cfg.a2i_ep);
+    dev_.setA2iRate(cfg.ent_rate);
+    if (cfg.a2i_ep)
+        printf("[Browser] Entertainment input rate: %u Hz ('Entertainment audio at 48 kHz' / NBT_BROWSER_ENT_RATE)%s\n",
+               (unsigned)cfg.ent_rate,
+               cfg.ent_rate != 48000 ? ": AA media resampled from 48 kHz"
+               : cfg.drift ? ": NBT_BROWSER_DRIFT=1 keeps the media resampler running"
+                           : ": AA media copied without resampling");
     if (cfg.ent)
         printf("[Browser] Entertainment source (default; 'Disable Entertainment audio source' / NBT_BROWSER_ENT=0 turn it off): music on "
                "connection 0x%x through A2I %s\n", cfg.conn, cfg.a2i_ep ? cfg.a2i_ep : "(shim)");
@@ -248,6 +264,12 @@ bool BrowserAudio::openPcm() {
     if (dev_.fellBackToShim() && conn_ == kBrowserEntConn) {
         conn_ = kBrowserConnDefault;   // the shim feeds input_stereo_3, i.e. the browser source
         printf("[Browser] route moved back to the browser source: connection 0x%x\n", conn_);
+    }
+    if (drift_auto_ && !drift_on_ && dev_.rate() != 48000) {
+        // Drift correction was left off for a 48 kHz input, but the device opened at another rate: the media is
+        // resampled anyway, so the drift loop holds the queue as usual.
+        printf("[Browser] the device opened at %u Hz, not 48000: media drift correction back on\n", dev_.rate());
+        setDrift(true);
     }
     for (int s = 0; s < NSTREAMS; ++s) {
         stream_[s].mix.rs_rate = stream_[s].in.src_rate;
@@ -523,6 +545,35 @@ void BrowserAudio::refocus(const char* why) {
 // Mixer thread
 // ---------------------------------------------------------------------------------------------------------------
 
+// Drift correction on: the drift loop and the backlog trim; off: the catch-up (both only with
+// NBT_BROWSER_BACKLOG_TRIM). init(), and openPcm() on the mixer thread before any audio.
+void BrowserAudio::setDrift(bool on) {
+    drift_on_ = on;
+    backlog_trim_on_ = backlog_trim_cfg_ && drift_on_;
+    catchup_on_ = backlog_trim_cfg_ && !drift_on_;
+    if (drift_on_)
+        printf("[Browser] media drift loop: %s (NBT_BROWSER_DRIFT_LOOP)\n",
+               drift_pi_on_ ? "proportional-integral" : "proportional");
+    if (catchup_on_)
+        printf("[Browser] media backlog catch-up: on (drift correction off): above the learned level +%u ms, play "
+               "%+.2f %% (NBT_BROWSER_CATCHUP_PPM=%d) until within %u ms; more than %u ms above: dropped at once; never "
+               "aims below %u ms (NBT_BROWSER_CATCHUP_FLOOR_MS)\n",
+               catchup_.config().start_ms, catchup_ppm_cfg_ / 10000.0, catchup_ppm_cfg_, catchup_.config().stop_ms,
+               catchup_.config().hard_ms, catchup_.config().min_target_ms);
+    else
+        printf("[Browser] media backlog trim: %s (NBT_BROWSER_BACKLOG_TRIM)\n", backlog_trim_on_ ? "on" : "off");
+}
+
+// Catch-up over: trim 0, and the media resampler rebuilt so 48 kHz media is copied again (speex keeps filtering once
+// started). Its few samples of filter history are lost: well under a millisecond. Mixer thread only.
+void BrowserAudio::endCatchupTrim() {
+    StreamInput::Mix& mix = stream_[MEDIA].mix;
+    mix.rs.setTrimPpm(0);
+    mix.rs.configure(mix.rs_rate, audioSourceChannels(MEDIA), dev_.rate(), kOutCh);
+    mix.rs.resetCounters();
+    drift_applied_ = 0;
+}
+
 void BrowserAudio::logStats(bool force) {
     uint64_t now = nowMs();
     if (!force && now - last_stats_ms_ < 10000) return;
@@ -576,6 +627,15 @@ void BrowserAudio::logStats(bool force) {
     }
     gap_max_ms_ = gap_late_ = 0;
     dev_.resetWaitRoom();
+    // Once per A2I open: an input that plays off its rate (48000 accepted but played at 44100 = low pitch, and the
+    // media queue grows) is logged; one that keeps its rate is not.
+    {
+        double fps = 0.0;
+        if (dev_.a2iPaceOff(now, &fps))
+            printf("[Browser] WARNING: the A2I input takes %.0f frames/s, opened at %u Hz (%+.2f %%): it does not play "
+                   "at that rate%s\n", fps, (unsigned)dev_.rate(), dev_.rate() ? (fps / dev_.rate() - 1.0) * 100.0 : 0.0,
+                   dev_.rate() == 48000 ? "; untick 'Entertainment audio at 48 kHz'" : "");
+    }
     if (force)
         printf("[Feature] preroll=%u ms holds media/guidance/system=%llu/%llu/%llu; late_input_wait=%u ms "
                "waited_blocks=%llu timeouts=%u/%u/%u\n", preroll_ms_,
@@ -583,8 +643,12 @@ void BrowserAudio::logStats(bool force) {
                (unsigned long long)stream_[SYSTEM].mix.gate.totalHolds(), wait_ms_, (unsigned long long)waited_blocks_total_,
                stream_[MEDIA].mix.guard.timeouts(), stream_[GUIDANCE].mix.guard.timeouts(), stream_[SYSTEM].mix.guard.timeouts());
     // Media drift correction: the trim now applied, the smoothed media queue and the level it holds.
-    if (!drift_on_)
-        printf("[Browser] media drift correction off (NBT_BROWSER_DRIFT=0)\n");
+    if (!drift_on_ && catchup_on_ && stream_[MEDIA].in.started && !catchup_.learning())
+        printf("[Browser] media drift correction off; catch-up %s: queue %.0f ms smoothed, learned "
+               "%.0f ms, catch-ups %u, drops %u\n", catchup_.active() ? "PLAYING FAST" : "idle", catchup_.smoothed(),
+               catchup_.target(), catchup_.catchups(), catchup_.hardDrops());
+    else if (!drift_on_)
+        printf("[Browser] media drift correction off\n");
     else if (stream_[MEDIA].in.started && drift_.learning())
         printf("[Browser] media drift: learning the queue level (%.0f ms so far)\n", drift_.smoothed());
     else if (stream_[MEDIA].in.started && drift_pi_on_)
@@ -810,7 +874,42 @@ void BrowserAudio::mixerLoop() {
             drift_reset_ = false;
             drift_.reset();
             drift_pi_.reset();
+            catchup_.reset();
+            if (catchup_on_ && drift_applied_) endCatchupTrim();
             if (drift_applied_) { stream_[MEDIA].mix.rs.setTrimPpm(0); drift_applied_ = 0; }
+        }
+        if (catchup_on_ && play && stream_[MEDIA].in.started) {
+            // Drift correction off (48 kHz input): no drift loop holds the queue, so a backlog (after a dry-out, or clock drift) is
+            // played off slightly fast through the resampler, then media goes back to being copied (media_catchup.hpp).
+            const uint64_t in_bps = (uint64_t)stream_[MEDIA].in.src_rate * audioSourceChannels(MEDIA) * 2u;
+            const double fill_ms = (in_bps ? (double)stream_[MEDIA].in.ring->size() * 1000.0 / (double)in_bps : 0.0) +
+                                   (double)(pendingSamples(stream_[MEDIA].mix) / kOutCh) * 1000.0 / (double)dev_.rate();
+            const bool was_learning = catchup_.learning();
+            const MediaCatchup::Action a = catchup_.update(fill_ms, now);
+            if (was_learning && !catchup_.learning())
+                printf("[Browser] media catch-up: learned the queue level the phone keeps: %.0f ms (smoothed %.0f ms)\n",
+                       catchup_.target(), catchup_.smoothed());
+            if (a.drop_ms > 0.0 && in_bps) {
+                const size_t want = (size_t)(a.drop_ms * (double)in_bps / 1000.0);
+                const size_t frame = audioSourceChannels(MEDIA) * 2u;
+                const size_t gone = stream_[MEDIA].in.ring->skip(want - want % frame);
+                consumed(MEDIA, gone);   // their acks go out now: the phone sends on from here
+                printf("[Browser] media catch-up: %.0f ms queued, learned %.0f ms: dropped the oldest %u ms at once "
+                       "(#%u, too far behind to play off)\n", fill_ms, catchup_.target(),
+                       (unsigned)((uint64_t)gone * 1000u / in_bps), catchup_.hardDrops());
+            }
+            if (a.started)
+                printf("[Browser] media catch-up #%u: queue %.0f ms (smoothed %.0f), learned %.0f ms: playing %+.2f %% "
+                       "until back\n", catchup_.catchups(), fill_ms, catchup_.smoothed(), catchup_.target(),
+                       a.ppm / 10000.0);
+            if (a.finished)
+                printf("[Browser] media catch-up done: queue %.0f ms (smoothed %.0f), back to copying (%llu s caught up "
+                       "this session)\n", fill_ms, catchup_.smoothed(),
+                       (unsigned long long)(catchup_.activeMsTotal() / 1000u));
+            if (a.ppm != drift_applied_) {
+                if (a.ppm) { stream_[MEDIA].mix.rs.setTrimPpm(a.ppm); drift_applied_ = a.ppm; }
+                else endCatchupTrim();
+            }
         }
         if (drift_on_ && play && stream_[MEDIA].in.started) {
             const uint64_t in_bps = (uint64_t)stream_[MEDIA].in.src_rate * audioSourceChannels(MEDIA) * 2u;

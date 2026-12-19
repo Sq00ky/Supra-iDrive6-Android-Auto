@@ -17,12 +17,19 @@ int envInt(const char* name, int def) {
 
 } // namespace
 
+uint32_t entRateSetting(const char* env, bool flag48k) {
+    if (env && strcmp(env, "48000") == 0) return 48000;
+    if (env && strcmp(env, "44100") == 0) return 44100;
+    return flag48k ? 48000u : 44100u;
+}
+
 BrowserConfig::BrowserConfig()
-    : ent(true), a2i_ep(kBrowserEntEndpoint), conn(kBrowserEntConn), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
-      drift(true), drift_pi(true), prio(15), resampler_linear(false), speex_q(5), resampler_file("/tmp/nbt_resampler"),
+    : ent(true), a2i_ep(kBrowserEntEndpoint), ent_rate(44100), conn(kBrowserEntConn), want_rate(48000), force_rate(0), idle_s(10), prompt_idle_ms(1000), wait_ms(30), preroll_ms(60),
+      drift(true), drift_auto(true), drift_pi(true), prio(15), resampler_linear(false), speex_q(5), resampler_file("/tmp/nbt_resampler"),
       refocus(true), shim_path("/opt/mm/lib/libasound/libasound.so"), pcm(NULL), frag(4096), frags(5), duck_db(-12),
       duck_attack_ms(80), duck_release_ms(500), duck_hold_ms(600), media_gain_db(0), guidance_gain_db(0),
-      system_gain_db(0), defer_acks(true), underflow_reports(true), backlog_trim(true) {
+      system_gain_db(0), defer_acks(true), underflow_reports(true), backlog_trim(true), catchup_ppm(5000),
+      catchup_floor_ms(400) {
     speech.enabled = true;
     speech.endpoint = kNavPromptEndpoint;
     speech.src = kNavPromptSrc;
@@ -36,6 +43,7 @@ BrowserConfig readBrowserConfig() {
         const char* ep = getenv("NBT_BROWSER_ENT_EP");
         c.a2i_ep = (ep && *ep) ? ep : kBrowserEntEndpoint;
     }
+    c.ent_rate = entRateSetting(getenv("NBT_BROWSER_ENT_RATE"), flagSet(kEnt48kFlagName));
     c.conn = (uint32_t)envHex("NBT_BROWSER_CONN", c.ent ? kBrowserEntConn : kBrowserConnDefault);
     c.want_rate = (uint32_t)envInt("NBT_BROWSER_RATE", 48000);
     {
@@ -52,7 +60,15 @@ BrowserConfig readBrowserConfig() {
     // Pre-roll: a started stream plays once this much is queued (or its first audio has waited this long). The phone
     // sends in real time, so without it a stream has no cushion and every late frame is a hole.
     c.preroll_ms = (uint32_t)envRange("NBT_BROWSER_PREROLL_MS", 60, 0, 200);
-    c.drift = envFlag("NBT_BROWSER_DRIFT") != 0;   // unset (-1) or on (1): correct media clock drift
+    {
+        // Media clock-drift correction: on, except when the Entertainment input runs at 48 kHz. There the phone's
+        // 48 kHz media is copied as it is and a backlog is played off by the catch-up instead (media_catchup.hpp).
+        // NBT_BROWSER_DRIFT=1 / 0 wins either way. With the automatic choice the loop comes back on if the input
+        // opens at another rate after all (BrowserAudio::openPcm).
+        const int d = envFlag("NBT_BROWSER_DRIFT");
+        c.drift_auto = d < 0;
+        c.drift = c.drift_auto ? !(c.a2i_ep && c.ent_rate == 48000) : d != 0;
+    }
     {
         // Which loop sets the trim: pi (default: holds the queue on target, its integral reads the phone's clock
         // error) or p (the proportional trim alone, ~0.1 ms off target per ppm of drift).
@@ -90,6 +106,8 @@ BrowserConfig readBrowserConfig() {
     c.defer_acks = envFlag("NBT_AA_DEFER_ACKS") != 0;
     c.underflow_reports = envFlag("NBT_AA_UNDERFLOW_REPORT") != 0;
     c.backlog_trim = envFlag("NBT_BROWSER_BACKLOG_TRIM") != 0;   // unset (-1) or on (1): drop a stuck backlog
+    c.catchup_ppm = envRange("NBT_BROWSER_CATCHUP_PPM", 5000, 0, 20000);
+    c.catchup_floor_ms = (uint32_t)envRange("NBT_BROWSER_CATCHUP_FLOOR_MS", 400, 100, 900);
     c.speech = readSpeechConfig(true, kNavPromptEndpoint, kNavPromptSrc);
     return c;
 }
