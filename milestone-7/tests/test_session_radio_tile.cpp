@@ -4,6 +4,7 @@
 // cryptor and fantasy radio data.
 #include "stub_cryptor.hpp"
 #include "aa_session.cpp"
+#include "radio/slide_square.hpp"
 #include "radio_fixtures.hpp"
 #include <assert.h>
 #include <poll.h>
@@ -282,14 +283,8 @@ static void testLargeArtIsFragmented() {
     img[0] = 0xff;
     img[1] = 0xd8;
     img[img.size() - 1] = 0xd9;
-    Bytes sl;
-    sl.push_back(0x00);
-    sl.push_back(0x80);
-    sl.push_back(0x07);
-    sl.push_back(0x01);
-    sl.insert(sl.end(), img.begin(), img.end());
     tuneTestfunk(tap);
-    dab(tap, kMostFktSlide, sl);
+    dab(tap, kMostFktSlide, slide(0x07, img));
     openTile(sv[1]);
     expectMsg(sv[1], 2000, status(2, "DAB"));
     Bytes m;
@@ -455,6 +450,29 @@ static void testSetWhileRunning() {
     endSession(s, tap, sv);
 }
 
+// A 4:3 DAB slide is padded to a square on arrival, and the tuner's duplicate C43 reuses the result without a change.
+static void testSlideIsSquared() {
+    RadioTap tap;
+    tuneTestfunk(tap);
+    std::vector<uint8_t> px(320 * 240 * 3, 40);
+    std::vector<uint8_t> jpg;
+    assert(encodeJpeg(px, 320, 240, 3, 95, jpg));
+
+    dab(tap, kMostFktSlide, slide(0x07, jpg, 0x80));
+
+    const RadioState first = tap.snapshot();
+    assert(!first.dab.slide.empty());
+    std::vector<uint8_t> rgb;
+    int w = 0, h = 0;
+    assert(decodeRgb(&first.dab.slide[0], first.dab.slide.size(), rgb, w, h));
+    assert(w == 320 && h == 320);
+
+    dab(tap, kMostFktSlide, slide(0x07, jpg, 0x01));
+    const RadioState second = tap.snapshot();
+    assert(second.dab.slide == first.dab.slide);
+    assert(second.generation == first.generation);
+}
+
 int main() {
     signal(SIGPIPE, SIG_IGN);
     setenv("NBT_RX_TIMEOUT_S", "0", 1);
@@ -466,6 +484,7 @@ int main() {
     testWaitsForDlPlus();
     testWaitWithoutDlPlusTimesOut();
     testLargeArtIsFragmented();
+    testSlideIsSquared();
     testNoSendWithoutChannel();
     testPhonePlaybackStopsTile();
     testNewSessionStartsOver();
