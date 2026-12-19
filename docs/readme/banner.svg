@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-labelledby="title desc">
+  <title id="title">NBT-AAD · Native Android Auto for NBT Evo</title>
+  <desc id="desc">An orange navigation route winds through a tachometer beside the project name.</desc>
+  <defs>
+    <linearGradient id="ink" x2="1" y2=".4">
+      <stop stop-color="#171f2b"/><stop offset=".58" stop-color="#090e16"/><stop offset="1" stop-color="#1e2b39"/>
+    </linearGradient>
+    <radialGradient id="dial">
+      <stop stop-color="#273749"/><stop offset=".7" stop-color="#101824"/><stop offset="1" stop-color="#070b12"/>
+    </radialGradient>
+    <linearGradient id="heat" x2="1" y2="0">
+      <stop stop-color="#ffab54"/><stop offset=".5" stop-color="#ff693d"/><stop offset="1" stop-color="#ff382d"/>
+    </linearGradient>
+    <pattern id="mesh" width="36" height="36" patternUnits="userSpaceOnUse">
+      <path d="M0 36V0H36" fill="none" stroke="#9fc6f7" stroke-opacity=".1"/>
+    </pattern>
+    <path id="route" d="M630 338l128-128q14-14 34-14h128q20 0 34-14l60-60q14-14 34-14h60q20 0 34-14l115-115"/>
+    <path id="a" fill-rule="evenodd" d="M0 96 36 0h45l36 96H85l-6-18H38l-6 18zm46-41h25L59 20z"/>
+  </defs>
+  <rect width="1280" height="320" rx="18" fill="url(#ink)"/>
+  <path fill="url(#mesh)" d="M610 0h650q20 0 20 20v280q0 20-20 20H610z"/>
+  <g transform="translate(980 162)" fill="none">
+    <circle r="241" stroke="#415467" stroke-width="1"/>
+    <circle r="223" stroke="#2d4054" stroke-width="17" stroke-dasharray="1 8.73"/>
+    <circle r="199" stroke="#5f7085" stroke-width="2"/>
+    <circle r="184" stroke="#a2b6cb" stroke-width="11" stroke-dasharray="2 7.634"/>
+    <circle r="178" stroke="#ecf4fb" stroke-width="22" stroke-dasharray="4 42.6"/>
+    <path d="M100-151A181 181 0 0 1 181 0" stroke="#ff4938" stroke-width="23" stroke-dasharray="5 5"/>
+    <path d="M115-173A208 208 0 0 1 208 0" stroke="#ff4938" stroke-width="4"/>
+    <circle r="160" fill="url(#dial)" stroke="#283748" stroke-width="2"/>
+    <circle r="130" stroke="#52667b" stroke-dasharray="2 6"/>
+    <circle r="76" stroke="#35475b"/>
+    <path d="M-160 0H160M0-160V160" stroke="#35475b"/>
+  </g>
+  <g fill="none" stroke-linejoin="round">
+    <use href="#route" stroke="#070c14" stroke-width="29"/>
+    <use href="#route" stroke="#e33726" stroke-opacity=".35" stroke-width="19"/>
+    <use href="#route" stroke="url(#heat)" stroke-width="9"/>
+  </g>
+  <g transform="translate(980 156) rotate(45)">
+    <path d="M0-66 48 52 0 30-48 52Z" fill="#f5faff" stroke="#0c1420" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M0-66V30L48 52Z" fill="#adc2d9"/>
+  </g>
+  <g transform="translate(76 0)">
+    <path d="M5 54h12L7 75H-5zm19 0h12L26 75H14zm19 0h12L45 75H33z" fill="#ff6340"/>
+    <g font-family="Helvetica, Arial, sans-serif">
+      <text x="74" y="73" font-size="23" fill="#c1d0df" letter-spacing="5" font-weight="bold">NBT EVO  /  iDRIVE 6</text>
+      <text x="0" y="265" font-size="34" fill="#e1eaf4" letter-spacing="1">Native Android Auto</text>
+    </g>
+    <g transform="translate(14 110) skewX(-10) scale(.93 1)" fill="#f5f8fc">
+      <path d="M0 96V0h35l43 58V0h28v96H72L28 37v59Z"/>
+      <path fill-rule="evenodd" d="M118 0h76q22 0 22 20v9q0 14-13 17 16 4 16 19v10q0 21-23 21h-78Zm30 21v16h32q7 0 7-7v-2q0-7-7-7Zm0 37v17h34q7 0 7-7v-3q0-7-7-7Z"/>
+      <path d="M221 0h100v25h-35v71h-30V25h-35Z"/>
+      <path d="M306 42h49v21h-49Z" fill="#ff623e"/>
+      <use href="#a" x="350"/><use href="#a" x="474"/>
+      <path fill-rule="evenodd" d="M597 0h67q37 0 37 33v30q0 33-37 33h-67zm30 24v48h28q16 0 16-14V38q0-14-16-14Z"/>
+    </g>
+  </g>
+</svg>

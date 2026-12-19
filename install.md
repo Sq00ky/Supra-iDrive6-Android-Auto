@@ -16,6 +16,9 @@ If you have issues, please put it in this issue: https://github.com/Sq00ky/Supra
 
 
 # DIY Install Guide
+
+> **Installing [v1.9.133](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases/tag/v1.9.133)?** Use `nbt-aad`, `kombi-player` and `Releases.zip` from the same release. Skip the separate `pf_aa` download and use the [built-in firewall checks](#built-in-firewall-checks) in place of the standalone tool below. Verify the rules before restarting.
+
 **Note: Releases are in the release folder. The milestones are source code, designed to be built, and then deployed. For releases, see: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases**
 ## Overview
 Computers are hard. I'm going to try to make this as easy as possible for folks to understand, hopefully this will help you understand what's happening behind the scenes a little bit more. The whole process takes roughly 30-45 minutes. The more experienced you are, the faster this will probably go.
@@ -232,6 +235,8 @@ restarting. In `/opt/aa/nbt-aad.env`, preserve unrelated settings and set
 `NBT_G30_CLUSTER_*` overrides so the installed player and profile picker are used.
 Remount writable only while editing, then run `mount -ur /fs/sda0` again.
 
+### Built-in firewall checks
+
 For a first installation, use the daemon's built-in firewall tool:
 
 ```sh
@@ -253,6 +258,8 @@ esac
 A separate `pf_aa` download is not required. Restart iDrive after the files
 and checks are complete; a full head-unit restart is needed if persistent
 firewall rules changed.
+
+### G30 cluster map test
 
 Cancel BMW route guidance for the first test.
 Start Android Auto, open **Settings → Cluster map profile**, choose Automatic
