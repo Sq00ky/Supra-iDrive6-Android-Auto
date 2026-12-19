@@ -38,7 +38,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_N18092I|BMW 3 Series|F30|2018|
 |NBTevo_S19322I|BMW 3 Series|F30|2018|
 ||BMW 340i|F30|2018|
-|NBTevo_H16303I|BMW 435d Gran Coupé|F36|2016 [ID5; USB via NBTApps](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/discussions/204#discussioncomment-20523779); wireless untested|
+|NBTevo_H16303I|BMW 435d Gran Coupé|F36|2016 [ID5; USB and Wi-Fi Direct via NBTApps confirmed](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/discussions/204#discussioncomment-20523779)|
 |NBTevo_M173451|BMW 4 Series|F36|2016 [ID5->ID6]|
 |NBTevo_R19144I|BMW 4 Series|F36|2017|
 |NBTevo_S19322I|BMW 4 Series|F32/F33/F36|2018|
