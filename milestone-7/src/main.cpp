@@ -2816,8 +2816,10 @@ int main(int argc, char* argv[]) {
         const bool on = nbt::applyKombiListDefault(car.make == nbt::MAKE_TOYOTA, prof, &fromEnv);
         printf("[KombiList] now playing list on the cluster: %s (%s)\n", on ? "on" : "off",
                fromEnv ? "NBT_KOMBI_LIST in nbt-aad.env"
-                       : on ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
-                            : "default off unless the car is a J29 Supra: NBT_KOMBI_LIST=1 turns it on");
+               : on ? (strcmp(prof, "g30") ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
+                                           : "default with the HUD profile BMW G-series: NBT_KOMBI_LIST=0 turns it off")
+                    : "default off unless the car is a J29 Supra or the HUD profile is BMW G-series: NBT_KOMBI_LIST=1 "
+                      "turns it on");
     }
     g_carplayIni = car.iniPath;                 // "" = no carplay.ini: the status line says so
     printf("[Car] vehicle %s (%s; Manufacturer=%s, logo %s), screen %dx%d (%s), carplay.ini %s%s%s%s\n",

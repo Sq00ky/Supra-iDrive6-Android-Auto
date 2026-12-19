@@ -364,6 +364,9 @@ const unsigned    kAboutModel      = 37;
 // HUD profile (rhmiapp-82): radio buttons, BMW's own pattern (SecurityMenu.xml:1159). The
 // choice is one word in /var/opt/aa/cluster; nbt-aad reads it when NBT_CLUSTER is unset. 6WB has no display
 // driver yet, so it is offered with that stated and the daemon says so rather than quietly doing 6WA's job.
+// BMW G-series (g30, #472) draws the arrows exactly like Toyota Supra (J29) - same Ethernet KOMBI, endpoint and
+// handle (cluster/profiles/guidance.hpp) - and also turns the now playing list on by default (nbt_env.hpp
+// kombiListDefault()), which j29 cannot: an unset profile reads j29 on every F-series car too.
 const char* const kClusterFlag       = "cluster";
 const unsigned    kClusterState      = 54;
 // Car manufacturer choice (rhmiapp-96): /var/opt/aa/vehicle -> the daemon exports NBT_VEHICLE at start, and
@@ -377,8 +380,9 @@ const unsigned    kVehicleModels[5]  = { 450, 451, 452, 453, 454 };
 const unsigned    kVehicleState      = 18;
 const unsigned    kStatusModel       = 430;
 std::string g_vehicleAtEntry;
-const unsigned    kClusterModels[]  = { 401, 402, 403, 455, 483 };
-const char* const kClusterValues[]  = { "j29", "6wa", "6wb", "6wa-f15", "6wa-f30" };
+// Index = the stored choice's position: append new profiles at the end (kF15Choice and the handlers count on it).
+const unsigned    kClusterModels[]  = { 401, 402, 403, 455, 483, 1746 };
+const char* const kClusterValues[]  = { "j29", "6wa", "6wb", "6wa-f15", "6wa-f30", "g30" };
 const int kClusterCount = sizeof(kClusterValues) / sizeof(kClusterValues[0]);
 const unsigned    kAboutText       = 17;
 // "Save logs to USB" checkbox (rhmiapp-10): <checkbox action="26" model="38"> in hmiState 14, flag
@@ -2455,6 +2459,7 @@ bool onCluster6wb(void*, const bmw::Parcel&) { return onClusterPick(2); }
 const int kF15Choice = 3;
 bool onCluster6waF15(void*, const bmw::Parcel&) { return onClusterPick(kF15Choice); }
 bool onCluster6waF30(void*, const bmw::Parcel&) { return onClusterPick(4); }
+bool onClusterG30(void*, const bmw::Parcel&) { return onClusterPick(5); }
 bool onClusterFocus(void*, const bmw::Parcel& p) {
     bool focused = false;
     p.readBool(focused);
@@ -4312,6 +4317,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 413, &onCluster6wb);
     addAction(self, 415, &onCluster6waF15);
     addAction(self, 482, &onCluster6waF30);
+    addAction(self, 1745, &onClusterG30);
     addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
     addAction(self, 423, &onVehiclePick<2>); addAction(self, 424, &onVehiclePick<3>);
     addAction(self, 425, &onVehiclePick<4>);
