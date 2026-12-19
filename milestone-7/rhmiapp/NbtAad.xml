@@ -71,6 +71,7 @@
       <raAction id="478"/>
       <raAction id="486"/>
       <raAction id="496"/>
+      <raAction id="500"/>
       <raAction id="132"/>
       <raAction id="136"/>
       <raAction id="137"/>
@@ -270,6 +271,10 @@
       </textIdModel>
       <raBoolModel id="497"/>
       <textIdModel id="498" textId="57">
+        <synonyms/>
+      </textIdModel>
+      <raBoolModel id="501"/>
+      <textIdModel id="502" textId="58">
         <synonyms/>
       </textIdModel>
       <textIdModel id="134" textId="29">
@@ -572,6 +577,7 @@
           <checkbox action="478" id="481" model="479" text="Nav prompts mixed into Music" textModel="480"/>
           <checkbox action="174" id="180" model="177" text="Prompts on car radio (BT, beta)" textModel="178"/>
           <checkbox action="486" id="489" model="487" text="Disable Entertainment audio source" textModel="488"/>
+          <checkbox action="500" id="503" model="501" text="Entertainment audio at 48 kHz" textModel="502"/>
           <checkbox action="496" id="499" model="497" text="Show iDrive radio in Android Auto" textModel="498"/>
         </components>
       </hmiState>

@@ -560,6 +560,13 @@ const char* const kNavPromptMixFlag = "nav-prompt-mix";
 const unsigned    kActBrowserEnt    = 486;
 const unsigned    kBrowserEntModel  = 487;
 const char* const kBrowserEntFlag   = "no-browser-ent";
+// "Entertainment audio at 48 kHz", unticked by default: <checkbox action="500" id="503" model="501" textModel="502">.
+// Ticked = the flag file exists = nbt-aad opens the Entertainment input at 48000 Hz instead of 44100, so the phone's
+// 48 kHz media plays without resampling (src/audio/config.hpp entRateSetting, read by nbt-aad at start: leaving
+// Settings restarts it). NBT_BROWSER_ENT_RATE in nbt-aad.env wins either way.
+const unsigned    kActEnt48k        = 500;
+const unsigned    kEnt48kModel      = 501;
+const char* const kEnt48kFlag       = "ent-48k";
 // "Show iDrive radio in Android Auto", off by default: <checkbox action="496" id="499" model="497" textModel="498">.
 // Ticked = the flag file exists = nbt-aad advertises car local media (channel 18) and the iDrive radio (DAB and FM)
 // shows in the Android Auto media tile (src/radio/radio_tile_config.hpp radioTileEnabled(), read once when the daemon
@@ -3403,6 +3410,18 @@ bool onBrowserEntToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
     return true;
 }
 
+bool g_ent48kShown = false;
+void showEnt48k(bmw::PluginApp* app) {
+    app->updateModel(kEnt48kModel, nbt::flagSet(kEnt48kFlag));
+    g_ent48kShown = true;
+}
+bool onEnt48kToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kEnt48kFlag, "Entertainment audio at 48 kHz (native audio: ticked = the A2I input at 48000 Hz, AA media "
+                                "not resampled; read by nbt-aad at start; NBT_BROWSER_ENT_RATE in nbt-aad.env wins)");
+    if (g_runApp) showEnt48k(g_runApp);
+    return true;
+}
+
 // The radio tile reads its flag once, when nbt-aad starts; leaving Settings restarts it (kSettingsFlags).
 bool g_radioTileShown = false;
 bool radioTileOn() { return nbt::flagSet(kRadioTileFlag); }
@@ -3789,6 +3808,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_gestureMuteShown) showGestureMute(app);
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
+    if (!g_ent48kShown) showEnt48k(app);
     if (!g_radioTileShown) showRadioTile(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
@@ -3984,7 +4004,7 @@ const char* const kSettingsFlags[] = {
     kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kNoLogFlag,
     kSpeechBtFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
-    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kRadioTileFlag,
+    kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kEnt48kFlag, kRadioTileFlag,
     kKombiClockFlag, kKombiCardFlag, kKombiCardSquareFlag,   // Cluster panel / Media card style: restart too
     kKombiTempsFlag, kKombiTempsFFlag, kKombiCardFirstFlag,  // Cluster panel: temperatures, media card first
 };
@@ -4188,6 +4208,7 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
         showNavPromptOwn(app);
         showSpeechBt(app);
         showBrowserEnt(app);
+        showEnt48k(app);
         showRadioTile(app);
         break;
     case kSettingsScreenState:    // Screen & controls
@@ -4352,6 +4373,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, kActGestureMute, &onGestureMuteToggle);
     addAction(self, kActNavPromptOwn, &onNavPromptOwnToggle);
     addAction(self, kActBrowserEnt, &onBrowserEntToggle);
+    addAction(self, kActEnt48k, &onEnt48kToggle);
     addAction(self, kActRadioTile, &onRadioTileToggle);
     addAction(self, kActNoLog, &onNoLogToggle);
     using namespace aa_cluster;
