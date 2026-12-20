@@ -63,7 +63,10 @@ struct Settings {
     bool lanes;            // the phone's lanes as the KOMBI lane row (NBT_KOMBI_NAV_LANES=0 turns it off)
     double lane_resend_s;  // a lane-only change on the same maneuver resends the graph at most this often
     double lane_feed_s;    // the position update the KOMBI checks lanes against: at most this often
-    int inplace;           // next maneuver / lane change on a shown route: 1 = in-place maneuver-0 update (default),
+    bool lanes_strict;     // KOMBI: no lane row when any lane can't be mapped (the old rule, NBT_KOMBI_NAV_LANES_STRICT=1);
+                           // else nav_msg.hpp kombiLanesRelaxed()
+    double lane_hold_s;    // KOMBI: a lane row the phone stops sending stays this long (NBT_KOMBI_NAV_LANE_HOLD_S, 0 = off)
+    int inplace;          // next maneuver / lane change on a shown route: 1 = in-place maneuver-0 update (default),
                            // 2 = the same without the 0x07 guiding model, 0 = full graph (NBT_KOMBI_NAV_INPLACE)
     bool junction;         // 6WA: a junction view (roads and route) in place of the arrow near a maneuver
                            // (NBT_HUD_JUNCTION=0 turns it off)
@@ -75,7 +78,8 @@ struct Settings {
     Settings() : approach(kApproachIdrive), warn_s(50), main_s(20), mway_warn_m(2000), mway_main_m(1000),
                  approach_mi(1.0), hysteresis(1.15), dist_chars(3), hide_bar(true), hud_bar(false),
                  show_departure(false), clear_route_end(false), grace_s(8.0), first_dist_s(3.0), min_update_s(0.5),
-                 nav_stale_s(300.0), lanes(true), lane_resend_s(3.0), lane_feed_s(1.0), inplace(1), junction(true),
+                 nav_stale_s(300.0), lanes(true), lane_resend_s(3.0), lane_feed_s(1.0), lanes_strict(false),
+                 lane_hold_s(2.5), inplace(1), junction(true),
                  near_m(300), hud_night(false), hud_lanes(kHudLanesAuto), media_refresh_s(0), media_show_s(0) {}
 };
 

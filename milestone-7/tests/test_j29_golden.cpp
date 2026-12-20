@@ -204,6 +204,8 @@ static Settings plain(int inplace) {   // no approach hold, no distance rate lim
     s.approach_mi = 0;
     s.min_update_s = 0;
     s.inplace = inplace;
+    s.lanes_strict = true;   // the lane rules this transcript was taken with (relaxed + hold: test_kombi_nav_msg.cpp)
+    s.lane_hold_s = 0;
     return s;
 }
 

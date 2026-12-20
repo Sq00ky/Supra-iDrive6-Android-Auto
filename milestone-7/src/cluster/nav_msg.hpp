@@ -347,6 +347,131 @@ inline std::string describeLanes(const KombiLanes& l) {
     return s;
 }
 
+// The phone's lanes as they came, for the log: "3: 4* 1 1+5" (count, then per lane its shapes joined by '+', '*' after
+// a highlighted one, '-' for a lane without directions); "0" when the step has none. Tells "the app sent no lanes" from
+// "the lanes could not be mapped", which describeLanes() alone ("none") cannot.
+inline std::string describeAaLanes(const std::vector<AaLane>& lanes) {
+    std::string s = fmtInt((int64_t)lanes.size());
+    if (lanes.empty()) return s;
+    s += ':';
+    for (size_t i = 0; i < lanes.size(); ++i) {
+        if (s.size() > 120) { s += " ..."; break; }
+        s += ' ';
+        if (lanes[i].empty()) { s += '-'; continue; }
+        for (size_t k = 0; k < lanes[i].size(); ++k) {
+            if (k) s += '+';
+            s += fmtInt(lanes[i][k].shape);
+            if (lanes[i][k].highlighted) s += '*';
+        }
+    }
+    return s;
+}
+
+// kombiLanes() without the all-or-nothing rule (the default since feat/kombi-lanes-kr; NBT_KOMBI_NAV_LANES_STRICT=1 goes
+// back to kombiLanes()). Roads with bus lanes and turn bays (Korea) carry more lanes, and lanes without a known shape,
+// than the factory captures did; dropping the whole row for one of them left the HUD without lanes. Here:
+//   - a lane: its highlighted direction with a KOMBI arrow, else its first direction with one; a lane with none
+//     (no directions, or only unknown shapes) is drawn STRAIGHT_ON, still marked to take when the phone highlighted it;
+//   - more than kLaneMax lanes: the kLaneMax next to each other around the lanes to take (no lane to take: the middle
+//     ones), so the lanes that matter stay in their order.
+// False (out empty) only when the phone sent no lanes. note, when given, says what was changed ("" = nothing).
+inline bool kombiLanesRelaxed(const NavView& v, KombiLanes& out, std::string* note = NULL) {
+    out.clear();
+    if (note) note->clear();
+    if (v.lanes.empty()) return false;
+    size_t guessed = 0;
+    KombiLanes all;
+    for (size_t i = 0; i < v.lanes.size(); ++i) {
+        const AaLane& l = v.lanes[i];
+        int arrow = -1;
+        bool take = false, takeKnown = false;
+        for (size_t k = 0; k < l.size(); ++k) {
+            if (l[k].highlighted) take = true;
+            int a = laneArrow(l[k].shape);
+            if (a < 0) continue;
+            if (l[k].highlighted && !takeKnown) { arrow = a; takeKnown = true; }
+            else if (arrow < 0) arrow = a;
+        }
+        if (arrow < 0) { arrow = 1; ++guessed; }
+        all.push_back(KombiLane(take ? kLaneTake : kLaneOther, (uint8_t)arrow));
+    }
+    size_t first = 0;
+    if (all.size() > kLaneMax) {
+        size_t f = all.size(), lt = 0;
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i].kind == kLaneTake) { if (f == all.size()) f = i; lt = i; }
+        if (f == all.size()) {
+            first = (all.size() - kLaneMax) / 2;
+        } else if (lt - f + 1 >= kLaneMax) {
+            first = f;
+        } else {
+            size_t pad = (kLaneMax - (lt - f + 1)) / 2;
+            first = f > pad ? f - pad : 0;
+            if (first + kLaneMax > all.size()) first = all.size() - kLaneMax;
+        }
+        out.assign(all.begin() + first, all.begin() + first + kLaneMax);
+    } else {
+        out = all;
+    }
+    if (note) {
+        if (all.size() > kLaneMax)
+            *note = "kept lanes " + fmtInt((int64_t)first + 1) + ".." + fmtInt((int64_t)(first + kLaneMax)) + " of " +
+                    fmtInt((int64_t)all.size());
+        if (guessed) *note += std::string(note->empty() ? "" : ", ") + fmtInt((int64_t)guessed) + " without a known shape as STRAIGHT_ON";
+    }
+    return true;
+}
+
+// Keeps the lane row steady on one maneuver (as CarPlay Advanced 1.3.1 does for iOS): the phone's lanes drop out for a
+// moment and come back, and each change resent the whole graph, so the row went off and on. Pure, time passed in.
+//   - the same row as shown: kept;
+//   - no lanes: the row shown stays gap_s, then goes;
+//   - another row: shown once it came the same on two calls in a row (the core calls 4 times a second), except the
+//     first row on a maneuver, which shows at once.
+// gap_s <= 0: every change at once (the behaviour before).
+struct LaneHold {
+    KombiLanes shown;
+    KombiLanes cand;
+    bool cand_valid;
+    double gone_t;     // when the lanes went (< 0: they did not)
+    LaneHold() : cand_valid(false), gone_t(-1) {}
+    void reset(const KombiLanes& lanes) {
+        shown = lanes;
+        cand.clear();
+        cand_valid = false;
+        gone_t = -1;
+    }
+    const KombiLanes& update(const KombiLanes& in, double now, double gap_s) {
+        if (in == shown) {
+            cand_valid = false;
+            gone_t = -1;
+            return shown;
+        }
+        if (in.empty()) {
+            cand_valid = false;
+            if (gap_s <= 0) {
+                shown.clear();
+                return shown;
+            }
+            if (gone_t < 0) gone_t = now;
+            if (now - gone_t >= gap_s) {
+                shown.clear();
+                gone_t = -1;
+            }
+            return shown;
+        }
+        gone_t = -1;
+        if (shown.empty() || gap_s <= 0 || (cand_valid && cand == in)) {
+            shown = in;
+            cand_valid = false;
+            return shown;
+        }
+        cand = in;
+        cand_valid = true;
+        return shown;
+    }
+};
+
 // Display units -> the KOMBI unit byte after the distance text; -1 = no KOMBI unit known.
 // KOMBI unit bytes, read off the HUD on a J29 (sweep of 0..15): 0 km, 1 mi, 2 mi, 3 m, 4 yd, 5 ft, 6..15 ft.
 inline int kombiUnit(int aa_unit) {

@@ -333,6 +333,102 @@ int main() {
         assert(describeLanes(k) == "RIGHT* TIGHT_LEFT TIGHT_RIGHT UTURN_LEFT UTURN_RIGHT HALF_RIGHT");
         assert(laneArrow(10) == -1 && laneArrow(-1) == -1);
     }
+    // the phone's lanes as they came, for the log ("aa ..."): tells "no lanes sent" from "lanes we can't map"
+    {
+        NavView v;
+        assert(viewFromMessages(msgs(navState(7, "R"), Bytes()), v) && describeAaLanes(v.lanes) == "0");
+        std::vector<TLane> l = demoLanes(0);
+        l[1] = lane(0, false);
+        l[2] = TLane();
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v));
+        assert(describeAaLanes(v.lanes) == "4: 4* 0 - 1+5");
+        assert(describeAaLanes(std::vector<AaLane>(80, AaLane(1, LaneDirection(1, false)))).find(" ...") !=
+               std::string::npos);   // capped for the log line
+    }
+    // relaxed mapping (the default): what the strict rule dropped whole now shows
+    {
+        NavView v;
+        KombiLanes k;
+        std::string note;
+        assert(viewFromMessages(msgs(navState(7, "R"), Bytes()), v) && !kombiLanesRelaxed(v, k, &note) && k.empty());
+        // the same as strict for every lane the strict rule maps, with nothing to note
+        for (int j = 0; j < 4; ++j) {
+            KombiLanes s;
+            assert(viewFromMessages(msgs(navStateLanes(7, "R", demoLanes(j)), Bytes()), v));
+            assert(kombiLanes(v, s) && kombiLanesRelaxed(v, k, &note) && k == s && note.empty());
+        }
+        // an unknown shape and a lane without directions: STRAIGHT_ON, a highlighted unknown still to take
+        std::vector<TLane> l = demoLanes(0);
+        l[1] = lane(0, false);
+        l[2] = TLane();
+        l[3] = lane(0, true);
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v) && !kombiLanes(v, k));
+        assert(kombiLanesRelaxed(v, k, &note) && describeLanes(k) == "LEFT* STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON*");
+        assert(note == "3 without a known shape as STRAIGHT_ON");
+        // in a lane with several directions an unknown one is skipped: the known highlighted one, else the known first
+        l.clear();
+        l.push_back(lane2(0, true, 5, true));
+        l.push_back(lane2(0, false, 4, false));
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v));
+        assert(kombiLanesRelaxed(v, k, &note) && describeLanes(k) == "RIGHT* LEFT" && note.empty());
+        // 10 lanes, the 8th and 9th to take: the kLaneMax lanes around them, in order
+        l = std::vector<TLane>(10, lane(1, false));
+        l[0] = lane(4, false);
+        l[7] = lane(5, true);
+        l[8] = lane(5, true);
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v) && !kombiLanes(v, k));
+        assert(kombiLanesRelaxed(v, k, &note) && k.size() == kLaneMax);
+        assert(describeLanes(k) == "STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON RIGHT* RIGHT* "
+                                   "STRAIGHT_ON");
+        assert(note == "kept lanes 3..10 of 10");
+        // the lanes to take at the left edge: the first kLaneMax
+        l = std::vector<TLane>(12, lane(1, false));
+        l[0] = lane(4, true);
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v));
+        assert(kombiLanesRelaxed(v, k, &note) && k.size() == kLaneMax && k[0].kind == kLaneTake && k[0].arrow == 6);
+        assert(note == "kept lanes 1..8 of 12");
+        // none to take: the middle ones
+        l = std::vector<TLane>(11, lane(1, false));
+        l[0] = lane(4, false);
+        l[10] = lane(5, false);
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v));
+        assert(kombiLanesRelaxed(v, k, &note) && k.size() == kLaneMax && note == "kept lanes 2..9 of 11");
+        assert(describeLanes(k) == "STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON STRAIGHT_ON "
+                                   "STRAIGHT_ON");
+        // a span to take wider than kLaneMax starts at its first lane; both notes together
+        l = std::vector<TLane>(10, lane(1, true));
+        l[9] = lane(0, false);
+        assert(viewFromMessages(msgs(navStateLanes(7, "R", l), Bytes()), v));
+        assert(kombiLanesRelaxed(v, k, &note) && k.size() == kLaneMax && k[0].kind == kLaneTake);
+        assert(note == "kept lanes 1..8 of 10, 1 without a known shape as STRAIGHT_ON");
+        assert(kombiLanesRelaxed(v, k) && k.size() == kLaneMax);   // note is optional
+    }
+    // the lane hold: a row stays through the phone's short gaps; a new row shows once it came twice in a row
+    {
+        KombiLanes a, b, none;
+        a.push_back(KombiLane(kLaneTake, 6)); a.push_back(KombiLane(kLaneOther, 1));
+        b.push_back(KombiLane(kLaneOther, 6)); b.push_back(KombiLane(kLaneTake, 1));
+        LaneHold h;
+        assert(h.update(a, 0.0, 2.5) == a);           // the first row on a maneuver: at once
+        assert(h.update(a, 0.25, 2.5) == a);
+        assert(h.update(none, 0.5, 2.5) == a);        // gone: held
+        assert(h.update(none, 2.9, 2.5) == a);        // 2.4 s
+        assert(h.update(a, 3.0, 2.5) == a);           // back within the gap: never went off
+        assert(h.update(none, 3.25, 2.5) == a);
+        assert(h.update(none, 5.75, 2.5).empty());   // 2.5 s gone: off
+        assert(h.update(none, 6.0, 2.5).empty());
+        assert(h.update(b, 6.25, 2.5) == b);          // nothing shown: a new row at once
+        assert(h.update(a, 6.5, 2.5) == b);           // a different row once: not yet
+        assert(h.update(b, 6.75, 2.5) == b);          // flicked back: the candidate is dropped
+        assert(h.update(a, 7.0, 2.5) == b);
+        assert(h.update(a, 7.25, 2.5) == a);          // twice in a row: shown
+        assert(h.update(none, 7.5, 2.5) == a && h.update(b, 7.75, 2.5) == a && h.update(b, 8.0, 2.5) == b);
+        h.reset(none);                                // a new maneuver without lanes
+        assert(h.shown.empty() && h.update(a, 9.0, 2.5) == a);
+        // gap_s 0: every change at once (the behaviour before)
+        LaneHold z;
+        assert(z.update(a, 0.0, 0) == a && z.update(b, 0.25, 0) == b && z.update(none, 0.5, 0).empty());
+    }
     printf("test_kombi_nav_msg OK\n");
     return 0;
 }

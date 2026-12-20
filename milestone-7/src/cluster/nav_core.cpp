@@ -776,6 +776,8 @@ void KombiNav::start(most::Client* most) {
     if (envFlag("NBT_KOMBI_NAV_SHOW_BAR") == 1) settings_.hide_bar = false;
     if (envFlag("NBT_KOMBI_NAV_YIELD") == 0) yield_enabled_ = false;
     if (envFlag("NBT_KOMBI_NAV_LANES") == 0) settings_.lanes = false;
+    if (envFlag("NBT_KOMBI_NAV_LANES_STRICT") == 1) settings_.lanes_strict = true;
+    envNumber("NBT_KOMBI_NAV_LANE_HOLD_S", 0, 10, settings_.lane_hold_s);
     if (envFlag("NBT_HUD_JUNCTION") == 0) settings_.junction = false;
     envNumber("NBT_HUD_NEAR_M", 50, 2000, settings_.near_m);
     int f = envFlag("NBT_HUD_LANES");
@@ -791,12 +793,13 @@ void KombiNav::start(most::Client* most) {
     core_ = new Core(*display_, settings_, &KombiNav::logLine, this);
     if (client_)
         printf("[KombiNav] cluster/HUD arrows %s (%s); KOMBI %s:%u handle 0x%X, approach %s, bar %s, iDrive-route "
-               "yield %s, lanes %s, in-place %d\n", enabledNow() ? "ON" : "off",
+               "yield %s, lanes %s (%s, hold %.1f s), in-place %d\n", enabledNow() ? "ON" : "off",
                forced_ >= 0 ? "NBT_KOMBI_NAV" : nbt::cluster::guidanceOwnerReason(mapSelected(), mapPlayerUsable(),
                                                                                   mapPlayerRunning()),
                host_.c_str(), (unsigned)port_, handle_,
                approachText().c_str(), settings_.hide_bar ? "hidden" : "factory", yield_enabled_ ? "on" : "off",
-               settings_.lanes ? "on" : "off", settings_.inplace);
+               settings_.lanes ? "on" : "off", settings_.lanes_strict ? "strict" : "relaxed", settings_.lane_hold_s,
+               settings_.inplace);
     else
         printf("[KombiNav] cluster arrows %s (%s); cluster %s: %s%s, approach %s, junction view %s, departure %s, "
                "lanes %s, iDrive-route yield %s (and the factory navigation on the terminal, always)\n",

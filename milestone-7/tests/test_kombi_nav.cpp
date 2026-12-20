@@ -63,6 +63,10 @@ static Settings noApproach() {
     s.approach_mi = 0;
     s.min_update_s = 0;
     s.inplace = 0;
+    // The car-verified J29 lane rules these tests were written for: all-or-nothing mapping, every lane change at once.
+    // The relaxed mapping and the lane hold (the defaults now) are pinned in test_kombi_nav_msg.cpp.
+    s.lanes_strict = true;
+    s.lane_hold_s = 0;
     return s;
 }
 static Settings inPlace(int mode = 1) { Settings s = noApproach(); s.inplace = mode; return s; }
@@ -238,6 +242,8 @@ static Settings timeApproach() {
     s.approach = g_timed;
     s.min_update_s = 0;
     s.inplace = 0;
+    s.lanes_strict = true;   // as noApproach()
+    s.lane_hold_s = 0;
     return s;
 }
 

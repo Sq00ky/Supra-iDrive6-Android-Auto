@@ -43,7 +43,7 @@ J29Display::J29Display(const Graph& g, const Link& link, const char* profile)
 }
 
 void J29Display::log(const char* fmt, ...) {
-    char buf[320];
+    char buf[512];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
@@ -67,27 +67,38 @@ ClusterDisplay::Result J29Display::send(const char* label, const std::vector<Fra
     return r == KombiClient::kRejected ? kRejected : kLink;
 }
 
-void J29Display::lanesOf(const NavView& v, KombiLanes& out) const {
+void J29Display::lanesOf(const NavView& v, KombiLanes& out, std::string* note) const {
     out.clear();
-    if (s_.lanes) kombiLanes(v, out);                   // empty = no lane row (none sent, or nothing we can map)
+    if (note) note->clear();
+    if (!s_.lanes) return;
+    if (s_.lanes_strict) kombiLanes(v, out);            // empty = no lane row (none sent, or nothing we can map)
+    else kombiLanesRelaxed(v, out, note);               // empty = the phone sent none
 }
 
 // The phone adds / re-highlights / drops lanes as the junction nears: the same maneuver's graph is resent with the new
-// lane row (the car-proven path), at most every lane_resend_s.
+// lane row (the car-proven path), at most every lane_resend_s. hold_ keeps the row through the phone's short gaps and
+// shows a new row once it came twice in a row (lane_hold_s, 0 = every change at once).
 bool J29Display::sameManeuver(const NavView& v, double now) {
     full_next_ = false;                                  // guidance came back on the same maneuver: nothing to rebuild
     KombiLanes lanes;
     lanesOf(v, lanes);
-    return lanes != shown_lanes_ && now - t_graph_ >= s_.lane_resend_s;
+    const KombiLanes& held = hold_.update(lanes, now, s_.lane_hold_s);
+    return held != shown_lanes_ && now - t_graph_ >= s_.lane_resend_s;
 }
 
 ClusterDisplay::Result J29Display::showManeuver(const NavView& v, double now, bool isNew, bool first) {
     int dir = kombiDirection(v.aa_type), ku = kombiUnit(v.aa_unit);
     std::vector<Frame> frames;
     KombiLanes lanes;
-    lanesOf(v, lanes);
+    std::string map_note;
+    lanesOf(v, lanes, &map_note);
+    if (isNew) hold_.reset(lanes);                       // a new maneuver: its own lanes at once
+    else lanes = hold_.shown;                            // the same one drawn again: the row sameManeuver() settled on
     std::string lane_note;
     if (!lanes.empty() || !isNew) lane_note = " | lanes " + describeLanes(lanes);
+    // What the phone sent, as it came, whenever the relaxed mapping changed it (lanes trimmed, shapes guessed). With the
+    // relaxed mapping a row is empty only when the app sent no lanes: a SHOW without "| lanes" = none from the app.
+    if (!map_note.empty()) lane_note += " | aa " + describeAaLanes(v.lanes) + " (" + map_note + ")";
     log("%s type %d -> direction %d | %s %s | road '%s'%s", isNew ? "SHOW" : "LANES", v.aa_type, dir,
         v.dist_text.c_str(), kombiUnitName(ku), v.road.c_str(), lane_note.c_str());
     const KombiLanes* lp = lanes.empty() ? NULL : &lanes;

@@ -63,7 +63,7 @@ private:
     KombiClient::Result sendLogged(const char* label, const std::vector<Frame>& frames, bool quiet);
     Result send(const char* label, const std::vector<Frame>& frames, bool quiet = false);
     Result feed(const NavView& v, double now, bool force);
-    void lanesOf(const NavView& v, KombiLanes& out) const;
+    void lanesOf(const NavView& v, KombiLanes& out, std::string* note = NULL) const;
     void log(const char* fmt, ...);
 
     const char* profile_;
@@ -74,6 +74,7 @@ private:
     void* log_user_;
     bool sent_any_;
     KombiLanes shown_lanes_;  // the lane row in the graph we sent (empty = none)
+    LaneHold hold_;           // the lane row to show on the maneuver shown, kept through the phone's short gaps
     bool full_next_;          // the next maneuver gets the full graph (after a guidance gap: likely a reroute)
     bool inplace_ok_;         // false after the KOMBI rejected an in-place update (full graphs until the next clear)
     double t_graph_;
