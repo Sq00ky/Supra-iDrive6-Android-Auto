@@ -60,7 +60,7 @@ cp /mnt/umassXXXXX/nbt-aad /opt/aa/nbt-aad
 chmod +x /opt/aa/nbt-aad
 ls -l /opt/aa/
 ```
-You should see both `nbt-aad` (the new one) and `nbt-aad.old` (the previous one) in the list.
+You should see both `nbt-aad` (the new one) and `nbt-aad.old` (the previous one) in the list. If this is your first update, the `rm` line says "No such file or directory". That's fine, and the same goes for the `rm` in Step 4.
 
 Then the cluster map player, the same way:
 ```bash
@@ -95,6 +95,8 @@ cd /dev/shmem/
 chmod +x /dev/shmem/pf_aa
 /dev/shmem/pf_aa --install
 /dev/shmem/pf_aa --check
+```
+Make sure neither command printed an error before you go on to the reboot.
 
 ## Step 6: Reboot
 Press and hold the power button for 30 seconds, and the head unit will reboot. This loads the new plugin and puts the file system back to Read Only.
