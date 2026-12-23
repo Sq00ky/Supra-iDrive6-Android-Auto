@@ -65,6 +65,57 @@ inline bool ownSourceScreen(const OwnSourceScreenIn& in) {
     return in.lagMs >= -kOwnSourceEarlyMs && in.lagMs < kOwnSourceLateMs;
 }
 
+// iDrive opens state 13 only below our menu (its parentId), and only once the menu itself has been opened since the head
+// unit started; until then event 52 does nothing on any screen. Event 53 opens the menu, but is refused while one of
+// iDrive's own popups is up (driving-mode display, camera view).
+class MenuFirst {
+public:
+    enum Ask { ASK_NONE, ASK_MENU, ASK_STATE };
+
+    MenuFirst() : opened_(false), focused_(false), vc_(0), tries_(0), last_(ASK_NONE), stateMs_(0), stateAsked_(false) {}
+
+    bool opened() const { return opened_; }
+    // True for the first focus notice only.
+    bool onMenuFocus() {
+        const bool first = !focused_;
+        opened_ = focused_ = true;
+        return first;
+    }
+
+    // What to ask iDrive for while !opened(), at most kTries times per screen. On some boots iDrive sends no focus
+    // notice of our states: a plugin state on screen (50000 and up) may then be the menu, so state 13 is tried from it.
+    Ask next() const {
+        if (tries_ >= kTries) return ASK_NONE;
+        return vc_ >= 50000 && last_ == ASK_MENU ? ASK_STATE : ASK_MENU;
+    }
+    void asked(Ask what, uint32_t now) {
+        ++tries_;
+        last_ = what;
+        if (what == ASK_STATE) { stateAsked_ = true; stateMs_ = now; }
+    }
+    void onAndroidAutoUp() { tries_ = 0; }
+
+    // hmi.graphicalContext, also called when only the screen's widget changed.
+    void onScreen(int vc, uint32_t now) {
+        if (vc <= 0 || vc == vc_) return;
+        vc_ = vc;
+        tries_ = 0;
+        if (vc >= 50000 && stateAsked_ && now - stateMs_ < kShownMs) opened_ = true;
+    }
+
+    static const int kTries = 3;
+    static const uint32_t kShownMs = 2500;
+
+private:
+    bool opened_;
+    bool focused_;
+    int vc_;
+    int tries_;
+    Ask last_;
+    uint32_t stateMs_;
+    bool stateAsked_;
+};
+
 }  // namespace nbt
 
 #endif
