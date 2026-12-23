@@ -104,6 +104,18 @@ inline Bytes announce(uint8_t id) {
     return bytes(a);
 }
 
+// C43; copy 0x80 or 0x01 (the tuner sends both).
+inline Bytes slide(uint8_t id, const Bytes& img, uint8_t copy = 0x80) {
+    Bytes v;
+    v.reserve(4 + img.size());
+    v.push_back(0x00);
+    v.push_back(copy);
+    v.push_back(id);
+    v.push_back(0x01);
+    v.insert(v.end(), img.begin(), img.end());
+    return v;
+}
+
 // C43; tag is the last JPEG byte, to tell images apart; copy 0x80 or 0x01 (the tuner sends both).
 inline Bytes slide(uint8_t id, uint8_t tag, uint8_t copy = 0x80) {
     const uint8_t a[] = {0x00, copy, id, 0x01, 0xff, 0xd8, 0xff, tag};

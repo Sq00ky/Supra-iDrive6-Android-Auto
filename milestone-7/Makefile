@@ -74,6 +74,7 @@ SRCS = src/main.cpp \
        src/car/gps.cpp \
        src/car/vehicle.cpp \
        src/radio/radio_tap.cpp \
+       src/radio/slide_square.cpp \
        src/sdr_builder.cpp \
        src/crash_handler.cpp \
        src/cluster/j29_client.cpp \
