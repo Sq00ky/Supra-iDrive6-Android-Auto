@@ -281,14 +281,16 @@ void PluginApp::onFinalize() {}
 // ---- nbt-aad --------------------------------------------------------------------------------------------------------
 namespace dmn {
 const int kPid = 4711;
-bool g_alive = false, g_connected = false, g_wanted = true, g_overCar = false, g_camera = false, g_reverse = false, g_park = false;
+bool g_alive = false, g_connected = false, g_wanted = true, g_camera = false, g_reverse = false, g_park = false;
+bool g_overCamera = false, g_overPark = false;   // Android Auto chosen over them
 bool g_overlay = false;
 uint64_t g_showAt = 0, g_keyUntil = 0;
 int g_input = 3;                 // overlay value while a car control is in use
 
-// The picture steps aside for reverse, park assist and the camera, and comes up about 1 s after they end.
+// The picture steps aside for reverse, park assist and the camera, and comes up about 1 s after they end. The entry
+// brings it back over park assist and the camera, not in reverse.
 void tick() {
-    const bool show = g_alive && g_connected && g_wanted && (g_overCar || !(g_camera || g_reverse || g_park));
+    const bool show = g_alive && g_connected && g_wanted && !g_reverse && (g_overCamera || !g_camera) && (g_overPark || !g_park);
     if (!show) { g_overlay = false; g_showAt = 0; }
     else if (!g_overlay && !g_showAt) g_showAt = sim::g_ms + 1000;
     else if (!g_overlay && sim::g_ms >= g_showAt) g_overlay = true;
@@ -302,9 +304,9 @@ void tick() {
 } // namespace dmn
 
 void sim::daemonMessage(const std::string& m) {
-    if (m == "show") { dmn::g_wanted = true; dmn::g_overCar = dmn::g_camera || dmn::g_reverse || dmn::g_park; }
+    if (m == "show") { dmn::g_wanted = true; dmn::g_overCamera = dmn::g_camera; dmn::g_overPark = dmn::g_park; }
     else if (!m.compare(0, 4, "hide")) dmn::g_wanted = false;
-    else if (!m.compare(0, 7, "camera ")) { dmn::g_camera = m != "camera 0"; if (!dmn::g_camera) dmn::g_overCar = false; }
+    else if (!m.compare(0, 7, "camera ")) { dmn::g_camera = m != "camera 0"; if (!dmn::g_camera) dmn::g_overCamera = false; }
 }
 int sim::daemonStart() { dmn::g_alive = true; return dmn::kPid; }
 bool sim::daemonAlive(int pid) { return dmn::g_alive && pid == dmn::kPid; }
@@ -346,7 +348,7 @@ static void carValue(const char* prop, const char* key, int v) {
     fw::cds(prop, json);
 }
 static void gear(int g) { dmn::g_reverse = g == kReverseGear; carValue("driving.gear", "gear", g); }
-static void park(int v) { dmn::g_park = v == kPdcActive; carValue("sensors.PDCStatus", "PDCStatus", v); }
+static void park(int v) { dmn::g_park = v == kPdcActive; if (!dmn::g_park) dmn::g_overPark = false; carValue("sensors.PDCStatus", "PDCStatus", v); }
 static void driveMode(int m) { carValue(kDriveModeProps[0], "mode", m); }
 static void call(int state) {
     char json[80];
@@ -359,6 +361,7 @@ static void pressEntry() {
     d.stub(d.object, p);
 }
 static void connectPhone() { dmn::g_connected = true; }
+static void unplugPhone() { dmn::g_connected = false; }
 static void pressHardKey() { dmn::g_keyUntil = sim::g_ms + 3000; }     // MENU, MEDIA...: forwarded to the phone
 
 static void boot(bool autostart, bool warnings = true) {
@@ -448,8 +451,7 @@ static void chosenOverCamera() {
     runTo(1075.6);
     CHECK(dmn::g_overlay);
     pressHardKey();
-    runTo(1078.4);
-    park(2);
+    runTo(1078.4);                           // park assist stays on
     hmi::g_screen = hmi::kMedia;
     hmi::closePopup();
     runTo(1150);
@@ -645,10 +647,87 @@ static void knobInUse() {
     CHECK(g_menuMs <= 200);
 }
 
+// The phone is unplugged and plugged in again under the driving-mode display, without a restart of the head unit.
+static void reconnectUnderDisplay() {
+    boot(true, false);
+    runTo(30);
+    connectPhone();
+    runTo(60);
+    CHECK(hmi::held());
+    unplugPhone();
+    runTo(70);
+    hmi::popup(hmi::kDriveMode);
+    connectPhone();
+    runTo(78);
+    g_leakMs = 0;
+    hmi::closePopup();
+    runTo(100);
+    CHECK(hmi::held());
+    CHECK(g_leakMs <= 2500);
+}
+
+// A popup comes up between our menu and state 13 and closes onto the menu again.
+static void popupOverTheMenu() {
+    boot(true, false);
+    runTo(30);
+    connectPhone();
+    for (double t = 30; hmi::g_screen != hmi::kMenu && t < 40; t += 0.05) runTo(t);
+    hmi::popup(hmi::kDriveMode);
+    runTo(45);
+    g_leakMs = 0;
+    hmi::closePopup();
+    runTo(60);
+    CHECK(hmi::held());
+    CHECK(g_leakMs <= 2500);
+}
+
+// Without notices the app never learns that state 13 is up: new screens must not use up iDrive's limit of 10 requests.
+static void noNoticesNewScreens() {
+    boot(true, false);
+    hmi::g_notices = false;
+    runTo(30);
+    connectPhone();
+    runTo(40);
+    const int before = hmi::sent(52);
+    for (int i = 0; i < 10; ++i) {
+        hmi::popup(hmi::kDriveMode);
+        runTo(45 + 10 * i);
+        hmi::closePopup();
+        runTo(50 + 10 * i);
+    }
+    CHECK(hmi::held());
+    CHECK(hmi::sent(52) == before);
+}
+
+// In reverse Android Auto is aside, also after the entry: iDrive's camera screens are left alone.
+static void cameraScreensInReverse() {
+    boot(false, false);
+    runTo(20);
+    pressEntry();                            // the menu has been open
+    runTo(22);
+    hmi::go(hmi::kMain);
+    gear(kReverseGear);
+    hmi::popup(hmi::kCamera);
+    connectPhone();
+    runTo(25);
+    pressEntry();
+    runTo(35);
+    CHECK(!dmn::g_overlay);
+    const int before = hmi::sent(52);
+    hmi::popup(693);
+    runTo(40);
+    hmi::popup(hmi::kCamera);
+    runTo(45);
+    CHECK(hmi::sent(52) == before);
+}
+
 // A popup up for `s` seconds from the moment the phone connects, over iDrive's or another plugin's screen.
-static void popupFor(double s, bool autostart, bool warnings, int under) {
+static void popupFor(double s, bool autostart, bool warnings, int under, bool menuWasOpen) {
     boot(autostart, warnings);
-    if (!autostart) {                        // under a popup, so the menu does not open
+    if (menuWasOpen) {
+        pressEntry();
+        runTo(16);
+    } else if (!autostart) {                 // under a popup, so the menu does not open
         hmi::popup(hmi::kCamera);
         pressEntry();
         runTo(16);
@@ -669,12 +748,13 @@ static void popupFor(double s, bool autostart, bool warnings, int under) {
 static int removeEntry(const char* p, const struct stat*, int, struct FTW*) { return remove(p); }
 
 // One simulated drive in its own process: the app keeps its state in globals.
-static bool drive(const char* name, void (*run)(), double s = -1, bool autostart = false, bool warnings = false, int under = 0) {
+static bool drive(const char* name, void (*run)(), double s = -1, bool autostart = false, bool warnings = false, int under = 0,
+                  bool menuWasOpen = false) {
     fflush(stdout);
     const pid_t pid = fork();
     if (pid == 0) {
         if (run) run();
-        else popupFor(s, autostart, warnings, under);
+        else popupFor(s, autostart, warnings, under, menuWasOpen);
         if (getenv("NBT_SIM_LOG")) {                     // print the app's log of every drive
             const std::string cmd = "cat " + sim::root() + "/tmp/nbt-aad-app.log";
             fflush(stdout);
@@ -689,7 +769,8 @@ static bool drive(const char* name, void (*run)(), double s = -1, bool autostart
     const bool ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
     if (!run && ok) return true;
     if (run) printf("  %s %s\n", ok ? "ok    " : "FAILED", name);
-    else printf("  FAILED popup for %.2f s, %s, warnings %s, over %d\n", s, autostart ? "autostart" : "entry", warnings ? "on" : "off", under);
+    else printf("  FAILED popup for %.2f s, %s, warnings %s, over %d\n", s,
+                menuWasOpen ? "menu was open" : autostart ? "autostart" : "entry", warnings ? "on" : "off", under);
     return ok;
 }
 
@@ -712,23 +793,27 @@ int main() {
         { "call screen lingers 3 s", &callScreenLingers3s },
         { "warning after a widget change", &warningAfterWidgetChange },
         { "knob in use while the menu opens", &knobInUse },
+        { "reconnect under the driving-mode display", &reconnectUnderDisplay },
+        { "popup over our menu", &popupOverTheMenu },
+        { "no notices, new screens", &noNoticesNewScreens },
+        { "camera screens in reverse", &cameraScreensInReverse },
     };
     int failed = 0;
     for (size_t i = 0; i < sizeof(kDrives) / sizeof(kDrives[0]); ++i) failed += !drive(kDrives[i].name, kDrives[i].run);
     // Every popup length against the app's 1 s status poll, each set of conditions in a process of its own.
-    pid_t sweep[8];
+    pid_t sweep[12];
     int popups = 0;
     fflush(stdout);
-    for (int c = 0; c < 8; ++c) {
+    for (int c = 0; c < 12; ++c) {
         int bad = 0;
         sweep[c] = fork();
         for (double t = 0.5; t <= 14; t += 0.35) {
-            if (sweep[c] == 0) bad += !drive("", NULL, t, c & 1, c & 2, c & 4 ? hmi::kOtherPlugin : hmi::kMain);
+            if (sweep[c] == 0) bad += !drive("", NULL, t, c < 8 && c & 4, c & 1, c & 2 ? hmi::kOtherPlugin : hmi::kMain, c >= 8);
             else ++popups;
         }
         if (sweep[c] == 0) { fflush(stdout); _exit(bad); }
     }
-    for (int c = 0; c < 8; ++c) {
+    for (int c = 0; c < 12; ++c) {
         int st = 0;
         waitpid(sweep[c], &st, 0);
         failed += WIFEXITED(st) ? WEXITSTATUS(st) : 1;

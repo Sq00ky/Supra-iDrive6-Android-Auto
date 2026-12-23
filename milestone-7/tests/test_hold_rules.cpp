@@ -165,13 +165,13 @@ int main() {
     {
         MenuFirst m;
         assert(!m.opened());
-        m.onScreen(1695, 500);
+        assert(m.onScreen(1695, 500));
         for (int i = 0; i < MenuFirst::kTries; ++i) {
             assert(m.next() == MenuFirst::ASK_MENU);
             m.asked(MenuFirst::ASK_MENU, 1000u + 1000u * i);
         }
         assert(m.next() == MenuFirst::ASK_NONE);
-        m.onScreen(1695, 8000);              // only its widget changed
+        assert(!m.onScreen(1695, 8000));     // only its widget changed
         assert(m.next() == MenuFirst::ASK_NONE);
         m.onScreen(3, 9000);                 // the popup closed
         assert(m.next() == MenuFirst::ASK_MENU);

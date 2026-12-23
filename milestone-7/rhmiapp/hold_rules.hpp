@@ -95,12 +95,13 @@ public:
     }
     void onAndroidAutoUp() { tries_ = 0; }
 
-    // hmi.graphicalContext, also called when only the screen's widget changed.
-    void onScreen(int vc, uint32_t now) {
-        if (vc <= 0 || vc == vc_) return;
+    // hmi.graphicalContext, also called when only the screen's widget changed. True for another screen.
+    bool onScreen(int vc, uint32_t now) {
+        if (vc <= 0 || vc == vc_) return false;
         vc_ = vc;
         tries_ = 0;
         if (vc >= 50000 && stateAsked_ && now - stateMs_ < kShownMs) opened_ = true;
+        return true;
     }
 
     static const int kTries = 3;

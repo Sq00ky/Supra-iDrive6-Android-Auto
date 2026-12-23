@@ -1741,7 +1741,12 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     // 2026-11-05 - so the old "popup widget while state 13 is visible" rule waited ~25 s for another path). The step-aside
     // itself is decided on the next status poll (>= 300 ms later), once a hard key's input has reached the state file.
     if (!holdEnabled()) return true;
-    g_menuFirst.onScreen(vc, nowMs());
+    // Another screen: the popup that made iDrive refuse event 52 may be gone. Only where iDrive reports the focus of our
+    // states; without that g_aaVisible stays false on state 13 too.
+    if (g_menuFirst.onScreen(vc, nowMs()) && g_focusKnown && g_holding && !g_aaVisible) {
+        g_holdTries = 0;
+        g_holdGaveUp = false;
+    }
     const bool radio = nbt::radioFollowPage(vc, widget) || carKeep().has(vc);   // radio page or kept notice (#426)
     if (radio) { g_keepSeenMs = nowMs() ? nowMs() : 1; g_keepSeenVc = vc; }
     else if (vc > 0 && vc < 50000) g_keepSeenMs = 0;     // another iDrive screen came after it
