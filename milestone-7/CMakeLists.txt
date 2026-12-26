@@ -72,6 +72,8 @@ set(SOURCES
     src/cluster/hud6wa_display.cpp
     src/cluster/ric_media.cpp
     src/cluster/ric_list_client.cpp
+    src/cluster/f_kombi_list.cpp
+    src/cluster/spotify_hud.cpp
     src/gesture_sniff.cpp
     src/volume_osd.cpp
     src/audio/speex.c
