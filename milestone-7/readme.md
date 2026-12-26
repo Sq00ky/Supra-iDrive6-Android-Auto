@@ -1142,6 +1142,14 @@ cluster, so the arrow, distance and street show in the cluster and the windscree
 
 Not covered: the "then" preview, the cluster's small map, road shields / route-number icons.
 
+### Spotify playlist on the F-series HUD (experimental, wireless AA)
+
+With the F-series MOST list active and Native Audio selected, the first wheel step still opens Previous / title /
+Next. An optional [phone helper](../tools/spotify_hud/README.md) lets you roll further to browse tracks in the playing
+playlist and press to play a highlighted track. Android Auto only sends the current title and an optional playlist
+name. The helper requires Spotify Premium and a personal Web API app. Pairing via `NBT_SPOTIFY_PSK` enables it.
+Without a key or matching playlist the two shortcuts work as before. The multi-title display still needs car testing.
+
 ### Now playing list on the cluster (J29, `NBT_KOMBI_LIST`)
 
 On by default on a J29 Supra only (Toyota head unit and cluster profile `j29`, since v1.9.128; #431). Other cars

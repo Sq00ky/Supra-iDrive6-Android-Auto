@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "car/most_cluster.hpp"
+#include "cluster/spotify_hud.hpp"
 
 namespace nbt {
 namespace most { class Client; }
@@ -48,6 +49,8 @@ Bytes utf16be(const std::string& s, unsigned maxUnits);
 //   Previous: kind 03, ? 0100, no text, action 02. Track: kind 02, flag 01, ? 0100, the title, action 00.
 //   Next: kind 03, ? 0200, no text, action 01. Terminator: ff ff [id] ff ff ff 00 00 00 ff.
 Bytes rowsPayload(uint8_t id, const std::string& title, unsigned maxUnits);
+// The same three slots, scrolled past Previous or Next. index is a playable track in the phone's window.
+Bytes playlistRows(uint8_t id, const Playlist& list, unsigned index, unsigned maxUnits, unsigned& cursor);
 // C02 of a cleared list: the prefix and the terminator only.
 Bytes clearedRowsPayload(uint8_t id);
 // C03: [id][u16 rows][u16 playing row = 0][u16 cursor row]; cursor 0 = cleared.
@@ -57,7 +60,7 @@ Bytes headerPayload(uint8_t id, bool cleared);
 
 class FKombiList {
 public:
-    enum WheelAction { kPressNone = 0, kPressPrevious = 1, kPressNext = 2 };
+    enum WheelAction { kPressNone = 0, kPressPrevious = 1, kPressNext = 2, kPressPlaylist = 3 };
     // kTitleUnits: the KOMBI silently drops a list whose title is too long: 6WA 18 works, 31 does not; 6WB 20 works, 26
     // does not. iDrive itself cuts a Bluetooth title to 25 UTF-16 units with no "..." (6WA capture 2026-12-08: "Hooked
     // (Addicted You Might Say)" went out as "Hooked (Addicted You Migh"), which fits both. NBT_F_KOMBI_LIST_TITLE_UNITS
@@ -102,7 +105,8 @@ public:
     // to "Android Auto is the audio source" (a pick of another source in the iDrive menu only shows as a pause).
     // Nothing to show (no title, stopped, paused too long) closes the pop-up and stops answering the wheel. A title
     // change while the pop-up is up re-sends it, as iDrive does after a skip.
-    void update(const std::string& title, unsigned state);
+    void update(const std::string& title, unsigned state, const std::string& spotifyArtist = std::string());
+    void setPhone(uint32_t address);  // Wireless AA peer (network byte order), zero on USB or disconnect.
     // The real audio-source signal from the ConnectionMaster (MOST 0x03/C03, see car/source_watch.hpp): owned = our
     // Android Auto audio connection (0x1d0) is in the car's connection table. This is the "is Android Auto the source"
     // answer the play-state could only guess at. While it is fed, the pop-up shows whenever Android Auto owns the
@@ -115,8 +119,9 @@ public:
     void clearSourceSignal();
     // One thumb-wheel event (15/02 C30): dir > 0 = up (cursor on Previous), < 0 = down (cursor on Next). With the
     // pop-up closed it opens a new list; while it is up only a cursor change is sent (C03 alone, same list id, as
-    // iDrive does), and every event keeps the pop-up up.
-    void wheelTurn(int dir);
+    // iDrive does), and every event keeps the pop-up up. With a matching playlist, another step past either
+    // command scrolls the three rows. A press on a song queues one selection for the worker.
+    bool wheelTurn(int dir);  // true if this turn belongs to a playlist row
     // The thumb-wheel press: the row the cursor is on, kPressNone when the pop-up is not up.
     WheelAction wheelPress();
     // The wheel belongs to this list: running, a title to show and a cluster to show it on.
@@ -129,7 +134,9 @@ public:
 private:
     static void* workerStub(void* self);
     void worker();
-    bool sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared);
+    bool sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared, const Bytes* rows = NULL);
+    uint32_t playlistPeerLocked(uint32_t now) const;
+    void servicePlaylist(SpotifyHud& helper);
     bool sendCursor(uint8_t id, unsigned cursor);
     bool sendOne(uint16_t fkt, const Bytes& payload);
     static void regTramp(const std::vector<most::RegistryEntry>& reg, void* self);
@@ -170,6 +177,11 @@ private:
     unsigned titleUnits_;   // max title length in UTF-16 units (NBT_F_KOMBI_LIST_TITLE_UNITS, default kTitleUnits)
     unsigned sent_, refused_;
     uint32_t tag_;
+    uint32_t phone_;
+    std::string spotifyArtist_;
+    Playlist playlist_;
+    int browseIndex_, paintedIndex_;  // -1 = original Previous / current title / Next
+    bool playPending_;
 };
 
 } // namespace fkombi

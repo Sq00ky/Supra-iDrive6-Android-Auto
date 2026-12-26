@@ -101,6 +101,30 @@ Bytes rowsPayload(uint8_t id, const std::string& title, unsigned maxUnits) {
     return b;
 }
 
+// Virtual order: earlier tracks, Previous, current track, Next, later tracks. Keep the C02/C03/C01 layout and
+// three rows from the car capture. At the ends of the window the cursor can move onto the first or last row.
+Bytes playlistRows(uint8_t id, const Playlist& list, unsigned index, unsigned maxUnits, unsigned& cursor) {
+    const unsigned selected = index < list.current ? index : index + 2;
+    unsigned first = selected ? selected - 1 : 0;
+    if (first >= list.titles.size()) first = (unsigned)list.titles.size() - 1;
+    cursor = selected - first + 1;
+    Bytes b(3, 0);
+    for (unsigned row = 1; row <= kRows; ++row) {
+        const unsigned pos = first + row - 1;
+        if (pos == list.current)
+            putRow(b, row, id, 0x03, 0x00, 0x0100, Bytes(), 0x02);
+        else if (pos == list.current + 2)
+            putRow(b, row, id, 0x03, 0x00, 0x0200, Bytes(), 0x01);
+        else {
+            const unsigned i = pos < list.current ? pos : pos == list.current + 1 ? list.current : pos - 2;
+            putRow(b, row, id, 0x02, i == list.current ? 0x01 : 0x00, 0x0100,
+                   utf16be(list.titles[i], maxUnits), 0x00);
+        }
+    }
+    putTerminator(b, id);
+    return b;
+}
+
 Bytes clearedRowsPayload(uint8_t id) {
     Bytes b(3, 0);
     putTerminator(b, id);
@@ -135,7 +159,8 @@ FKombiList::FKombiList()
       pausedAtMs_(0), pausedMs_(kDefaultPausedMs), stoppedAtMs_(0), stoppedMs_(kDefaultStoppedMs), shown_(false),
       dirty_(false), cursorDirty_(false), cursor_(kRowNext),
       shownId_(0), closeAtMs_(0),
-      showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0) {
+      showMs_(kDefaultShowMs), nextId_(kDefaultFirstId), idStep_(1), titleUnits_(kTitleUnits), sent_(0), refused_(0), tag_(0),
+      phone_(0), browseIndex_(-1), paintedIndex_(-1), playPending_(false) {
     pthread_mutex_init(&mu_, NULL);
 }
 
@@ -215,7 +240,7 @@ bool FKombiList::start() {
     e = getenv("NBT_F_KOMBI_LIST_TITLE_UNITS");
     if (e && *e) {
         const long v = strtol(e, NULL, 10);
-        titleUnits_ = v < 1 ? 1 : v > kMaxTitleUnits ? kMaxTitleUnits : (unsigned)v;
+        titleUnits_ = v < 1 ? 1 : v > kMaxTitleUnits ? (unsigned)kMaxTitleUnits : (unsigned)v;
     }
     e = getenv("NBT_F_KOMBI_LIST_PAUSED_MS");
     if (e && *e) {
@@ -262,8 +287,21 @@ void FKombiList::stop() {
     pthread_mutex_unlock(&mu_);
 }
 
-void FKombiList::update(const std::string& title, unsigned state) {
+void FKombiList::setPhone(uint32_t address) {
     pthread_mutex_lock(&mu_);
+    phone_ = address;
+    playlist_ = Playlist();
+    playPending_ = false;
+    pthread_mutex_unlock(&mu_);
+}
+
+void FKombiList::update(const std::string& title, unsigned state, const std::string& spotifyArtist) {
+    pthread_mutex_lock(&mu_);
+    if (title != pendingTitle_ || spotifyArtist != spotifyArtist_ || state != kStatePlaying) {
+        playlist_ = Playlist();
+        playPending_ = false;
+    }
+    spotifyArtist_ = spotifyArtist;
     if (state == kStatePaused && state_ != kStatePaused) pausedAtMs_ = nowMs();   // the window starts at the pause
     if (state == kStateStopped && state_ == kStatePlaying) stoppedAtMs_ = nowMs() | 1u;   // between tracks?
     else if (state != kStateStopped) stoppedAtMs_ = 0;
@@ -278,6 +316,7 @@ void FKombiList::update(const std::string& title, unsigned state) {
 
 void FKombiList::setSourceOwned(bool owned) {
     pthread_mutex_lock(&mu_);
+    if (!owned) { playlist_ = Playlist(); playPending_ = false; }
     sourceOwned_ = owned;
     haveSourceSignal_ = true;
     pthread_mutex_unlock(&mu_);
@@ -325,23 +364,48 @@ void FKombiList::settleTitleLocked(uint32_t now) {
     if (shown_) dirty_ = true;   // iDrive re-sends the open pop-up with the new title (round 2, step 4)
 }
 
-void FKombiList::wheelTurn(int dir) {
-    if (dir == 0) return;
+bool FKombiList::wheelTurn(int dir) {
+    if (dir == 0) return false;
     pthread_mutex_lock(&mu_);
-    if (running_ && activeLocked() && showableLocked(nowMs())) {
+    const uint32_t now = nowMs();
+    if (running_ && !playPending_ && activeLocked() && showableLocked(now)) {
         const unsigned row = dir > 0 ? kRowPrevious : kRowNext;
-        if (!shown_) dirty_ = true;                        // closed: a new list
-        else if (row != cursor_) cursorDirty_ = true;      // up: just the cursor
-        cursor_ = row;
-        closeAtMs_ = nowMs() + showMs_;
+        if (shown_ && playlist_.fresh(now) && (browseIndex_ >= 0 || cursor_ == row)) {
+            // C30 values on F-series are signed movements, including repeated values. Reversing to the
+            // current song returns to the adjacent command, keeping both original shortcuts reachable.
+            const int current = (int)playlist_.current;
+            const int from = browseIndex_ >= 0 ? browseIndex_ : current;
+            int to = from - dir;
+            if (to < 0) to = 0;
+            if (to >= (int)playlist_.titles.size()) to = (int)playlist_.titles.size() - 1;
+            if ((from < current && to >= current) || (from > current && to <= current)) to = current;
+            if (to != from) {
+                browseIndex_ = to == current ? -1 : to;
+                dirty_ = true;
+            }
+        } else if (browseIndex_ < 0) {
+            if (!shown_) dirty_ = true;
+            else if (row != cursor_) cursorDirty_ = true;
+            cursor_ = row;
+        }
+        closeAtMs_ = now + showMs_;
     }
+    const bool browsing = browseIndex_ >= 0 || paintedIndex_ >= 0;
     pthread_mutex_unlock(&mu_);
+    return browsing;
 }
 
 FKombiList::WheelAction FKombiList::wheelPress() {
     pthread_mutex_lock(&mu_);
     WheelAction a = kPressNone;
-    if (shown_ || dirty_) {
+    if (browseIndex_ >= 0 || paintedIndex_ >= 0) {
+        const uint32_t now = nowMs();
+        if (shown_ && !dirty_ && !playPending_ && browseIndex_ == paintedIndex_ &&
+            playlist_.fresh(now) && playlistPeerLocked(now) && (int32_t)(now - closeAtMs_) < 0) {
+            playPending_ = true;
+            a = kPressPlaylist;
+        }
+    } else if (shown_ || dirty_) {
         a = cursor_ == kRowPrevious ? kPressPrevious : kPressNext;
         closeAtMs_ = nowMs() + showMs_;   // a press keeps the pop-up up, as on iDrive's list
     }
@@ -407,8 +471,8 @@ bool FKombiList::sendCursor(uint8_t id, unsigned cursor) {
 }
 
 // One update the way iDrive sends it: C02, C03, C01, same id.
-bool FKombiList::sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared) {
-    const bool ok = sendOne(kFktRows, cleared ? clearedRowsPayload(id) : rowsPayload(id, title, titleUnits_)) &&
+bool FKombiList::sendList(uint8_t id, const std::string& title, unsigned cursor, bool cleared, const Bytes* rows) {
+    const bool ok = sendOne(kFktRows, rows ? *rows : cleared ? clearedRowsPayload(id) : rowsPayload(id, title, titleUnits_)) &&
                     sendOne(kFktCursor, cursorPayload(id, cleared ? 0 : cursor)) &&
                     sendOne(kFktHeader, headerPayload(id, cleared));
     pthread_mutex_lock(&mu_);
@@ -418,14 +482,56 @@ bool FKombiList::sendList(uint8_t id, const std::string& title, unsigned cursor,
     pthread_mutex_unlock(&mu_);
     if (cleared)
         printf("[FKombiList] list %02x cleared%s (%u sent, %u refused)\n", id, ok ? "" : " - REFUSED by the client", s, r);
+    else if (rows)
+        printf("[FKombiList] playlist %02x: cursor %u%s\n", id, cursor, ok ? "" : " - REFUSED by the client");
     else
         printf("[FKombiList] list %02x: cursor %s, title '%s'%s (%u sent, %u refused)\n", id,
                cursor == kRowPrevious ? "Previous" : "Next", title.c_str(), ok ? "" : " - REFUSED by the client", s, r);
     return ok;
 }
 
+uint32_t FKombiList::playlistPeerLocked(uint32_t now) const {
+    return !stop_ && activeLocked() && showableLocked(now) && state_ == kStatePlaying &&
+           !spotifyArtist_.empty() && title_ == pendingTitle_ ? phone_ : 0;
+}
+
+// Keep all UDP work on the existing 50 ms worker. A new snapshot must never change what a press means on
+// a currently visible row. Dismiss the browser on a change or expiry and let the next turn reopen normally.
+void FKombiList::servicePlaylist(SpotifyHud& helper) {
+    pthread_mutex_lock(&mu_);
+    const uint32_t peer = playlistPeerLocked(nowMs());
+    pthread_mutex_unlock(&mu_);
+    Playlist next;
+    const bool received = helper.poll(peer, nowMs(), next);
+    pthread_mutex_lock(&mu_);
+    const uint32_t now = nowMs();
+    if (!peer || peer != playlistPeerLocked(now)) playlist_ = Playlist();
+    else if (received) {
+        const bool match = next.fresh(now) && next.titles[next.current] == title_ && next.artist == spotifyArtist_;
+        const bool unchanged = next.generation == playlist_.generation && next.current == playlist_.current &&
+                               next.titles == playlist_.titles;
+        if (match && (browseIndex_ < 0 || unchanged)) playlist_ = next;
+        else playlist_ = Playlist();
+    }
+    if (playPending_) {
+        playPending_ = false;
+        if (shown_ && browseIndex_ >= 0 && browseIndex_ == paintedIndex_ && playlist_.fresh(now)) {
+            const Playlist choice = playlist_;
+            const unsigned index = (unsigned)browseIndex_;
+            playlist_ = Playlist();
+            pthread_mutex_unlock(&mu_);
+            const bool ok = helper.play(choice, index, now);
+            printf("[FKombiList] playlist selection %s\n", ok ? "sent to the phone" : "dropped");
+            return;
+        }
+    }
+    pthread_mutex_unlock(&mu_);
+}
+
 void FKombiList::worker() {
+    SpotifyHud helper(getenv("NBT_SPOTIFY_PSK"));
     for (;;) {
+        if (helper.enabled()) servicePlaylist(helper);
         pthread_mutex_lock(&mu_);
         const bool stopping = stop_;
         const uint32_t now = nowMs();
@@ -433,8 +539,10 @@ void FKombiList::worker() {
         std::string title;
         unsigned cursor = cursor_;
         uint8_t id = 0;
+        int target = -1;
+        Bytes rows;
         settleTitleLocked(now);     // a held change (old title back, empty title) goes up once it has held
-        if (stopping || !showableLocked(now) || !activeLocked()) {
+        if (stopping || !showableLocked(now) || !activeLocked() || (browseIndex_ >= 0 && !playlist_.fresh(now))) {
             clear = shown_;
             dirty_ = cursorDirty_ = false;
         } else if (dirty_) {
@@ -452,15 +560,25 @@ void FKombiList::worker() {
             id = nextId_;
             nextId_ = (uint8_t)(nextId_ + idStep_);
         }
-        if (clear) shown_ = false;   // closing: whatever happens to the send, nothing of ours is up afterwards
+        if (send && browseIndex_ >= 0) {
+            target = browseIndex_;
+            rows = playlistRows(id, playlist_, target, titleUnits_, cursor);
+        }
+        if (clear) {
+            shown_ = false;
+            browseIndex_ = paintedIndex_ = -1;
+            playPending_ = false;
+        }
         pthread_mutex_unlock(&mu_);
         if (send) {
             // Up only once all three went out. A partial list (C02 without C03 / C01, e.g. the link dropped
             // half-way) is followed by a cleared one, so the KOMBI is not left with half a list and a press does not
             // act on a pop-up the driver never saw.
-            const bool ok = sendList(id, title, cursor, false);
+            const bool ok = sendList(id, title, cursor, false, rows.empty() ? NULL : &rows);
             pthread_mutex_lock(&mu_);
             shown_ = ok;
+            paintedIndex_ = ok ? target : -1;
+            if (!ok) { browseIndex_ = -1; playPending_ = false; }
             if (ok) shownId_ = id;
             const uint8_t clearId = nextId_;
             if (!ok) nextId_ = (uint8_t)(nextId_ + idStep_);

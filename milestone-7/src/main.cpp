@@ -1851,6 +1851,12 @@ static void startSession(int client_fd, nbt::TcpServer* server, nbt::Transport t
     g_noJoinAt = 0;
     g_noJoinRun = 0;
     resetMedia("new session");
+    if (t == nbt::kTransportTcp && getenv("NBT_SPOTIFY_PSK")) {
+        sockaddr_in phone;
+        socklen_t len = sizeof(phone);
+        if (getpeername(client_fd, (sockaddr*)&phone, &len) == 0 && phone.sin_family == AF_INET)
+            g_fKombiList.setPhone(phone.sin_addr.s_addr);
+    }
     if (server) server->markSessionActive();
     if (g_video && nbt::VideoManager::cpHandoff()) g_video->prepareForSession();   // decoder ready before frames
     if (!g_session.start(client_fd)) {
@@ -2186,6 +2192,7 @@ static void resetMedia(const char* why) {
     g_kombiNav.setNowPlaying(std::string());
     g_kombiMedia.update(std::string(), false);
     g_kombiList.update(std::string(), std::string(), std::string(), std::string(), false);
+    g_fKombiList.setPhone(0);
     g_fKombiList.update(std::string(), 0);
     printf("[Media] cleared (%s)\n", why);
 }
@@ -2215,7 +2222,8 @@ static void onMediaStatus(uint16_t msg_id, const uint8_t* body, size_t len, void
     pthread_mutex_unlock(&g_mediaMutex);
     if (changed) g_kombiNav.setNowPlaying(line);       // the cluster's idle text, when that setting is on
     g_kombiList.update(listSong, listArtist, listAlbum, listSource, listPlaying);
-    g_fKombiList.update(nbt::mediaClean(listSong), cardState);   // the phone's play state
+    g_fKombiList.update(nbt::mediaClean(listSong), cardState,
+                        g_wheelMediaKeys && listSource == "Spotify" ? listArtist : std::string());
 #ifdef NBT_CLUSTER_VIDEO
     // The cluster media card (cluster/video/media_card.hpp): the track, and the album art bytes as the phone sent them.
     idriver_cluster_card_media(listSong.c_str(), listArtist.c_str(), listAlbum.c_str(), cardState, cardPos, cardDur);
@@ -2388,7 +2396,11 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         }
         return;                                   // st == 2: the hold already minimized AA, swallow the release
     }
+    // C30 and C31 come from the same wheel decoder. A playlist turn must never become a fallback AA skip if
+    // the source changes or the cluster goes away before the press. A new notch starts a new gesture.
+    static bool playlistRoll = false;
     if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn (fkt C30, rest 7f; down = repeated value)
+        if (ev.delta != 0) playlistRoll = false;
         g_wheelTurns.turn((uint8_t)(ev.delta + 0x7F), monoMs());
         if (g_kombiList.handlesWheel()) {
             // J29: one step per excursion away from 7f: a single notch arrives as 7f -> 83 -> 80 -> 7f (or 7c -> 7d), so
@@ -2401,7 +2413,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         } else if (g_fKombiList.handlesWheel() && ev.delta != 0) {
             // F30: every message is a wheel event, its value the movement since the last one (repeats included).
             printf("[FKombiList] wheel %s %d\n", ev.delta > 0 ? "up" : "down", ev.delta > 0 ? ev.delta : -ev.delta);
-            g_fKombiList.wheelTurn(ev.delta);
+            playlistRoll = g_fKombiList.wheelTurn(ev.delta);
         }
         return;
     }
@@ -2425,10 +2437,12 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
                 sendMediaKey(nbt::AAK_MEDIA_PREVIOUS, "F-series cluster list: Previous");
             else if (a == nbt::fkombi::FKombiList::kPressNext)
                 sendMediaKey(nbt::AAK_MEDIA_NEXT, "F-series cluster list: Next");
-            else
-                printf("[FKombiList] thumb-wheel press with no pop-up up: nothing sent\n");
+            else if (a == nbt::fkombi::FKombiList::kPressNone)
+                printf("[FKombiList] no selectable row: nothing sent\n");
+            // kPressPlaylist is delivered to the phone helper by the worker. Never also send an AA key.
             return;
         }
+        if (playlistRoll) return;
         if (!g_wheelMediaKeys) {
             printf("[Media] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
             return;
