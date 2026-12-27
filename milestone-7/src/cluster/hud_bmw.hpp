@@ -214,7 +214,7 @@ inline void bmwRoundaboutRoads(bool hasAngle, int exitAngle, bool clockwise, int
     bmw::addDisc(out, road, 60, 35, 40, 24, mir);
     bmw::addDisc(out, edge, 60, 35, 26, 24, mir);
     bmw::addDisc(out, kCut, 60, 35, 22, 24, mir);
-    if (!hasAngle && exitNumber >= 1 && exitNumber <= 99) {
+    if (exitNumber >= 1 && exitNumber <= 99) {
         if (exitNumber < 10) {
             bmw::addDigitOuter(out, fill, exitNumber, 57, 30, 63, 40);
             bmw::addDigitHoles(out, exitNumber, 57, 30, 63, 40);
