@@ -80,6 +80,7 @@
                               // audio source (#466); both host-tested in tests/test_hold_rules.cpp
 #include "entry_key.hpp"
 #include "../src/cluster/video_settings.hpp"
+#include "../src/volume_style.hpp"
 #include "../src/nbt_env.hpp"       // navApproachMenuChoice: what the Show directions page shows = what nbt-aad applies
 #include "../src/car/key_assign.hpp"   // Controller buttons page (#474), shared with nbt-aad (host-tested)
 #include "settings_watch.hpp"   // restart after a Settings change (rhmiapp-68)
@@ -370,6 +371,8 @@ const unsigned    kAboutModel      = 37;
 // kombiListDefault()), which j29 cannot: an unset profile reads j29 on every F-series car too.
 const char* const kClusterFlag       = "cluster";
 const unsigned    kClusterState      = 54;
+const unsigned    kVolumeStyleState  = 55;
+const unsigned    kVolumeStyleModels[nbt::kVolumeModeCount] = { 439, 441 };
 // Car manufacturer choice (rhmiapp-96): /var/opt/aa/vehicle -> the daemon exports NBT_VEHICLE at start, and
 // car_config.hpp then skips carplay.ini. "auto" keeps today's behaviour (carplay.ini decides).
 // In the data dir (nbt_paths.hpp), so a package install's daemon finds what this page wrote.
@@ -2533,6 +2536,18 @@ bool onClusterFocus(void*, const bmw::Parcel& p) {
     return true;
 }
 
+void showVolumeStyle(bmw::PluginApp* app) {
+    const nbt::VolumeMode mode = nbt::readVolumeMode();
+    for (int i = 0; i < nbt::kVolumeModeCount; ++i) app->updateModel(kVolumeStyleModels[i], i == mode);
+}
+
+template <int Mode> bool onVolumeStylePick(void*, const bmw::Parcel&) {
+    if (!writeDisplayPreference(nbt::kVolumeStyleFile, "volume-style.next", nbt::kVolumeModeValues[Mode]))
+        alog("volume style: cannot save preference");
+    if (g_app) showVolumeStyle(g_app);
+    return true;
+}
+
 // The stored choice, always a known value ("auto" when the file is missing or odd).
 std::string readVehicleChoice() {
     FILE* f = fopen(vehicleChoiceFile().c_str(), "r");
@@ -4265,6 +4280,9 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
         showBrowserEnt(app);
         showRadioTile(app);
         break;
+    case kVolumeStyleState:
+        showVolumeStyle(app);
+        break;
     case kSettingsScreenState:    // Screen & controls
         showMenuIdrive(app);
         showGestureMute(app);
@@ -4386,6 +4404,8 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 412, &onCluster6wa);
     addAction(self, 413, &onCluster6wb);
     addAction(self, 415, &onCluster6waF15);
+    addAction(self, 432, &onVolumeStylePick<nbt::kVolumeBmwMode>);
+    addAction(self, 434, &onVolumeStylePick<nbt::kVolumeClassicMode>);
     addAction(self, 482, &onCluster6waF30);
     addAction(self, 1745, &onClusterG30);
     addAction(self, 421, &onVehiclePick<0>); addAction(self, 422, &onVehiclePick<1>);
@@ -4458,6 +4478,7 @@ bool appOnInit(bmw::PluginApp* self) {
         // Settings submenus (rhmiapp-107): each page refreshes its own rows when iDrive shows it.
         addFocusHandler(self, kSettingsConnState, &onSettingsSubFocus<kSettingsConnState>);
         addFocusHandler(self, kSettingsAudioState, &onSettingsSubFocus<kSettingsAudioState>);
+        addFocusHandler(self, kVolumeStyleState, &onSettingsSubFocus<kVolumeStyleState>);
         addFocusHandler(self, kSettingsScreenState, &onSettingsSubFocus<kSettingsScreenState>);
         addFocusHandler(self, kSettingsClusterState, &onSettingsSubFocus<kSettingsClusterState>);
         addFocusHandler(self, kSettingsDiagState, &onSettingsSubFocus<kSettingsDiagState>);
