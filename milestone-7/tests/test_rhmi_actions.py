@@ -212,7 +212,7 @@ for focus in ('bool onMenuFocus(', 'bool onAaFocus('):
 audio = main.find("hmiStates/hmiState[@id='23']/components")
 bt = audio.find("checkbox[@action='181']")
 assert handlers[bt.get('action')] == 'onBtAutoSourceToggle'
-assert main.find("models/textIdModel[@id='183']").get('textId') == '58'
+assert main.find("models/textIdModel[@id='183']").get('textId') == '59'
 assert bt.get('textModel') == '183' and bt.get('model') == '182'
 assert 'kNoBtAutoSourceFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0]
 print('test_rhmi_actions: all passed')
