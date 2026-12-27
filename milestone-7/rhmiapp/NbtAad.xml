@@ -53,6 +53,7 @@
       <raAction id="1522"/>
       <raAction id="1518"/>
       <raAction id="1514"/>
+      <raAction id="181"/>
       <raAction id="174"/>
       <hmiAction id="431" target="55"/>
       <raAction id="432"/>
@@ -230,6 +231,8 @@
       <textIdModel id="472" textId="49">
         <synonyms/>
       </textIdModel>
+      <raBoolModel id="182"/>
+      <textIdModel id="183" textId="59"><synonyms/></textIdModel>
       <raBoolModel id="175"/>
       <raBoolModel id="177"/>
       <textIdModel id="435" textId="435"><synonyms/></textIdModel>
@@ -594,6 +597,7 @@
           <checkbox action="174" id="180" model="177" text="Prompts on car radio (BT, beta)" textModel="178"/>
           <checkbox action="486" id="489" model="487" text="Disable Entertainment audio source" textModel="488"/>
           <checkbox action="500" id="503" model="501" text="Entertainment audio at 48 kHz" textModel="502"/>
+          <checkbox action="181" id="184" model="182" text="Automatically switch audio source to Bluetooth when Android Auto connects" textModel="183"/>
           <checkbox action="496" id="499" model="497" text="Show iDrive radio in Android Auto" textModel="498"/>
         </components>
       </hmiState>

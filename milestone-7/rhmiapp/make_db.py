@@ -396,6 +396,26 @@ G_SERIES_TEXTS = {
 for _i, _lang in enumerate(SUBMENU_LANGS):
     for _id, _row in G_SERIES_TEXTS.items():
         LANG_TEXTS[_lang][_id] = _row[_i]
+BT_AUTO_SOURCE_TEXTS = {
+    "de": "Beim Verbinden von Android Auto automatisch zur Bluetooth-Audioquelle wechseln",
+    "en-UK": "Automatically switch audio source to Bluetooth when Android Auto connects",
+    "en-US": "Automatically switch audio source to Bluetooth when Android Auto connects",
+    "es-ES": "Cambiar automáticamente la fuente de audio a Bluetooth al conectar Android Auto",
+    "es-US": "Cambiar automáticamente la fuente de audio a Bluetooth al conectar Android Auto",
+    "fr-FR": "Basculer automatiquement la source audio sur Bluetooth à la connexion d’Android Auto",
+    "fr-CA": "Basculer automatiquement la source audio sur Bluetooth à la connexion d’Android Auto",
+    "it": "Passa automaticamente alla sorgente audio Bluetooth quando Android Auto si connette",
+    "pt": "Mudar automaticamente a fonte de áudio para Bluetooth ao ligar o Android Auto",
+    "ru": "Автоматически переключать источник звука на Bluetooth при подключении Android Auto",
+    "hu": "Az Android Auto csatlakozásakor automatikusan váltson Bluetooth-hangforrásra",
+    "pl": "Automatycznie przełączaj źródło na Bluetooth po połączeniu Android Auto",
+    "tr": "Android Auto bağlandığında ses kaynağını otomatik olarak Bluetooth'a geçir",
+}
+
+TEXTS[59] = BT_AUTO_SOURCE_TEXTS["en-UK"]
+for lang in LANGS:
+    LANG_TEXTS.setdefault(lang, {})[59] = BT_AUTO_SOURCE_TEXTS[lang]
+
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",
               "fr-FR": "Carte media sans itineraire (profil de carte requis)",
