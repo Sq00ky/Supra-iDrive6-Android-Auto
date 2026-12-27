@@ -38,9 +38,16 @@ int main() {
 
     // The map selection works even on installations with a different arrow driver.
     setenv("NBT_CLUSTER", "6wa-f15", 1);
+    unsetenv("NBT_CLUSTER_ROUTE_ONLY");
     for (MapProfile profile : {MapJ29, MapG30, MapRollsHud, MapSixwb, MapSixwbNbt, MapAutomatic, MapOff}) {
         assert(setting_write(profile));
         assert(map_setting() == profile && setting_enabled() == (profile != MapOff));
+        assert(requested_map(false) == profile);
+        setenv("NBT_CLUSTER_ROUTE_ONLY", "1", 1);
+        assert(requested_map(false) == MapOff);
+        assert(requested_map(true) == profile);
+        assert(requested_map(false) == MapOff && map_setting() == profile);
+        unsetenv("NBT_CLUSTER_ROUTE_ONLY");
     }
     // An upgrade preserves the legacy checkbox without rewriting it.
     FILE* legacy = fopen(setting_path, "wb");
