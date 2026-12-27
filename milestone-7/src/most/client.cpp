@@ -97,7 +97,16 @@ bool Client::allowSend(uint8_t fblock, uint8_t inst) {
     for (int i = 0; i < nSendKeys_; ++i)
         if (sendKeys_[i] == key) return true;
     if (nSendKeys_ >= kMaxSendKeys) return false;
+    sendStatus_[nSendKeys_] = false;
     sendKeys_[nSendKeys_++] = key;
+    return true;
+}
+
+bool Client::allowStatus(uint8_t fblock, uint8_t inst) {
+    if (!allowSend(fblock, inst)) return false;
+    uint16_t key = registryKey(fblock, inst);
+    for (int i = 0; i < nSendKeys_; ++i)
+        if (sendKeys_[i] == key) sendStatus_[i] = true;
     return true;
 }
 
@@ -212,14 +221,15 @@ bool Client::send(const Msg& m) { return sendGuarded(m, NULL, NULL); }
 
 bool Client::sendGuarded(const Msg& m, SendGuard guard, void* user) {
     if (guard) pthread_mutex_lock(&sendLock_);
-    bool allowed = false;
+    bool allowed = false, status = false;
     uint16_t key = registryKey(m.fblock, m.inst);
     for (int i = 0; i < nSendKeys_; ++i)
-        if (sendKeys_[i] == key) allowed = true;
+        if (sendKeys_[i] == key) { allowed = true; status = sendStatus_[i]; }
     // The local packetizer flush is the only non-command allowed for a bitmap batch.
     const bool bitmapFlush = m.fblock == 0x82 && (m.inst == 0 || m.inst == 2) && m.fkt == 0xc05 &&
         m.opType == kOpStatus && m.txType == 4 && m.varTag == 1 && m.varVal == 0x100 && m.data.empty();
-    bool shape = (m.opType <= kOpStartAck || bitmapFlush) && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    bool shape = (m.opType <= kOpStartAck || bitmapFlush || (status && m.opType == kOpStatus)) &&
+        m.dst >= 0x0100 && m.dst <= 0x0FFF;
     pthread_mutex_lock(&lock_);
     bool up = started_ && state_ == kUp && clientId_ != kClientRefused && deviceId_ != 0;
     uint32_t client = clientId_;

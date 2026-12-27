@@ -6,7 +6,9 @@
 // The daemon's one client on MOSTSubSystem.DSYSMOSTServer 4.5. Mostly it observes: consumers add routes for the messages
 // they want. The one way to send is send(), and only to the function blocks a consumer named with allowSend() before
 // start(): commands only (op 0..8), to a ring node (0x0100..0x0FFF), never to a head-unit app or device address, with
-// the client's own registered address as the sender. Nothing else is ever sent to a function block.
+// the client's own registered address as the sender. Nothing else is ever sent to a function block. The one exception is
+// a function block named with allowStatus(): there Status (op 0xC) may go out too, for a consumer that plays the
+// function block's owner towards a ring node (the F-series cluster list, CA/00, is Status from the head unit).
 // This folder is the library: no Android Auto code, no environment reads, no consumer names.
 //
 // What reaches a route depends on the message class (most/msg.hpp): normal and noinfo messages as they are, segments only
@@ -82,6 +84,7 @@ public:
     bool addLinkListener(LinkCb cb, void* user);
     bool addRegistryListener(RegistryCb cb, void* user);
     bool allowSend(uint8_t fblock, uint8_t inst);   // the function blocks send() may address
+    bool allowStatus(uint8_t fblock, uint8_t inst); // allowSend() plus Status (op 0xC) to that block, still to ring nodes
     bool setTap(TapCb cb, void* user);        // one of each tap; the message tap counts as a consumer for start()
     bool setInfoTap(InfoTapCb cb, void* user);
     void setRawLog(bool on);                  // log every raw DSI event (very noisy)
@@ -132,6 +135,7 @@ private:
     RegistryListener regListeners_[kMaxRegistryListeners];
     int nRegListeners_;
     uint16_t sendKeys_[kMaxSendKeys];
+    bool sendStatus_[kMaxSendKeys];   // allowStatus(): Status may go to that key too
     int nSendKeys_;
     TapCb tap_;
     void* tapUser_;

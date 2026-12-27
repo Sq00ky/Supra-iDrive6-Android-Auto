@@ -14,3 +14,4 @@ rhmiapp/libNbtAad.so
 # Host test builds (make check)
 tests/build/
 build/g30/
+build/cluster/
