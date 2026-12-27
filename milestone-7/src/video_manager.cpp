@@ -5,6 +5,7 @@
 #include "nbt_env.hpp"
 #include "car_config.hpp"
 #include "lm_geometry.hpp"
+#include "lm_client.hpp"
 #include "favourite_strip.hpp"
 #include "favourite_composition.hpp"
 #include "usb_offer.hpp"
@@ -1358,6 +1359,18 @@ bool VideoManager::setFavouritePreview(bool active) {
     return true;
 }
 
+// The daemon's one libilmClient connection (main thread).
+static nbt::LmClient& lmClient() {
+    static nbt::LmClient client;
+    return client;
+}
+
+// NBT_LM_DIRECT=0 turns the library off. Until LayerManager has made our surface (about 1 s after the window), changes
+// go through LayerManagerControl: errors for the missing surface must not count towards giving the library up.
+bool VideoManager::lmDirect() const {
+    return vidEnvInt("NBT_LM_DIRECT", 1) != 0 && (aa_surface_seen_ || sharesCarPlaySurface());
+}
+
 void VideoManager::setVisible(bool visible) {
     sink_.is_visible = visible;
     if (visible && mmr_hidden_ && mmr_win_) {
@@ -1376,43 +1389,61 @@ void VideoManager::setVisible(bool visible) {
         screen_set_window_property_iv(sink_.win, SCREEN_PROPERTY_ZORDER, &z_order);
         screen_set_window_property_iv(sink_.win, SCREEN_PROPERTY_VISIBLE, &vis);
     }
-    // All LayerManager steps in ONE shell. Each system() is /bin/sh plus LayerManagerControl, and both load the
+    // LayerManagerControl steps go in ONE shell. Each system() is /bin/sh plus LayerManagerControl, and both load the
     // inherited LD_PRELOAD graphics stack (one 'unknown symbol: kdMain' per process): 5-7 shells per change made the
     // driving-mode step-aside visibly late (Supra, 2026-10-29). What the driver sees goes first; the CarPlay
     // bookkeeping (layer 0x800d0000, factory geometry of surface 1280) runs after the switch.
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    const char* const L = "/opt/sys/bin/LayerManagerControl";
-    char cmd[768];
-    if (visible) {
-        const nbt::CarConfig& cc = nbt::carConfig();
-        // AA always keeps its full geometry. A separate transparent surface copies BMW's live top strip.
-        const unsigned aa = (unsigned)aaSurface();
-        const nbt::FavouriteStripRegion r = nbt::favouriteStripRegion(cc.screenW, cc.screenH, false,
-                                                                                    vidEnvInt("NBT_FAVOURITE_BAR_HEIGHT", 0));
-        char order[80], nativeFirst[100] = "";
-        renderOrder(order, sizeof(order), favourite_preview_);
-        if (favourite_preview_) snprintf(nativeFirst, sizeof(nativeFirst), "%s set surface 256 visibility 1 2>/dev/null; ", L);
-        snprintf(cmd, sizeof(cmd),
-                 "%s%s set layer 0x80000000 render order %s 2>/dev/null; "
-                 "%s set surface %u source region %d %d %d %d 2>/dev/null; "
-                 "%s set surface %u destination region %d %d %d %d 2>/dev/null; "
-                 "%s set surface 256 visibility %d 2>/dev/null; "
-                 "%s set surface %u visibility 1 2>/dev/null",
-                 nativeFirst, L, order, L, aa, r.x, r.y, r.w, r.h, L, aa, r.x, r.y, r.w, r.h,
-                 L, favourite_preview_ ? 1 : 0, L, aa);
-    } else {
-        snprintf(cmd, sizeof(cmd),
-                 "%s set layer 0x80000000 render order 0x100 2>/dev/null; "
-                 "%s set surface 256 visibility 1 2>/dev/null; "
-                 "%s set surface %d visibility 0 2>/dev/null",
-                 L, L, L, aaSurface());
+    const nbt::CarConfig& cc = nbt::carConfig();
+    // AA always keeps its full geometry. A separate transparent surface copies BMW's live top strip.
+    const unsigned aa = (unsigned)aaSurface();
+    const nbt::FavouriteStripRegion r = nbt::favouriteStripRegion(cc.screenW, cc.screenH, false,
+                                                                  vidEnvInt("NBT_FAVOURITE_BAR_HEIGHT", 0));
+    char order[80] = "0x100";   // hidden: iDrive's surface alone
+    if (visible) renderOrder(order, sizeof(order), favourite_preview_);
+
+    // First choice: BMW's library, everything in one commit. Any error: the same changes through LayerManagerControl.
+    bool direct = false;
+    nbt::LmClient& client = lmClient();
+    if (lmDirect() && client.begin(visible ? "show" : "hide")) {
+        client.renderOrder(0x80000000u, order);
+        if (visible) {
+            client.source(aa, r.x, r.y, r.w, r.h);
+            client.destination(aa, r.x, r.y, r.w, r.h);
+        }
+        client.visibility(256, !visible || favourite_preview_);
+        client.visibility(aa, visible);
+        direct = client.commit();
     }
-    system(cmd);
+    if (!direct) {
+        const char* const L = "/opt/sys/bin/LayerManagerControl";
+        char cmd[768];
+        if (visible) {
+            char nativeFirst[100] = "";
+            if (favourite_preview_) snprintf(nativeFirst, sizeof(nativeFirst), "%s set surface 256 visibility 1 2>/dev/null; ", L);
+            snprintf(cmd, sizeof(cmd),
+                     "%s%s set layer 0x80000000 render order %s 2>/dev/null; "
+                     "%s set surface %u source region %d %d %d %d 2>/dev/null; "
+                     "%s set surface %u destination region %d %d %d %d 2>/dev/null; "
+                     "%s set surface 256 visibility %d 2>/dev/null; "
+                     "%s set surface %u visibility 1 2>/dev/null",
+                     nativeFirst, L, order, L, aa, r.x, r.y, r.w, r.h, L, aa, r.x, r.y, r.w, r.h,
+                     L, favourite_preview_ ? 1 : 0, L, aa);
+        } else {
+            snprintf(cmd, sizeof(cmd),
+                     "%s set layer 0x80000000 render order 0x100 2>/dev/null; "
+                     "%s set surface 256 visibility 1 2>/dev/null; "
+                     "%s set surface %d visibility 0 2>/dev/null",
+                     L, L, L, (int)aa);
+        }
+        system(cmd);
+    }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     long ms = (long)(t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-    printf("[VideoManager] Screen overlay visibility changed: %s (Z-Order: %d, %ld ms)%s\n",
-           visible ? "VISIBLE" : "HIDDEN", z_order, ms, (visible && overlay_surface_ > 0) ? " [volume pill on top]" : "");
+    printf("[VideoManager] Screen overlay visibility changed: %s (Z-Order: %d, %ld ms)%s via %s\n",
+           visible ? "VISIBLE" : "HIDDEN", z_order, ms, (visible && overlay_surface_ > 0) ? " [volume pill on top]" : "",
+           direct ? "libilmClient" : "LayerManagerControl");
     if (visible && overlay_surface_ > 0 && !overlay_verified_) verifyOverlayOrder();
     if (visible && favourite_preview_ && !favourite_verified_) verifyFavouritePreview();
     if (visible) fixCarPlayLayer();  // both no-ops on Android Auto's own surface
@@ -1421,11 +1452,11 @@ void VideoManager::setVisible(bool visible) {
 
 void VideoManager::refreshFavouritePreview() {
     if (!window_ready_ || sharesCarPlaySurface()) return;
-    static nbt::FavouriteComposition composition;
     struct timespec before, after;
     clock_gettime(CLOCK_MONOTONIC, &before);
     // The atomic path knows no USB offer surface: with one, the order goes through LayerManagerControl below.
-    if (!offer_surface_ && composition.apply((unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
+    if (!offer_surface_ && lmDirect() &&
+        nbt::applyFavouriteComposition(lmClient(), (unsigned)aaSurface(), overlay_surface_, favourite_preview_)) {
         clock_gettime(CLOCK_MONOTONIC, &after);
         long ms = (long)(after.tv_sec-before.tv_sec)*1000 + (after.tv_nsec-before.tv_nsec)/1000000;
         printf("[Favourites] atomic composition preview=%d duration=%ld ms\n", favourite_preview_, ms);

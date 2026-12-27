@@ -173,6 +173,7 @@ private:
     bool overlay_failed_;           // ... and LayerManagerControl did not take it: not tried again this run
     int offer_surface_;             // main thread only: the USB offer popup's surface, under the pill (0 = none)
     void renderOrder(char* out, size_t size, bool preview) const;   // layer 0x80000000 while shown, first = top
+    bool lmDirect() const;          // LayerManager changes may go through libilmClient (else LayerManagerControl)
     bool favourite_preview_, favourite_verified_, favourite_failed_;
     bool aa_surface_seen_;          // main thread only: LayerManager has surface aaSurface() (it persists for the boot)
     bool aa_surface_logged_;        // ... and its state + the layer's render order were logged once while shown
