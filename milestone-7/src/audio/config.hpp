@@ -101,6 +101,14 @@ const uint32_t kBrowserEntConn = 0x1d0;
 const uint32_t kBrowserConnDefault = 0xb8;
 const char* const kBrowserEntEndpoint = "/input_stereo_0";
 inline bool browserEntSetting(const char* env, bool offFlag) { return usbSettingOn(env, !offFlag); }
+// Entertainment source sample rate: the A2I input opens at 44100 Hz by default (car-verified with audioprobe), and the
+// phone's 48 kHz media is resampled to it. The iDrive Settings checkbox "Entertainment audio at 48 kHz" (the marker
+// below, unticked by default) opens it at 48000 Hz instead, so the media plays without resampling (car-verified on an
+// F30 2026-12-13..16: the input takes samples at 48000 Hz +-0.01 %). NBT_BROWSER_ENT_RATE=44100 / 48000 wins either
+// way; any other value is ignored. If the input refuses 48000 it opens at 44100 (asound_device.cpp). No effect with
+// "Disable Entertainment audio source" ticked. Read once per daemon run (leaving Settings restarts nbt-aad).
+static const char* const kEnt48kFlagName = "ent-48k";
+uint32_t entRateSetting(const char* env, bool flag48k);
 
 // NBT_SPEECH (both audio modes, speech_out.hpp).
 struct SpeechConfig {
@@ -116,6 +124,7 @@ struct SpeechConfig {
 struct BrowserConfig {
     bool ent;                   // Entertainment source (browserEntSetting: NBT_BROWSER_ENT / the browser-ent flag)
     const char* a2i_ep;         // NBT_BROWSER_ENT_EP: its A2I input (kBrowserEntEndpoint; NULL = the libasound shim)
+    uint32_t ent_rate;          // its rate (entRateSetting: NBT_BROWSER_ENT_RATE / the ent-48k flag; 44100 or 48000)
     uint32_t conn;              // NBT_BROWSER_CONN: connection id (0xb8, Entertainment 0x1d0; 0 = do not route)
     uint32_t want_rate;         // NBT_BROWSER_RATE: device rate to ask for (48000)
     uint32_t force_rate;        // NBT_BROWSER_FORCE_RATE: experiment, ask for this rate whatever (0 = off)
@@ -123,7 +132,8 @@ struct BrowserConfig {
     int prompt_idle_ms;         // NBT_BROWSER_PROMPT_IDLE_MS: release this long after a prompt alone (1000)
     uint32_t wait_ms;           // NBT_BROWSER_WAIT_MS: late-input wait per block (30, 0..60)
     uint32_t preroll_ms;        // NBT_BROWSER_PREROLL_MS: pre-roll per stream (60, 0..200)
-    bool drift;                 // NBT_BROWSER_DRIFT: media clock-drift correction (on)
+    bool drift;                 // NBT_BROWSER_DRIFT: media clock-drift correction (on; off with the input at 48 kHz)
+    bool drift_auto;            // NBT_BROWSER_DRIFT unset: drift follows the rate the device really opens at
     bool drift_pi;              // NBT_BROWSER_DRIFT_LOOP: proportional-integral (default) or p
     int prio;                   // NBT_BROWSER_PRIO: mixer thread priority (15, 0..63; 0 = leave alone)
     bool resampler_linear;      // NBT_BROWSER_RESAMPLER=linear (default speexdsp)
@@ -143,7 +153,12 @@ struct BrowserConfig {
     int system_gain_db;         // NBT_SYSTEM_GAIN_DB (0)
     bool defer_acks;            // NBT_AA_DEFER_ACKS: ack AA audio once played (on)
     bool underflow_reports;     // NBT_AA_UNDERFLOW_REPORT: AudioUnderflowNotification to the phone (on)
-    bool backlog_trim;          // NBT_BROWSER_BACKLOG_TRIM: drop a media backlog a slow route build left (on)
+    bool backlog_trim;          // NBT_BROWSER_BACKLOG_TRIM: drop a media backlog a slow route build left (on); with
+                                // drift correction off it is the catch-up instead (audio/media_catchup.hpp)
+    int catchup_ppm;            // NBT_BROWSER_CATCHUP_PPM: how much faster the catch-up plays (5000 = 0.5 %, 0..20000;
+                                // 0 = hard drops only)
+    uint32_t catchup_floor_ms;  // NBT_BROWSER_CATCHUP_FLOOR_MS: the catch-up never aims below this queue (400,
+                                // 100..900): a level learned low after a restart is not trimmed back to
     SpeechConfig speech;
     BrowserConfig();            // the defaults
 };
