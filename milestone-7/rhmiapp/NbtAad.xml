@@ -208,7 +208,7 @@
       <textIdModel id="1743" textId="100049"><synonyms/></textIdModel>
       <!-- HUD profile BMW G-series (NBT_CLUSTER=g30), on the HUD profiles page (state 54). -->
       <raBoolModel id="1746"/>
-      <textIdModel id="1747" textId="100050"><synonyms/></textIdModel>
+      <textIdModel id="1747" textId="100054"><synonyms/></textIdModel>
       <raBoolModel id="1551"/>
       <raBoolModel id="1552"/>
       <textIdModel id="1549" textId="100013"><synonyms/></textIdModel>

@@ -43,7 +43,7 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          100046: "Saved.\\nBACK: back to the list",   # 100045 / 100046 = press-a-button page text (Richtext list, \n = line)
          100047: "Temperatures instead of map", 100048: "Temperatures in Fahrenheit",   # Cluster panel: the
          100049: "Media card before navigation",   # temperatures page and the cluster picture's priority
-         100050: "BMW G-series",   # HUD profiles: NBT_CLUSTER=g30 (#472), the Ethernet KOMBI of a G-series car
+         100054: "BMW G-series",   # HUD profiles: NBT_CLUSTER=g30 (#472), the Ethernet KOMBI of a G-series car
          53: "Disable Entertainment audio source",   # 53 = native audio: ticked = browser source instead of Entertainment (default off)
          52: "Nav prompts mixed into Music",   # 52 = native audio: ticked = prompts in the music mix (default off)
          51: "Switch 2 Finger Gesture to Mute",   # 51 = gesture checkbox (native audio; 50 is kept for PR #285)
@@ -51,7 +51,7 @@ TEXTS = {1: "Android Auto", 2: "Android Auto: Connecting...",   # 2 = entry text
          58: "Entertainment audio at 48 kHz",   # 58 = native audio: ticked = Entertainment input at 48 kHz (default 44.1)
          49: "Song title in gauge cluster",   # 49 = now-playing checkbox (kombi_nav idle text, 6WA street line)
          48: "Prompts on car radio (BT, beta)",     # 48 = BT speech checkbox (rhmiapp-66)
-         # 400 / 404-406 = the HUD profile row, page title and choices; BMW G-series is 100050.
+         # 400 / 404-406 = the HUD profile row, page title and choices; BMW G-series is 100054.
          400: "HUD profiles",
          404: "Toyota Supra (J29)",   # was "G Series/Supra" until BMW G-series got its own choice (#472)
          405: "F-series (6WA)",
@@ -390,7 +390,7 @@ for _i, _lang in enumerate(SUBMENU_LANGS):
 # HUD profile BMW G-series (NBT_CLUSTER=g30, #472). Same order as SUBMENU_TEXTS; Hungarian keeps its accents like the
 # other HUD profile names (405 / 408).
 G_SERIES_TEXTS = {
-    100050: ("BMW G-Serie", "BMW Serie G", "BMW Serie G", "BMW Serie G", "BMW Serie G", "BMW серия G", "BMW seria G",
+    100054: ("BMW G-Serie", "BMW Serie G", "BMW Serie G", "BMW Serie G", "BMW Serie G", "BMW серия G", "BMW seria G",
              "BMW G-széria", "BMW G serisi"),
 }
 for _i, _lang in enumerate(SUBMENU_LANGS):
