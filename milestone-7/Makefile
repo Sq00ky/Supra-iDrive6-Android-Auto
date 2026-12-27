@@ -27,9 +27,13 @@ INCLUDES = -I./include -I./src
 # Remove -fPIC and -Bdynamic to produce a true QNX executable (ET_EXEC), not a shared lib (ET_DYN)
 CXXFLAGS = -O2 -Wall -D_QNX_SOURCE -Wc,-std=gnu++0x -march=armv7-a -mfpu=vfpv3 -mfloat-abi=softfp $(INCLUDES) $(CLUSTER_DEFINES)
 # Set RPATH so QNX's dynamic linker automatically finds liba2i_client.so in /opt/mm/lib without copying
-LDFLAGS  = -L./lib -la2i_client -lsocket -lssl -lcrypto -lscreen -lusbdi -lang-c++ -lm -Wl,-rpath,/opt/mm/lib:/lib:/usr/lib
+# printf & co. of the daemon go to the async log queue (src/log_wrap.cpp)
+LOG_WRAP = -Wl,--wrap=printf,--wrap=vprintf,--wrap=puts,--wrap=putchar,--wrap=fputs,--wrap=fputc,--wrap=fwrite,--wrap=fprintf,--wrap=vfprintf,--wrap=perror,--wrap=fflush
+LDFLAGS  = $(LOG_WRAP) -L./lib -la2i_client -lsocket -lssl -lcrypto -lscreen -lusbdi -lang-c++ -lm -Wl,-rpath,/opt/mm/lib:/lib:/usr/lib
 
 SRCS = src/main.cpp \
+       src/async_log.cpp \
+       src/log_wrap.cpp \
        src/pf_aa_embed.cpp \
        src/audio/a2i_audio.cpp \
        src/audio/config.cpp \

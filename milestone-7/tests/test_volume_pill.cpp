@@ -93,6 +93,33 @@ static void testLayout() {
     }
 }
 
+static void testLocalizedLabels() {
+    CHECK(displayLanguageForCds(18) == kDisplayPl);
+    CHECK(displayLanguageForCds(2) == kDisplayEn && displayLanguageForCds(3) == kDisplayEn);
+    CHECK(displayLanguageForCds(0) == kDisplayEn && displayLanguageForCds(255) == kDisplayEn);
+    CHECK(displayLanguageForCds(16) == kDisplayEs && displayLanguageForCds(15) == kDisplayFr);
+    CHECK(!strcmp(trackActionLabels(kDisplayPl).previous, "Poprzedni"));
+    CHECK(!strcmp(trackActionLabels(kDisplayPl).next, u8"Następny"));
+    CHECK(!strcmp(trackActionLabels(kDisplayEn).next, "Next"));
+
+    for (int language = 0; language < kDisplayLanguageCount; ++language) {
+        for (int height = 384; height <= 768; ++height) {
+            const PillLayout l = pillLayoutFor(1920, height, (DisplayLanguage)language);
+            for (int label = 0; label < 3; ++label) {
+                const VolBitmap& b = l.labels->word[label];
+                CHECK(b.w < l.w - 2 && l.labelY + b.h <= l.y + l.h - 1);
+            }
+        }
+        const PillLayout l = pillLayoutFor(1280, 480, (DisplayLanguage)language);
+        Frame f(l);
+        pillPaint(f.cv, l, 55, kPillLabelPhoneCall);
+        CHECK(labelInk(f, l) > 0);
+    }
+    const PillLayout pl = pillLayoutFor(1280, 480, kDisplayPl);
+    CHECK(pl.labels->word[kPillLabelEntertainment].w == 100);  // Rozrywka at 21 px
+    CHECK(pl.labels->word[kPillLabelPhoneCall].w == 135);  // Rozmowa tel. at 21 px
+}
+
 static void testPaint() {
     const PillLayout L = pillLayoutFor(1280, 480);
     const int midY = L.barY + L.barH / 2;
@@ -143,6 +170,28 @@ static void testPaint() {
     }
 }
 
+
+static void testClassic() {
+    const PillLayout pl = pillLayoutFor(1280, 480, kDisplayPl, true);
+    const PillLayout de = pillLayoutFor(1280, 480, kDisplayDe, true);
+    CHECK(pl.classic && pl.w == 372 && pl.h == 58 && pl.radius == 29);
+    CHECK(pl.barX0 < pl.barX1 && pl.barY + pl.barH < pl.y + pl.h);
+
+    Frame a(pl), b(de);
+    pillPaint(a.cv, pl, 55, kPillLabelPhoneCall);
+    pillPaint(b.cv, de, 55, kPillLabelNavigation);
+    CHECK(a.px == b.px);  // the classic style has no text labels
+    CHECK(A(a.at(pl.x - 1, pl.y + 20)) == 0);
+    const int mid = pl.barY + pl.barH / 2;
+    CHECK(a.at(pl.barX0 + 8, mid) != a.at(pl.barX1 - 8, mid));
+    pillPaint(a.cv, pl, -1, kPillLabelEntertainment);
+    pillPaint(b.cv, de, 0, kPillLabelEntertainment);
+    CHECK(a.px == b.px);
+    pillPaint(a.cv, pl, 101, kPillLabelEntertainment);
+    pillPaint(b.cv, de, 100, kPillLabelEntertainment);
+    CHECK(a.px == b.px);
+}
+
 static void testPack() {
     const int v = pillPack(55, kPillLabelNavigation);
     CHECK(pillPackedPct(v) == 55);
@@ -156,7 +205,9 @@ int main() {
     testLabel();
     testPack();
     testLayout();
+    testLocalizedLabels();
     testPaint();
+    testClassic();
     if (fails) { printf("test_volume_pill: %d failure(s)\n", fails); return 1; }
     printf("test_volume_pill OK\n");
     return 0;

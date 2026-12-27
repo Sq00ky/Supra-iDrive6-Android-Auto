@@ -73,6 +73,13 @@ inline std::string mapPlayerPath() {
 // so it must not keep the Guidance graph away from the arrows: cluster/guidance_owner.hpp, #448 and #452.
 inline bool mapPlayerUsable() { return access(mapPlayerPath().c_str(), X_OK) == 0; }
 
+// Keep the saved choice intact while the phone has no active route.
+inline MapProfile requested_map(bool navigating) {
+    const char* only = getenv("NBT_CLUSTER_ROUTE_ONLY");
+    if (!navigating && only && !strcmp(only, "1")) return MapOff;
+    return map_setting();
+}
+
 inline bool setting_write(MapProfile profile) {
     const char* value;
     switch (profile) {

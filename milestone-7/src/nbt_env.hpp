@@ -132,6 +132,14 @@ inline bool wirelessEnabledForTransport() { return wirelessEnabled() && !usbEnab
 // NBT_WIRELESS=0 there is nothing to offer, and those win.
 inline bool usbOfferEnabled() { return envFlag("NBT_USB_OFFER") == 1 && wirelessEnabled() && !usbEnabled(); }
 
+// Default ON. Only controls the daemon's A2DP media-source requests; factory HFP calls are untouched.
+// A negative flag preserves the old default on existing installations. Read at daemon start.
+static const char* const kNoBtAutoSourceFlagName = "no-bt-auto-source";
+inline bool btAutoSourceSetting(int env, bool disabledFlag) { return env < 0 ? !disabledFlag : env != 0; }
+inline bool btAutoSourceEnabled() {
+    return btAutoSourceSetting(envFlag("NBT_BT_AUTO_SOURCE"), flagSet(kNoBtAutoSourceFlagName));
+}
+
 // "Prompts on car radio (BT, beta)" (iDrive Settings checkbox; the "speech-bt" flag, resolved by nbt_paths.hpp so a
 // package install keeps it in its own data dir; NBT_SPEECH_BT=1 / 0 wins either way, same words as NBT_USB). Only
 // meaningful in Bluetooth audio mode, where it turns the speech path on with the nav prompter defaults and keeps the
@@ -190,15 +198,18 @@ inline bool lciMediaKeysEnabled() {
 static const char* const kGestureMuteFlagName = "gesture-mute";
 inline bool gestureSkipEnabled() { return usbSettingOn(getenv("NBT_GESTURE_SKIP"), !flagSet(kGestureMuteFlagName)); }
 inline bool kombiTracksEnabled() { return usbSettingOn(getenv("NBT_KOMBI_TRACKS"), lciMediaKeysEnabled()); }
-// Now-playing list on the J29 cluster (cluster/ric_list_client.hpp, the HUD mirrors it). NBT_KOMBI_LIST=1 / 0 in
-// nbt-aad.env wins. Unset: on for a J29 Supra only (#431) - main() calls applyKombiListDefault() before anything reads
-// it. kombiListEnabled() itself treats unset as on, so whatever runs before that (or in a test) keeps the old meaning.
+// Now-playing list on the J29 / G-series cluster (cluster/ric_list_client.hpp, the HUD mirrors it). NBT_KOMBI_LIST=1 /
+// 0 in nbt-aad.env wins. Unset: on for a J29 Supra and for the HUD profile BMW G-series (#431, #472) - main() calls
+// applyKombiListDefault() before anything reads it. kombiListEnabled() itself treats unset as on, so whatever runs
+// before that (or in a test) keeps the old meaning.
 inline bool kombiListEnabled() { return envFlag("NBT_KOMBI_LIST") != 0; }
-// Pure (host-tested): the default without NBT_KOMBI_LIST. A Toyota head unit (carplay.ini Manufacturer) whose cluster
-// profile is j29. The profile alone is not enough: clusterProfile() answers "j29" when nothing is set, which is every
-// F-series car without NBT_CLUSTER (#431: their KOMBI is on MOST, the TCP list never connects).
+// Pure (host-tested): the default without NBT_KOMBI_LIST. The cluster profile g30 (Settings > Cluster & HUD > HUD
+// profiles > BMW G-series, or NBT_CLUSTER=g30: an Ethernet KOMBI, #472), or a Toyota head unit (carplay.ini
+// Manufacturer) whose profile is j29. j29 alone is not enough: clusterProfile() answers "j29" when nothing is set,
+// which is every F-series car without NBT_CLUSTER (#431: their KOMBI is on MOST, the TCP list never connects).
 inline bool kombiListDefault(bool toyota, const char* profile) {
-    return toyota && profile && !strcmp(profile, "j29");
+    if (!profile) return false;
+    return !strcmp(profile, "g30") || (toyota && !strcmp(profile, "j29"));
 }
 // Writes the default into NBT_KOMBI_LIST when it is unset (or not an on/off word), so every reader - the list client,
 // the thumb-wheel press binding (car/mfl.hpp), the wheel log - follows it. Returns whether the list is on and sets

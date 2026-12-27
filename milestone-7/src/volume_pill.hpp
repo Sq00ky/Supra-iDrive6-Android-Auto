@@ -7,6 +7,7 @@
 // the approved design's 1280x480 values scaled with the panel.
 
 #include <stdint.h>
+#include "display_language.hpp"
 
 struct VolIcon;
 struct VolLabelSet;
@@ -52,12 +53,13 @@ struct PillLayout {
     int iconX, iconY;
     int barX0, barX1, barY, barH;
     int labelY;
+    bool classic;
     const VolIcon* icon;
     const VolLabelSet* labels;
 };
 
 // pw/ph <= 0: 1280x480.
-PillLayout pillLayoutFor(int pw, int ph);
+PillLayout pillLayoutFor(int pw, int ph, DisplayLanguage language = kDisplayEn, bool classic = false);
 
 // The whole canvas transparent: no pill.
 void pillClear(PillCanvas& cv);

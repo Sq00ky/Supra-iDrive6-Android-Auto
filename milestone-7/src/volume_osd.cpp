@@ -9,6 +9,8 @@
 #include "volume_osd.hpp"
 #include "screen_video.h"
 #include "volume.hpp"
+#include "idrive_language.hpp"
+#include "volume_style.hpp"
 
 #include <errno.h>
 #include <stdio.h>
@@ -126,7 +128,10 @@ void VolumeOsd::loop() {
             ph = sz[1];
         }
     }
-    const PillLayout L = pillLayoutFor(pw, ph);
+    bool legacyPolish = false;
+    VolumeMode mode = readVolumeMode(&legacyPolish);
+    DisplayLanguage language = readIdriveLanguage(legacyPolish ? kDisplayPl : kDisplayEn);
+    PillLayout L = pillLayoutFor(pw, ph, language, mode == kVolumeClassicMode);
     printf("[VolOsd] panel %dx%d -> pill %dx%d at %d,%d (scale %.2f)\n", L.pw, L.ph, L.w, L.h, L.x, L.y, L.s);
 
     // A top-level window named "1281", drawn at FULL panel size with a transparent background.
@@ -250,7 +255,17 @@ void VolumeOsd::loop() {
         }
         // dirty_ is cleared before the level is read: a change that lands in between sets it again for the next pass.
         const bool want = dirty_;
-        if (want) dirty_ = false;
+        if (want) {
+            dirty_ = false;
+            const VolumeMode nextMode = readVolumeMode(&legacyPolish);
+            const DisplayLanguage nextLanguage = readIdriveLanguage(legacyPolish ? kDisplayPl : kDisplayEn);
+            if (nextMode != mode || nextLanguage != language) {
+                mode = nextMode;
+                language = nextLanguage;
+                L = pillLayoutFor(pw, ph, language, mode == kVolumeClassicMode);
+                cur = -1;   // repaint the same volume if the style or language changed
+            }
+        }
         const int lv = level_;
         const int pct = pillPackedPct(lv);
         if (want && lv != cur) {

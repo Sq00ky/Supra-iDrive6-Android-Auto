@@ -49,6 +49,7 @@ SRC_test_audio_acks        := src/audio/audio_acks.cpp
 SRC_test_audio_backlog     :=
 SRC_test_audio_channels    :=
 SRC_test_audio_config      := src/audio/config.cpp
+SRC_test_media_catchup     :=
 SRC_test_audio_format      := src/sdr_builder.cpp
 SRC_test_audio_mixer       := src/audio/mixer.cpp src/audio/playout.cpp src/audio/drift.cpp src/audio/stream_rate.cpp
 SRC_test_audio_route       := src/audio/audio_route.cpp
@@ -98,6 +99,8 @@ SRC_test_input_activity    := src/car/input_activity.cpp src/car/ccs_input.cpp s
 SRC_test_kombi_graph       :=
 SRC_test_kombi_nav         := $(SRC_KOMBI_NAV)
 SRC_test_kombi_nav_msg     :=
+SRC_test_map_guidance      := $(SRC_KOMBI_NAV)
+$(OUT)/test_map_guidance: CXXFLAGS += -DNBT_CLUSTER_VIDEO
 SRC_test_lm_geometry       :=
 SRC_test_media_ack         :=
 SRC_test_media_msgs        :=
@@ -107,6 +110,7 @@ SRC_test_mfl               :=
 SRC_test_mmr_launch        :=
 SRC_test_mmr_pps           :=
 SRC_test_most_client       := src/most/client.cpp tests/fake_dsi_client.cpp
+SRC_test_sixwb_bus         := src/cluster/video/sixwb_bus.cpp $(SRC_test_most_client)
 SRC_test_most_consumers    := src/cluster/hud_terminal.cpp src/most/client.cpp tests/fake_dsi_client.cpp \
                              src/car/ccs_input.cpp src/car/input_activity.cpp src/car/volume_input.cpp \
                              src/car/gps.cpp src/car/geoid.cpp src/car/vehicle.cpp
@@ -156,6 +160,8 @@ SRC_test_touch             := src/touch_probe.cpp
 SRC_test_touch_frame       :=
 SRC_test_usb_accessory     := src/tcp_server.cpp src/usb_accessory.cpp src/usb_direct.cpp src/wireless_setup.cpp
 SRC_test_usb_log           :=
+SRC_test_log_ring          :=
+SRC_test_async_log         := src/async_log.cpp
 SRC_test_usb_offer         := src/usb_offer_pill.cpp src/volume_pill.cpp
 # The popup window's drawing thread (stop() joins it).
 SRC_test_usb_offer_osd     := src/usb_offer_osd.cpp src/usb_offer_pill.cpp src/volume_pill.cpp

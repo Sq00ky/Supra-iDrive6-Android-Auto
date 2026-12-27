@@ -17,6 +17,7 @@
 #include "service_spawn.hpp"
 #include "service_log.hpp"
 #include "player_service.hpp"
+#include "guidance_owner.hpp"
 #include "recovery.hpp"
 #include "../video_settings.hpp"
 #include "picture_priority.hpp"
@@ -34,7 +35,7 @@ static nbt::cluster::MapProfile map_profile = nbt::cluster::MapOff; // session t
 // Router writes state on the session thread; only the worker writes connected.
 static unsigned state, connected, resync_flag;
 static unsigned io_timeout_ms = 3000;
-static unsigned session_live, wanted;
+static unsigned session_live, wanted, route_active;
 static uint32_t setting_checked;
 static Credits credits;
 static ClusterAck acknowledge;
@@ -167,7 +168,7 @@ static bool transfer(int fd, const void* data, unsigned size, bool sending) {
 }
 
 // Return a connected, nonblocking socket only after the player handshake.
-static int connect_decoder() {
+static int connect_decoder(bool& guidance_capable) {
     int fd = socket(2, 1, 0);
     if (fd < 0) {
         return -1;
@@ -192,6 +193,7 @@ static int connect_decoder() {
         close(fd);
         return -1;
     }
+    guidance_capable = false;
     return fd;
 }
 
@@ -216,8 +218,10 @@ static bool send_frame(int fd, const EncodedQueue::Item& item, unsigned current)
 
 static void* worker(void*) {
     int fd = -1;
+    bool guidance_capable = false;
+    unsigned sent_guidance = 0;
     unsigned sent_state = ~0u;
-    uint32_t retry = 0;
+    ConnectThrottle retry;
     // Who has the picture (picture_priority.hpp), and the media card / temperatures state (this worker only).
     priority::Owner shown = priority::Map, logged_want = priority::Map;
     priority::Hold oem_hold, third_hold;
@@ -247,10 +251,12 @@ static void* worker(void*) {
             store(&connected, 0);
             store(&resync_flag, 1);
             service.stop();
+            guidance_owner().release();
             if (service.running()) continue;
         }
         if (desired) transport = desired;
         if (!service.tick(load(&session_live), desired != 0, millis())) {
+            guidance_owner().release();
             if (fd >= 0) {
                 store(&connected, 0);
                 close(fd);
@@ -263,12 +269,11 @@ static void* worker(void*) {
         if (fd < 0) {
             // Old compressed packets must not survive decoder disconnection.
             queue.discard();
-            if (int32_t(millis() - retry) < 0) {
+            if (!retry.allow(millis())) {
                 usleep(20000);
                 continue;
             }
-            retry = millis() + 1000;
-            fd = connect_decoder();
+            fd = connect_decoder(guidance_capable);
             if (fd < 0) {
                 continue;
             }
@@ -280,6 +285,13 @@ static void* worker(void*) {
             printf("[AA cluster] decoder connected on loopback:%u\n", Port);
         }
         bool ok = true;
+        if (!guidance_capable) {
+            PollFD pending = {fd, 1, 0};
+            if (poll(&pending, 1, 0) > 0 && (pending.revents & 1)) {
+                uint8_t byte;
+                guidance_capable = recv(fd, &byte, 1, 0) == 1 && byte == GuidanceCapability;
+            }
+        }
         unsigned current = load(&state);
         uint8_t packet_header[HeaderSize];
         const uint32_t now = millis();
@@ -314,7 +326,8 @@ static void* worker(void*) {
         // every skip would bring the map back for a moment.
         if (playing) card_gap_since = 0;
         else if (shown == priority::Media && card_gap_holds(now, card_gap_since, 2000)) playing = true;
-        const bool live = (current & 1) && !nbt::cluster::mostMap(map_profile);
+        const MapProfile profile = static_cast<MapProfile>((current >> 1) & 7u);
+        const bool live = (current & 1) && !nbt::cluster::mostMap(profile);
         priority::Inputs in = {oem, third, temps_on, route, card_on && card_buffer && playing, card_first};
         const priority::Owner want = live ? priority::pick(in) : priority::Map;
         if (want != logged_want) {
@@ -333,14 +346,23 @@ static void* worker(void*) {
                 if (oem) printf("[AA cluster] stepping back: the factory navigation has the cluster\n");
                 else printf("[AA cluster] stepping back: another program draws on the cluster (window %s)\n",
                             third_who.empty() ? "gone, waiting 3 s" : third_who.c_str());
+                // Record a factory takeover before Stop so cleanup cannot
+                // cancel the car's new route. This refers to the previous
+                // player epoch, even if a keyframe reset just arrived.
+                if (oem && guidance_capable && sent_state != ~0u && (sent_state & 1)) {
+                    header(packet_header, Guidance, sent_state, 0, YieldToFactory);
+                    ok = transfer(fd, packet_header, HeaderSize, true);
+                }
                 shown = priority::StepBack;
                 card_drop = false;
                 sent_state = ~0u;
             }
             if (current != sent_state) {
                 header(packet_header, Stop, current, 0, 0);
-                ok = transfer(fd, packet_header, sizeof(packet_header), true);
+                ok = ok && transfer(fd, packet_header, sizeof(packet_header), true);
+                if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
+                sent_guidance = 0;
             }
         } else {
             if (shown == priority::StepBack) {
@@ -355,10 +377,21 @@ static void* worker(void*) {
                 }
             }
             if (current != sent_state) {
-                const unsigned profile = (current >> 1) & 7u;
                 header(packet_header, current & 1 ? Reset : Stop, current, 0, current & 1 ? profile : 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true);
+                if (!(current & 1)) guidance_owner().release();
                 sent_state = current;
+                sent_guidance = 0;
+            }
+            // The navigation picture alone carries a native turn. Clear a previous
+            // turn before showing temperatures or a higher-priority media card.
+            if (ok && guidance_capable && live && profile == MapJ29) {
+                const unsigned guidance = want == priority::Navigation ? guidance_owner().turn() : 0;
+                if (guidance != sent_guidance) {
+                    header(packet_header, Guidance, current, 0, guidance);
+                    ok = transfer(fd, packet_header, HeaderSize, true);
+                    sent_guidance = guidance;
+                }
             }
             if (own_shown && !own) {
                 const char* what = shown == priority::Diagnostics ? "temperatures" : "media card";
@@ -405,6 +438,7 @@ static void* worker(void*) {
             if (version != temps_sent_version || temps_f != temps_sent_f || uint32_t(now - temps_last_sent) >= 1000) {
                 uint8_t payload[TempsPayloadSize];
                 temps_payload(payload, temps_f, oil, coolant, outside);
+                guidance_owner().claim();
                 header(packet_header, Temps, current, TempsPayloadSize, 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true) &&
                      transfer(fd, payload, TempsPayloadSize, true);
@@ -433,6 +467,7 @@ static void* worker(void*) {
             }
             pthread_mutex_unlock(&card_feed.mu);
             if (length) {
+                guidance_owner().claim();
                 card_last_sent = now;
                 header(packet_header, Card, current, length, 0);
                 ok = transfer(fd, packet_header, sizeof(packet_header), true) &&
@@ -452,6 +487,7 @@ static void* worker(void*) {
         if (ok && item) {
             const EncodedQueue::Item& frame = *item;
             if (frame.epoch == current && (current & 1)) {
+                guidance_owner().claim();
                 ok = send_frame(fd, frame, current);
             }
             // Stale epochs are discarded without returning a phone credit.
@@ -466,9 +502,11 @@ static void* worker(void*) {
             if (result > 0 && pending.revents & 1) {
                 uint8_t byte;
                 ok = recv(fd, &byte, 1, 0) > 0;
+                if (ok && byte == GuidanceCapability) guidance_capable = true;
             }
         }
         if (!ok) {
+            guidance_owner().release();
             store(&connected, 0);
             store(&resync_flag, 1);
             close(fd);
@@ -500,7 +538,7 @@ extern "C" void idriver_cluster_tick(void* session) {
     uint32_t now = millis();
     if (!setting_checked || uint32_t(now - setting_checked) >= 250) {
         setting_checked = now;
-        const MapProfile choice = map_setting();
+        const MapProfile choice = requested_map(load(&route_active) != 0);
         if (choice != map_profile) {
             // Release the old Guidance owner and request a fresh keyframe,
             // including when switching directly between two enabled profiles.
@@ -524,7 +562,7 @@ extern "C" void idriver_cluster_drain_acks(void* session) {
 }
 
 extern "C" void idriver_cluster_init(ClusterSetup setup, ClusterFocus focus) {
-    map_profile = map_setting();
+    map_profile = requested_map(load(&route_active) != 0);
     router.allowed = map_profile != MapOff;
     store(&wanted, nbt::cluster::mostMap(map_profile) ? 2u : unsigned(router.allowed));
     store(&session_live, 1);
@@ -609,6 +647,8 @@ extern "C" void idriver_cluster_card_art(const uint8_t* bytes, size_t size) {
 }
 
 extern "C" void idriver_cluster_card_guidance(bool active) {
+    if (!active) guidance_owner().setDirection(0);
+    store(&route_active, unsigned(active));
     pthread_mutex_lock(&card_feed.mu);
     if (card_feed.guidance != active) { card_feed.guidance = active; ++card_feed.version; }
     pthread_mutex_unlock(&card_feed.mu);

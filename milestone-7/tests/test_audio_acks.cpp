@@ -37,8 +37,8 @@ int main() {
     unsetenv("NBT_AA_ACK_FORCE_MS");
     unsetenv("NBT_AA_ACK_TIMES");
 
-    // 1. The window: NBT_AA_MAX_UNACKED, default 10, clamped to 4..64.
-    CHECK(AudioAcks::window() == 10);
+    // 1. The window: NBT_AA_MAX_UNACKED, default 16, clamped to 4..64.
+    CHECK(AudioAcks::window() == 16);
     setenv("NBT_AA_MAX_UNACKED", "2", 1);
     CHECK(AudioAcks::window() == 4);
     setenv("NBT_AA_MAX_UNACKED", "100", 1);
@@ -52,7 +52,7 @@ int main() {
         AudioAcks a;
         a.startSession();
         CHECK(!a.deferred());
-        CHECK(a.maxUnacked() == 10);
+        CHECK(a.maxUnacked() == 16);
         CHECK(a.ackTimes());
         CHECK(!a.onFrame(9, 100));
         CHECK(!a.consumed(9, 100));   // no frame recorded: nothing becomes ready

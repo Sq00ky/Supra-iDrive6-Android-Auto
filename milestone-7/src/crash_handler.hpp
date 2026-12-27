@@ -3,6 +3,8 @@
 #ifndef CRASH_HANDLER_HPP
 #define CRASH_HANDLER_HPP
 
+#include <stddef.h>
+
 namespace nbt {
 
 // Last-known-position breadcrumbs, written with plain stores from any thread and
@@ -19,6 +21,10 @@ void installProcessGuards();
 // Optional: called from the fatal-signal handler before the report, so a feature can undo an outside effect (kombi_nav
 // clears a cluster/HUD arrow). Must be async-signal-safe.
 extern void (*volatile g_fatal_hook)();
+
+// Optional: the async log (async_log.hpp). When set, the fatal-signal handler hands its report to this instead of
+// write(1): queued lines first, then the report, then the USB copy. Must be async-signal-safe.
+extern void (*volatile g_crash_log)(const char* report, size_t n);
 
 } // namespace nbt
 
