@@ -229,6 +229,20 @@ int main() {
         CHECK(!applyKombiListDefault(false, "j29", &fromEnv) && !fromEnv && !kombiListEnabled());
         unsetenv("NBT_KOMBI_LIST");
     }
+    // #472: the HUD profile BMW G-series (g30) has an Ethernet KOMBI, so the list is on by default whatever the make
+    // says; nbt-aad.env still wins. "j29" from an unset profile still needs the Toyota head unit.
+    {
+        CHECK(kombiListDefault(false, "g30") && kombiListDefault(true, "g30"));
+        CHECK(!kombiListDefault(false, "G30") && !kombiListDefault(false, "g3") && !kombiListDefault(false, ""));
+        bool fromEnv = true;
+        unsetenv("NBT_KOMBI_LIST");
+        CHECK(applyKombiListDefault(false, "g30", &fromEnv) && !fromEnv && kombiListEnabled());
+        CHECK(readMflConfig().n == 5);                         // the thumb-wheel press is bound for the list
+        setenv("NBT_KOMBI_LIST", "0", 1);
+        CHECK(!applyKombiListDefault(false, "g30", &fromEnv) && fromEnv && !kombiListEnabled());
+        CHECK(readMflConfig().n == 4);
+        unsetenv("NBT_KOMBI_LIST");
+    }
 
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("test_mfl: all checks passed\n");

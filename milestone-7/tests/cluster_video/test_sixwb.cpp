@@ -54,7 +54,64 @@ static void image_test(Layout dst) {
     }
     assert(b.encode(pixels.data(), dst) && b.size <= Bitmap::Capacity);
 }
+static void windows() {
+    bus = {2, 0, 0x101, 0, 0, 0, 8};
+    SixwbReplies replies = {};
+    for (unsigned i = 1; i <= 8; ++i) replies.submit(2, 44, i, 9, 8);
+    for (unsigned i = 8; i >= 2; --i) replies.ack(bus, 44, i, false);
+    replies.ack(bus, 44, 2, false);
+    replies.ack(bus, 45, 1, false);
+    replies.ack(bus, 44, 9, false);
+    assert(!bus.reply);
+    replies.ack(bus, 44, 1, false);
+    assert(bus.reply == 1 && bus.segment == 8);
+    replies.submit(2, 44, 9, 9, 8);
+    ++bus.generation;
+    replies.ack(bus, 44, 9, false);
+    assert(bus.reply == 1);
+    replies.submit(3, 44, 1, 9, 8);
+    replies.ack(bus, 44, 1, true);
+    assert(bus.reply == 2 && bus.error && bus.window == 1);
+}
+static void slow_peer(unsigned width, unsigned delay, bool expect_stale) {
+    commands.clear();
+    bus = {4, 0, 0x101, 0, 0, 0, uint8_t(width)};
+    Hud hud;
+    assert(hud.open(MapSixwbNbt));
+    std::vector<uint8_t> pixels(VideoProfile::ContentWidth * VideoProfile::ContentHeight * 4);
+    unsigned seed = 41;
+    for (auto& b : pixels) { seed = seed * 1664525u + 1013904223u; b = seed >> 24; }
+    hud.changed();
+    unsigned now = 0xffffff80u;
+    assert(hud.poll(pixels.data(), true, now));
+    unsigned count = commands.front().data[8];
+    assert(count > 80);
+    hud.changed();  // newer pixels while the first bitmap is in flight
+    for (unsigned i=0; i<count; i+=width) {
+        unsigned upto = i + width < count ? i + width : count;
+        assert(commands.size() == upto && commands.back().data[7] == upto);
+        bus.handle = 0x2c;
+        bus.segment = upto;
+        ++bus.reply;
+        now += delay;
+        assert(hud.poll(pixels.data(), true, now));
+    }
+    unsigned shown = 0;
+    for (const auto& cmd : commands) if (cmd.method == 0xc07) ++shown;
+    assert(shown == unsigned(!expect_stale));
+    if (shown) {
+        assert(hud.poll(pixels.data(), true, now + 6500));
+        assert(commands.back().method == 0x204 && !commands.back().data[2]);
+    }
+    assert(hud.close());
+}
 int main() {
+    windows();
+    slow_peer(1, 100, true);
+    slow_peer(8, 100, false);
+    slow_peer(8, 400, true);
+    commands.clear();
+    bus = {1, 0, 0x101, 0, 0, 0, 1};
     image_test(layout(MapSixwb));
     image_test(layout(MapSixwbNbt));
     Hud hud;

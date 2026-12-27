@@ -16,7 +16,19 @@ ICON_REF = 30                        # px at scale 1
 LABEL_REF = 21
 ICON_SIZES = [int(ICON_REF * s + 0.5) for s in SCALES]
 LABEL_SIZES = [int(LABEL_REF * s + 0.5) for s in SCALES]
-WORDS = [("entertainment", "Entertainment"), ("navigation", "Navigation"), ("phonecall", "Phone call")]   # PillLabel order
+KEYS = ("entertainment", "navigation", "phonecall")  # PillLabel order
+WORDS = {
+    "": ("Entertainment", "Navigation", "Phone call"),
+    "De": ("Unterhaltung", "Navigation", "Telefonat"),
+    "Es": ("Multimedia", "Navegación", "Llamada"),
+    "Fr": ("Multimédia", "Navigation", "Appel"),
+    "It": ("Multimedia", "Navigazione", "Chiamata"),
+    "Pt": ("Multimédia", "Navegação", "Chamada"),
+    "Ru": ("Мультимедиа", "Навигация", "Звонок"),
+    "Pl": ("Rozrywka", "Nawigacja", "Rozmowa tel."),
+    "Hu": ("Média", "Navigáció", "Telefonhívás"),
+    "Tr": ("Multimedya", "Navigasyon", "Telefon görüşmesi"),
+}
 SPEAKER = [(4, 9), (8, 9), (14, 4), (14, 20), (8, 15), (4, 15)]   # 24-unit box, outline
 STROKE = 1.6
 SS = 16
@@ -62,7 +74,7 @@ def main():
            "",
            "struct VolBitmap { unsigned short w, h; const unsigned char* alpha; };",
            "struct VolIcon { int px; const unsigned char* alpha; };",
-           "struct VolLabelSet { int px; VolBitmap word[%d]; };   // PillLabel order" % len(WORDS),
+           "struct VolLabelSet { int px; VolBitmap word[%d]; };   // PillLabel order" % len(KEYS),
            "",
            "static const int kVolIconRef = %d;    // px at pill scale 1" % ICON_REF,
            "static const int kVolLabelRef = %d;" % LABEL_REF,
@@ -73,19 +85,24 @@ def main():
     out += ["    { %d, kIcon_%d }," % (px, px) for px in ICON_SIZES]
     out += ["};", "static const int kVolIconCount = %d;" % len(ICON_SIZES), ""]
 
-    sets = []
-    for px in LABEL_SIZES:
-        dims = []
-        for key, text in WORDS:
-            w, h, data = word(a.font, px, text)
-            out.append(array("kLabel_%d_%s" % (px, key), data))
-            dims.append("{ %d, %d, kLabel_%d_%s }" % (w, h, px, key))
-        sets.append("    { %d, { %s } }," % (px, ", ".join(dims)))
-    out.append("static const VolLabelSet kVolLabels[%d] = {" % len(LABEL_SIZES))
-    out += sets
-    out += ["};", "static const int kVolLabelCount = %d;" % len(LABEL_SIZES), "", "#endif", ""]
+    bitmaps = {}
+    for language, words in WORDS.items():
+        sets = []
+        for px in LABEL_SIZES:
+            dims = []
+            for key, text in zip(KEYS, words):
+                if (px, text) not in bitmaps:
+                    w, h, data = word(a.font, px, text)
+                    name = "kLabel%s_%d_%s" % (language, px, key)
+                    out.append(array(name, data))
+                    bitmaps[px, text] = (w, h, name)
+                dims.append("{ %d, %d, %s }" % bitmaps[px, text])
+            sets.append("    { %d, { %s } }," % (px, ", ".join(dims)))
+        out.append("static const VolLabelSet kVolLabels%s[%d] = {" % (language, len(LABEL_SIZES)))
+        out += sets + ["};", ""]
+    out += ["static const int kVolLabelCount = %d;" % len(LABEL_SIZES), "", "#endif", ""]
 
-    with open(a.out, "w", newline="\n") as f:
+    with open(a.out, "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(out))
 
 

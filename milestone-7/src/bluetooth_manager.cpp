@@ -6,6 +6,7 @@
 #include "gap_parse.hpp"
 #include "spp_direction.hpp"
 #include "spp_rereg.hpp"
+#include "status_hint.hpp"       // kHintRefusedRun: when a refusal run is worth explaining
 
 #include <pthread.h>
 #include <stdio.h>
@@ -122,6 +123,8 @@ bool g_listAsked = false;
 // Refused phone-opened links in a row (ServiceRequestError, reset by ServiceRequestComplete), and whether the phone's
 // service list was already fetched once for such a run (DSI callback thread only).
 unsigned g_reqErrRun = 0;
+// The phone's A2DP_SOURCE state in its last service list (-1 = not read yet).
+int g_a2dpState = -1;
 // Last phone request of any kind (ServiceRequest / ...Complete / ...Error), under g_dirMx.
 bool g_askSeen = false;
 uint32_t g_askAt = 0;
@@ -148,6 +151,14 @@ void logServiceList(const uint8_t* pl, uint32_t len, bool withError) {
     }
     printf("[BluetoothManager] [%9.3f] phone %s services: %s%s%s\n", upSecBt(), logMac(L.address).c_str(), sv.c_str(),
            err ? " | error " : "", err ? gapErrorText(err) : "");
+    // The phone's Bluetooth-audio link decides whether the car accepts its Android Auto serial link (#480): say it
+    // once, in one line, while the car is refusing - the "check the coding" advice above is wrong in this state.
+    g_a2dpState = gapServiceState(L, "A2DP_SOURCE");
+    if (g_a2dpState == 0 && g_reqErrRun >= kHintRefusedRun)
+        printf("[BluetoothManager] the phone has no Bluetooth audio link to the car (A2DP_SOURCE(0)) and the car has "
+               "refused the Android Auto link %u times in a row: turn Bluetooth audio on for this phone (iDrive, "
+               "Mobile devices, the phone, Audio), or delete the phone in iDrive and on the phone and pair it again "
+               "with Audio ticked. This is not a coding problem (#480)\n", g_reqErrRun);
 }
 
 void updateDevices(DsiClient* c, const std::vector<GapDevice>& d, const char* from) {
@@ -462,6 +473,7 @@ void BluetoothManager::stop() {
 // For the iDrive status hint (status_hint.hpp): plain word reads, written on the DSI callback thread only.
 int btPhoneConnState() { return g_devKnown ? (int)g_phoneConn : -1; }
 unsigned btRefusedRun() { return g_reqErrRun; }
-void btResetRefusedRun() { g_reqErrRun = 0; g_reqErrListAsked = false; }
+int btA2dpState() { return g_a2dpState; }
+void btResetRefusedRun() { g_reqErrRun = 0; g_reqErrListAsked = false; g_a2dpState = -1; }
 
 } // namespace nbt

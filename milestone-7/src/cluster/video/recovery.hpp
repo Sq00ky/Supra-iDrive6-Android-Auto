@@ -5,6 +5,20 @@
 
 namespace aa_cluster {
 
+// Zero is a valid clock reading, not an expired deadline. Always allow
+// the first loopback connection, even after 2^31 ms of uptime.
+struct ConnectThrottle {
+    uint32_t last;
+    bool attempted;
+    ConnectThrottle() : last(0), attempted(false) {}
+    bool allow(uint32_t now) {
+        if (attempted && uint32_t(now - last) < 1000u) return false;
+        last = now;
+        attempted = true;
+        return true;
+    }
+};
+
 // Runtime failures retry at 1, 2, 4, 8, 16, then 30 seconds. A stable helper
 // resets the backoff. Configuration/ownership failures require intervention.
 struct Recovery {

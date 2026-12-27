@@ -5,13 +5,23 @@
 #include "cluster/hudterm.hpp"
 #include "most/client.hpp"
 #include <pthread.h>
+#include <stdlib.h>
+#include <time.h>
 
 namespace {
 using namespace nbt;
 struct Terminal {
     SixwbBusState state;
+    SixwbReplies replies;
+    uint32_t lastSend;
+    bool flushDisabled;
     unsigned factoryFrames;
 };
+uint32_t busMillis() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return uint32_t(ts.tv_sec) * 1000u + ts.tv_nsec / 1000000u;
+}
 struct Bus {
     most::Client client;
     pthread_mutex_t mutex;
@@ -77,10 +87,8 @@ void message(const most::View &m, void *arg) {
     const unsigned handle = hudterm::rdBe16(m.data);
     if (b.up && m.src == t.state.host && m.dst == b.self && m.fkt == 0xc05 &&
         ((m.op == most::kOpResultAck && m.len == 4) || m.op == most::kOpErrorAck)) {
-        t.state.handle = handle;
-        t.state.error = m.op == most::kOpErrorAck || m.data[2] != 0;
-        t.state.segment = m.len >= 4 ? m.data[3] : 0;
-        ++t.state.reply;
+        t.replies.ack(t.state, handle, m.len >= 4 ? m.data[3] : 0,
+                      m.op == most::kOpErrorAck || m.data[2] != 0);
     } else if (m.dst == t.state.host && m.src != b.self && m.fkt == 0x204 &&
                m.op == most::kOpStartResultAck && m.len == 3) {
         unsigned before = t.factoryFrames;
@@ -98,6 +106,9 @@ extern "C" bool sixwb_bus_open() {
     Bus &b = bus();
     if (b.started)
         return true;
+    const char* serial = getenv("NBT_KOMBI_MOST_SERIAL");
+    for (unsigned i = 0; i < 2; ++i)
+        b.terminal[i].state.window = serial && !strcmp(serial, "1") ? 1 : 8;
     for (unsigned i = 0; i <= 2; i += 2) {
         if (!b.client.allowSend(0x82, i) ||
             !b.client.addRoute(0x82, i, nbt::most::kAny, nbt::most::kAny, message, &b))
@@ -111,6 +122,11 @@ extern "C" void sixwb_bus_state(unsigned inst, SixwbBusState *out) {
     Bus &b = bus();
     pthread_mutex_lock(&b.mutex);
     Terminal &t = b.terminal[inst == 2];
+    if (t.replies.pending && t.replies.generation == t.state.generation &&
+        t.state.window > 1 && uint32_t(busMillis() - t.lastSend) > 1500) {
+        t.replies.ack(t.state, t.replies.handle, 0, true);
+        printf("AA_CLUSTER_MOST_TIMEOUT falling back to serial transfers\n");
+    }
     *out = t.state;
     if (!b.up || t.factoryFrames)
         out->host = 0;
@@ -137,7 +153,7 @@ extern "C" bool sixwb_bus_send(unsigned inst, unsigned generation, unsigned meth
     Bus &b = bus();
     // Serialize the destination and generation check with registry changes.
     pthread_mutex_lock(&b.mutex);
-    const Terminal &t = b.terminal[inst / 2];
+    Terminal &t = b.terminal[inst / 2];
     if (!b.up || t.factoryFrames || t.state.generation != generation || !t.state.host) {
         pthread_mutex_unlock(&b.mutex);
         return false;
@@ -150,7 +166,28 @@ extern "C" bool sixwb_bus_send(unsigned inst, unsigned generation, unsigned meth
     m.opType = nbt::most::kOpStartResultAck;
     m.varTag = 1;
     m.hdrTag = ++b.tag;
+    bool flush = false;
+    if (method == 0xc05) {
+        t.replies.submit(generation, h, data[7], data[8], t.state.window);
+        t.lastSend = busMillis();
+        if (t.state.window > 1) {
+            m.txType = 4;
+            flush = !t.flushDisabled && data[7] == t.replies.last;
+        }
+    }
     pthread_mutex_unlock(&b.mutex);
     m.data.assign(data, data + size);
-    return b.client.send(m);
+    if (!b.client.send(m)) return false;
+    if (flush) {
+        // The local MOST packetizer's end-of-batch message (st1ng, #176).
+        m.opType = nbt::most::kOpStatus;
+        m.varVal = 0x100;
+        m.data.clear();
+        if (!b.client.send(m)) {
+            pthread_mutex_lock(&b.mutex);
+            t.flushDisabled = true;
+            pthread_mutex_unlock(&b.mutex);
+        }
+    }
+    return true;
 }

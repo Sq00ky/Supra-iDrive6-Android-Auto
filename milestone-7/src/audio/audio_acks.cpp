@@ -38,7 +38,7 @@ AudioAcks::~AudioAcks() {
 // At least 4: with deferred acks a frame is acked only once fully played, and a 42.7 ms media frame spans about two
 // 23 ms mixer blocks. With 1-2 frames the mixer waits for audio the phone can't send until it acks the very frame
 // being played, so every frame ends in a padded gap (and an underflow report). 4 frames = ~170 ms of slack.
-uint32_t AudioAcks::window() { return (uint32_t)envRange("NBT_AA_MAX_UNACKED", 10, 4, 64); }
+uint32_t AudioAcks::window() { return (uint32_t)envRange("NBT_AA_MAX_UNACKED", 16, 4, 64); }
 
 void AudioAcks::startSession() {
     session_defer_ = defer_;

@@ -12,6 +12,12 @@ int main() {
     SAME(statusHint(0, 1000, 0, 0, unknown), "-");           // device list not in yet: no advice
     SAME(statusHint(4, 1000, 0, 0, unknown), "-");           // a few refusals are normal
     SAME(statusHint(5, 1000, 0, 0, unknown), "coding");
+    // #480: the car refuses the link while the phone has no Bluetooth audio -> say that, not "check the coding".
+    SAME(statusHint(5, 1000, 0, 0, 3, kHintWifiOk, 0), "btaudio");
+    SAME(statusHint(5, 1000, 0, 0, 3, kHintWifiOk, 2), "coding");       // Bluetooth audio up: coding/re-pair advice
+    SAME(statusHint(5, 1000, 0, 0, 3, kHintWifiOk, -1), "coding");      // service list not read yet
+    SAME(statusHint(5, 1000, 0, 0, 3, kHintWifiOk, -1), "coding");      // a phone that does not list A2DP
+    SAME(statusHint(4, 1000, 0, 0, 3, kHintWifiOk, 0), "-");            // a few refusals are normal
     SAME(statusHint(5, 1000, 990, 100, 3), "coding");        // coding wins over the others
     SAME(statusHint(5, 1000, 0, 0, 0), "coding");
     SAME(statusHint(0, 1000, 990, 0, unknown), "nojoin");
@@ -42,6 +48,8 @@ int main() {
     CHECK(waitingKind(false, "cp", "bt", true, true) == kWaitNoBt);
     CHECK(waitingKind(false, "cp", "nophone", true, true) == kWaitNoPhone);   // not "Waiting: CarPlay Wi-Fi"
     CHECK(waitingKind(false, "cp", "nowifi", true, true) == kWaitNoWifi);
+    CHECK(waitingKind(false, "wfd", "btaudio", true, true) == kWaitBtAudio);
+    CHECK(waitingKind(true, "wfd", "btaudio", true, true) == kWaitUsb);         // USB-only setting still wins
     CHECK(waitingKind(false, "wfd", "nossid", false, true) == kWaitNoSsid);
     CHECK(waitingKind(true, "wfd", "nossid", false, true) == kWaitUsb);      // USB-only setting still wins
     CHECK(waitingKind(false, "wfd", "-", true, true) == kWaitWfdNet);

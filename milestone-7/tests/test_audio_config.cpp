@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test: the audio settings (audio/config.hpp): defaults, ranges and parsing of each, and the audio mode.
 #include "audio/config.hpp"
+#include "nbt_env.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,13 +14,13 @@ static int fails = 0;
 
 static const char* const kVars[] = {
     "NBT_AUDIO_MODE", "NBT_AUDIO_BT",
-    "NBT_BROWSER_ENT", "NBT_BROWSER_ENT_EP", "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
-    "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_DRIFT",
+    "NBT_BROWSER_ENT", "NBT_BROWSER_ENT_EP", "NBT_BROWSER_ENT_RATE", "NBT_BROWSER_CATCHUP_PPM", "NBT_BROWSER_CATCHUP_FLOOR_MS", "NBT_BROWSER_CONN", "NBT_BROWSER_RATE", "NBT_BROWSER_FORCE_RATE", "NBT_BROWSER_IDLE_S",
+    "NBT_BROWSER_PROMPT_IDLE_MS", "NBT_BROWSER_WAIT_MS", "NBT_BROWSER_PREROLL_MS", "NBT_BROWSER_MEDIA_PREROLL_MS", "NBT_BROWSER_DRIFT",
     "NBT_BROWSER_DRIFT_LOOP", "NBT_BROWSER_PRIO", "NBT_BROWSER_RESAMPLER", "NBT_BROWSER_SPEEX_Q",
     "NBT_BROWSER_RESAMPLER_FILE", "NBT_BROWSER_REFOCUS", "NBT_BROWSER_ASOUND", "NBT_BROWSER_PCM", "NBT_BROWSER_FRAG",
     "NBT_BROWSER_FRAGS", "NBT_DUCK_DB", "NBT_DUCK_ATTACK_MS", "NBT_DUCK_RELEASE_MS", "NBT_DUCK_HOLD_MS",
     "NBT_MEDIA_GAIN_DB", "NBT_GUIDANCE_GAIN_DB", "NBT_SYSTEM_GAIN_DB", "NBT_AA_DEFER_ACKS", "NBT_AA_UNDERFLOW_REPORT",
-    "NBT_BT_SRC", "NBT_BT_SINK", "NBT_BT_CONN", "NBT_BT_ROUTE_DELAY_MS", "NBT_BT_REFOCUS", "NBT_BT_RELEASE",
+    "NBT_BT_AUTO_SOURCE", "NBT_BT_SRC", "NBT_BT_SINK", "NBT_BT_CONN", "NBT_BT_ROUTE_DELAY_MS", "NBT_BT_REFOCUS", "NBT_BT_RELEASE",
     "NBT_SDR_DROP", "NBT_SPEECH", "NBT_SPEECH_EP", "NBT_SPEECH_SRC", "NBT_SPEECH_SINK",
 };
 
@@ -52,11 +53,14 @@ int main() {
         CHECK(c.ent && d.ent && same(c.a2i_ep, "/input_stereo_0") && same(d.a2i_ep, "/input_stereo_0"));
         CHECK(c.want_rate == 48000 && d.want_rate == 48000);
         CHECK(c.force_rate == 0 && d.force_rate == 0);
+        CHECK(c.ent_rate == 44100 && d.ent_rate == 44100);
         CHECK(c.idle_s == 10 && d.idle_s == 10);
         CHECK(c.prompt_idle_ms == 1000 && d.prompt_idle_ms == 1000);
         CHECK(c.wait_ms == 30 && d.wait_ms == 30);
         CHECK(c.preroll_ms == 60 && d.preroll_ms == 60);
-        CHECK(c.drift && d.drift);
+        CHECK(c.catchup_floor_ms == 400 && d.catchup_floor_ms == 400);
+        CHECK(c.media_preroll_ms == 350 && d.media_preroll_ms == 350);
+        CHECK(c.drift && d.drift && c.drift_auto && d.drift_auto);
         CHECK(c.drift_pi && d.drift_pi);
         CHECK(c.prio == 15 && d.prio == 15);
         CHECK(!c.resampler_linear && !d.resampler_linear);
@@ -174,6 +178,16 @@ int main() {
         CHECK(c.src == 0x3a && c.sink == 0x1 && c.conn == 0xc7);
         CHECK(d.src == 0x3a && d.sink == 0x1 && d.conn == 0xc7);
         CHECK(c.route_delay_ms == 1500 && d.route_delay_ms == 1500);
+        CHECK(d.auto_source);
+        CHECK(btAutoSourceSetting(-1, false));
+        CHECK(!btAutoSourceSetting(-1, true));
+        CHECK(btAutoSourceSetting(1, true));
+        CHECK(!btAutoSourceSetting(0, false));
+        setenv("NBT_BT_AUTO_SOURCE", "0", 1);
+        CHECK(!readBtConfig().auto_source);
+        setenv("NBT_BT_AUTO_SOURCE", "1", 1);
+        CHECK(readBtConfig().auto_source);
+        unsetenv("NBT_BT_AUTO_SOURCE");
         CHECK(c.refocus && d.refocus);
         CHECK(!c.release && !d.release);
         CHECK(same(c.sdr_drop, "9") && same(d.sdr_drop, "9"));
@@ -329,6 +343,63 @@ int main() {
         CHECK(readBrowserConfig().speech.hold_ms == 0);
         setenv("NBT_SPEECH_HOLD_MS", "abc", 1);
         CHECK(readBrowserConfig().speech.hold_ms == 500);
+        clearAll();
+    }
+
+    {
+        // NBT_BROWSER_CATCHUP_PPM: 5000 by default, clamped to 0..20000.
+        clearAll();
+        CHECK(readBrowserConfig().catchup_ppm == 5000);
+        setenv("NBT_BROWSER_CATCHUP_PPM", "0", 1);
+        CHECK(readBrowserConfig().catchup_ppm == 0);
+        setenv("NBT_BROWSER_CATCHUP_PPM", "90000", 1);
+        CHECK(readBrowserConfig().catchup_ppm == 20000);
+        setenv("NBT_BROWSER_CATCHUP_PPM", "-3", 1);
+        CHECK(readBrowserConfig().catchup_ppm == 0);
+        // NBT_BROWSER_CATCHUP_FLOOR_MS: 400, clamped to 100..900.
+        clearAll();
+        setenv("NBT_BROWSER_CATCHUP_FLOOR_MS", "250", 1);
+        CHECK(readBrowserConfig().catchup_floor_ms == 250);
+        setenv("NBT_BROWSER_CATCHUP_FLOOR_MS", "5", 1);
+        CHECK(readBrowserConfig().catchup_floor_ms == 100);
+        setenv("NBT_BROWSER_CATCHUP_FLOOR_MS", "5000", 1);
+        CHECK(readBrowserConfig().catchup_floor_ms == 900);
+        // Entertainment rate: the ent-48k checkbox flag, NBT_BROWSER_ENT_RATE=44100 / 48000 over it either way;
+        // any other value leaves the flag in charge.
+        CHECK(entRateSetting(NULL, false) == 44100 && entRateSetting(NULL, true) == 48000);
+        CHECK(entRateSetting("48000", false) == 48000 && entRateSetting("44100", true) == 44100);
+        const char* const bad[] = { "", "96000", "48k", "48000 ", "48000c", "0" };
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+            CHECK(entRateSetting(bad[i], false) == 44100 && entRateSetting(bad[i], true) == 48000);
+        // At 48000 (env here; the flag file is the same path) drift correction is off by default, so the media is
+        // copied; NBT_BROWSER_DRIFT=1 keeps it on. At 44100 it stays on. Not with the Entertainment source off.
+        clearAll();
+        setenv("NBT_BROWSER_ENT_RATE", "48000", 1);
+        const BrowserConfig r1 = readBrowserConfig();
+        CHECK(r1.ent_rate == 48000 && !r1.drift && r1.drift_auto);
+        setenv("NBT_BROWSER_DRIFT", "1", 1);
+        const BrowserConfig r2 = readBrowserConfig();
+        CHECK(r2.drift && !r2.drift_auto);
+        setenv("NBT_BROWSER_DRIFT", "0", 1);
+        setenv("NBT_BROWSER_ENT_RATE", "44100", 1);
+        const BrowserConfig r3 = readBrowserConfig();
+        CHECK(r3.ent_rate == 44100 && !r3.drift && !r3.drift_auto);
+        unsetenv("NBT_BROWSER_DRIFT");
+        setenv("NBT_BROWSER_ENT_RATE", "48000", 1);
+        setenv("NBT_BROWSER_ENT", "0", 1);
+        const BrowserConfig r4 = readBrowserConfig();
+        CHECK(r4.a2i_ep == NULL && r4.drift && r4.drift_auto);
+    }
+    // NBT_BROWSER_MEDIA_PREROLL_MS: 350, clamped to 0..600 (the default 16-frame ack window is 683 ms: a hold
+    // can't queue more than the phone may send unacked).
+    {
+        clearAll();
+        setenv("NBT_BROWSER_MEDIA_PREROLL_MS", "0", 1);
+        CHECK(readBrowserConfig().media_preroll_ms == 0);
+        setenv("NBT_BROWSER_MEDIA_PREROLL_MS", "450", 1);
+        CHECK(readBrowserConfig().media_preroll_ms == 450);
+        setenv("NBT_BROWSER_MEDIA_PREROLL_MS", "2000", 1);
+        CHECK(readBrowserConfig().media_preroll_ms == 600);
         clearAll();
     }
 

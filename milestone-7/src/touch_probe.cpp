@@ -274,6 +274,7 @@ void* forwardMain(void* p) {
     int cx[NS], cy[NS];        // last calibrated position per finger id
     for (int j = 0; j < NS; ++j) { active[j] = needDown[j] = false; cx[j] = cy[j] = 0; }
     int logged = 0, loggedMoves = 0, rawLogged = 0, multiFrames = 0, quirkLogged = 0;
+    unsigned otherMsgs = 0;   // messages without the touch marker (isNonTouchMessage), skipped
     TouchReassembler reasm;
     bool haveMsg = false;      // prevSeq0/1: first / last record seq of the previous message
     unsigned char prevSeq0 = 0, prevSeq1 = 0;
@@ -337,7 +338,9 @@ void* forwardMain(void* p) {
 
         struct timeval now;
         gettimeofday(&now, NULL);
-        if (sr == 0) {
+        // The idle release runs on every pass, not only when the socket is quiet: units that interleave non-touch
+        // messages (F30 retrofit, ~170/s) never leave it quiet, and those messages say nothing about the fingers.
+        {
             long gap = (now.tv_sec - lastFrame.tv_sec) * 1000 + (now.tv_usec - lastFrame.tv_usec) / 1000;
             int cnt = 0;
             for (int j = 0; j < NS; ++j) if (active[j]) ++cnt;
@@ -346,7 +349,8 @@ void* forwardMain(void* p) {
                 for (int k = 0; k < NS && ne < MAXEV; ++k)
                     if (active[k]) { emitUp(evs[ne++], active, cx, cy, NS, k, cx[k], cy[k]); needDown[k] = true; }
             }
-        } else {
+        }
+        if (sr > 0) {
             sockaddr_in src;
             socklen_t sl = sizeof(src);
             memset(&src, 0, sizeof(src));
@@ -391,7 +395,6 @@ void* forwardMain(void* p) {
             TouchMsg msgs[kTouchMaxMsgs];
             const int nm = reasm.feed(buf, (size_t)n, msgs, kTouchMaxMsgs);
             if (nm < 0) continue;
-            lastFrame = now;
             if (!layoutLogged) {
                 layoutLogged = true;
                 printf("[TouchFwd] first touch datagram: %d bytes (%s)\n", (int)n,
@@ -407,6 +410,17 @@ void* forwardMain(void* p) {
                 int declared = 0;
                 const int nc = parseTouchStream(msgs[mi], c, kTouchMaxContacts, &declared);
                 if (nc < 0) continue;
+                // Not a touch frame (no touch marker, no contacts): it says nothing about the fingers. Before this
+                // check every touch was released right after its "down" on a car that interleaves these messages.
+                if (isNonTouchMessage(msgs[mi])) {
+                    if (otherMsgs++ < 3)
+                        printf("[TouchFwd] message without the touch marker (records 1-3: %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x): not a touch frame, skipped%s\n",
+                               msgs[mi].d[4], msgs[mi].d[5], msgs[mi].d[6], msgs[mi].d[7], msgs[mi].d[8], msgs[mi].d[9],
+                               msgs[mi].d[10], msgs[mi].d[11], msgs[mi].d[12], msgs[mi].d[13], msgs[mi].d[14], msgs[mi].d[15],
+                               otherMsgs == 3 ? " (not logged again)" : "");
+                    continue;
+                }
+                lastFrame = now;   // only real touch frames count for the idle release
 
                 if (declared >= 2) {
                     ++multiFrames;

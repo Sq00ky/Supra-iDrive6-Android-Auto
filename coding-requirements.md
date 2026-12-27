@@ -10,6 +10,13 @@ A4A -> AKTIV
 A4A_REMOTE_APS -> AKTIV
 
 ## Bluetooth / ServiceRequestError
+Before changing any coding, check two things in iDrive -> Mobile devices -> (the phone):
+1. **Audio** is ticked. While the phone has no Bluetooth audio (A2DP) link to the car, the car refuses Android Auto's
+   Bluetooth link however the car is coded. nbt-aad v1.9.132+ says so: the iDrive row reads "Car refused phone: turn on
+   Bluetooth audio (Audio)", and the log prints the phone's service list and an `A2DP_SOURCE(0)` line (#480).
+2. **Apps** is unticked. The BMW/MINI companion app (My BMW) can hold the Bluetooth serial link Android Auto needs
+   (#463); untick Apps and pair again.
+
 **3002 AUDIO_TUNER_TRAFFIC:**
 
 A4A_ANDROID -> AKTIV

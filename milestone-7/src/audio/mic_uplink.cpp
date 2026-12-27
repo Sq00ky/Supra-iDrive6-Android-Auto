@@ -35,33 +35,32 @@ bool MicUplink::start() {
     return mic_.start(cb_, user_);
 }
 
-void micLevelMeter(const uint8_t* pcm_data, size_t size) {
-    static uint32_t acc_n = 0, acc_peak = 0, zero_chunks = 0, chunks = 0;
-    static double acc_sq = 0;
+// Once per second of open mic: what the car sent and what the phone gets. Samples are already conditioned by
+// MicGain (audio/mic_gain.hpp), so "in" is the raw uplink and "out" is the PCM in the AA frames.
+void micLevelMeter(const MicChunkStats& st, const uint8_t* pcm_data, size_t size) {
+    static MicLevelMeter meter;
     static FILE* dump = NULL;
     static int dump_state = -1;              // -1 unknown, 0 off, 1 on, 2 full
     static uint32_t dumped = 0;
-    const int16_t* s = reinterpret_cast<const int16_t*>(pcm_data);
-    size_t n = size / 2;
-    bool all_zero = true;
-    for (size_t i = 0; i < n; ++i) {
-        int v = s[i];
-        if (v) all_zero = false;
-        uint32_t a = (uint32_t)(v < 0 ? -v : v);
-        if (a > acc_peak) acc_peak = a;
-        acc_sq += (double)v * v;
-    }
-    acc_n += (uint32_t)n;
-    ++chunks;
-    if (all_zero) ++zero_chunks;
-    if (acc_n >= 16000) {
-        double rms = 0;
-        { double m = acc_sq / acc_n; double r = m > 0 ? m : 0; /* sqrt without libm dependency issues */
-          double x = r > 1 ? r : 1; for (int k = 0; k < 20; ++k) x = 0.5 * (x + r / x); rms = r > 0 ? x : 0; }
-        printf("[Mic] level: peak %u rms %d (of 32767), %u/%u chunks all-zero, chunk %u bytes\n",
-               acc_peak, (int)rms, zero_chunks, chunks, (unsigned)size);
-        acc_n = acc_peak = zero_chunks = chunks = 0;
-        acc_sq = 0;
+    static uint32_t silent_runs = 0;
+
+    meter.add(st);
+    if (meter.due()) {
+        MicLevel lv;
+        meter.take(&lv);
+        char line[256];
+        printf("[Mic] level: %s\n", micLevelLine(line, sizeof(line), lv));
+        // Digital silence for a whole second is not a quiet cabin, it is no audio at all: the AudioMatrix has not
+        // routed the car mic into /output_mono_AirPlayUL (yet), or the capture endpoint is not fed. Gemini then
+        // hears nothing while this line repeats - that is the state a "phone microphone" report looks like.
+        if (micLevelSilent(lv)) {
+            if (++silent_runs == 1 || (silent_runs % 5) == 0)
+                printf("[Mic] WARNING: %u s of digital silence on the uplink - no car mic audio reached the phone "
+                       "(AudioMatrix scenario not routing, or %s is not fed)\n",
+                       (unsigned)silent_runs, A2I_ENDPOINT_MIC_UL);
+        } else {
+            silent_runs = 0;
+        }
     }
     if (dump_state < 0) dump_state = getenv("NBT_MIC_DUMP") ? 1 : 0;
     if (dump_state == 1) {

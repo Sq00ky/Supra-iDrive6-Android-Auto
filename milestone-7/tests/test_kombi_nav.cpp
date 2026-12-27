@@ -664,17 +664,17 @@ static void clearApproachEnv() {
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) unsetenv(names[i]);
 }
 
-static Settings approachEnv(const char* approach, const char* mi, bool anyDistance = false) {
+static Settings approachEnv(const char* approach, const char* mi, bool anyDistance = false, const char* menu = NULL) {
     clearApproachEnv();
     if (approach) setenv("NBT_KOMBI_NAV_APPROACH", approach, 1);
     if (mi) setenv("NBT_KOMBI_NAV_APPROACH_MI", mi, 1);
     Settings s;
-    approachFromEnv(s, anyDistance);
+    approachFromEnv(s, menu, anyDistance);
     return s;
 }
 
-// kApproachIdrive unless NBT_KOMBI_NAV_APPROACH or _APPROACH_MI is set (they keep what they meant before it) or the
-// "Show directions at any distance" checkbox is on.
+// kApproachIdrive unless NBT_KOMBI_NAV_APPROACH or _APPROACH_MI is set (they keep what they meant before it), the
+// Settings page "Show directions" chose another, or the older "Show directions at any distance" checkbox is on.
 static void testApproachFromEnv() {
     assert(Settings().approach == kApproachIdrive && !strcmp(approachName(kApproachIdrive), "idrive"));
     assert(timedApproach(kApproachTime) && timedApproach(kApproachIdrive) && !timedApproach(kApproachDistance));
@@ -697,19 +697,31 @@ static void testApproachFromEnv() {
     assert(s.approach == kApproachOff && s.approach_mi == 0);
     assert(approachEnv("idrive", NULL, true).approach == kApproachIdrive);
     assert(approachEnv(NULL, "2", true).approach == kApproachTime);
+    // the Settings page "Show directions": its word when no env is set, over the older checkbox
+    assert(approachEnv(NULL, NULL, false, "time").approach == kApproachTime);
+    assert(approachEnv(NULL, NULL, false, "idrive").approach == kApproachIdrive);
+    assert(approachEnv(NULL, NULL, false, "distance").approach == kApproachDistance);
+    s = approachEnv(NULL, NULL, false, "off");
+    assert(s.approach == kApproachOff && s.approach_mi == 0);
+    assert(approachEnv(NULL, NULL, true, "time").approach == kApproachTime);          // the page wins over the box
+    assert(approachEnv(NULL, NULL, true, "junk").approach == kApproachOff);           // unknown word: the box counts
+    assert(approachEnv(NULL, NULL, false, "junk").approach == kApproachIdrive);       // ... else the default
+    assert(approachEnv("distance", NULL, false, "time").approach == kApproachDistance);   // env wins
+    s = approachEnv(NULL, "0.5", false, "off");
+    assert(s.approach == kApproachTime && s.approach_mi == 0.5);                       // ditto
     // _MWAY_MAIN_M at or past the warning: half of it
     clearApproachEnv();
     setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "2500", 1);
     s = Settings();
-    approachFromEnv(s, false);
+    approachFromEnv(s, NULL, false);
     assert(s.mway_main_m == 1000);
     setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "1000", 1);
     s = Settings();
-    approachFromEnv(s, false);
+    approachFromEnv(s, NULL, false);
     assert(s.mway_main_m == 1000);
     setenv("NBT_KOMBI_NAV_MWAY_MAIN_M", "9000", 1);
     s = Settings();
-    approachFromEnv(s, false);
+    approachFromEnv(s, NULL, false);
     assert(s.mway_main_m == 1000);
     clearApproachEnv();
 }
@@ -720,12 +732,18 @@ int main() {
     assert(nbt::noLogWanted(NULL, true)  == true);
     assert(nbt::noLogWanted("0", true)   == false);
     assert(nbt::noLogWanted("1", false)  == true);
-    // nav settings: NBT_KOMBI_NAV_APPROACH / _APPROACH_MI each decide alone; the checkbox only when both are unset
-    assert(nbt::navAnyDistanceWanted(NULL, NULL, false) == false);
-    assert(nbt::navAnyDistanceWanted(NULL, NULL, true)  == true);
-    assert(nbt::navAnyDistanceWanted("distance", NULL, true) == false);   // env wins
-    assert(nbt::navAnyDistanceWanted(NULL, "2.5", true)      == false);   // ditto
-    assert(nbt::navAnyDistanceWanted("", "", true)           == true);    // empty = unset
+    // nav settings: NBT_KOMBI_NAV_APPROACH / _APPROACH_MI each decide alone; the Settings page, then the older
+    // checkbox, only when both are unset
+    assert(nbt::navApproachMenuChoice(NULL, NULL, NULL, false) == NULL);
+    assert(!strcmp(nbt::navApproachMenuChoice(NULL, NULL, NULL, true), "off"));
+    assert(nbt::navApproachMenuChoice("distance", NULL, NULL, true) == NULL);    // env wins
+    assert(nbt::navApproachMenuChoice(NULL, "2.5", NULL, true) == NULL);         // ditto
+    assert(!strcmp(nbt::navApproachMenuChoice("", "", NULL, true), "off"));      // empty = unset
+    assert(!strcmp(nbt::navApproachMenuChoice(NULL, NULL, "time", true), "time"));
+    assert(!strcmp(nbt::navApproachMenuChoice(NULL, NULL, "idrive", false), "idrive"));
+    assert(nbt::navApproachMenuChoice("time", NULL, "off", false) == NULL);
+    assert(nbt::navApproachMenuChoice(NULL, NULL, "TIME", false) == NULL);      // one exact word only
+    assert(nbt::navApproachMenuChoice(NULL, NULL, "", false) == NULL);
 
     // LD_PRELOAD is stripped for children unless the setting is explicitly turned off.
     {
