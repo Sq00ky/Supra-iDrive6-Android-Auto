@@ -132,6 +132,8 @@ struct BrowserConfig {
     int prompt_idle_ms;         // NBT_BROWSER_PROMPT_IDLE_MS: release this long after a prompt alone (1000)
     uint32_t wait_ms;           // NBT_BROWSER_WAIT_MS: late-input wait per block (30, 0..60)
     uint32_t preroll_ms;        // NBT_BROWSER_PREROLL_MS: pre-roll per stream (60, 0..200)
+    uint32_t media_preroll_ms;  // NBT_BROWSER_MEDIA_PREROLL_MS: cushion to build after a media START (350, 0..600;
+                                // 0 = the normal pre-roll). Not after a dry-out (playout.hpp PrerollGate)
     bool drift;                 // NBT_BROWSER_DRIFT: media clock-drift correction (on; off with the input at 48 kHz)
     bool drift_auto;            // NBT_BROWSER_DRIFT unset: drift follows the rate the device really opens at
     bool drift_pi;              // NBT_BROWSER_DRIFT_LOOP: proportional-integral (default) or p

@@ -45,6 +45,8 @@
 //                        audio at 48 kHz" (default 44100, config.hpp entRateSetting). Media at the input's rate
 //                        (48 kHz media at 48000) is copied without resampling, and drift correction is off unless
 //                        NBT_BROWSER_DRIFT=1; media at any other rate is resampled with drift correction, as before.
+//   NBT_BROWSER_MEDIA_PREROLL_MS  after a media START, hold until this much is queued (default 350, 0..600; ends
+//                        early when the phone stops sending: its ack window is used up). Dry-outs hold NBT_BROWSER_PREROLL_MS
 //   NBT_BROWSER_DRIFT    0 = no clock-drift correction for AA media (default on: after learning the level the phone
 //                        keeps queued for 10 s, the media resampler is trimmed by up to +/-500 ppm to hold it; off
 //                        by default while the media's rate matches the Entertainment input's, 1 = on anyway). With it off, a backlog is
@@ -126,6 +128,7 @@ public:
 
     // Mixer thread (internal).
     void mixerLoop();
+    size_t mediaStallFloor() const;
     void routeGranted();
     void releaseDone();
     // CLOCK_MONOTONIC ms, truncated to 32 bits (the iDrive app's nowMs() clock), of the last "audioconn -b" we ran;
@@ -215,6 +218,7 @@ private:
     uint32_t waited_blocks_, waited_ms_;       // stats interval (mixer thread)
     uint64_t waited_blocks_total_;             // session (mixer thread)
     uint32_t preroll_ms_;                      // NBT_BROWSER_PREROLL_MS (0 = off)
+    uint32_t media_preroll_ms_;                // NBT_BROWSER_MEDIA_PREROLL_MS: cushion after a media START
 
     // mixer thread
     pthread_t thread_;
