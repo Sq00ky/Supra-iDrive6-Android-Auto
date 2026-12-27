@@ -105,7 +105,7 @@ Hud6waDisplay::Hud6waDisplay(Port& port, const HudProfile& p, bool shadow, unsig
     : port_(port), p_(p), base_(p), shadow_(shadow), limit_(maxBatch), look_off_(false), far_unfit_(false),
       log_fn_(NULL), log_user_(NULL), sent_any_(false), fresh_(true),
       redraw_(false), held_(false), claim_(true), visible_(p.bufB), epoch_(0), measured_w_(0), measured_h_(0),
-      far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), has_layout_(false),
+      far_field_(NULL), barRange_(0), barLevel_(-1), laid_out_(false), layout_type_(0), layout_roundabout_(false), has_layout_(false),
       close_(false), far_shown_(false), far_lanes_(false), far_panel_(false), far_left_(false), far_visible_(p.farB),
       near_(false), near_shown_(false), bmw_rb_(false), bmw_rb_has_angle_(false), bmw_rb_angle_(0), bmw_rb_cw_(false),
       bmw_turn_(false), bmw_turn_type_(0), bmw_turn_has_angle_(false), bmw_turn_angle_(0), near_m_(0),
