@@ -1,4 +1,7 @@
 # Update Guide
+
+> **Updating to [v1.9.133](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases/tag/v1.9.133)?** The daemon includes the firewall tool. Skip the separate `pf_aa` download and use the [built-in firewall checks](install.md#built-in-firewall-checks) in place of the standalone tool in step 5. Verify the rules before restarting.
+
 **Note: Releases are in the Releases folder. The milestones are source code, designed to be built, and then deployed. For releases, see: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases**
 ## Overview
 Already have Android Auto installed and want the newest version and still have SSH Open? Good news, updating is a lot quicker than installing. No TurboCode, no ZeroTier session with me, just a flash drive and SSH. The whole process takes roughly 10-15 minutes.
@@ -95,6 +98,7 @@ cd /dev/shmem/
 chmod +x /dev/shmem/pf_aa
 /dev/shmem/pf_aa --install
 /dev/shmem/pf_aa --check
+```
 
 ## Step 6: Reboot
 Press and hold the power button for 30 seconds, and the head unit will reboot. This loads the new plugin and puts the file system back to Read Only.
