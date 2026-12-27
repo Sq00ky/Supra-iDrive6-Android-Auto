@@ -11,6 +11,39 @@ companion app, developer mode, or "Start head unit server". iDrive's own binarie
 
 **Version:** daemon `v1.8.47-gesture3`, iDrive app `rhmiapp-22` (Fork F, the main tree), plus the fixes in [FIXES.md](FIXES.md). This folder is milestone-7.
 
+> **v1.9.134 / rhmiapp-109: Supra turn arrows in the HUD with the cluster map, music after the Assistant without
+> dropouts, USB logging without stutter, MENU opens iDrive cleanly, BMW G-series HUD profile, 48 kHz option, volume bar
+> styles, Bluetooth auto-source option, Polish texts.**
+> - **Toyota Supra (J29): the Android Auto map in the cluster and the turn arrows in the HUD at the same time** (#514,
+>   ryseek): Cluster map profile **Toyota Supra (J29)**, **Show navigation in HUD/gauge cluster** ticked and HUD
+>   navigation on in iDrive. Also: the map comes back when the factory navigation releases the cluster or the cluster
+>   asks for it again (#471); F-series 6WB HUD map data goes out in batches with stale updates dropped, so less lag
+>   (#450); `NBT_CLUSTER_ROUTE_ONLY=1` shows the map only during a route (off by default, #452).
+> - **Music after a Google Assistant session no longer drops out** (native audio, #516, araemo): each media start holds
+>   until about 350 ms is queued (`NBT_BROWSER_MEDIA_PREROLL_MS`, `0` = only the old 60 ms pre-roll) and the
+>   deferred-ack window is 16 frames (`NBT_AA_MAX_UNACKED`, was 10), so music starts about 0.3 s later. Log:
+>   `[Browser] media start cushion: ..`.
+> - **Entertainment audio at 48 kHz** (Settings > Audio, off by default, #515, araemo): native audio only; the
+>   Entertainment input opens at 48000 Hz and the phone's media plays without resampling, with a catch-up instead of
+>   drift correction. `NBT_BROWSER_ENT_RATE=44100|48000` wins. Start-up line `[Browser] Entertainment input rate: ..`.
+> - **Save logs to USB no longer stalls audio or video** (#511, araemo): lines go to RAM first and one background thread
+>   copies them to the stick every 2 s. A restart appends to `nbt-aad.log` instead of starting fresh (only the 5 MB
+>   limit rotates); `[Log] queue full` says when lines were dropped.
+> - **MENU opens iDrive** (#504, Pitros): with **MENU key opens iDrive** on, the blank "Connected via Wi-Fi" screen
+>   after MENU is much rarer and shorter.
+> - **HUD profile BMW G-series** (Settings > Cluster & HUD > HUD profiles, `NBT_CLUSTER=g30`, #493, JannoPP): the same
+>   turn arrows as the Supra, and the now playing list in the cluster / HUD on by default (#472). **G Series/Supra** is
+>   now called **Toyota Supra (J29)**; it still saves `j29`, so nothing changes for anyone who picked it.
+> - **Volume bar style** (Settings > Screen & controls, #507, Piciu713): **With labels (BMW style)**, the default, names
+>   the audio channel in the iDrive language; **Classic (AA style)** is the compact overlay without labels.
+> - **Automatically switch audio source to Bluetooth when Android Auto connects** (Settings > Audio, ticked = as before,
+>   #506, Piciu713): untick it to keep FM playing when Android Auto starts; calls and choosing Bluetooth by hand still
+>   work. `NBT_BT_AUTO_SOURCE=0|1` wins.
+> - **Polish texts** corrected; the Car manufacturer page, Auto, Disable Favorites Bar and the cluster list's
+>   Previous / Next follow the iDrive language (#505, Piciu713).
+> - Run together on a J29 as v1.9.134-prs1 with no problems reported; most were also driven by their authors (F30,
+>   F31, G30).
+>
 > **v1.9.133 / rhmiapp-108: temperatures page in the cluster, cluster picture priority, Display density and
 > Controller buttons pages, favourite-key and car-screen fixes.**
 > - **Temperatures instead of map** (Settings > Cluster & HUD > Cluster panel): engine oil, coolant and outside
