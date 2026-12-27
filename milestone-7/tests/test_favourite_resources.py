@@ -48,6 +48,13 @@ with zipfile.ZipFile(root / 'rhmiapp/NbtAad_ALL_Texts.zip') as z:
         assert '320' in texts, 'the status texts should be there'
         assert '320' in texts, 'the status texts should be there'
         assert texts['45'] != texts['48']
+        if name == 'pl.txt':
+            labels = {m.get('id'): texts[m.get('textId')] for m in app.find('models').findall('textIdModel')}
+            button = by_id['22'].find("components/button[@action='420']")
+            assert labels[button.get('model')] == labels[by_id['18'].get('textModel')] == 'Producent samochodu'
+            assert labels[rows[0].get('textModel')] == 'Wyłącz pasek ulubionych'
+            assert labels[by_id['18'].find('components/radiobutton').get('textModel')] == 'Automatycznie'
+
 # Every text id the XML references must exist in every language file, or the HMI refuses the plugin.
 import re as _re
 _xml = (root / 'rhmiapp/NbtAad.xml').read_text()
