@@ -118,7 +118,7 @@ LANG_TEXTS = {
     "pl": { 100011: "Styl karty multimediów", 100012: "Karta multimediów bez trasy", 100013: "Minimalny", 100014: "Kwadratowa okładka", 100009: "Panel w zegarach", 100010: "Dzień i godzina bez muzyki", 57: "Pokaż radio iDrive w Android Auto", 58: "Dźwięk Rozrywka w 48 kHz", 54: "Uruchom ponownie iDrive", 55: "Naciśnij ponownie, aby uruchomić iDrive", 56: "Ponowne uruchamianie iDrive...", 321: "Łączenie z telefonem...", 322: "Połączono", 323: "Czekam na telefon", 324: "Android Auto: brak Wi-Fi Direct, użyj USB", 325: "Android Auto: brak sieci CarPlay, używam Wi-Fi Direct", 326: "Czekam na telefon w sieci CarPlay Wi-Fi", 327: "Brak CarPlay: włącz Wi-Fi Direct", 328: "Brak CarPlay i Wi-Fi Direct: użyj USB", 329: "Połączono przez Wi-Fi", 330: "Połączono przez USB", 331: "Łączenie z telefonem...", 332: "Czekam na telefon przez USB", 333: "Czekam: CarPlay Wi-Fi", 334: "Brak CarPlay: włącz Wi-Fi Direct", 400: "Profile HUD", 404: "Toyota Supra (J29)", 405: "Seria F (6WA)", 406: "6WB (brak sterownika)", 407: "Rozszerzony zestaw znaków w HUD", 408: "Seria F (6WA-F15)", 409: "Seria F (6WA-F30)", 53: "Wyłącz źródło dźwięku Rozrywka", 52: "Komunikaty nawigacji miksowane z muzyką", 51: "Gest dwoma palcami: wycisz", 49: "Tytuł utworu na zegarach", 340: "Wi-Fi w aucie niedostępne. Użyj USB", 341: "Wi-Fi Direct niedostępne. Ustaw SSID ręcznie", 339: "Czekam na urządzenie Bluetooth", 335: "Czekam na telefon przez Wi-Fi Direct", 336: "Brak Bluetooth: usuń telefon w aucie i sparuj ponownie", 337: "Telefon poza siecią Wi-Fi. Usuń go w iDrive i sparuj ponownie", 338: "Auto odrzuca telefon: coding-requirements.md (GitHub)", 48: "Komunikaty głosowe przez radio (BT, beta)", 22: "Pokazuj ostrzeżenia iDrive", 21: "Pokazuj nawigację na zegarach/HUD", 47: "Wyłącz zapis logów (test wydajności)", 45: "Wersja", 46: "Pokazuj wskazówki niezależnie od odległości", 20: "Pokazuj zmiany trybu jazdy", 19: "Przycisk MENU otwiera iDrive", 2: "Android Auto: Łączenie...", 18: "Zapisuj logi na USB", 10: "Uruchom Android Auto", 11: "Wymuś zatrzymanie", 12: "Uruchom ponownie", 1: "Android Auto",
            13: "Łączenie...", 14: "Otwórz Android Auto", 15: "Uruchamiaj automatycznie", 16: "Informacje", 23: "Ustawienia", 24: "Android Auto przez USB", 25: "Używaj GPS telefonu", 26: "Używaj sieci Wi-Fi Direct (własne hasło)", 27: "Używaj natywnego audio zamiast Bluetooth", 28: "Przywróć natywne sterowanie multimediami (beta)", 29: "Zainstaluj reguły PF", 30: "Sprawdź reguły PF", 31: "Odinstaluj reguły PF", 32: "Zapisywanie reguł...", 33: "Reguły zapisane pomyślnie", 34: "Reguły aktywne", 35: "Sprawdzanie reguł...", 36: "Reguły zainstalowane", 37: "Reguły zainstalowane, ale nieaktywne", 38: "Brak zainstalowanych reguł", 39: "Usuwanie reguł...", 40: "Reguły usunięte pomyślnie", 41: "Filtr pakietów wyłączony, jak wcześniej", 42: "Gotowe, reguły nieaktywne - sprawdź log", 43: "Błąd - sprawdź log", 44: "Zgodność z CarPlay",
            17: "NBT-AAD: natywne, bezprzewodowe Android Auto dla NBT Evo.\\nAutor: nanaisu.\\nWspółtwórcy: @houssems, @tom-pryor, @dn00, @sabifa,\\n@ryanriccio1, @pstryju, @owenashurst, @BobW5, @DreckSoft, @FreZZZeR, @LeongKY, @ryseek.\\ngithub.com/Sq00ky/Supra-iDrive6-Android-Auto\\nBezpłatne. Jeśli za to zapłaciłeś, zostałeś oszukany."},
-"hu": { 100011: "Médiakártya stílusa", 100012: "Médiakártya útvonal nélkül", 100013: "Minimális", 100014: "Négyzetes borító", 100009: "Műszerfal panel", 100010: "Nap és idő, ha nincs zene", 54: "iDrive újraindítása", 55: "Nyomd meg újra az iDrive újraindításához", 56: "iDrive újraindítása...", 
+    "hu": {
         2: "Android Auto: Csatlakozás...",                          # Android Auto: Connecting...
         10: "Android Auto indítása",                                # Start Android Auto
         11: "Kényszerített leállítás",                              # Force Stop
@@ -153,7 +153,7 @@ LANG_TEXTS = {
         40: "Szabályok sikeresen eltávolítva",                      # Rules successfully removed
         41: "Csomagszűrő kikapcsolva, mint korábban",               # Packet filter off, as before
         42: "Kész, nem aktív - lásd a logot",                       # Done, not active - see log
-        43: "Sikertelen - lásd a LOG-ot",                            # Failed - see log
+        43: "Sikertelen - lásd a LOG-ot",                           # Failed - see log
         44: "CarPlay-kompatibilitás",                               # CarPlay compatibility
         45: "Verzió",                                               # Version
         46: "Navigációs utasítások távolságtól függetlenül",        # Show directions at any distance
@@ -163,18 +163,21 @@ LANG_TEXTS = {
         51: "Kétujjas mozdulat (Gesture) némítás",                  # Switch 2 Finger Gesture to Mute
         52: "Navigációs hangok a zenébe keverve",                   # Nav prompts mixed into Music
         53: "Média hangforrás kikapcsolása",                        # Disable Entertainment audio source
-        57: "iDrive-rádió megjelenítése az Android Autóban",   # Show iDrive radio in Android Auto
-        58: "Média hang 48 kHz-en",                                # Entertainment audio at 48 kHz
-        # 320-338: állapotsorok (belépő sor és Start sor), rhmiapp-98 / rhmiapp-100
+        54: "iDrive újraindítása",                                  # Restart iDrive
+        55: "Nyomd meg újra az iDrive újraindításához",             # Press again to restart iDrive
+        56: "iDrive újraindítása...",                               # Restarting iDrive...
+        57: "iDrive-rádió megjelenítése az Android Autóban",        # Show iDrive radio in Android Auto
+        58: "Média hang 48 kHz-en",                                 # Entertainment audio at 48 kHz
+        # 320-342: állapotsorok (belépő sor és Start sor)
         320: "Android Auto",                                        # Android Auto
         321: "Csatlakozás a telefonhoz...",                         # Connecting to the phone...
         322: "Csatlakoztatva",                                      # Connected
         323: "Várakozás a telefonra",                               # Waiting for the phone
-        324: "Android Auto: nincs Wi-Fi Direct, használj USB csatlakozást",    # Android Auto: no Wi-Fi Direct, use USB
+        324: "Android Auto: nincs Wi-Fi Direct, használj USB csatlakozást",  # Android Auto: no Wi-Fi Direct, use USB
         325: "Android Auto: nincs CarPlay-hálózat, Wi-Fi Direct használata",  # Android Auto: no CarPlay network, using Wi-Fi Direct
         326: "Várakozás a telefonra CarPlay Wi-Fi-n",               # Waiting for phone on CarPlay Wi-Fi
         327: "Nincs CarPlay: kapcsold be a WiFi Directet",          # No CarPlay: enable WiFi Direct
-        328: "Nincs CarPlay és WiFi Direct: használj USB csatlakozást",        # No CarPlay or WiFi Direct: use USB
+        328: "Nincs CarPlay és WiFi Direct: használj USB csatlakozást",  # No CarPlay or WiFi Direct: use USB
         329: "Csatlakoztatva Wi-Fi-n",                              # Connected over Wi-Fi
         330: "Csatlakoztatva USB-n",                                # Connected over USB
         331: "Csatlakozás a telefonhoz...",                         # Connecting to the phone...
@@ -183,18 +186,71 @@ LANG_TEXTS = {
         334: "Nincs CarPlay: kapcsold be a WiFi Directet",          # No CarPlay: enable WiFi Direct
         335: "Várakozás a telefonra Wi-Fi Directen",                # Waiting for phone on Wi-Fi Direct
         336: "Nincs Bluetooth: töröld a telefont az autóban, párosítsd újra",  # No Bluetooth link: forget phone in car, pair again
-        337: "Telefon nincs Wi-Fi-n: töröld az autóban, párosítsd újra",       # Phone not on Wi-Fi: forget phone in car, pair again
+        337: "Telefon nincs Wi-Fi-n: töröld az autóban, párosítsd újra",  # Phone not on Wi-Fi: forget phone in car, pair again
         338: "Az autó elutasítja a telefont: lásd coding-requirements.md (GitHub)",  # Car refused phone: see coding-requirements.md (GitHub)
         339: "Várakozás Bluetooth-eszközre",                        # Waiting for Bluetooth device
         340: "Nincs használható Wi-Fi az autóban: használj USB csatlakozást",  # No usable Wi-Fi in car: use USB
-        341: "WiFi Direct nem használható: add meg az SSID-t",  # Can't use WiFi Direct: set SSID name manually
-        # 400-408: HUD profilok (sor, oldalcím, választások) és a 6WA HUD bővített karakterkészlet
+        341: "WiFi Direct nem használható: add meg az SSID-t",      # Can't use WiFi Direct: set SSID name manually
+        342: "Az autó elutasítja a telefont: kapcsold be a Bluetooth-hangot (Audio)",  # Car refused phone: turn on Bluetooth audio (Audio)
+        # 400-409: HUD profilok (sor, oldalcím, választások) és a 6WA HUD bővített karakterkészlet
         400: "HUD profilok",                                        # HUD profiles
-        404: "Toyota Supra (J29)",                                     # G Series/Supra
+        404: "Toyota Supra (J29)",                                  # Toyota Supra (J29)
         405: "F-széria (6WA)",                                      # F-series (6WA)
         406: "6WB (még nem támogatott)",                            # 6WB (no driver yet)
-        407: "Bővített karakterkészlet a HUD-on",                    # Extended character set in HUD
+        407: "Bővített karakterkészlet a HUD-on",                   # Extended character set in HUD
         408: "F-széria (6WA-F15)",                                  # F-Series (6WA-F15)
+        409: "F-széria (6WA-F30)",                                  # F-Series (6WA-F30)
+        # 100001-100054: Beállítások almenük (kapcsolat, hang, kijelző, műszerfal/HUD, diagnosztika)
+        100001: "Rolls-Royce IC High HUD",                          # Rolls-Royce IC High HUD
+        100002: "BMW F-széria 6WB HUD",                             # BMW F-series 6WB HUD
+        100003: "BMW F-széria 6WB HUD (NBT elrendezés)",            # BMW F-series 6WB HUD (NBT layout)
+        100004: "Térképprofil a műszerfalon",                       # Cluster map profile
+        100005: "Ki",                                               # Off
+        100006: "Automatikus",                                      # Automatic
+        100007: "Toyota Supra (J29)",                               # Toyota Supra (J29)
+        100008: "BMW G30",                                          # BMW G30
+        100009: "Műszerfal panel",                                  # Cluster panel
+        100010: "Nap és idő, ha nincs zene",                        # Day and time when no song plays
+        100011: "Médiakártya stílusa",                              # Media card style
+        100012: "Médiakártya a térkép helyett (térképprofil kell)", # Media card instead of map (needs Cluster map profile)
+        100013: "Minimális",                                        # Minimal
+        100014: "Négyzetes borító",                                 # Square art
+        100015: "Kapcsolat",                                        # Connection
+        100016: "Hang",                                             # Audio
+        100017: "Kijelző és kezelés",                               # Screen & controls
+        100018: "Műszerfal és HUD",                                 # Cluster & HUD
+        100019: "Diagnosztika",                                     # Diagnostics
+        100020: "Navigációs utasítások",                            # Show directions
+        100021: "Mint az iDrive navigáció (alapértelmezett)",       # Like iDrive navigation (default)
+        100022: "Röviddel a kanyar előtt",                          # Shortly before the turn
+        100023: "Az utolsó mérföldön",                              # In the last mile
+        100024: "Bármilyen távolságnál",                            # At any distance
+        100025: "Képpontsűrűség (DPI)",                             # Display density (DPI)
+        100026: "+10 DPI",                                          # +10 DPI
+        100027: "-10 DPI",                                          # -10 DPI
+        100028: "+1 DPI",                                           # +1 DPI
+        100029: "-1 DPI",                                           # -1 DPI
+        100030: "Alapértelmezett visszaállítása",                   # Reset to default
+        100031: "Érték megadása",                                   # Type a value
+        100032: "+5 DPI",                                           # +5 DPI
+        100033: "-5 DPI",                                           # -5 DPI
+        100034: "Controller gombjai",                               # Controller buttons
+        100035: "Alap kiosztás",                                    # Standard layout
+        100036: "ID4 kiosztás",                                     # ID4 layout
+        100037: "Hívás",                                            # Call
+        100038: "Média",                                            # Media
+        100039: "Navigáció",                                        # Navigation
+        100040: "Lejátszás / szünet",                               # Play / Pause
+        100041: "Következő szám",                                   # Next track
+        100042: "Előző szám",                                       # Previous track
+        100043: "Hangasszisztens",                                  # Voice assistant
+        100044: "Csak iDrive, nem Android Auto",                    # iDrive only, not Android Auto
+        100045: "Nyomd meg a Controller azon gombját, amelyet erre szeretnél.\\nMegjegyzés: az iDrive előbb a gomb saját képernyőjét nyitja meg, utána visszajön ez a menü.\\nBACK vagy MENU: mégse",  # Press the controller button you want for this.\nNote: iDr...
+        100046: "Mentve.\\nBACK: vissza a listához",                # Saved.\nBACK: back to the list
+        100047: "Hőmérsékletek a térkép helyett",                   # Temperatures instead of map
+        100048: "Hőmérséklet Fahrenheitben",                        # Temperatures in Fahrenheit
+        100049: "Médiakártya a navigáció előtt",                    # Media card before navigation
+        100054: "BMW G-széria",                                     # BMW G-series
     },
          "tr": { 100011: "Medya kartı stili", 100012: "Rota yokken medya kartı", 100013: "Minimal", 100014: "Kare kapak", 100009: "Gösterge paneli", 100010: "Müzik yokken gün ve saat", 57: "iDrive radyosunu Android Auto'da göster", 58: "Eglence sesi 48 kHz", 54: "iDrive'i Yeniden Baslat", 55: "iDrive'i yeniden baslatmak icin tekrar basin", 56: "iDrive yeniden baslatiliyor...", 53: "Eglence ses kaynagini devre disi birak", 52: "Navigasyon sesleri Muzige karistirilsin", 51: "Iki Parmak Hareketini Sessize Almaya Cevir", 49: "Gosterge panelinde sarki adi", 340: "Aracta kullanilabilir Wi-Fi yok: USB kullanin", 341: "WiFi Direct kullanilamiyor: SSID adini manuel ayarlayin", 339: "Bluetooth aygitti bekleniyor", 335: "Wi-Fi Direct uzerinde telefon bekleniyor", 336: "Bluetooth baglantisi yok: telefonu aractan silin, tekrar eslestirin", 337: "Telefon Wi-Fi'de degil: aractan silin, tekrar eslestirin", 338: "Arac telefonu reddetti: coding-requirements.md (GitHub)", 48: "Arac radiosunda sesli uyarilar (BT, beta)", 22: "iDrive uyarilarini goster", 21: "Navigasyonu gosterge/HUD'da goster", 47: "Gunluk kaydini devre disi birak (performans testi)", 45: "Surum", 46: "Her mesafede yonlendirmeleri goster", 20: "Surus modu degisikliklerini goster", 19: "MENU tusu iDrive'i acar", 2: "Android Auto: Baglaniyor...", 18: "Gunlukleri USB'ye kaydet", 10: "Android Auto'yu Baslat", 11: "Zorla Durdur", 12: "Yeniden Baslat", 1: "Android Auto",
           13: "Baglaniyor...", 14: "Android Auto'yu Ac", 15: "Otomatik baslat", 16: "Hakkinda", 23: "Ayarlar", 24: "USB uzerinden Android Auto", 25: "Telefon GPS'ini kullan", 26: "WiFi Direct Agini kullan (kendi sifresi)", 27: "Bluetooth yerine Yerel Ses kullan", 28: "Yerel Medya Kontrollerini Geri Yukle (beta)", 29: "PF Kurallarini Yukle", 30: "PF Kurallarini Kontrol Et", 31: "PF Kurallarini Kaldir", 32: "Kurallar yaziliyor...", 33: "Kurallar basariyla yazildi", 34: "Kurallar aktif", 35: "Kurallar kontrol ediliyor...", 36: "Kurallar mevcut", 37: "Kurallar mevcut, aktif degil", 38: "Kurallar mevcut degil", 39: "Kurallar kaldiriliyor...", 40: "Kurallar basariyla kaldirildi", 41: "Paket filtresi kapali, eskisi gibi", 42: "Tamamlandi, aktif degil - gunluge bakin", 43: "Basarisiz - gunluge bakin", 44: "CarPlay uyumlulugu", 320: "Android Auto", 321: "Telefona baglaniliyor...", 322: "Baglandi", 323: "Telefon bekleniyor", 324: "Android Auto: Wi-Fi Direct yok, USB kullanin", 325: "Android Auto: CarPlay agi yok, Wi-Fi Direct kullaniliyor", 326: "CarPlay Wi-Fi uzerinde telefon bekleniyor", 327: "CarPlay yok: WiFi Direct'i etkinlestirin", 328: "CarPlay veya WiFi Direct yok: USB kullanin", 329: "Wi-Fi uzerinden baglandi", 330: "USB uzerinden baglandi", 331: "Telefona baglaniliyor...", 332: "USB uzerinden telefon bekleniyor", 333: "Bekleniyor: CarPlay Wi-Fi", 334: "CarPlay yok: WiFi Direct'i etkinlestirin", 400: "HUD profilleri", 404: "Toyota Supra (J29)", 405: "F serisi (6WA)", 406: "6WB (henuz surucu yok)", 407: "HUD'da Kiril sokak isimleri",
