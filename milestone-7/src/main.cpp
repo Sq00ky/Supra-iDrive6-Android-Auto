@@ -185,7 +185,7 @@ static nbt::riclist::KombiMedia g_kombiMedia;
 static nbt::ricown::KombiListClient g_kombiList;   // our own now-playing list instance on the cluster (J29 default; NBT_KOMBI_LIST)
 static bool g_useProfileWheelPolicy = false;
 static nbt::riclist::WheelTurns g_wheelTurns;      // thumb-wheel row from the rotation, when no cluster list is seen (#299)   // the track title in the cluster's track list (Native Functionality Media Controls Restore)
-static nbt::fkombi::FKombiList g_fKombiList;   // EXPERIMENTAL #434: the AA track in the F-series cluster pop-up (MOST CA/00)
+static nbt::fkombi::FKombiList g_fKombiList;   // #434: the AA track in the F-series cluster pop-up (MOST CA/00)
 // Tracks whether Android Auto owns the car's audio source, from the ConnectionMaster table (MOST 0x03/C03) plus
 // nbt-aad's own route changes (car/source_tracker.hpp). The media connection is set from the browser config (not
 // hard-coded), so it is right with the Entertainment source on (0x1d0) or off (0xb8). Declared here so onSessionEnded
@@ -2428,7 +2428,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
                 sendMediaKey(nbt::AAK_MEDIA_NEXT, "cluster list: Next");
             return;
         }
-        if (g_fKombiList.handlesWheel()) {            // EXPERIMENTAL F-series pop-up: its cursor row decides
+        if (g_fKombiList.handlesWheel()) {            // F-series pop-up: its cursor row decides
             if (!g_wheelMediaKeys) {                  // the driver turned media keys off: no key, as on every other path
                 printf("[FKombiList] thumb-wheel press ignored: Native Functionality Media Controls Restore is off\n");
                 return;
@@ -3164,7 +3164,7 @@ int main(int argc, char* argv[]) {
         printf("[Main] NBT_CCS_DEBUG / NBT_CCS_ALL are replaced by NBT_MOST_LOG=1: turning that on.\n");
     if ((nbt::envFlag("NBT_MOST_LOG") == 1 || ccsLogCompat) && !g_mostTrace.attach(g_most))
         printf("[Main] NBT_MOST_LOG: could not attach to the MOST client.\n");
-    // EXPERIMENTAL (#434): the AA track in the F-series cluster's thumb-wheel pop-up, as MOST CA/00 Status from our own
+    // #434: the AA track in the F-series cluster's thumb-wheel pop-up, as MOST CA/00 Status from our own
     // address. NBT_F_KOMBI_LIST unset = automatic: it waits for the MOST registry to show a KOMBI on the ring with
     // iDrive's CA/00 (car/most_cluster.hpp, the same lookup the HUD arrows use), so a J29 or G30 (cluster on Ethernet)
     // never sends. Never with the J29 list on, and not in Bluetooth audio mode: there iDrive sends its own list.

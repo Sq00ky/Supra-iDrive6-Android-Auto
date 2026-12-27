@@ -243,7 +243,7 @@ bool FKombiList::start() {
         printf("[FKombiList] cannot start the worker\n");
         return false;
     }
-    printf("[FKombiList] started (EXPERIMENTAL, #434), mode %s: CA/00 Status to the KOMBI from our own MOST address, "
+    printf("[FKombiList] started, mode %s: CA/00 Status to the KOMBI from our own MOST address, "
            "pop-up %u ms, first list id %02x, id step %u, title units %u, paused for %u ms, title settle %u ms, stop between tracks %u ms\n",
            modeName(mode_), (unsigned)showMs_, nextId_, (unsigned)idStep_, titleUnits_, (unsigned)pausedMs_,
            (unsigned)titleSettleMs_, (unsigned)stoppedMs_);

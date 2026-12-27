@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
-// FKombiList: the Android Auto track in the F-series (6WA / 6WB) cluster's thumb-wheel pop-up, over MOST. EXPERIMENTAL,
-// issue #434. NBT_F_KOMBI_LIST: unset = automatic (on when the MOST registry shows a KOMBI on the ring and iDrive's
+// FKombiList: the Android Auto track in the F-series (6WA / 6WB) cluster's thumb-wheel pop-up, over MOST
+// (issue #434). NBT_F_KOMBI_LIST: unset = automatic (on when the MOST registry shows a KOMBI on the ring and iDrive's
 // CA/00, car/most_cluster.hpp), 1 = on whatever the registry says, 0 = off.
 //
 // What iDrive does (car captures 2026-12-07, F30 LCI / 6WA / NBTevo_Y24073J, tcpdump of veom0 TCP 5555):
@@ -13,8 +13,8 @@
 //     closes the pop-up.
 //   - With Android Auto as the audio source iDrive sends nothing on CA/00, which is why the cluster shows no title.
 //
-// This module copies the Bluetooth pop-up byte for byte, from nbt-aad's own MOST address. Whether the KOMBI draws a
-// list that does not come from the address registered for CA/00 is exactly what this build is meant to find out.
+// This module copies the Bluetooth pop-up byte for byte, from nbt-aad's own MOST address. The KOMBI draws it
+// although it does not come from the address registered for CA/00 (car-tested on 6WA and 6WB).
 //
 // The builders below are pure (host-tested in tests/test_f_kombi_list.cpp against the captured bytes); the worker in
 // f_kombi_list.cpp does the timing and the sending. Plain C++98 (GCC 4.4.2 on the car).
