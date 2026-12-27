@@ -62,6 +62,7 @@ SRC_test_vid_dpi           :=
 SRC_test_speller_input     :=
 SRC_test_favourite_hold    :=
 SRC_test_most_tuner        :=
+SRC_test_source_watch      :=
 SRC_test_radio_state       :=
 SRC_test_radio_text_log    :=
 SRC_test_radio_tile        :=
