@@ -34,6 +34,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -224,14 +225,25 @@ inline bool keepScriptLetter(uint32_t cp) {
     return true;
 }
 
+inline bool isPolishGermanLetter(uint32_t cp) {
+    static const uint16_t letters[] = {
+        0x0104, 0x0105, 0x0106, 0x0107, 0x0118, 0x0119,  // Ąą Ćć Ęę
+        0x0141, 0x0142, 0x0143, 0x0144, 0x00D3, 0x00F3,  // Łł Ńń Óó
+        0x015A, 0x015B, 0x0179, 0x017A, 0x017B, 0x017C,  // Śś Źź Żż
+        0x00C4, 0x00E4, 0x00D6, 0x00F6, 0x00DC, 0x00FC, 0x00DF, 0x1E9E,  // Ää Öö Üü ßẞ
+    };
+    const uint16_t* end = letters + sizeof(letters) / sizeof(letters[0]);
+    return std::find(letters, end, cp) != end;
+}
+
 // UTF-8 -> text setText() takes and the cluster's font can show. Letters, digits and spaces are kept; Latin-1 and
-// Latin Extended-A letters become their plain letters (German umlauts and sharp s the German way: ae, oe, ue, ss);
+// Latin Extended-A letters normally become their plain letters (ae, oe, ue, ss); callers can keep PL/DE letters;
 // fullwidth ASCII becomes ASCII; the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal
 // comma in a distance); letters of the scripts `scripts` lets through are kept as they are; anything else becomes a
 // space. Runs of spaces become one, the ends are trimmed, and the result is cut to maxChars code points.
 // Which characters a cluster's font has is its profile's business: a comma made the 6WA show nothing at all.
 inline std::string toClusterText(const std::string& utf8, const char* punct, size_t maxChars, bool commaToDot,
-                                 int scripts = kTextLatin) {
+                                 int scripts = kTextLatin, bool preservePolishGerman = false) {
     // U+00C0..U+017F, one entry per code point.
     static const char* const kLatin =
         "A|A|A|A|Ae|A|AE|C|E|E|E|E|I|I|I|I|D|N|O|O|O|O|Oe| |O|U|U|U|Ue|Y|Th|ss|"
@@ -259,11 +271,8 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
             raw.push_back('.');
         } else if (cp > ' ' && cp < 0x7F && punct && strchr(punct, (int)cp)) {
             raw.push_back((char)cp);
-        } else if (cp >= 0xC0 && cp <= 0x17F) {
-            const char* p = kLatin;
-            for (uint32_t n = cp - 0xC0; n; --n) p = strchr(p, '|') + 1;
-            while (*p && *p != '|') raw.push_back(*p++);
-        } else if ((scripts == kTextCyrillic && cp >= 0x0400 && cp <= 0x04FF) ||
+        } else if ((preservePolishGerman && isPolishGermanLetter(cp)) ||
+                   (scripts == kTextCyrillic && cp >= 0x0400 && cp <= 0x04FF) ||
                    (scripts == kTextAll && keepScriptLetter(cp))) {
             if (cp < 0x800) {                                          // kept as UTF-8, re-decoded to UTF-16BE in
                 raw.push_back((char)(0xC0 | (cp >> 6)));               // setText: 2 bytes (Cyrillic, Greek, ...)
@@ -272,6 +281,12 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
                 raw.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
             }
             raw.push_back((char)(0x80 | (cp & 0x3F)));
+        } else if (cp >= 0xC0 && cp <= 0x17F) {
+            const char* p = kLatin;
+            for (uint32_t n = cp - 0xC0; n; --n) p = strchr(p, '|') + 1;
+            while (*p && *p != '|') raw.push_back(*p++);
+        } else if (cp == 0x1E9E) {
+            raw += "SS";  // uppercase sharp S in a plain-text fallback
         } else {
             raw.push_back(' ');
         }

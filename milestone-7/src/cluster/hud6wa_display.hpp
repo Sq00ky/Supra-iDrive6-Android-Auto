@@ -71,7 +71,7 @@ struct HudTexts {
     std::string street, distance, unit;
 };
 HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p);               // scripts from hudTextScripts()
-HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p, int scripts);  // hudterm::TextScripts
+HudTexts hudTexts(const NavView& v, const hudterm::HudProfile& p, int scripts, bool preservePolishGerman = true);
 int hudTextScripts();   // kTextAll; kTextLatin (or kTextCyrillic) when the extended set is off (hud-ascii / NBT_HUD_UNICODE=0)
 const char* hudUnitText(int aa_unit);   // "m", "km", "mi", "ft", "yd"; "" when unknown
 
@@ -260,6 +260,7 @@ private:
     bool idle_;              // the idle text is what we show (no maneuver)
     double idle_t_;          // when its panel was last switched on
     int scripts_;            // hudterm::TextScripts for the street and idle texts; kTextLatin once the font refused one
+    bool ascii_fallback_;    // includes road accents once the cluster refused a non-ASCII street/idle text
     uint32_t refusals_seen_; // the terminal's text refusal count last looked at
 public:
     int textScripts() const { return scripts_; }   // tests
