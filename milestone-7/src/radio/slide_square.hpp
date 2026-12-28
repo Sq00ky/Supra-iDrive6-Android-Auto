@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #pragma once
-// Pads non-square DAB slideshow JPEGs to a square with their edge colours.
+// Pads non-square DAB slideshow JPEGs to a square with their edge colours: a landscape slide sits at the bottom (bar
+// only above it), a portrait one in the centre.
 #include <stddef.h>
 #include <stdint.h>
 #include <vector>

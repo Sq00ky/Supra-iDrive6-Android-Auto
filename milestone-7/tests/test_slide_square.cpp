@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
-// slide_square: pads non-square DAB slideshow JPEGs to a square with their edge colours.
+// slide_square: pads non-square DAB slideshow JPEGs to a square with their edge colours, landscape ones only at the top.
 #include "radio/slide_square.hpp"
 
 #include <assert.h>
@@ -163,18 +163,31 @@ static std::vector<uint8_t> makeGrayscaleJpeg(int w, int h, uint8_t top, uint8_t
     return out;
 }
 
-static void testPadsLandscape() {
+static void testPadsLandscapeAtTopOnly() {
     std::vector<uint8_t> px = makeRgb(320, 240, 20, 40, 200);
     fillRows(px, 320, 0, 2, 255, 255, 255);
-    fillRows(px, 320, 238, 240, 255, 183, 26);
+    fillRows(px, 320, 224, 240, 255, 183, 26);
     const std::vector<uint8_t> rgb = padAndDecode(encodeRgb95(px, 320, 240), 320, 240);
-    assert(nearColor(rgb, 320, 160, 10, 255, 255, 255));
-    assert(nearColor(rgb, 320, 160, 310, 255, 183, 26));
-    assert(nearColor(rgb, 320, 160, 160, 20, 40, 200));
-    assert(nearColor(rgb, 320, 160, 45, 20, 40, 200));
+    // Source row y lands on y + 80.
+    assert(nearColor(rgb, 320, 160, 0, 255, 255, 255));
+    assert(nearColor(rgb, 320, 160, 70, 255, 255, 255));
+    assert(nearColor(rgb, 320, 160, 100, 20, 40, 200));
+    assert(nearColor(rgb, 320, 160, 295, 20, 40, 200));
+    assert(nearColor(rgb, 320, 160, 312, 255, 183, 26));
+    assert(nearColor(rgb, 320, 160, 319, 255, 183, 26));
 }
 
-static void testPadsPortrait() {
+static void testTextReachesBottomEdge() {
+    std::vector<uint8_t> px = makeRgb(320, 240, 255, 183, 26);
+    for (int y = 224; y < 240; ++y)
+        for (int x = 32; x < 96; ++x) setPixel(px, 320, x, y, 0, 0, 0);
+    const std::vector<uint8_t> rgb = padAndDecode(encodeRgb95(px, 320, 240), 320, 240);
+    assert(nearColor(rgb, 320, 64, 306, 0, 0, 0));
+    assert(nearColor(rgb, 320, 64, 319, 0, 0, 0));
+    assert(nearColor(rgb, 320, 160, 319, 255, 183, 26));
+}
+
+static void testPadsPortraitOnBothSides() {
     std::vector<uint8_t> px = makeRgb(240, 320, 20, 40, 200);
     fillCols(px, 240, 320, 0, 2, 220, 20, 20);
     fillCols(px, 240, 320, 238, 240, 20, 200, 40);
@@ -190,12 +203,12 @@ static void testOddDifference() {
     fillRows(px, 320, 237, 239, 255, 183, 26);
     const std::vector<uint8_t> rgb = padAndDecode(encodeRgb95(px, 320, 239), 320, 239);
     assert(nearColor(rgb, 320, 160, 0, 255, 255, 255));
-    assert(nearColor(rgb, 320, 160, 319, 255, 183, 26));
-    // top = 40, bottom = 41: source rows 2..236 land on y = 42..276 (y = 41 is white, y = 277 is yellow).
-    assert(rgb[(41 * 320 + 160) * 3] > 180);
-    assert(rgb[(42 * 320 + 160) * 3] < 80);
-    assert(rgb[(276 * 320 + 160) * 3] < 80);
-    assert(rgb[(277 * 320 + 160) * 3] > 180);
+    // Bar of 81 rows: source rows 2..236 land on y = 83..317 (y = 82 is white, y = 318 is yellow).
+    assert(rgb[(82 * 320 + 160) * 3] > 180);
+    assert(rgb[(83 * 320 + 160) * 3] < 80);
+    assert(rgb[(317 * 320 + 160) * 3] < 80);
+    assert(rgb[(318 * 320 + 160) * 3] > 180);
+    assert(rgb[(319 * 320 + 160) * 3] > 180);
 }
 
 static void testTinyImage() {
@@ -225,7 +238,8 @@ static void testGrayscaleInput() {
     assert(decodeRgb(&s.jpeg[0], s.jpeg.size(), rgb, w, h));
     assert(w == 320 && h == 320);
     assert(nearColor(rgb, 320, 160, 10, 200, 200, 200));
-    assert(nearColor(rgb, 320, 160, 310, 40, 40, 40));
+    assert(nearColor(rgb, 320, 160, 300, 120, 120, 120));
+    assert(nearColor(rgb, 320, 160, 316, 40, 40, 40));
 }
 
 static void testSquareUnchanged() {
@@ -299,8 +313,9 @@ static void testDeterministic() {
 }
 
 int main() {
-    testPadsLandscape();
-    testPadsPortrait();
+    testPadsLandscapeAtTopOnly();
+    testTextReachesBottomEdge();
+    testPadsPortraitOnBothSides();
     testOddDifference();
     testTinyImage();
     testMedianIgnoresEdgeText();

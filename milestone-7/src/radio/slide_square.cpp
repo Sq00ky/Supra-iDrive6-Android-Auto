@@ -166,14 +166,11 @@ SquareSlide squareSlide(const uint8_t* jpeg, size_t len) {
         std::vector<uint8_t> canvas((size_t)side * (size_t)side * 3);
         if (w > h) {
             const int rows = h >= 2 ? 2 : 1;
-            uint8_t topColor[3], bottomColor[3];
+            const int top = side - h;
+            uint8_t topColor[3];
             edgeMedianRgb(img.px, w, 0, w, 0, rows, topColor);
-            edgeMedianRgb(img.px, w, 0, w, h - rows, h, bottomColor);
-            const int top = (side - h) / 2;
-            const int bottom = side - top - h;
             fillSpan(&canvas[0], top * side, topColor);
             memcpy(&canvas[(size_t)top * (size_t)side * 3], img.px, (size_t)w * (size_t)h * 3);
-            fillSpan(&canvas[(size_t)(top + h) * (size_t)side * 3], bottom * side, bottomColor);
         } else {
             const int cols = w >= 2 ? 2 : 1;
             uint8_t leftColor[3], rightColor[3];
