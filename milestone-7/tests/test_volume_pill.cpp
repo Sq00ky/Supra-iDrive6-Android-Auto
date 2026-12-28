@@ -118,6 +118,10 @@ static void testLocalizedLabels() {
     const PillLayout pl = pillLayoutFor(1280, 480, kDisplayPl);
     CHECK(pl.labels->word[kPillLabelEntertainment].w == 100);  // Rozrywka at 21 px
     CHECK(pl.labels->word[kPillLabelPhoneCall].w == 135);  // Rozmowa tel. at 21 px
+    // The words of a German iDrive's own volume bar.
+    const PillLayout en = pillLayoutFor(1280, 480, kDisplayEn), de = pillLayoutFor(1280, 480, kDisplayDe);
+    CHECK(de.labels->word[kPillLabelEntertainment].alpha == en.labels->word[kPillLabelEntertainment].alpha);
+    CHECK(de.labels->word[kPillLabelPhoneCall].w == 169);  // Telefongespräch at 21 px
 }
 
 static void testPaint() {

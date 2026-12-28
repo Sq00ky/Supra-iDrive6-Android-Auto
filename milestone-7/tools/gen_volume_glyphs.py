@@ -19,7 +19,7 @@ LABEL_SIZES = [int(LABEL_REF * s + 0.5) for s in SCALES]
 KEYS = ("entertainment", "navigation", "phonecall")  # PillLabel order
 WORDS = {
     "": ("Entertainment", "Navigation", "Phone call"),
-    "De": ("Unterhaltung", "Navigation", "Telefonat"),
+    "De": ("Entertainment", "Navigation", "Telefongespräch"),
     "Es": ("Multimedia", "Navegación", "Llamada"),
     "Fr": ("Multimédia", "Navigation", "Appel"),
     "It": ("Multimedia", "Navigazione", "Chiamata"),
