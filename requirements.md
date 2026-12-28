@@ -46,6 +46,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_Y23236I|BMW 5 Series|G30|2017|
 |NBTevo_Y24073J|BMW 5 Series|G31|2017|
 |NBTevo_Y24073J|BMW 5 Series|G31|2018|
+|NBTevo_P183621|BMW 6 Series|G32|2018|
 |NBTevo_Y22292I|BMW X1|F48|2019|
 |NBTevo_Y24073J|BMW X3|F25|2017|
 |NBTevo_R19144I|BMW X3|G01|2018|
