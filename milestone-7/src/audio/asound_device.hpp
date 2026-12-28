@@ -46,6 +46,16 @@ public:
     // NULL / empty = the shim (default); else the A2I input to write to (Entertainment source). Before load().
     void setA2iEndpoint(const char* ep) { a2i_ep_ = (ep && *ep) ? ep : NULL; }
     const char* a2iEndpoint() const { return a2i_ep_; }
+    // The rate to open the A2I input at (BrowserConfig::ent_rate, 44100 by default). 48000 that does not open is
+    // retried at 44100 for the rest of the run. Before open().
+    void setA2iRate(uint32_t rate) { a2i_rate_ = rate; }
+    // Once per A2I open, after 30 s of AA media playing (call it every few seconds; playing = AA media played
+    // throughout since the last call): true when the input takes samples more than 0.5 % off the rate it was opened
+    // at, *fps = the measured frames/s. An input that accepts 48000 but plays at 44100 would sound low and run the
+    // media queue full. False otherwise, and with no A2I input.
+    bool a2iPaceOff(uint64_t now_ms, bool playing, double* fps);
+    // The A2I input is open (Entertainment source), not the shim.
+    bool usesA2i() const { return a2i_ != NULL; }
     // The A2I input did not open and open() fell back to the shim (the caller moves the route back to 0xb8).
     bool fellBackToShim() const { return a2i_fallback_; }
     bool load();     // dlopen the shim and look up its entry points (already loaded: true)
@@ -84,6 +94,7 @@ private:
 
     bool openWith(int frag, int frags);
     bool openA2i();
+    bool openA2iAt(uint32_t rate);
 
     const char* shim_path_;
     uint32_t want_rate_;
@@ -93,6 +104,12 @@ private:
     const char* a2i_ep_;         // Entertainment source: the A2I input (NULL = the shim)
     A2IPlaybackStream* a2i_;     // open A2I stream (Entertainment source)
     bool a2i_fallback_;          // the A2I input failed to open: the shim is used for the rest of the run
+    uint32_t a2i_rate_;          // the rate the A2I input is opened at (44100; 48000 from the settings)
+    uint32_t pace_writes_;       // a2iPaceOff: A2I buffers written at the previous call
+    uint64_t pace_ms_;
+    uint32_t pace_sum_writes_;   // buffers written over the intervals that count (media playing throughout)
+    uint64_t pace_sum_ms_;       // and their length
+    bool pace_seen_, pace_done_;
 
     // libasound shim (dlopen'ed, function pointers held as void* to keep the asound types out of this header)
     void* lib_;

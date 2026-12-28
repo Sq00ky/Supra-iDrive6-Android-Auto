@@ -179,6 +179,7 @@ inline bool viewFromMessages(const NavMessages& m, NavView& v) {
         PbField field;
         while (steps.next(field)) {
             if (field.num != 1 || field.wire != 2) continue;
+            if (proto::pbLooksLikeText(field.data, field.len)) continue;   // a string, not a step message
             const PbSpan item(field.data, field.len);
             if (!step.present) { step = item; continue; }
             const PbSpan following = pbMsg(item, 1);

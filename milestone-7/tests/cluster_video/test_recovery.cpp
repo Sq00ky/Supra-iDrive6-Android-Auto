@@ -5,6 +5,15 @@
 #include <stdio.h>
 using namespace aa_cluster;
 int main() {
+    ConnectThrottle retry;
+    assert(retry.allow(0x83000000u));
+    assert(!retry.allow(0x83000000u + 999));
+    assert(retry.allow(0x83000000u + 1000));
+    assert(retry.allow(0xfffffe00u));
+    assert(!retry.allow(487u));
+    assert(retry.allow(488u));
+    assert(retry.allow(0x90000000u)); // long session, followed by disconnect
+
     Recovery recovery;
     uint32_t now = 0xfffff000u;
     const unsigned delays[] = {1000, 2000, 4000, 8000, 16000, 30000, 30000};

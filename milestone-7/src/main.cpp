@@ -116,10 +116,12 @@
 #include "car/input_activity.hpp"
 #include "car/gps.hpp"
 #include "car/vehicle.hpp"
+#include "car/engine_temps_observer.hpp"
 #include "radio/radio_tap.hpp"
 #include "radio/radio_tile_config.hpp"
 #include "most/client.hpp"
 #include "most/trace.hpp"
+#include "async_log.hpp"
 #include "crash_handler.hpp"
 #include "a2i_client.h"
 #include "audio/media_state.hpp"
@@ -161,6 +163,9 @@
 #include <sys/sockio.h>
 #endif
 #include <net/if.h>
+#include "settings_report.hpp"   // [Settings] lines at start (host-tested)
+#include <dirent.h>
+#include <algorithm>
 
 static volatile sig_atomic_t g_running = 1;
 // Seconds since boot for the lifecycle log lines (the daemon log had no timestamps, so a bootloop/slow-quit log could
@@ -184,6 +189,16 @@ static nbt::car::VolumeInput g_carVolume;    // the car's master volume for the 
 static nbt::car::InputActivity g_carInput;   // any car control the driver touched: a consumer of g_most
 static nbt::car::CarGps g_gps;               // the car's GPS fix: a consumer of g_most
 static nbt::car::CarVehicle g_vehicle;       // the car's wheel speed, gear and parking brake: a consumer of g_most
+// The temperatures page on the cluster (car/engine_temps_observer.hpp): reads oil, coolant and outside temperature while
+// its box is ticked and hands them to the cluster map player (cluster/video/bridge.cpp) every 2 s.
+static nbt::car::EngineTempsObserver g_engineTemps;
+static void onEngineTemps(const nbt::car::EngineTemps& t, bool /*fahrenheit*/, bool /*on*/, void* /*user*/) {
+#ifdef NBT_CLUSTER_VIDEO
+    idriver_cluster_card_temps(t.oil, t.coolant, t.outside);
+#else
+    (void)t;
+#endif
+}
 static nbt::RadioTap g_radioTap;             // the iDrive radio in the media tile: a consumer of g_most
 static nbt::most::Trace g_mostTrace;         // NBT_MOST_LOG=1: logs what g_most sees
 static nbt::car::FavouritePreview g_favouritePreview;
@@ -531,7 +546,7 @@ static void* ctlThread(void*) {
         }
         else if (!strncmp(buf, "quit", 4)) { printf("[Ctl] [%9.3f] 'quit' received.\n", upSec()); g_running = 0; }
         else if (!strncmp(buf, "hide", 4)) {
-            // rhmiapp-101+ says why ("hide key", "hide popup <ctx>", "hide car <ctx>", "hide settings"); older apps
+            // rhmiapp-101+ says why ("hide key", "hide popup <ctx>", "hide car <ctx>", "hide settings", "hide favourite"); older apps
             // send a bare "hide". The old log line blamed a hard key for every one of them (car 2026-11-28).
             const char* why = buf + 4;
             while (*why == ' ') ++why;
@@ -543,6 +558,8 @@ static void* ctlThread(void*) {
                 printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n");
             else if (!strncmp(why, "settings", 8))
                 printf("[Ctl] 'hide' from the iDrive app: the driver opened iDrive Settings.\n");
+            else if (!strncmp(why, "favourite", 9))
+                printf("[Ctl] 'hide' from the iDrive app: a favourite key took iDrive to its screen.\n");
             else
                 printf("[Ctl] 'hide' from the iDrive app (no reason given: older app).\n");
             g_hideReq = 1;
@@ -552,34 +569,45 @@ static void* ctlThread(void*) {
     return NULL;
 }
 
+// Single instance, in two steps around the log start. ctlClaim() runs before startLog(), so a second start from the
+// iDrive menu forwards its request and exits without ever opening the running daemon's RAM log (two processes
+// appending to and rotating one log). It prints nothing: its result is said by ctlStart(), in the log.
 // Returns false when another instance is running (request forwarded, caller exits).
-static bool ctlClaimOrForward() {
-    if (nbt::envFlag("NBT_CTL") == 0) { printf("[Ctl] NBT_CTL=0: single-instance control port off.\n"); return true; }
+static const char* g_ctlNote = NULL;   // why there is no control port (said by ctlStart)
+static int g_ctlErr = 0;
+static bool ctlClaim() {
+    if (nbt::envFlag("NBT_CTL") == 0) { g_ctlNote = "NBT_CTL=0: single-instance control port off"; return true; }
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_port = htons(ctlPort());
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) { printf("[Ctl] socket failed (errno %d): continuing without control port.\n", errno); return true; }
-    if (bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
-        g_ctlFd = fd;
-        pthread_t t;
-        if (pthread_create(&t, NULL, &ctlThread, NULL) == 0) pthread_detach(t);
-        printf("[Ctl] control port 127.0.0.1:%u (single instance).\n", (unsigned)ctlPort());
-        return true;
-    }
+    if (fd < 0) { g_ctlErr = errno; g_ctlNote = "socket failed"; return true; }
+    if (bind(fd, (struct sockaddr*)&a, sizeof(a)) == 0) { g_ctlFd = fd; return true; }
     int e = errno;
     if (e == EADDRINUSE) {
         const char* req = "show";
         sendto(fd, req, strlen(req), 0, (struct sockaddr*)&a, sizeof(a));
         close(fd);
-        printf("[Ctl] nbt-aad is already running: asked it to come to the front. Exiting.\n");
         return false;
     }
     close(fd);
-    printf("[Ctl] bind failed (errno %d): continuing without control port.\n", e);
+    g_ctlErr = e;
+    g_ctlNote = "bind failed";
     return true;
+}
+
+// After the banner: serve the port ctlClaim() bound, or say why there is none.
+static void ctlStart() {
+    if (g_ctlFd < 0) {
+        if (g_ctlErr) printf("[Ctl] %s (errno %d): continuing without control port.\n", g_ctlNote, g_ctlErr);
+        else if (g_ctlNote) printf("[Ctl] %s.\n", g_ctlNote);
+        return;
+    }
+    pthread_t t;
+    if (pthread_create(&t, NULL, &ctlThread, NULL) == 0) pthread_detach(t);
+    printf("[Ctl] control port 127.0.0.1:%u (single instance).\n", (unsigned)ctlPort());
 }
 
 
@@ -741,13 +769,15 @@ static void writeStatus(const char* state) {
         int wifi = nbt::kHintWifiOk;
         if (direct && s_statusFacts.wfd == 1 && g_wfdMissing == nbt::WFD_MISSING_SSID) wifi = nbt::kHintWifiNoSsid;
         else if (g_apCfgState == 0 || (direct && s_statusFacts.wfd == 0)) wifi = nbt::kHintWifiNone;
-        hint = nbt::statusHint(nbt::btRefusedRun(), monoSecs(), g_noJoinAt, g_btIdleSince, nbt::btPhoneConnState(), wifi);
+        hint = nbt::statusHint(nbt::btRefusedRun(), monoSecs(), g_noJoinAt, g_btIdleSince, nbt::btPhoneConnState(), wifi,
+                               nbt::btA2dpState());
     } else if (!strcmp(tok, "connecting"))
         hint = nbt::connectingHint(monoSecs(), g_noJoinAt);
     static const char* s_lastHint = "-";
     if (strcmp(hint, s_lastHint)) {
         printf("[Status] iDrive hint: %s (%s)\n", hint,
                !strcmp(hint, "coding") ? "the car keeps refusing the phone's Android Auto link: coding-requirements.md"
+               : !strcmp(hint, "btaudio") ? "the car keeps refusing the phone's Android Auto link while the phone has no Bluetooth audio link to it: turn on Bluetooth audio for the phone in iDrive (Audio), or delete and re-pair with Audio ticked"
                : !strcmp(hint, "nojoin") ? "the phone took the Wi-Fi details but never joined: forget the phone in the car, pair again"
                : !strcmp(hint, "bt") ? "phone on Bluetooth but no Android Auto link: forget the phone in the car, pair again"
                : !strcmp(hint, "nowifi") ? "no usable Wi-Fi network in the car (no CarPlay hotspot, no Wi-Fi Direct): use USB"
@@ -1629,23 +1659,41 @@ static void finishStartupStop(nbt::VideoManager* video = NULL) {
     unlink(kUiStateFile);
     unlink(nbt::dataFile(kBootGuardName).c_str());
     printf("[Main] Startup cancelled; startup resources released, daemon stopped.\n");
+    nbt::alog::stop(1500);   // RAM log written, USB copy fsync'd
     fflush(stdout);
     _exit(0);   // the detached control thread must not race static destructors
 }
 
 // ---- Car microphone -> phone (Assistant / voice search), AA channel 14 (audio/mic_uplink.hpp) -------------------
+// Uplink conditioning (issue #386): the factory Siri-tuned uplink arrives 5-10 dB quieter than a phone mic and the
+// Assistant then misses normal-volume speech. MicGain (audio/mic_gain.hpp) lifts it before it reaches the AA frames.
+static nbt::MicGain g_micGain;
+static int16_t g_micChunk[4096];   // 8192 bytes, the per-chunk limit postMicData accepts
+
 static void onMicRequest(bool open, void* user) {
     (void)user;
     pushSlot(g_micQ, &g_micN, open ? 1 : 2);
+    // Act on it in the next loop iteration, not up to 250 ms later: everything at the head of the uplink (matrix
+    // scenario, capture start) delays the first word the Assistant can hear.
+    g_mainWake = 1;
 }
 
-// Echo-cancelled mic chunk (capture thread): to the AA mic channel, then the level meter / dump while the phone has
-// the mic open.
+// Echo-cancelled mic chunk (capture thread): gain + limiter -> AA mic channel, then the level meter / dump while the
+// phone has the mic open.
 static void onMicData(const uint8_t* pcm_data, size_t size, void* user_data) {
     (void)user_data;
-    g_session.postMicData(pcm_data, size);   // echo-cancelled chunk -> AA mic channel (dropped unless open)
-    if (!g_session.micOpen()) return;         // capture keeps running between Assistant requests: meter/dump only while open
-    nbt::micLevelMeter(pcm_data, size);
+    // The capture keeps running between Assistant requests; the phone only hears what it asked for.
+    if (!g_session.micOpen()) return;
+    size_t n = size / 2;
+    const size_t cap = sizeof(g_micChunk) / sizeof(g_micChunk[0]);
+    if (n > cap) n = cap;
+    if (n == 0) return;
+    memcpy(g_micChunk, pcm_data, n * 2);
+    nbt::MicChunkStats st;
+    g_micGain.process(g_micChunk, n, &st);
+    const uint8_t* out = reinterpret_cast<const uint8_t*>(g_micChunk);
+    g_session.postMicData(out, n * 2);
+    nbt::micLevelMeter(st, out, n * 2);
 }
 
 static void onVideoFrame(uint32_t frame_index, std::vector<uint8_t>& frame_data, size_t data_offset,
@@ -2406,7 +2454,12 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         if (menuOpensIdrive()) {
             if (ev.down) {
                 printf("[Knob] MENU: iDrive menu (menu-idrive on): minimizing Android Auto\n");
+                // iDrive is already on its main menu: tell the iDrive app (overlay 0) on this tick, not the next one,
+                // or its status poll puts iDrive back on the blank state for a second. An earlier key's overlay 3
+                // must not outlive this MENU either.
+                g_keyToPhoneMs = 0;
                 g_hideReq = 1;
+                g_mainWake = 1;
             }
             return;                               // never reaches the phone in this mode
         }
@@ -2448,107 +2501,77 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     }
 }
 
-#define NBT_AAD_BUILD "v1.9.132"
+#define NBT_AAD_BUILD "v1.9.134"
 
 // Marker the RHMI app scans for (scanFileFor) to show the daemon version without spawning it:
 // keep the prefix exact.
 extern "C" __attribute__((used)) const char kNbtAadVersionTag[] = "NBT-AAD-VERSION=" NBT_AAD_BUILD;
-// ---- log destination ------------------------------------------------------------------------------------------
-// Default: no USB file; stdout (which the iDrive app sends to /dev/null) goes to the RAM log /dev/shmem/nbt-aad.log
-// (5 MB cap, see stdoutToRamOrNull); from a shell it stays on the terminal / the user's redirect. NBT_LOG_FILE=<path> forces a file. The iDrive app's "Save logs to USB" checkbox (flag
-// usblog in the data dir, usb_log.hpp) makes us append to <stick>/nbt-aad.log on the first writable /mnt/umass* stick;
-// checked at start and every 5 s, so a stick plugged in later is picked up and a removed one is let go.
-static bool g_logForced = false;
-static char g_usbLogPath[192] = "";
-
-static bool logPersistent() { return g_logForced || g_usbLogPath[0] != 0; }
-
-// RAM log (v1.8.67, usb_log.hpp ramlog): with no USB / NBT_LOG_FILE log, stdout goes to /dev/shmem/nbt-aad.log
-// (fresh per run, 5 MB cap; NBT_RAM_LOG=0 = off). Only replaces /dev/null: a shell run on a terminal or redirected to
-// a file of the user's choosing keeps its stdout.
-static bool g_ramLog = false;      // stdout is the RAM log now
-static bool g_ramUsed = false;     // the RAM log was opened this run (later opens append)
-static bool g_ramFull = false;     // cap reached: no more RAM logging this run
-
+// ---- log (async_log.hpp) ----------------------------------------------------------------------------------------
+// printf & co. go into a queue (log_wrap.cpp); a writer thread appends them to the RAM log /dev/shmem/nbt-aad.log
+// (kept across restarts; 5 MB, then nbt-aad.old.log: at most two files) and a copier thread appends the lines added since its
+// last copy to the USB stick ("Save logs to USB" checkbox, usb_log.hpp) or to NBT_LOG_FILE every 2 s, fsync every 2 s. No
+// worker thread waits on the stick or the RAM disk; a full queue drops lines and says so. Started by the iDrive app or the plugin (stdout /dev/null,
+// the plugin's nbt-aad-stdout.log, or the RAM log itself from an older plugin), fds 1 and 2 become the RAM log; from
+// a shell the terminal / the user's redirect also gets every line.
 static bool g_noLog = false;   // "Disable logging (performance test)": every sink off, stdout to /dev/null
-static bool ramLogWanted() { return !g_noLog && nbt::envFlag("NBT_RAM_LOG") != 0 && !g_ramFull; }
-
-static bool stdoutIsNull() {
-    struct stat a, b;
-    if (fstat(1, &a) != 0 || stat("/dev/null", &b) != 0) return false;
-    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
-}
 
 static void stdoutToNull() {
     fflush(stdout);
-    g_ramLog = false;
     if (!freopen("/dev/null", "a", stdout)) return;
     setvbuf(stdout, NULL, _IOLBF, 0);
     dup2(fileno(stdout), 2);
 }
 
-// /dev/null -> RAM log when wanted; otherwise /dev/null.
-static void stdoutToRamOrNull() {
-    if (!ramLogWanted()) { stdoutToNull(); return; }
-    fflush(stdout);
-    if (!freopen(nbt::ramlog::kDaemonPath, g_ramUsed ? "a" : "w", stdout)) { stdoutToNull(); return; }
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    dup2(fileno(stdout), 2);
-    g_ramLog = true;
-    if (g_ramUsed) printf("[Log] back on the RAM log %s\n", nbt::ramlog::kDaemonPath);
-    g_ramUsed = true;
+static bool fdIsFile(int fd, const char* path) {
+    struct stat a, b;
+    if (fstat(fd, &a) != 0 || stat(path, &b) != 0) return false;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
 
-// Main loop, every tick: stop the RAM log before it can reach 5 MB.
-static void checkRamLogCap() {
-    if (!g_ramLog) return;
+static bool usbLogOn() { return !g_noLog && nbt::usblog::enabled(); }
+
+// Logged when the USB log closes because the setting read as off: an untick removes the flag file from a data dir that
+// is still there; a data dir that no longer answers points to the head unit shutting down. (Several USB logs end with
+// the setting reading off mid-drive and no shutdown lines.)
+static void usbOffDetail(char* out, size_t n) {
+    const nbt::FilePath flag = nbt::dataFile(nbt::usblog::kFlagName);
+    const int fe = access(flag.c_str(), F_OK) == 0 ? 0 : errno;
     struct stat st;
-    if (fstat(fileno(stdout), &st) != 0 || !nbt::ramlog::daemonMustStop((long)st.st_size)) return;
-    fputs(nbt::ramlog::kFullLine, stdout);
-    g_ramFull = true;
-    stdoutToNull();
+    const int de = stat(nbt::dataDir(), &st) == 0 ? 0 : errno;
+    if (de) snprintf(out, n, "data dir %s not reachable: %s - head unit shutting down?", nbt::dataDir(), strerror(de));
+    else snprintf(out, n, "%s: %s, data dir still there - unticked", flag.c_str(), fe ? strerror(fe) : "present again");
+}
+
+static void startLog() {
+    if (g_noLog) return;
+    nbt::alog::Config c;
+    c.ram_path = nbt::ramlog::kDaemonPath;
+    c.ram_max = nbt::ramlog::kMaxBytes;
+    c.ram_enabled = nbt::envFlag("NBT_RAM_LOG") != 0;   // unset stays on
+    const char* lf = getenv("NBT_LOG_FILE");
+    if (lf && *lf) c.forced_path = lf;
+    c.usb_enabled = &usbLogOn;
+    c.usb_off_detail = &usbOffDetail;
+    c.usb_keep = nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP"));
+    const bool stdoutFile = fdIsFile(1, nbt::ramlog::kDaemonStdoutPath);
+    if (stdoutFile || fdIsFile(1, "/dev/null") || fdIsFile(1, nbt::ramlog::kDaemonPath)) {
+        if (stdoutFile) printf("[Log] start-up output ends here; the log continues in %s\n", nbt::ramlog::kDaemonPath);
+        c.dup_stdio = true;
+    } else {
+        c.console_fd = dup(1);
+    }
+    fflush(stdout);
+    if (!nbt::alog::start(c)) {
+        printf("[Log] cannot open the RAM log %s (%s): logging to stdout as before\n", c.ram_path, strerror(errno));
+        return;
+    }
+    nbt::g_crash_log = &nbt::alog::crashDrain;
 }
 
 static void printHuVersion() {
     char v[96];
     nbt::huVersion(v, sizeof(v));
     printf("  HU software / nav version: %s\n", v);
-}
-
-static void serviceUsbLog(bool atStart) {
-    if (g_logForced) return;
-    const bool on = !g_noLog && nbt::usblog::enabled();
-    if (g_usbLogPath[0]) {
-        char dir[192];
-        snprintf(dir, sizeof(dir), "%s", g_usbLogPath);
-        char* slash = strrchr(dir, '/');
-        if (slash) *slash = 0;
-        if (on && nbt::usblog::isWritableDir(dir)) return;
-        printf("[Log] %s: USB log closed\n", on ? "USB stick gone" : "Save logs to USB turned off");
-        g_usbLogPath[0] = 0;
-        stdoutToRamOrNull();
-        return;
-    }
-    char stick[128];
-    if (!on || !nbt::usblog::findStick(stick, sizeof(stick))) return;
-    char path[192];
-    nbt::usblog::logPath(path, sizeof(path), stick, nbt::usblog::kDaemonName, nbt::usblog::kMaxBytes,
-                         nbt::usblog::keepCount(getenv("NBT_USB_LOG_KEEP")));
-    if (isatty(1)) printf("[Log] Save logs to USB is on: logging to %s\n", path);
-    fflush(stdout);
-    if (g_ramLog) printf("[Log] USB stick found: logging to %s (the RAM log %s stops here)\n", path, nbt::ramlog::kDaemonPath);
-    fflush(stdout);
-    if (!freopen(path, "a", stdout)) { stdoutToRamOrNull(); return; }
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    dup2(fileno(stdout), 2);
-    g_ramLog = false;
-    snprintf(g_usbLogPath, sizeof(g_usbLogPath), "%s", path);
-    printf("---- nbt-aad log appended to %s (Save logs to USB, fsync every 2 s) ----\n", path);
-    if (!atStart) {
-        printf("  Build: " NBT_AAD_BUILD " (%s %s): USB stick found while running, earlier lines were not saved%s\n",
-               __DATE__, __TIME__, g_ramUsed ? " here (see the RAM log)" : "");
-        printHuVersion();
-    }
 }
 
 // ---- PF rules by default --------------------------------------------------------------------------------------------
@@ -2609,6 +2632,55 @@ static bool pfAutoInstall() {
     return false;
 }
 
+extern char** environ;
+
+// [Settings] lines right under the banner: what this run was configured with, so a log attached to an issue says it by
+// itself (settings_report.hpp). The NBT_ variables (nbt-aad.env, plus anything the starter set; passwords masked, VIN
+// shortened), then every file in the settings dir (an empty file = a ticked box, a short one = a menu choice), then the
+// hand-made flag files in the app dir. Read before main() sets anything of its own.
+static void logSettingsDir(const char* dir, const char* what, bool flagsOnly) {
+    DIR* d = opendir(dir);
+    if (!d) { printf("[Settings] %s (%s): not there\n", what, dir); return; }
+    std::vector<std::string> items;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL) {
+        if (nbt::report::skipFile(e->d_name)) continue;
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (flagsOnly && st.st_size != 0) continue;
+        char buf[nbt::report::kShowMax + 1];
+        size_t got = 0;
+        if (st.st_size > 0 && st.st_size <= nbt::report::kShowMax) {
+            FILE* f = fopen(path, "r");
+            if (f) { got = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); }
+        }
+        buf[got] = 0;
+        items.push_back(nbt::report::fileEntry(e->d_name, buf, got, (size_t)st.st_size));
+    }
+    closedir(d);
+    std::sort(items.begin(), items.end());
+    printf("[Settings] %s (%s): %u%s\n", what, dir, (unsigned)items.size(), items.empty() ? " - nothing set" : "");
+    for (size_t i = 0; i < items.size(); ++i) printf("[Settings]   %s\n", items[i].c_str());
+}
+static void logSettingsAtStart() {
+    std::vector<std::string> vars;
+    for (char** e = environ; e && *e; ++e)
+        if (!strncmp(*e, "NBT_", 4)) vars.push_back(*e);
+    std::sort(vars.begin(), vars.end());
+    printf("[Settings] NBT_ variables (%s and the starter): %u%s\n", nbt::confFile(nbt::kDaemonEnvName).c_str(),
+           (unsigned)vars.size(), vars.empty() ? " - all defaults" : "");
+    for (size_t i = 0; i < vars.size(); ++i) {
+        const size_t eq = vars[i].find('=');
+        const std::string name = vars[i].substr(0, eq);
+        const std::string value = eq == std::string::npos ? std::string() : vars[i].substr(eq + 1);
+        printf("[Settings]   %s=%s\n", name.c_str(), nbt::report::envValue(name.c_str(), value.c_str()).c_str());
+    }
+    logSettingsDir(nbt::dataDir(), "iDrive menu choices", false);
+    if (strcmp(nbt::appDir(), nbt::dataDir()) != 0) logSettingsDir(nbt::appDir(), "flag files made by hand", true);
+}
+
 int main(int argc, char* argv[]) {
     // Hand install or NBTApps package (nbt_paths.hpp): from where we were started, before anything reads a setting.
     nbt::initPaths(argc > 0 ? argv[0] : NULL);
@@ -2663,14 +2735,12 @@ int main(int argc, char* argv[]) {
         nbt::printNbtAadLicense();
         return 0;
     }
-    // NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-live.log: log straight to that file (fsync'd every 2 s by the main
-    // loop). Otherwise the "Save logs to USB" checkbox decides (serviceUsbLog).
-    const char* log_file = getenv("NBT_LOG_FILE");
-    if (log_file && *log_file) g_logForced = (freopen(log_file, "a", stdout) != NULL);
-    else serviceUsbLog(true);
-    if (!logPersistent() && stdoutIsNull()) stdoutToRamOrNull();   // started by the iDrive app with no USB log
-    nbt::installProcessGuards();   // first: line-buffered log, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)
-    if (g_logForced) printf("---- nbt-aad log appended to %s (fsync every 2 s) ----\n", log_file);
+    nbt::installProcessGuards();   // first: line-buffered stdout, SIGPIPE ignored, fatal-signal report (setvbuf must precede any output)
+    if (!ctlClaim()) {   // a daemon is already running (second start from the iDrive menu): its log is left alone
+        printf("[Ctl] nbt-aad is already running: asked it to come to the front. Exiting.\n");
+        return 0;
+    }
+    startLog();                    // NBT_LOG_FILE=<path> copies the log there instead of to a USB stick
     printf("====================================================\n");
     printf("  NBT-AAD: Native Wireless Android Auto Daemon      \n");
     printf("  Platform: BMW NBT Evo ID6 / Toyota GR Supra (J29) \n");
@@ -2679,13 +2749,19 @@ int main(int argc, char* argv[]) {
     printHuVersion();
     printf("  Files: %s (app %s, settings %s, nbt-aad.env %s)\n", nbt::installName(), nbt::appDir(), nbt::dataDir(),
            nbt::confDir());
-    if (g_ramLog) printf("  Log: RAM %s (fresh per run, 5 MB cap; NBT_RAM_LOG=0 = off)\n", nbt::ramlog::kDaemonPath);
+    if (nbt::alog::active())
+        printf("  Log: RAM %s%s, copied to %s every 2 s\n", nbt::ramlog::kDaemonPath,
+               nbt::envFlag("NBT_RAM_LOG") != 0 ? " (5 MB, then .old.log; restarts append)"
+                                                : " off (NBT_RAM_LOG=0: only while a USB / file copy is open)",
+               getenv("NBT_LOG_FILE") && *getenv("NBT_LOG_FILE") ? getenv("NBT_LOG_FILE")
+                                                                  : "USB with Save logs to USB ticked");
     nbt::printNbtAadBannerNotice();
     printf("[Favourites] native key previews, colour settings and release refresh enabled\n");
     printf("====================================================\n");
     printf("----------------------------------------------------\n");
+    logSettingsAtStart();
 
-    if (!ctlClaimOrForward()) return 0;   // a daemon is already running (second start from the iDrive menu)
+    ctlStart();
 
     signal(SIGINT,  signalHandler);
     signal(SIGTERM, signalHandler);
@@ -2731,8 +2807,10 @@ int main(int argc, char* argv[]) {
         const bool on = nbt::applyKombiListDefault(car.make == nbt::MAKE_TOYOTA, prof, &fromEnv);
         printf("[KombiList] now playing list on the cluster: %s (%s)\n", on ? "on" : "off",
                fromEnv ? "NBT_KOMBI_LIST in nbt-aad.env"
-                       : on ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
-                            : "default off unless the car is a J29 Supra: NBT_KOMBI_LIST=1 turns it on");
+               : on ? (strcmp(prof, "g30") ? "default on a J29: NBT_KOMBI_LIST=0 turns it off"
+                                           : "default with the HUD profile BMW G-series: NBT_KOMBI_LIST=0 turns it off")
+                    : "default off unless the car is a J29 Supra or the HUD profile is BMW G-series: NBT_KOMBI_LIST=1 "
+                      "turns it on");
     }
     g_carplayIni = car.iniPath;                 // "" = no carplay.ini: the status line says so
     printf("[Car] vehicle %s (%s; Manufacturer=%s, logo %s), screen %dx%d (%s), carplay.ini %s%s%s%s\n",
@@ -2875,6 +2953,7 @@ int main(int argc, char* argv[]) {
 
     if (!tcp_server.start()) {
         printf("[Main] Fatal: Failed to start TCP server on port %u\n", (unsigned)g_aaPort);
+        nbt::alog::stop(1000);
         return 1;
     }
     g_tcp = &tcp_server;
@@ -3018,6 +3097,7 @@ int main(int argc, char* argv[]) {
     else printf("[Main] car parking brake -> Android Auto off (NBT_CAR_PARKING_BRAKE=0).\n");
     if (!g_most.requireConsumer("vehicle sensors", g_vehicle.attach(g_most, vehicle)))
         printf("[Main] car speed, gear and parking brake failed to start.\n");
+    g_engineTemps.start(&onEngineTemps, NULL);   // idle (no MOST client) until the temperatures page is ticked
     if (nbt::radioTileEnabled()) {
         printf("[RadioTile] on (Settings checkbox or NBT_RADIO_TILE=1): the iDrive radio in the Android Auto media tile, "
                "channel 18\n");
@@ -3103,6 +3183,16 @@ int main(int argc, char* argv[]) {
     unsigned log_sync_ticks = 0;
     printf("[Mic] car microphone for the Assistant: %s%s%s\n", mic_on ? "on" : "off (NBT_MIC=0 or ",
            mic_on ? "" : nbt::appFile(nbt::kMicDisableName).c_str(), mic_on ? "" : ")");
+    g_micGain.configure(nbt::micGainConfigFromEnv());
+    {
+        char gain_summary[160];
+        printf("[Mic] uplink gain: %s\n", nbt::micGainSummary(gain_summary, sizeof(gain_summary), g_micGain.config()));
+    }
+    // A re-open within this window skips the AudioMatrix ramp (~200-300 ms of digital zeros at the head of the
+    // uplink, seen in the car log): Gemini opens and closes the mic for every turn of a conversation.
+    const uint32_t mic_grace_ms = (uint32_t)nbt::envRange("NBT_MIC_SCENARIO_GRACE_MS", 2000, 0, 10000);
+    bool mic_off_pending = false;
+    uint32_t mic_off_ms = 0;
     g_audioBackend->setMicCallback(&onMicData, NULL);
     nbt::VoiceScenario voice;   // default on (NBT_VOICE_SCENARIO=0 disables): AudioMatrix mic scenario while the phone has the mic open
     if (mic_on) voice.init();
@@ -3150,7 +3240,8 @@ int main(int argc, char* argv[]) {
             uint32_t ki = g_knobInputMs;
             bool knobRecent = ki && (uint32_t)(monoMs() - ki) < 3000u;    // only the knob turned / pushed
             if (ki && !knobRecent) g_knobInputMs = 0;
-            int ov = g_inputToPhone
+            // A pending hide is handled further down this tick: report it now (0) rather than as car input (4).
+            int ov = (g_inputToPhone && !g_hideReq)
                          ? (g_backState == 1 ? 2 : (menuRecent ? 3 : (inputRecent ? 4 : (knobRecent ? 5 : 1)))) : 0;
             // The hint (refused links, Bluetooth state, no-join) changes without a menu state change: refresh the
             // status and hint files once a second so the iDrive row follows (v1.9.115).
@@ -3176,13 +3267,23 @@ int main(int argc, char* argv[]) {
         int mr = 0;
         bool mic_ev = popSlot(g_micQ, &g_micN, &mr);
         // Scenario first: the AudioMatrix routes the processed car mic into the AirPlay uplink our capture reads.
-        if (mr == 1 && mic_on && act) voice.activate("phone opened the mic");
-        else if (mr == 2) voice.deactivate("phone closed the mic");
+        if (mr == 1 && mic_on && act) {
+            voice.activate("phone opened the mic");
+            g_micGain.reset();                 // every turn starts from the trim, the AGC climbs again
+            mic_off_pending = false;
+        } else if (mr == 2) {
+            if (mic_grace_ms) { mic_off_pending = true; mic_off_ms = monoMs(); }
+            else voice.deactivate("phone closed the mic");
+        }
+        if (mic_off_pending && (uint32_t)(monoMs() - mic_off_ms) >= mic_grace_ms) {
+            mic_off_pending = false;
+            voice.deactivate("phone closed the mic (grace over)");
+        }
         // Bluetooth: re-request the car's BT source for the reply (NBT_BT_REFOCUS) and snapshot the car's audio
         // connections. Browser: ask for the browser source again in case the voice scenario moved the car off it.
         if (mr == 1 && act) g_audioBackend->onMicOpened();
         if (mr == 2 && act) g_audioBackend->onMicClosed();
-        if (!act && voice.active()) voice.deactivate("session ended");
+        if (!act && voice.active()) { voice.deactivate("session ended"); mic_off_pending = false; }
         if (mr == 1 && mic_on && act && !mic_live) {
             bool ok = g_audioBackend->startMic(mic);
             printf("[Mic] phone opened the mic: capture %s (kept open until the session ends)\n", ok ? "started" : "FAILED");
@@ -3199,9 +3300,6 @@ int main(int argc, char* argv[]) {
         // 10 min up: not part of a bootloop
         if (log_sync_ticks == 2400 && unlink(nbt::dataFile(kBootGuardName).c_str()) == 0)
             printf("[Main] running for 10 min: autostart bootloop guard cleared\n");
-        if ((log_sync_ticks % 20) == 0) serviceUsbLog(false);   // every 5 s: stick plugged in / removed, checkbox
-        checkRamLogCap();                                         // every tick: RAM log 5 MB cap
-        if (logPersistent() && (log_sync_ticks % 8) == 0) { fflush(stdout); fsync(fileno(stdout)); }
         if (act && !was_active) { g_userExit = 0; g_carExit = 0; }   // a new phone session comes up in Android Auto
         if (g_backState == 1 && (uint32_t)(monoMs() - g_backDownMs) >= backHoldMs()) {
             // Car-side minimize, like reverse: only the overlay goes down. Telling the phone (unrequested UNFOCUSED,
@@ -3449,6 +3547,7 @@ int main(int argc, char* argv[]) {
     // the tester logs (2026-10-29) needed SIGTERM on every Force Stop, so the slow step has to show in the log.
     const double t0 = upSec();
     printf("[Main] [%9.3f] Shutdown requested, stopping subsystems...\n", t0);
+    nbt::alog::urgentFlush();   // USB copy + fsync now: SIGKILL (or the power) may come before the teardown ends
     if (g_favInProc) {
         nbt::favouriteOverlayStop();
         if (g_favOverlayRunning) pthread_join(g_favOverlayThread, NULL);
@@ -3493,6 +3592,15 @@ int main(int argc, char* argv[]) {
     unlink(nbt::dataFile(kBootGuardName).c_str());   // clean exit: the app's autostart bootloop guard starts from zero
     printf("[Main] [%9.3f] nbt-aad shutdown complete (%.2f s)%s.\n", upSec(), upSec() - t0,
            g_cpYielded ? ": yielded to CarPlay (decoder context, windows and window group released)" : "");
+    {
+        const nbt::alog::Stats ls = nbt::alog::stats();
+        printf("[Log] this run: %llu bytes logged to RAM, %llu not kept (NBT_RAM_LOG=0 without a copy, or a failed "
+               "rotation), %llu lines dropped (queue full), %llu bytes copied to USB, %llu not copied (copier a whole "
+               "file behind), %u RAM rotations\n", (unsigned long long)ls.ram_bytes,
+               (unsigned long long)ls.ram_discarded, (unsigned long long)ls.lines_dropped,
+               (unsigned long long)ls.usb_bytes, (unsigned long long)ls.usb_skipped, ls.ram_rotations);
+    }
+    nbt::alog::stop(1500);   // last lines to RAM, USB copy fsync'd; bounded (SIGKILL comes 10 s after quit)
     fflush(stdout);
     // Leave without running static destructors: detached threads (DSI sender loops, wireless bring-up) may still
     // be running, and tearing globals down under them crashed at exit (nbt-aad-21: SIGSEGV after "shutdown complete").

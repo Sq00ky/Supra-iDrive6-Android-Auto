@@ -248,6 +248,11 @@ private:
     std::string host_;
     uint16_t port_;
     bool yield_enabled_;
+    bool oem_prev_route_;       // picturePriorityTick: the phone's route at its last tick
+    bool oem_sent_;             // picturePriorityTick: what the cluster picture was last told
+    // The cluster picture's first tier (cluster/video/picture_priority.hpp): tells the map player when the factory
+    // navigation has the cluster. Worker thread, every tick.
+    void picturePriorityTick(double now);
     int forced_;                 // NBT_KOMBI_NAV: -1 unset, 0 off, 1 on
     int media_forced_;           // NBT_KOMBI_MEDIA: -1 unset, 0 off, 1 on
     int clock_forced_;           // NBT_KOMBI_CLOCK: -1 unset, 0 off, 1 on

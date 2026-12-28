@@ -4,7 +4,9 @@
 #include "cluster/clock_line.hpp"
 #ifdef NBT_CLUSTER_VIDEO
 #include "cluster/video/bridge.hpp"
+#include "cluster/video/guidance_owner.hpp"
 #endif
+#include "cluster/guidance_owner.hpp"
 #include "cluster/profiles/guidance.hpp"
 #include "cluster/6wb/6wb_display.hpp"
 #include "car_config.hpp"
@@ -439,7 +441,7 @@ unsigned KombiNav::kWatchSkip = 0;
 
 KombiNav::KombiNav()
     : last_msg_t_(0), night_mode_(false), session_ended_(false), quit_(false), started_(false), handle_(nbt::cluster::buildGuidanceProfile().handle),
-      host_(nbt::cluster::buildGuidanceProfile().host), port_(nbt::cluster::buildGuidanceProfile().port), yield_enabled_(true), forced_(-1), media_forced_(-1), clock_forced_(-1), clock_24h_(false), enabled_(false), media_enabled_(false), clock_enabled_(false),
+      host_(nbt::cluster::buildGuidanceProfile().host), port_(nbt::cluster::buildGuidanceProfile().port), yield_enabled_(true), oem_prev_route_(false), oem_sent_(false), forced_(-1), media_forced_(-1), clock_forced_(-1), clock_24h_(false), enabled_(false), media_enabled_(false), clock_enabled_(false),
       t_setting_(-1e9), prev_guidance_(false),
       disabled_session_(false), backoff_until_(0), link_failures_(0), marked_(false), fallback_noted_(false),
       watch_pid_(-1), watch_fd_(-1),
@@ -460,12 +462,53 @@ KombiNav::~KombiNav() {
     delete graph_;
 }
 
-// Both the vector route and idle song title write the Guidance graph.
-static bool mapOwnsGuidance() {
+// Keep the saved choice separate from the live owner. The route watcher
+// needs the choice even while we are waiting for the first picture.
+static bool mapSelected() {
 #ifdef NBT_CLUSTER_VIDEO
-    return aa_cluster::setting_enabled() || access(aa_cluster::ActiveMarker, F_OK) == 0;
+    return aa_cluster::setting_enabled();
 #else
     return false;
+#endif
+}
+
+static bool mapPlayerUsable() {
+#ifdef NBT_CLUSTER_VIDEO
+    return aa_cluster::mapPlayerUsable();
+#else
+    return false;
+#endif
+}
+
+static bool mapPlayerRunning() {
+#ifdef NBT_CLUSTER_VIDEO
+    return access(aa_cluster::ActiveMarker, F_OK) == 0;
+#else
+    return false;
+#endif
+}
+
+static bool mapOwnsGuidance() {
+#ifdef NBT_CLUSTER_VIDEO
+    return nbt::cluster::mapOwnsGuidance(aa_cluster::guidance_owner().claimed(), mapPlayerRunning());
+#else
+    return false;
+#endif
+}
+
+// The start-up line says who holds the graph; a selected map profile with no player under it gets one line of its own,
+// because that is the state in which a G-series/F-series owner sees no map and, before this, no arrows either.
+static void reportGuidanceOwner() {
+#ifdef NBT_CLUSTER_VIDEO
+    if (!mapSelected()) return;
+    if (!mapPlayerUsable() && !mapOwnsGuidance()) {
+        printf("[KombiNav] Cluster map profile is on but its player '%s' cannot run: the map is off, so the cluster/HUD "
+               "arrows stay on (install kombi-player next to nbt-aad, or set the profile to Off)\n",
+               aa_cluster::mapPlayerPath().c_str());
+        return;
+    }
+    if (!mapOwnsGuidance())
+        printf("[KombiNav] map selected, keeping normal guidance until the first picture\n");
 #endif
 }
 
@@ -609,10 +652,12 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
             // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
             c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
             c.measureHandle = shadow_ ? 0 : (p.singlePicture ? p.bufB : p.bufA);   // ask the buffer's real size once ready; the display fits the box to it
-            if (p.panelBeforeText) {
-                settings_.show_departure = true;
-                settings_.clear_route_end = true;
-            }
+            // Every 6WA profile shows the route's own departure (TYPE_DEPART at 0 m) as soon as a route starts: the factory
+            // navigation draws its first turn then, so a route started while parked leaving the cluster dark reads as "the
+            // arrows do not work" (#275, #347). The F15/F30 profiles have done this since they were added; the F20-style
+            // `6wa` did not. An explicit route end clears at once on the profile whose panel must be up for its texts.
+            settings_.show_departure = p.departure;
+            if (p.panelBeforeText) settings_.clear_route_end = true;
             settings_.hud_bar = p.distanceBar && envFlag("NBT_KOMBI_NAV_SHOW_BAR") != 0;
         }
         c.logBatches = !shadow_;
@@ -791,17 +836,22 @@ void KombiNav::start(most::Client* most) {
     if (client_)
         printf("[KombiNav] cluster/HUD arrows %s (%s); KOMBI %s:%u handle 0x%X, approach %s, bar %s, iDrive-route "
                "yield %s, lanes %s, in-place %d\n", enabledNow() ? "ON" : "off",
-               forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file", host_.c_str(), (unsigned)port_, handle_,
+               forced_ >= 0 ? "NBT_KOMBI_NAV" : nbt::cluster::guidanceOwnerReason(mapSelected(), mapPlayerUsable(),
+                                                                                  mapOwnsGuidance()),
+               host_.c_str(), (unsigned)port_, handle_,
                approachText().c_str(), settings_.hide_bar ? "hidden" : "factory", yield_enabled_ ? "on" : "off",
                settings_.lanes ? "on" : "off", settings_.inplace);
     else
-        printf("[KombiNav] cluster arrows %s (%s); cluster %s: %s%s, approach %s, junction view %s, lanes %s, "
-               "iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
-               enabledNow() ? "ON" : "off", forced_ >= 0 ? "NBT_KOMBI_NAV" : "iDrive menu / flag file",
+        printf("[KombiNav] cluster arrows %s (%s); cluster %s: %s%s, approach %s, junction view %s, departure %s, "
+               "lanes %s, iDrive-route yield %s (and the factory navigation on the terminal, always)\n",
+               enabledNow() ? "ON" : "off",
+               forced_ >= 0 ? "NBT_KOMBI_NAV" : nbt::cluster::guidanceOwnerReason(mapSelected(), mapPlayerUsable(),
+                                                                                  mapOwnsGuidance()),
                display_->name(), target_.c_str(), shadow_ ? ", SHADOW MODE (NBT_HUDTERM=log): nothing is sent" : "",
-               approachText().c_str(), junctionText().c_str(),
+               approachText().c_str(), junctionText().c_str(), settings_.show_departure ? "shown at 0 m" : "hidden",
                settings_.hud_lanes == kHudLanesAuto ? "HUD field" : settings_.hud_lanes == kHudLanesOn ? "on" : "off",
                yield_enabled_ ? "on" : "off");
+    reportGuidanceOwner();
     if (!display_->idleText("a").empty())
         printf("[KombiNav] now playing in the cluster %s (%s), shown for %g s (0 = while it plays), panel refresh "
                "%g s\n", mediaEnabledNow() ? "ON" : "off",
@@ -902,6 +952,50 @@ void KombiNav::worker() {
     stopWatch();
 }
 
+// The cluster picture's first tier (cluster/video/picture_priority.hpp): the factory navigation, by the same two signs the
+// arrows yield to: an iDrive route in the system log, and the factory navigation drawing on a 6WA's terminal. The log
+// watch also runs for the picture while a Cluster map profile is selected, arrows or not. As for the arrows, a new
+// Android Auto route releases an iDrive route that was never seen to end.
+void KombiNav::picturePriorityTick(double now) {
+#ifdef NBT_CLUSTER_VIDEO
+    const aa_cluster::MapProfile map = aa_cluster::map_setting();
+    const bool picture = map != aa_cluster::MapOff;
+    if (picture && yield_enabled_) startWatch(now);
+    const bool mirror = map == aa_cluster::MapJ29 && (forced_ >= 0 ? forced_ == 1 : kombiNavFlagSet());
+    pthread_mutex_lock(&mu_);
+    const bool route = msgs_.guidanceActive();
+    // Update the existing PiP graph only with a fresh AA step and its own position.
+    unsigned direction = 0;
+    NavView turn;
+    if (mirror && route && !session_ended_ && now - last_msg_t_ <= settings_.nav_stale_s &&
+        viewFromMessages(msgs_, turn) && turn.aa_type > 0 && turn.aa_type <= 46 &&
+        turn.pos_seq != turn.step_pos_seq && !departHere(turn)) {
+        direction = kombiDirection(turn.aa_type);
+    }
+    aa_cluster::guidance_owner().setDirection(direction);
+    pthread_mutex_unlock(&mu_);
+    bool oem = display_ && display_->factoryActive();
+    if (yield_enabled_) {
+        pthread_mutex_lock(&watch_mu_);
+        if (watch_.active() && route && !oem_prev_route_) {
+            watch_.release();
+            printf("[KombiNav] cluster picture: iDrive-route yield released: new Android Auto route\n");
+        }
+        oem = oem || watch_.active();
+        pthread_mutex_unlock(&watch_mu_);
+    }
+    oem_prev_route_ = route;
+    oem = oem && picture;
+    if (oem != oem_sent_) {
+        printf("[KombiNav] cluster picture: factory navigation %s\n", oem ? "active, nbt-aad steps back" : "finished");
+        oem_sent_ = oem;
+    }
+    idriver_cluster_card_oem(oem);
+#else
+    (void)now;
+#endif
+}
+
 void KombiNav::tick(double now) {
     if (stale_shown_ && display_->ready()) {
         stale_shown_ = false;
@@ -937,17 +1031,17 @@ void KombiNav::tick(double now) {
             if (!clock && core_->idleShown()) core_->clear("day and time turned off");
         }
         const bool is = enabled_ || media_enabled_ || clock_enabled_;
-        if (was && !is) {
+        if (!is && !mapSelected() && (was || watch_thread_)) {   // the cluster picture still needs the watch
             stopWatch();
-        } else if (!was && is) {
+        } else if (!was && is && !watch_thread_) {
             pthread_mutex_lock(&watch_mu_);
             watch_.reset();
             pthread_mutex_unlock(&watch_mu_);
         }
     }
     markShown(core_->shown() || core_->sentAny());
-    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
-    if (yield_enabled_) startWatch(now);
+    picturePriorityTick(now);
+    if (yield_enabled_ && (enabled_ || media_enabled_ || clock_enabled_)) startWatch(now);
 
     NavMessages m;
     double last_msg;
@@ -980,6 +1074,7 @@ void KombiNav::tick(double now) {
         markShown(core_->shown() || core_->sentAny());
         return;
     }
+    if (!enabled_ && !media_enabled_ && !clock_enabled_) return;
     if (disabled_session_ || now < backoff_until_) return;
 
     bool guidance = enabled_ && m.guidanceActive();   // with the arrows off, only the idle text is ours
@@ -1010,6 +1105,10 @@ void KombiNav::tick(double now) {
         if (now - last_msg > settings_.nav_stale_s) why = "navigation status frozen";
         else pv = &v;
     }
+#ifdef NBT_CLUSTER_VIDEO
+    aa_cluster::GuidanceOwner::Draw draw(aa_cluster::guidance_owner());
+    if (mapOwnsGuidance()) return;
+#endif
     core_->step(pv, now, why, m.guidanceEnded());
     core_->idle(playing, now);
     if (core_->takeFallback() && !fallback_noted_) {

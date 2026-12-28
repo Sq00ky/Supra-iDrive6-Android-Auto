@@ -11,7 +11,7 @@ namespace sixwb {
 class Hud {
     Layout layout_;
     Bitmap image_;
-    uint32_t generation_, reply_, sentAt_, next_;
+    uint32_t generation_, reply_, sentAt_, next_, started_, shownAt_;
     unsigned segment_, count_, writing_, shown_;
     bool enabled_, waiting_, dirty_;
 
@@ -40,7 +40,8 @@ class Hud {
 
   public:
     Hud()
-        : generation_(0), reply_(0), sentAt_(0), next_(0), segment_(0), count_(0), writing_(0), shown_(0),
+        : generation_(0), reply_(0), sentAt_(0), next_(0), started_(0), shownAt_(0),
+          segment_(0), count_(0), writing_(0), shown_(0),
           enabled_(false), waiting_(false), dirty_(false) {}
     bool open(nbt::cluster::MapProfile profile) {
         layout_ = layout(profile);
@@ -63,7 +64,8 @@ class Hud {
     }
     void changed() { dirty_ = true; }
 
-    // One in-flight segment. An unchanged AA frame still progresses through poll();
+    unsigned pollMs() const { return waiting_ ? 2 : 20; }
+    // One in-flight window. An unchanged AA frame still progresses through poll();
     // when a new frame arrives during transfer, only its newest decoded pixels are retained.
     bool poll(const uint8_t *pixels, bool have, uint32_t now) {
         if (!enabled_ || !have)
@@ -79,6 +81,12 @@ class Hud {
         }
         if (!state.host)
             return true;
+        // A static phone map is valid indefinitely. Once replacement pixels
+        // exist, never leave an old position displayed through a transport stall.
+        if (shown_ && (dirty_ || count_) && uint32_t(now - shownAt_) > 6000) {
+            if (!visibility(shown_, false) || !visibility(layout_.frame, false)) return false;
+            shown_ = 0;
+        }
         if (waiting_) {
             if (state.reply != reply_ && state.handle == writing_ &&
                 (state.error || state.segment == segment_)) {
@@ -88,12 +96,17 @@ class Hud {
                 }
                 waiting_ = false;
                 if (++segment_ > count_) {
-                    if (!show())
-                        return false;
-                    printf("AA_CLUSTER_MOST_PRESENT content=%ux%u segments=%u\n", layout_.width,
-                           layout_.height, count_);
+                    const unsigned elapsed = now - started_;
+                    if (dirty_ && elapsed > 3000) {
+                        printf("AA_CLUSTER_MOST_STALE segments=%u elapsed_ms=%u\n", count_, elapsed);
+                    } else {
+                        if (!show()) return false;
+                        shownAt_ = started_;
+                        printf("AA_CLUSTER_MOST_PRESENT content=%ux%u segments=%u elapsed_ms=%u window=%u\n",
+                               layout_.width, layout_.height, count_, elapsed, unsigned(state.window));
+                    }
                     count_ = 0;
-                    next_ = now + 1000;
+                    next_ = started_ + 500;
                 }
             } else {
                 if (uint32_t(now - sentAt_) >= 10000)
@@ -109,24 +122,29 @@ class Hud {
             if (!image_.encode(pixels, layout_))
                 return false;
             dirty_ = false;
+            started_ = now;
             segment_ = 1;
             count_ = (image_.size + Bitmap::Segment - 1) / Bitmap::Segment;
             writing_ = shown_ == layout_.first ? layout_.first + 1 : layout_.first;
         }
-        uint8_t p[10 + Bitmap::Segment] = {
-            0, uint8_t(writing_), 0, 0, 0, 0, 0x81, uint8_t(segment_), uint8_t(count_), 0};
-        const unsigned offset = (segment_ - 1) * Bitmap::Segment;
-        unsigned n = image_.size - offset;
-        if (n > Bitmap::Segment)
-            n = Bitmap::Segment;
-        memcpy(p + 10, image_.bytes + offset, n);
         reply_ = state.reply;
-        if (!sixwb_bus_send(layout_.instance, generation_, 0xc05, p, n + 10)) {
-            restart(now);
-            return true;
+        const unsigned width = state.window == 8 ? 8 : 1;
+        unsigned last = segment_ + width - 1;
+        if (last > count_) last = count_;
+        for (unsigned i = segment_; i <= last; ++i) {
+            uint8_t p[10 + Bitmap::Segment] = {
+                0, uint8_t(writing_), 0, 0, 0, 0, 0x81, uint8_t(i), uint8_t(count_), 0};
+            const unsigned offset = (i - 1) * Bitmap::Segment;
+            unsigned n = image_.size - offset;
+            if (n > Bitmap::Segment) n = Bitmap::Segment;
+            memcpy(p + 10, image_.bytes + offset, n);
+            if (!sixwb_bus_send(layout_.instance, generation_, 0xc05, p, n + 10)) {
+                restart(now);
+                return true;
+            }
         }
+        segment_ = last;
         sentAt_ = now;
-        next_ = now + 10;
         waiting_ = true;
         return true;
     }

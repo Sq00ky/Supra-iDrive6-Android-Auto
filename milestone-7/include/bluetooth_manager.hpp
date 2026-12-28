@@ -66,6 +66,9 @@ bool sppPhoneAsking(unsigned* agoSec);
 // ServiceRequestComplete).
 int btPhoneConnState();
 unsigned btRefusedRun();
+// The phone's A2DP_SOURCE state in its last service list (-1 = not read yet, 0 = no Bluetooth audio to the car), for
+// the status hint: a refused link with no Bluetooth audio is the phone's Audio setting, not coding (#480).
+int btA2dpState();
 void btResetRefusedRun();   // an Android Auto session started: the refused-link run is over
 
 } // namespace nbt

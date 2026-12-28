@@ -321,31 +321,46 @@ int main() {
         assert(w2.allow(0x00000200u) && w2.allow(0x00000300u) && !w2.allow(0x00000400u));
         printf("radio re-hold guard OK\n");
     }
-    // Kept notices (#426): 1013 'Bluetooth: <phone>' by default; NBT_AA_CAR_KEEP replaces the list.
+    // Kept notices (#426): 1013 'Bluetooth: <phone>' by default, 2026 the same page on another HMI build (#418);
+    // NBT_AA_CAR_KEEP replaces the list.
     {
         nbt::KeepList k;
-        assert(k.has(1013) && k.size() == 1 && !k.has(523) && !k.has(681));
+        assert(k.has(1013) && k.has(2026) && k.size() == 2 && !k.has(523) && !k.has(681));
         nbt::KeepList unset;
         unset.parse(NULL);                                                   // not in nbt-aad.env: defaults stay
-        assert(unset.has(1013) && unset.size() == 1);
+        assert(unset.has(1013) && unset.has(2026) && unset.size() == 2);
         nbt::KeepList mine;
         mine.parse("1013,2044 77");                                          // any separators
         assert(mine.has(1013) && mine.has(2044) && mine.has(77) && mine.size() == 3);
         nbt::KeepList other;
         other.parse("2044");                                                 // replaces, does not add
-        assert(other.has(2044) && !other.has(1013) && other.size() == 1);
+        assert(other.has(2044) && !other.has(1013) && !other.has(2026) && other.size() == 1);
         nbt::KeepList none;
-        none.parse("none");
-        assert(none.size() == 0 && !none.has(1013));
+        none.parse("none");                                                  // the escape for a car where 2026 is real
+        assert(none.size() == 0 && !none.has(1013) && !none.has(2026));
         nbt::KeepList zero;
         zero.parse("0");
         assert(zero.size() == 0);
         nbt::KeepList bad;
         bad.parse("50002,-5,1013,1013");                                     // own states / junk / duplicates
         assert(bad.size() == 1 && bad.has(1013));
+        nbt::KeepList again;
+        again.parse("2026,2026");                                            // #418 by hand, as before the default
+        assert(again.size() == 1 && again.has(2026) && !again.has(1013));
         nbt::KeepList big;
         big.parse("1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18");
         assert(big.size() == nbt::KeepList::kMax && big.has(16) && !big.has(17));
+        // #418 (i3, NBTevo_Y21432J): 852.561 visibleContext 2026, untitled, 0.78 s after the phone's SPP
+        // ServiceRequestComplete -> iDrive goes straight back to Android Auto, no step-aside.
+        {
+            nbt::KeepList i3;
+            OverlayWatch w3;
+            assert(w3.addIgnore(2026));                                      // onRadioPage() adds every kept notice
+            w3.onOwnState(OverlayWatch::kAaState, 1000);
+            w3.onContext(2026, false, false, AA, 5000);
+            assert(w3.poll(5400, AA, false, false) == OverlayWatch::NONE && !w3.isAside() && !w3.takeAside(6000));
+            assert(i3.has(2026));
+        }
         // With Show iDrive warnings on, a kept notice goes on the ignore list like a radio page: no step-aside.
         OverlayWatch w;
         assert(w.addIgnore(1013));
@@ -353,6 +368,74 @@ int main() {
         w.onContext(1013, false, false, AA, 5000);
         assert(w.poll(5400, AA, false, false) == OverlayWatch::NONE && !w.takeAside(6000) && !w.isAside());
         printf("kept notices OK\n");
+    }
+    // MENU with "MENU opens iDrive" on (car log 2026-12-11, t=125.092 context 3, 125.110 state 13 focus lost): no
+    // re-hold while nbt-aad minimizes Android Auto.
+    {
+        const bool ON = true, OFF = false;
+        nbt::MenuLeave m;                                                    // context first, then the focus loss
+        m.onContext(3, 125092);
+        assert(!m.armed() && !m.suppress(ON, 4, 125100));
+        m.onFocus(false, 125110);
+        assert(m.armed());
+        assert(m.suppress(ON, 4, 125576) && m.suppress(ON, 1, 126500));     // the poll that re-held before
+        assert(!m.suppress(ON, 4, 126700) && m.gaveUp() && !m.gaveUp());     // 1500 ms: give up, once
+        assert(!m.suppress(ON, 4, 126800));                                  // disarmed
+
+        nbt::MenuLeave f;                                                    // focus loss first, then the context
+        f.onFocus(false, 1000);
+        f.onContext(3, 1290);
+        assert(f.armed() && f.suppress(ON, 1, 1500));
+        assert(!f.suppress(ON, 0, 1600) && !f.armed() && !f.gaveUp());       // overlay 0 arrived: done, no give-up
+
+        nbt::MenuLeave far;                                                  // more than 300 ms apart: not MENU
+        far.onContext(3, 1000);
+        far.onFocus(false, 1400);
+        assert(!far.armed());
+        far.onFocus(true, 2000);
+        far.onFocus(false, 3000);
+        far.onContext(3, 3400);
+        assert(!far.armed());
+
+        nbt::MenuLeave dup;                                                  // CDS repeats context 3 (two widgets)
+        dup.onContext(3, 1000);
+        dup.onContext(3, 1500);
+        dup.onFocus(false, 1700);
+        assert(dup.armed());
+
+        nbt::MenuLeave other;                                                // another iDrive screen
+        other.onContext(523, 1000);
+        other.onFocus(false, 1020);
+        other.onContext(20, 1040);
+        assert(!other.armed() && !other.suppress(ON, 4, 1500));
+        other.onContext(3, 2000);                                            // context 3 after another one, no focus loss
+        assert(!other.armed());
+
+        nbt::MenuLeave off;                                                  // "MENU opens iDrive" off
+        off.onContext(3, 1000);
+        off.onFocus(false, 1018);
+        assert(off.armed() && !off.suppress(OFF, 3, 1500) && !off.armed() && !off.gaveUp());
+
+        nbt::MenuLeave key;                                                  // BACK held (2) / a key to the phone (3)
+        key.onContext(3, 1000);
+        key.onFocus(false, 1018);
+        assert(!key.suppress(ON, 3, 1500) && !key.armed());
+        key.onContext(3, 2000);
+        key.onFocus(true, 2005);
+        key.onFocus(false, 2010);
+        assert(key.armed() && !key.suppress(ON, 2, 2500) && !key.armed());
+
+        nbt::MenuLeave back;                                                 // iDrive back on state 13: disarmed
+        back.onContext(3, 1000);
+        back.onFocus(false, 1018);
+        back.onFocus(true, 1200);
+        assert(!back.armed() && !back.suppress(ON, 4, 1500));
+
+        nbt::MenuLeave wrap;                                                 // across the 32-bit wrap
+        wrap.onContext(3, 0xFFFFFF00u);
+        wrap.onFocus(false, 0x00000010u);
+        assert(wrap.armed() && wrap.suppress(ON, 4, 0x00000400u) && !wrap.suppress(ON, 4, 0x00000700u));
+        printf("MENU opens iDrive OK\n");
     }
     printf("test_overlay_watch: all passed\n");
     return 0;

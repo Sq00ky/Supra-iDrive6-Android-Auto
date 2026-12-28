@@ -57,6 +57,10 @@ struct HudProfile {
     uint16_t farDistance, farUnit;
     bool bmwFarLook;           // the iDrive look on a measured HUD field was driven on *this* profile's car: only such a
                                // profile takes it (hudFarField); every other profile keeps the cluster's look (#420 review)
+    bool departure;            // show the route's own first maneuver as soon as a route starts: TYPE_DEPART at 0 m, a
+                               // straight arrow (Core's show_departure). The factory navigation draws its first turn at
+                               // route start, so without it a route started while parked leaves the cluster/HUD dark
+                               // until the first real turn, which reads as "the navigation is not working" (#275, #347)
 };
 
 // The 6WA, as our F20 showed it:
@@ -95,6 +99,7 @@ const HudProfile k6wa = {
     {0}, 0, false, false, 0,
     11, 14, 15, 12, 13,
     true,                  // the F30 LCI (6WA + HUD) the far view, BMW's views and the HUD's lanes were driven on
+    true,                  // the 0 m departure: the factory navigation shows its first turn at route start (#275)
 };
 
 // Separately opt-in F15 HUD layout, verified on the user's vehicle. Keep 6WA's F20 profile untouched.
@@ -119,6 +124,7 @@ const HudProfile k6waF15 = {
     {0}, 0, true, true, 0x13,
     0, 0, 0, 0, 0,
     false,                 // not the car the look was verified on: the cluster's look, whatever its buffer measures
+    true,                  // the 0 m departure (the F30 test build drew it; #275)
 };
 
 // F30 82/00 swaps both arrow buffers. Use the smaller windshield geometry until
@@ -135,6 +141,7 @@ const HudProfile k6waF30 = {
     {0}, 0, false, true, 0,  // panel before text; distance bar unverified
     0, 0, 0, 0, 0,
     false,                  // not verified on a car either: the cluster's look even on a 126x77 buffer
+    true,                   // the 0 m departure: this profile already had it (driven on an F30 LCI, #347)
 };
 
 // #346: role-based, so it matches both the 6wa/F20 profile and the F30's HUD (whose roles are the same 1..6); the

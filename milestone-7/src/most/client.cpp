@@ -216,7 +216,10 @@ bool Client::sendGuarded(const Msg& m, SendGuard guard, void* user) {
     uint16_t key = registryKey(m.fblock, m.inst);
     for (int i = 0; i < nSendKeys_; ++i)
         if (sendKeys_[i] == key) allowed = true;
-    bool shape = m.opType <= kOpStartAck && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    // The local packetizer flush is the only non-command allowed for a bitmap batch.
+    const bool bitmapFlush = m.fblock == 0x82 && (m.inst == 0 || m.inst == 2) && m.fkt == 0xc05 &&
+        m.opType == kOpStatus && m.txType == 4 && m.varTag == 1 && m.varVal == 0x100 && m.data.empty();
+    bool shape = (m.opType <= kOpStartAck || bitmapFlush) && m.dst >= 0x0100 && m.dst <= 0x0FFF;
     pthread_mutex_lock(&lock_);
     bool up = started_ && state_ == kUp && clientId_ != kClientRefused && deviceId_ != 0;
     uint32_t client = clientId_;
