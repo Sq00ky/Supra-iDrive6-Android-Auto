@@ -536,6 +536,35 @@ void checkPolishShields() {
     assert(wb::streetShield("A2", "DE").shape == nbt::signs::Autobahn);
 }
 
+void checkSouthAfricanShields() {
+    const uint32_t blue = 0xff005eb8, green = 0xff007b30, white = 0xffffffff;
+    const uint32_t yellowN = 0xffffcd00, yellowR = 0xffffe200;
+    struct { const char* road; const char* label; nbt::signs::Silhouette shape;
+             uint32_t face, ink; const char* rest; } known[] = {
+        {"N1", "N1", nbt::signs::SouthAfricaPrimary, blue, yellowN, ""},
+        {"N12 North", "N12", nbt::signs::SouthAfricaPrimary, blue, yellowN, "North"},
+        {"R21", "R21", nbt::signs::SouthAfricaSecondary, green, yellowR, ""},
+        {"R57 Main", "R57", nbt::signs::SouthAfricaSecondary, green, yellowR, "Main"},
+        {"R101", "R101", nbt::signs::SouthAfricaTertiary, green, yellowR, ""},
+        {"Main Rd / R512", "R512", nbt::signs::SouthAfricaTertiary, green, yellowR, "Main Rd"},
+    };
+    for (const auto& c : known) {
+        const nbt::signs::Shield s = wb::streetShield(c.road, "ZA");
+        assert(s.label == c.label && s.shape == c.shape);
+        assert(s.background == c.face && s.ink == c.ink && s.border == white);
+        assert(wb::streetWithoutShield(c.road, s) == c.rest);
+        nbt::signs::Shield blank = s;
+        blank.label.clear();
+        assert(wb::paintShield(s).pixels != wb::paintShield(blank).pixels);
+    }
+    const char* plain[] = {"N0", "N22", "N100", "R5", "R20", "R100", "R800",
+                           "R1234", "M10", "N1A", "Main Road 12"};
+    for (const char* road : plain) assert(wb::streetShield(road, "ZA").label.empty());
+    assert(wb::streetShield("N1", NULL).label.empty());
+    assert(wb::streetShield("N1", "RU").label.empty());
+    assert(wb::streetShield("R21", "DE").label.empty());
+}
+
 void checkBitmapRefusal() {
     nbt::hudterm::Core core(Display6wb::config());
     const uint16_t host = 0x0102, self = 0x2077;
@@ -611,6 +640,7 @@ int main() {
     checkTextWindow();
     checkStreetLayout();
     checkPolishShields();
+    checkSouthAfricanShields();
     checkLatinClusterText();
     checkBitmapRefusal();
     checkHudProjection();

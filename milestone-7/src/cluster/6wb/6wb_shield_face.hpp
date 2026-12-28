@@ -51,12 +51,21 @@ inline void draw(Raster& image, const signs::Shield& sign) {
         {31,25},{26,23},{21,21},{15,21},{12,20},{10,18},{11,14},{11,10}};
     static const Point autobahn[] = {{5,5},{31,1},{57,5},{57,21},{31,25},{5,21}};
     static const Point autostrada[] = {{12,1},{49,1},{56,7},{56,19},{49,25},{12,25},{5,19},{5,7}};
+    // South African confirmation markers, normalized from SADC RTSM Vol 4:
+    // primary 720x600 pentagon, secondary diamond, tertiary 700x600 rounded rectangle.
+    static const Point southAfricaPrimary[] = {{31,1},{60,10},{51,24},{11,24},{2,10}};
+    static const Point southAfricaSecondary[] = {{31,1},{60,13},{31,25},{2,13}};
+    static const Point southAfricaTertiary[] = {{6,1},{56,1},{59,2},{61,5},{61,21},
+        {59,24},{56,25},{6,25},{3,24},{1,21},{1,5},{3,2}};
     switch (sign.shape) {
         case signs::Rectangle: paint(image, sign, rectangle); break;
         case signs::Interstate: paint(image, sign, interstate); break;
         case signs::USHighway: paint(image, sign, usHighway); break;
         case signs::Autobahn: paint(image, sign, autobahn); break;
         case signs::Autostrada: paint(image, sign, autostrada); break;
+        case signs::SouthAfricaPrimary: paint(image, sign, southAfricaPrimary); break;
+        case signs::SouthAfricaSecondary: paint(image, sign, southAfricaSecondary); break;
+        case signs::SouthAfricaTertiary: paint(image, sign, southAfricaTertiary); break;
         case signs::Russian:
             for (int y = 0; y < image.height; ++y)
                 for (int x = 0; x < image.width; ++x) {

@@ -21,7 +21,8 @@ inline TextUnits textUnits(const std::string& value, size_t limit) {
 namespace nbt { namespace signs {
 
 enum Pixel { Outside, Border, Face };
-enum Silhouette { Russian, Rectangle, Interstate, USHighway, Autobahn, Autostrada };
+enum Silhouette { Russian, Rectangle, Interstate, USHighway, Autobahn, Autostrada,
+                  SouthAfricaPrimary, SouthAfricaSecondary, SouthAfricaTertiary };
 typedef Pixel (*ShieldOutline)(int x, int y, int width, int height);
 
 inline Pixel roundedOutline(int x, int y, int w, int h) {
