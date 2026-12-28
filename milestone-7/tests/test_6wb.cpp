@@ -27,10 +27,16 @@ public:
     Status state = kReady;
     uint32_t generation = 1;
     uint32_t failures = 0;
+    uint32_t refusals = 0;
+    uint16_t refusedHandle = 0;
     int width = 0, height = 0;
     Status status() const { return state; }
     uint32_t epoch() const { return generation; }
     uint32_t bitmapFailures() const { return failures; }
+    uint32_t textRefusals(uint16_t* lastHandle) const {
+        if (lastHandle) *lastHandle = refusedHandle;
+        return refusals;
+    }
     bool measuredSize(int& w, int& h) const { w = width; h = height; return (w > 0 && h > 0); }
     bool waiting(int) const { return false; }
     bool waitIdle(uint32_t) { return true; }
@@ -61,6 +67,25 @@ public:
             if (call.fkt == kTextareaSetText && call.handle() == 0x1A) return call.payload;
         return std::vector<uint8_t>();
     }
+    std::string streetText() const {
+        const std::vector<uint8_t> p = streetWrite();
+        std::string s;
+        for (size_t i = 3; i + 1 < p.size(); i += 2) {
+            uint32_t cp = (uint32_t)((p[i] << 8) | p[i + 1]);
+            if (!cp) break;
+            if (cp < 0x80) s += (char)cp;
+            else if (cp < 0x800) {
+                s += (char)(0xC0 | (cp >> 6));
+                s += (char)(0x80 | (cp & 0x3F));
+            } else {
+                s += (char)(0xE0 | (cp >> 12));
+                s += (char)(0x80 | ((cp >> 6) & 0x3F));
+                s += (char)(0x80 | (cp & 0x3F));
+            }
+        }
+        while (!s.empty() && s[s.size() - 1] == ' ') s.resize(s.size() - 1);
+        return s;
+    }
     bool drewShield() const {
         for (const Call& call : batch.calls)
             if (call.fkt == kAddBitmap && (call.handle() == wb::ShieldA || call.handle() == wb::ShieldB)) return true;
@@ -71,6 +96,46 @@ public:
                sent(kSetVisibility, setVisibility(wb::ShieldB, false));
     }
 };
+
+void checkLatinClusterText() {
+    const std::string polish = "\xc4\x85\xc4\x99\xc3\xb3\xc5\xba\xc5\xbc\xc4\x87\xc5\x84";  // ???????
+    TestPort p;
+    Display6wb d(p, false, readScrollSetting);
+    std::vector<std::string> logs;
+    d.setLog(captureLog, &logs);
+    NavView v;
+    v.aa_type = 8;
+    v.road = polish;
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(p.streetText() == polish);
+    assert(wb::nativeStreetAdvance(0x0105, 1) == 11 && wb::nativeStreetAdvance(0x0104, 1) == 14);
+
+    // A cluster that refuses the non-ASCII text gets the plain Latin letters instead.
+    p.refusals = 1;
+    p.refusedHandle = 0x1A;
+    assert(d.keepUp(v, 0.5) == ClusterDisplay::kOk);
+    assert(p.streetText() == "aeozzcn");
+    bool loggedFallback = false;
+    for (size_t i = 0; i < logs.size(); ++i)
+        if (logs[i].find("Latin letters only from now on") != std::string::npos) loggedFallback = true;
+    assert(loggedFallback);
+
+    TestPort p2;
+    Display6wb d2(p2, false, readScrollSetting);
+    NavView v2;
+    v2.aa_type = 8;
+    const std::string german = "\xc3\x9c" "berm\xc3\xa4" "\xc3\x9f" "ig gro\xc3\x9f";
+    v2.road = german;
+    assert(d2.showManeuver(v2, 0, true, true) == ClusterDisplay::kOk);
+    assert(p2.streetText() == german);
+    const std::string spanish = "Espa\xc3\xb1" "a ping\xc3\xbc" "ino";
+    v2.road = spanish;
+    assert(d2.keepUp(v2, 0.5) == ClusterDisplay::kOk);
+    assert(p2.streetText() == spanish);
+    assert(wb::nativeStreetAdvance(0x00DC, 1) == 14 && wb::nativeStreetAdvance(0x00FC, 1) == 11);
+    assert(wb::nativeStreetAdvance(0x00DF, 1) == 11 && wb::nativeStreetAdvance(0x00C4, 1) == 14);
+    assert(wb::nativeStreetAdvance(0x00D1, 1) == 14 && wb::nativeStreetAdvance(0x00F1, 1) == 11);
+}
 
 void checkFollowingManeuver() {
     TestPort port;
@@ -546,6 +611,7 @@ int main() {
     checkTextWindow();
     checkStreetLayout();
     checkPolishShields();
+    checkLatinClusterText();
     checkBitmapRefusal();
     checkHudProjection();
     checkFollowingManeuver();

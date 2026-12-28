@@ -238,6 +238,7 @@ static void testTexts() {
            "Pruefweg Aerger Nirgendwo");
     assert(toClusterText("Gro\xc3\x9fweg Beta", "-./", 32, false) == "Grossweg Beta");
     assert(toClusterText("Caf\xc3\xa9 Lane, Sample", "-./", 32, false) == "Cafe Lane Sample");   // comma -> space
+    assert(toClusterText("Caf\xc3\xa9 Lane, Sample", "-./", 32, false, kTextAll) == "Caf\xc3\xa9 Lane Sample");
     assert(toClusterText("  Sample-Lane  St. 4/5 & Co ", "-./", 32, false) == "Sample-Lane St. 4/5 Co");
     assert(toClusterText("\xc5\x83\xc4\x85\xc5\xba\xc4\x99 Test", "", 32, false) == "Naze Test");   // invented
     assert(toClusterText("Emoji \xf0\x9f\x9a\x97 Way", "", 32, false) == "Emoji Way");
@@ -268,7 +269,27 @@ static void testTexts() {
            "\xce\x91\xce\xb8\xce\xae\xce\xbd\xce\xb1");                                   // Greek "Athina"
     assert(toClusterText("\xd7\xaa\xd7\x9c Aviv", "", 32, false, kTextAll) == "Aviv");    // Hebrew (RTL) left out
     assert(toClusterText("Emoji \xf0\x9f\x9a\x97 Way", "", 32, false, kTextAll) == "Emoji Way");
-    assert(toClusterText("Gro\xc3\x9fweg", "", 32, false, kTextAll) == "Grossweg");      // Latin: still its ASCII form
+    assert(toClusterText("Gro\xc3\x9fweg", "", 32, false, kTextAll) == "Gro\xc3\x9fweg");   // Latin accents kept in kTextAll
+    assert(toClusterText("Gro\xc3\x9fweg", "", 32, false) == "Grossweg");                  // still folded in ASCII mode
+    // Polish diacritics are kept in kTextAll and folded to plain Latin letters when the extended set is off.
+    const std::string polish = "\xc4\x85\xc4\x99\xc3\xb3\xc5\xba\xc5\xbc\xc4\x87\xc5\x84";  // ???????
+    assert(toClusterText(polish, "", 32, false, kTextAll) == polish);
+    assert(toClusterText(polish, "", 32, false) == "aeozzcn");
+    const std::string polishUpper = "\xc4\x84\xc4\x86\xc4\x98\xc5\x81\xc5\x83\xc3\x93\xc5\x9a\xc5\xb9\xc5\xbb";  // ?????????
+    assert(toClusterText(polishUpper, "", 32, false, kTextAll) == polishUpper);
+    assert(toClusterText(polishUpper, "", 32, false) == "ACELNOSZZ");
+    // German umlauts and sharp s: kept in kTextAll, German spelling when folded.
+    const std::string german = "\xc3\x9c" "berm\xc3\xa4" "\xc3\x9f" "ig gro\xc3\x9f" " Stra\xc3\x9f" "e";
+    assert(toClusterText(german, "", 64, false, kTextAll) == german);
+    assert(toClusterText(german, "", 64, false) == "Uebermaessig gross Strasse");
+    assert(toClusterText("\xc3\x84\xc3\x96\xc3\x9c", "", 32, false, kTextAll) == "\xc3\x84\xc3\x96\xc3\x9c");
+    assert(toClusterText("\xc3\x84\xc3\x96\xc3\x9c", "", 32, false) == "AeOeUe");
+    // Spanish accents, diaeresis and enye: kept in kTextAll, plain Latin when folded.
+    const std::string spanish = "\xc3\x81\xc3\x89\xc3\x8d\xc3\x93\xc3\x9a\xc3\x9c\xc3\x91"
+                                " \xc3\xa1\xc3\xa9\xc3\xad\xc3\xb3\xc3\xba\xc3\xbc\xc3\xb1"
+                                " Espa\xc3\xb1" "a ping\xc3\xbc" "ino";
+    assert(toClusterText(spanish, "", 64, false, kTextAll) == spanish);
+    assert(toClusterText(spanish, "", 64, false) == "AEIOUUeN aeiouuen Espana pingueino");
     // cut by code points: 33 Hangul syllables (99 bytes) -> 32 syllables (96 bytes)
     std::string hangul33;
     for (int i = 0; i < 33; ++i) hangul33 += "\xea\xb0\x80";                             // U+AC00
@@ -325,7 +346,7 @@ static std::string streetSent(const Batch& b, uint16_t street) {
     return "?";
 }
 
-// Every script by default; once the cluster refuses a street text with non-Latin letters (its font lacks them), the
+// Every script by default; once the cluster refuses a street text with non-ASCII letters (its font lacks them), the
 // texts go back to Latin letters and the maneuver is drawn again with them.
 static void testUnicodeFallback() {
     g_log.clear();
@@ -2851,7 +2872,8 @@ static void testIdleText() {
     d.setSettings(s);
 
     assert(d.idleText("Example Song - Sample Artist") == "Example Song - Sample Artist");
-    assert(d.idleText("Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87, g\xC4\x99\xC5\x9Bl\xC4\x85 (live)") == "Zazolc gesla live");
+    assert(d.idleText("Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87, g\xC4\x99\xC5\x9Bl\xC4\x85 (live)") ==
+           "Za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87 g\xC4\x99\xC5\x9Bl\xC4\x85 live");   // Polish kept (kTextAll default)
     assert(d.idleText("An Invented Title That Is Far Too Long For The Line").size() == 32);
     assert(d.idleText("\xE6\x97\xA5\xE6\x9C\xAC") == "\xE6\x97\xA5\xE6\x9C\xAC");   // CJK kept (kTextAll default)
     assert(d.idleText("\xE2\x99\xAA\xE2\x99\xAB").empty());            // symbols only: nothing to show

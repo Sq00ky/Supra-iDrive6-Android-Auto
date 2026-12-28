@@ -33,6 +33,8 @@ public:
     bool sentAny() const { return sent_; }
 
 private:
+    int scripts_;
+    uint32_t textRefusals_;
     FollowingManeuver thenStep_;
     int thenHandle_;
     void updateFollowing(const FollowingManeuver& step);

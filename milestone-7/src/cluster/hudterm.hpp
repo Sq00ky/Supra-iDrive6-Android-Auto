@@ -206,18 +206,25 @@ inline std::vector<uint8_t> setText(uint16_t h, const char* s) {
     return p;
 }
 
-// Which scripts toClusterText lets through besides ASCII (Latin letters with an ASCII form are always reduced to it).
+// Which scripts toClusterText lets through besides ASCII. kTextLatin and kTextCyrillic reduce Latin letters with
+// an ASCII form to plain letters (German umlauts as ae/oe/ue, sharp s as ss); kTextAll keeps them as they are.
 enum TextScripts {
     kTextLatin = 0,      // ASCII only: every other letter becomes a space (the old default)
     kTextCyrillic = 1,   // + Cyrillic (U+0400..U+04FF): extended set off, NBT_HUD_CYRILLIC=1
-    kTextAll = 2         // + the letters of every script that has no ASCII form (Hangul, CJK, Cyrillic, Greek, Thai, ...)
+    kTextAll = 2         // Latin-1 / Latin Extended-A letters kept, plus every script that has no ASCII form
 };
+
+// kTextAll: Latin-1 and Latin Extended-A letters (for example Polish ą ć ę ł ń ó ś ź ż) are kept as they are.
+// U+00D7 (multiplication sign) and U+00F7 (division sign) in that range are symbols, not letters.
+inline bool keepLatinLetter(uint32_t cp) {
+    return cp >= 0x00C0 && cp <= 0x017F && cp != 0x00D7 && cp != 0x00F7;
+}
 
 // kTextAll: a BMP code point from U+0370 up that is a letter of a script with no ASCII form, sent as it is. Left out
 // (a space): punctuation and symbols (U+2000..U+2BFF, U+3000..U+303F), combining marks, surrogates and private use,
 // variation selectors and specials, and the right-to-left scripts (Hebrew, Arabic, ...), which need a bidi and shaping
 // pass the cluster is not known to do. Whether the cluster's font has a glyph is not known here: a text it refuses
-// comes back as an error, and the 6WA display then falls back to kTextLatin (hud6wa_display.cpp).
+// comes back as an error, and the 6WA/6WB displays then fall back to kTextLatin (hud6wa_display.cpp, 6wb_display.cpp).
 inline bool keepScriptLetter(uint32_t cp) {
     if (cp < 0x0370 || cp > 0xFFEF) return false;
     if (cp >= 0x0590 && cp <= 0x08FF) return false;   // Hebrew, Arabic, Syriac, Thaana, NKo, ...: right to left
@@ -232,11 +239,23 @@ inline bool keepScriptLetter(uint32_t cp) {
     return true;
 }
 
-// UTF-8 -> text setText() takes and the cluster's font can show. Letters, digits and spaces are kept; Latin-1 and
-// Latin Extended-A letters become their plain letters (German umlauts and sharp s the German way: ae, oe, ue, ss);
-// fullwidth ASCII becomes ASCII; the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal
-// comma in a distance); letters of the scripts `scripts` lets through are kept as they are; anything else becomes a
-// space. Runs of spaces become one, the ends are trimmed, and the result is cut to maxChars code points.
+// Append a BMP code point as UTF-8 (setText decodes it back to UTF-16BE).
+inline void appendClusterCodePoint(std::string& out, uint32_t cp) {
+    if (cp < 0x800) {
+        out.push_back((char)(0xC0 | (cp >> 6)));
+    } else {
+        out.push_back((char)(0xE0 | (cp >> 12)));
+        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+    }
+    out.push_back((char)(0x80 | (cp & 0x3F)));
+}
+
+// UTF-8 -> text setText() takes and the cluster's font can show. Letters, digits and spaces are kept; fullwidth ASCII
+// becomes ASCII; the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal comma in a
+// distance); kTextAll keeps Latin-1 and Latin Extended-A letters (Polish diacritics etc.) and the letters of every
+// script with no ASCII form; in the other modes Latin-1 and Latin Extended-A letters become their plain letters
+// (German umlauts and sharp s the German way: ae, oe, ue, ss); anything else becomes a space. Runs of spaces become
+// one, the ends are trimmed, and the result is cut to maxChars code points.
 // Which characters a cluster's font has is its profile's business: a comma made the 6WA show nothing at all.
 inline std::string toClusterText(const std::string& utf8, const char* punct, size_t maxChars, bool commaToDot,
                                  int scripts = kTextLatin) {
@@ -267,19 +286,15 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
             raw.push_back('.');
         } else if (cp > ' ' && cp < 0x7F && punct && strchr(punct, (int)cp)) {
             raw.push_back((char)cp);
+        } else if (scripts == kTextAll && keepLatinLetter(cp)) {
+            appendClusterCodePoint(raw, cp);
         } else if (cp >= 0xC0 && cp <= 0x17F) {
             const char* p = kLatin;
             for (uint32_t n = cp - 0xC0; n; --n) p = strchr(p, '|') + 1;
             while (*p && *p != '|') raw.push_back(*p++);
         } else if ((scripts == kTextCyrillic && cp >= 0x0400 && cp <= 0x04FF) ||
                    (scripts == kTextAll && keepScriptLetter(cp))) {
-            if (cp < 0x800) {                                          // kept as UTF-8, re-decoded to UTF-16BE in
-                raw.push_back((char)(0xC0 | (cp >> 6)));               // setText: 2 bytes (Cyrillic, Greek, ...)
-            } else {
-                raw.push_back((char)(0xE0 | (cp >> 12)));              // or 3 (Hangul, CJK, Thai, ...)
-                raw.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
-            }
-            raw.push_back((char)(0x80 | (cp & 0x3F)));
+            appendClusterCodePoint(raw, cp);
         } else {
             raw.push_back(' ');
         }

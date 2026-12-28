@@ -44,6 +44,12 @@ std::string quotedRoad(const std::string& road) {
     return out + '"';
 }
 
+bool hasNonAscii(const std::string& s) {
+    for (size_t i = 0; i < s.size(); ++i)
+        if ((unsigned char)s[i] >= 0x80) return true;
+    return false;
+}
+
 bool waitingForPosition(const NavView& v, const NavView* shown) {
     return v.pos_seq == v.step_pos_seq &&
         (!shown || (v.pos_seq == shown->pos_seq && shown->dist_text == "-"));
@@ -100,7 +106,8 @@ Config Display6wb::config(Hud6wbMode mode, bool separate) {
 
 Display6wb::Display6wb(Port& port, bool shadow, bool (*readStreetScroll)(), Hud6wbMode mode,
                        Port* projection, bool separate)
-    : port_(port), shadow_(shadow), readStreetScroll_(readStreetScroll ? readStreetScroll : streetScroll6wbEnabled),
+    : scripts_(kTextAll), textRefusals_(0), port_(port), shadow_(shadow),
+      readStreetScroll_(readStreetScroll ? readStreetScroll : streetScroll6wbEnabled),
       hudMode_(mode), separate_(separate),
       projection_(projection ? new Display6wb(*projection, shadow, readStreetScroll, mode, NULL, true) : NULL),
       projectionRetry_(0), streetWindow_(wb::NativeStreetWidth, 1.5, 0.5, wb::nativeStreetAdvance),
@@ -213,6 +220,16 @@ void Display6wb::renderProjection(const NavView& v, double now, const NavView* p
 }
 
 Display6wb::Result Display6wb::render(const NavView& v, double now, const NavView* pendingStep) {
+    uint16_t refusedHandle = 0;
+    const uint32_t refusals = port_.textRefusals(&refusedHandle);
+    if (refusals != textRefusals_) {
+        textRefusals_ = refusals;
+        if (scripts_ != kTextLatin && refusedHandle == Street && hasNonAscii(street_)) {
+            scripts_ = kTextLatin;
+            log("the cluster refused a street text with non-ASCII letters: Latin letters only from now on");
+            resetSurface();
+        }
+    }
     renderProjection(v, now, pendingStep);
     if (!shadow_) {
         if (port_.status() == kFailed) return kRejected;
@@ -251,7 +268,7 @@ Display6wb::Result Display6wb::render(const NavView& v, double now, const NavVie
         shield = roadChanged ? wb::streetShield(v.road, getenv("NBT_ROAD_COUNTRY")) : shield_;
     const bool hasShield = !shield.label.empty();
     const std::string streetText = toClusterText(wb::streetWithoutShield(v.road, shield), ".,-/'()",
-                                                kStreetUnits, false, kTextAll);
+                                                kStreetUnits, false, scripts_);
     const size_t streetLimit = projected ? 0 : wb::nativeStreetLimit(hasShield);
     if (!projected) streetWindow_.setWidth(streetLimit);
     size_t streetWidth = 0;
