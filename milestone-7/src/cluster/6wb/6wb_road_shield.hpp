@@ -4,6 +4,7 @@
 #include "cluster/road_shield_de.hpp"
 #include "cluster/road_shield_it.hpp"
 #include "cluster/road_shield_no.hpp"
+#include "cluster/road_shield_pl.hpp"
 #include "cluster/road_shield_ru.hpp"
 #include "cluster/road_shield_se.hpp"
 #include "cluster/road_shield_us.hpp"
@@ -13,7 +14,7 @@ inline signs::Shield streetShield(const std::string& road, const char* country) 
     using namespace signs;
     static const CountryProfile profiles[] = {
         {"RU", russianShield}, {"US", usShield}, {"DE", deShield},
-        {"IT", itShield}, {"NO", noShield}, {"SE", seShield}
+        {"IT", itShield}, {"NO", noShield}, {"SE", seShield}, {"PL", plShield}
     };
     Shield shield = recognize(road, country, profiles, sizeof(profiles)/sizeof(*profiles));
     if (shield.label.empty() && (!country || strcmp(country, "US") != 0)) {

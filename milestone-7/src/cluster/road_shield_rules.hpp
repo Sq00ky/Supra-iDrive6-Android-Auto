@@ -11,6 +11,7 @@ inline bool routeDelimiter(uint16_t c) {
 inline uint16_t routeLetter(uint16_t c) {
     if (c >= 'a' && c <= 'z') return c - 32;
     if (c == 0xe4) return 0xc4;
+    if (c == 0xf3) return 0xd3;
     return c;
 }
 struct RouteRule {
@@ -26,7 +27,7 @@ inline bool matchRoutes(const hudterm::TextUnits& text, const RouteRule* rules, 
         if (i && !routeDelimiter(text[i-1])) continue;
         for (size_t r = 0; r < count; ++r) {
             const RouteRule& rule = rules[r];
-            // Prefixes use Latin-1, including Swedish Ä. / Префиксы записаны в Latin-1, включая шведскую Ä.
+            // Prefixes use Latin-1, including Swedish Ä and Polish Ó. / Префиксы записаны в Latin-1, включая шведскую Ä и польскую Ó.
             const unsigned char* p = (const unsigned char*)rule.prefix;
             size_t j = i;
             while (*p && j < text.size() && routeLetter(text[j]) == *p) { ++j; ++p; }

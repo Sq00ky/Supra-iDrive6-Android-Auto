@@ -436,6 +436,41 @@ void checkStreetLayout() {
     assert(port.streetWrite() == setText(0x1A, native.c_str()));
 }
 
+void checkPolishShields() {
+    const uint32_t red = 0xffc1121c, yellow = 0xffffd348, green = 0xff007541, white = 0xffffffff, black = 0xff000000;
+    struct { const char* road; const char* label; uint32_t face; uint32_t ink; const char* rest; } known[] = {
+        {"A2", "A2", red, white, ""},
+        {"S8/E67", "S8", red, white, "E67"},
+        {"E67/S8", "S8", red, white, "E67"},
+        {"Trasa S17", "S17", red, white, "Trasa"},
+        {"DK7", "7", red, white, ""},
+        {"Puławska/DK79", "79", red, white, "Puławska"},
+        {"Droga krajowa 50", "50", red, white, ""},
+        {"DW719", "719", yellow, black, ""},
+        {"Aleje Jerozolimskie/DW719", "719", yellow, black, "Aleje Jerozolimskie"},
+        {"Droga wojewódzka 801", "801", yellow, black, ""},
+        {"DROGA WOJEWÓDZKA 801", "801", yellow, black, ""},
+        {"E30", "E30", green, white, ""},
+    };
+    for (const auto& c : known) {
+        const nbt::signs::Shield s = wb::streetShield(c.road, "PL");
+        assert(s.label == c.label && s.shape == nbt::signs::Rectangle);
+        assert(s.background == c.face && s.ink == c.ink && s.border == c.ink);
+        assert(wb::streetWithoutShield(c.road, s) == c.rest);
+        // The number must actually fit and be painted. / Номер должен поместиться и быть нарисован.
+        nbt::signs::Shield blank = s;
+        blank.label.clear();
+        assert(wb::paintShield(s).pixels != wb::paintShield(blank).pixels);
+    }
+    const char* plain[] = {"3 Maja", "11 Listopada", "Aleja Solidarności", "Aleja Krakowska 7", "S123", "DK100", "DW1000", "DWa 5"};
+    for (const char* road : plain) assert(wb::streetShield(road, "PL").label.empty());
+
+    assert(wb::streetShield("DK7", NULL).label == "7" && wb::streetShield("DW719", "").label == "719");
+    assert(wb::streetShield("A2", NULL).label.empty() && wb::streetShield("S8", NULL).label.empty());
+    assert(wb::streetShield("DK7", "DE").label.empty());
+    assert(wb::streetShield("A2", "DE").shape == nbt::signs::Autobahn);
+}
+
 void checkBitmapRefusal() {
     nbt::hudterm::Core core(Display6wb::config());
     const uint16_t host = 0x0102, self = 0x2077;
@@ -510,6 +545,7 @@ int main() {
     checkStreetScroll();
     checkTextWindow();
     checkStreetLayout();
+    checkPolishShields();
     checkBitmapRefusal();
     checkHudProjection();
     checkFollowingManeuver();
