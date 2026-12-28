@@ -195,6 +195,9 @@ int main() {
         slow.onScreen(50000, 1900);
         slow.asked(MenuFirst::ASK_STATE, 2000);
         slow.asked(MenuFirst::ASK_MENU, 3000);
+        MenuFirst popup = slow;
+        popup.onScreen(50030, 3100, true);   // the app's popup in a call proves nothing
+        assert(!popup.opened());
         slow.onScreen(50002, 3100);
         assert(slow.opened());
         MenuFirst wrap;                      // nowMs() wraps after 49 days

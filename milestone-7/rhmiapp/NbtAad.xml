@@ -423,6 +423,7 @@
       <focusEvent id="1730" target="36"/>
       <focusEvent id="1731" target="37"/>
       <focusEvent id="1732" target="38"/>
+      <popupEvent id="57" target="56" priority="5"/>
     </events>
     <hmiStates>
       <hmiState id="10" text="Android Auto" textModel="3">
@@ -847,6 +848,17 @@
           <radiobutton action="432" id="263" model="439" text="With labels (BMW style)" textModel="436"/>
         </components>
       </hmiState>
+      <!-- Opened by popupEvent 57 under the Android Auto picture: closes iDrive's "Active calls" popup, whose focused row
+           ends the call. Last, so the 50000+n numbering of the states above does not move. -->
+      <popupHmiState id="56" text="Android Auto" textModel="3">
+        <components>
+          <label id="58" model="3" text="Android Auto">
+            <properties>
+              <property id="2" value="false"/>
+            </properties>
+          </label>
+        </components>
+      </popupHmiState>
     </hmiStates>
   </pluginApp>
   <!-- One-press entry "Open Android Auto" (raAction 2), right after the menu entry. Property 55 is its UUID: without

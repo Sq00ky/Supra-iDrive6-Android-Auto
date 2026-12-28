@@ -6,7 +6,8 @@
 // The rules, read from HmiMain3D:
 //  - A focus event is refused while one of iDrive's own popups is on top.
 //  - A state opens only if its chain of parents is complete: event 52 does nothing until event 53 has opened the menu.
-//  - Over 10 performed events of one id are forbidden while the app is not on top; refused ones do not count.
+//  - Over 10 performed events of one id are forbidden until one of the app's screens has been up; refused ones do not count.
+//  - A popup event of the app is not refused. The app's popup closes "Active calls", not an incoming call or a warning.
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -100,7 +101,12 @@ int simSpawn(pid_t* pid, const char*, const posix_spawn_file_actions_t*, const p
     return 0;
 }
 
-void* simDlsym(void*, const char*) { return NULL; }   // the app then builds its Runnable vtables itself
+void* triggerWithValue();
+bool g_noValueEvent = false;       // the framework lacks triggerEvent with a value
+// Without the others the app builds its Runnable vtables itself.
+void* simDlsym(void*, const char* name) {
+    return !g_noValueEvent && !strcmp(name, "_ZN3bmw9PluginApp12triggerEventEjRKNS_6ParcelE") ? triggerWithValue() : NULL;
+}
 
 } // namespace sim
 
@@ -160,20 +166,27 @@ void cds(const char* prop, const std::string& json) {
 // ---- iDrive ---------------------------------------------------------------------------------------------------------
 namespace hmi {
 
-enum { kMain = 3, kMedia = 20, kCalls = 508, kCheckControl = 681, kCamera = 692, kDriveMode = 1695, kMenu = 50000, kAa = 50002, kOtherPlugin = 50009 };
+enum { kMain = 3, kMedia = 20, kCalls = 508, kRinging = 510, kCheckControl = 681, kCamera = 692, kDriveMode = 1695, kMenu = 50000, kAa = 50002, kOtherPlugin = 50009, kOwnPopup = 50031 };
 
 int g_screen = kMain;
 int g_popup = 0;                 // one of iDrive's own popups on top, 0 = none
+bool g_ownPopup = false;         // the app's popup is open, below g_popup
+bool g_popupWorks = true;        // iDrive opens the app's popup
+bool g_popupBelow = false;       // ... but under "Active calls", which stays
+bool g_popupReported = true;     // hmi.graphicalContext reports the app's popup
+bool g_requestCloses = true;     // a performed focus event closes the app's popup
 bool g_menuHasParent = false;
+bool g_beenUp = false;           // one of our screens has been up
 bool g_notices = true;           // iDrive sends the focus / visible notices of our states
 const char* g_widget = "LT_Button_1Row";
 std::map<unsigned, int> g_performed;
 std::vector<std::pair<uint64_t, unsigned> > g_queue, g_log;
 
-int top() { return g_popup ? g_popup : g_screen; }
+int top() { return g_popup ? g_popup : g_ownPopup ? (int)kOwnPopup : g_screen; }
 bool held() { return top() == kAa; }
 
 void context() {
+    if (top() == kOwnPopup && !g_popupReported) return;
     char json[200];
     snprintf(json, sizeof(json), "{\"graphicalContext\":{\"visibleContext\":%d,\"focusIndex\":0,\"listIndex\":-1,"
              "\"widgetType\":\"%s\",\"menuTitle\":\"%s\"}}", top(), top() == kAa ? "GFXIDENTIFIER_INVALID" : g_widget,
@@ -192,6 +205,7 @@ void notice(unsigned state, unsigned kind, bool v) {
 void go(int screen) {
     const int old = g_screen;
     if (screen == old) return;
+    g_beenUp |= screen == kMenu || screen == kAa;
     g_screen = screen;
     context();
     if (old == kMenu) notice(10, 1, false);
@@ -201,6 +215,7 @@ void go(int screen) {
 }
 
 void popup(int ctx) {
+    if (ctx == kCalls) g_ownPopup = false;
     g_popup = ctx;
     context();
     if (g_screen == kAa) notice(13, 1, false);
@@ -208,13 +223,27 @@ void popup(int ctx) {
 void closePopup() {
     g_popup = 0;
     context();
-    if (g_screen == kAa) notice(13, 1, true);
+    if (g_screen == kAa && !g_ownPopup) notice(13, 1, true);
+}
+void ownPopup(bool open) {
+    if (open == g_ownPopup || (open && (!g_popupWorks || (g_popup && g_popup != kCalls)))) return;
+    g_ownPopup = open;
+    if (open && !g_popupBelow) g_popup = 0;
+    context();
+    if (!open && !g_popup && g_screen == kAa) notice(13, 1, true);
 }
 
+const unsigned kClose = 100000;  // added to the id of a popup event that closes
+
 void perform(unsigned id) {
+    if (id == kEvCallPopup || id == kEvCallPopup + kClose) { ownPopup(id == kEvCallPopup); return; }
     if (g_popup) return;
-    if (g_screen < kMenu && g_performed[id] > 10) return;
+    if (!g_beenUp && g_performed[id] > 10) return;
     ++g_performed[id];
+    if (g_ownPopup) {
+        if (!g_requestCloses) return;
+        ownPopup(false);
+    }
     switch (id) {
     case 50: go(kMain); break;
     case 51: go(kMedia); break;
@@ -266,6 +295,12 @@ void PluginApp::triggerEvent(unsigned id) {
     hmi::g_queue.push_back(std::make_pair(sim::g_ms + 20, id));
     hmi::g_log.push_back(std::make_pair(sim::g_ms, id));
 }
+static void triggerEvent(PluginApp*, unsigned id, const Parcel& p) {
+    bool open = true;
+    p.readBool(open);
+    hmi::g_queue.push_back(std::make_pair(sim::g_ms + 20, open ? id : id + hmi::kClose));
+    hmi::g_log.push_back(std::make_pair(sim::g_ms, open ? id : id + hmi::kClose));
+}
 void PluginApp::post(Runnable* r, unsigned ms) { fw::Posted p = { sim::g_ms + ms, r }; fw::g_posted.push_back(p); }
 void PluginApp::updateModel(unsigned, const TextID&) {}
 void PluginApp::updateModel(unsigned, const ImageID&) {}
@@ -277,6 +312,7 @@ void PluginApp::cdsAddPropertyChangedEventHandler(BasicString<char>& p, unsigned
 bool PluginApp::onInit() { return true; }
 void PluginApp::onFinalize() {}
 } // namespace bmw
+void* sim::triggerWithValue() { return reinterpret_cast<void*>(&bmw::triggerEvent); }
 
 // ---- nbt-aad --------------------------------------------------------------------------------------------------------
 namespace dmn {
@@ -314,6 +350,8 @@ bool sim::daemonAlive(int pid) { return dmn::g_alive && pid == dmn::kPid; }
 // ---- running a drive ------------------------------------------------------------------------------------------------
 static uint64_t g_leakMs = 0;    // Android Auto up, no popup, iDrive not on state 13: the knob reaches iDrive's screen
 static uint64_t g_menuMs = 0;    // the part of it spent on our own menu
+static uint64_t g_callMs = 0;    // Android Auto up, iDrive's "Active calls" on top: a push hangs up
+static uint64_t g_popupMs = 0;   // the app's popup is open
 
 static void runTo(double s) {
     const uint64_t end = (uint64_t)(s * 1000);
@@ -339,6 +377,8 @@ static void runTo(double s) {
             g_leakMs += 50;
             if (hmi::g_screen == hmi::kMenu) g_menuMs += 50;
         }
+        if (dmn::g_overlay && hmi::g_popup == hmi::kCalls) g_callMs += 50;
+        if (hmi::g_ownPopup) g_popupMs += 50;
     }
 }
 
@@ -561,19 +601,246 @@ static void noNotices() {
     CHECK(hmi::sent(53) == menus);
 }
 
-// A call is up when Android Auto comes on screen: nothing is asked of iDrive until it ends.
+static void upToCall(bool warnings) {
+    boot(true, warnings);
+    runTo(30);
+    connectPhone();
+    runTo(50);
+    CHECK(hmi::held());
+}
+static void startCall(int state) {
+    hmi::popup(hmi::kCalls);
+    runTo(sim::g_ms / 1000.0 + 0.05);
+    call(state);
+}
+
+// A call is up when the autostart connects.
 static void callWhileConnecting() {
     boot(true);
     runTo(30);
     hmi::popup(hmi::kCalls);
     call(2);
     connectPhone();
-    runTo(90);
-    hmi::closePopup();
+    runTo(45);
+    CHECK(dmn::g_overlay && hmi::held() && !hmi::g_ownPopup);
+    CHECK(g_callMs <= 2500);
+    CHECK(g_menuMs <= 200);
     call(0);
-    runTo(100);
+    runTo(60);
+    CHECK(dmn::g_overlay && hmi::held());
+}
+
+// The phone rings when the autostart connects: nothing is asked of iDrive until the call is taken or over.
+static void ringingWhileConnecting() {
+    boot(true);
+    runTo(30);
+    hmi::popup(hmi::kRinging);
+    call(1);
+    connectPhone();
+    runTo(45);
+    CHECK(hmi::sent(52) == 0 && hmi::sent(53) == 0 && hmi::sent(kEvCallPopup) == 0);
+    startCall(2);
+    runTo(60);
+    CHECK(dmn::g_overlay && hmi::held());
+}
+
+// Android Auto comes up during a call while iDrive is on another screen, the menu never opened.
+static void callOnAnotherScreen() {
+    boot(false);
+    runTo(20);
+    hmi::popup(hmi::kCamera);
+    pressEntry();
+    runTo(25);
+    hmi::closePopup();
+    call(2);
+    connectPhone();
+    runTo(40);
+    CHECK(dmn::g_overlay && hmi::held());
+    CHECK(g_menuMs <= 200);
+}
+
+// iDrive's call screen comes up under Android Auto: the app's popup closes it and iDrive is on state 13 again.
+static void callUnderAndroidAuto(bool warnings) {
+    upToCall(warnings);
+    const int holds = hmi::sent(52);
+    startCall(2);
+    runTo(70);
+    CHECK(dmn::g_overlay && hmi::held() && !hmi::g_ownPopup);
+    CHECK(g_callMs <= 1500);
+    CHECK(hmi::sent(kEvCallPopup) == 1);
+    CHECK(hmi::sent(52) == holds + 1);
+    CHECK(g_popupMs <= 100);
+    call(0);
+    runTo(90);
+    CHECK(dmn::g_overlay && hmi::held());
+    CHECK(hmi::sent(kEvCallPopup) == 1 && hmi::sent(kEvCallPopup + hmi::kClose) == 0);
+    hmi::go(hmi::kMenu);                     // BACK still returns to state 13 at once
+    runTo(90.2);
     CHECK(hmi::held());
-    CHECK(g_leakMs <= 2500);
+}
+static void callWarningsOn() { callUnderAndroidAuto(true); }
+static void callWarningsOff() { callUnderAndroidAuto(false); }
+
+// Event 52 leaves the app's popup open: the app closes it itself.
+static void callPopupStays() {
+    upToCall(true);
+    hmi::g_requestCloses = false;
+    startCall(2);
+    runTo(70);
+    CHECK(dmn::g_overlay && hmi::held() && !hmi::g_ownPopup);
+    CHECK(hmi::sent(kEvCallPopup) == 1 && hmi::sent(kEvCallPopup + hmi::kClose) == 1);
+}
+
+// The call ends, or Android Auto steps aside, while the app's popup is still up.
+static void callEndsUnderPopup() {
+    upToCall(true);
+    hmi::g_requestCloses = false;
+    startCall(2);
+    for (double t = 50; !hmi::g_ownPopup && t < 55; t += 0.05) runTo(t);
+    CHECK(hmi::g_ownPopup);
+    call(0);
+    runTo(60);
+    CHECK(!hmi::g_ownPopup && hmi::held());
+}
+static void asideUnderPopup() {
+    upToCall(true);
+    hmi::g_requestCloses = false;
+    startCall(2);
+    for (double t = 50; !hmi::g_ownPopup && t < 55; t += 0.05) runTo(t);
+    CHECK(hmi::g_ownPopup);
+    dmn::g_wanted = false;
+    runTo(60);
+    CHECK(!hmi::g_ownPopup);
+}
+
+// The other side answers while the app's popup is still up.
+static void answeredUnderPopup() {
+    upToCall(true);
+    hmi::g_requestCloses = false;
+    startCall(3);
+    for (double t = 50; !hmi::g_ownPopup && t < 55; t += 0.05) runTo(t);
+    CHECK(hmi::g_ownPopup);
+    call(2);
+    runTo(60);
+    CHECK(!hmi::g_ownPopup && hmi::held());
+}
+
+// Dialed from Android Auto; iDrive raises its call screen again when the other side answers.
+static void outgoingCall() {
+    upToCall(true);
+    startCall(3);
+    runTo(60);
+    CHECK(hmi::held());
+    startCall(2);
+    runTo(70);
+    CHECK(hmi::held());
+    CHECK(g_callMs <= 3000);
+    CHECK(hmi::sent(kEvCallPopup) == 2);
+}
+
+// Ringing and a second call waiting are iDrive's, on whatever screen; the popup comes once the call is taken.
+static void incomingCall() {
+    upToCall(true);
+    hmi::popup(hmi::kRinging);
+    call(1);
+    runTo(55);
+    hmi::popup(hmi::kCalls);
+    runTo(60);
+    CHECK(hmi::sent(kEvCallPopup) == 0);
+    startCall(2);
+    runTo(70);
+    CHECK(hmi::held());
+    call(9);
+    hmi::popup(hmi::kRinging);
+    runTo(75);
+    hmi::popup(hmi::kCalls);
+    runTo(80);
+    CHECK(hmi::sent(kEvCallPopup) == 1);
+}
+
+// iDrive does not open the popup: three requests for a call, then nothing until the call changes.
+static void callPopupRefused() {
+    upToCall(true);
+    hmi::g_popupWorks = false;
+    startCall(2);
+    runTo(100);
+    CHECK(dmn::g_overlay);
+    CHECK(hmi::sent(kEvCallPopup) == 3);
+    call(0);
+    runTo(101);
+    hmi::closePopup();
+    runTo(110);
+    CHECK(hmi::held());
+}
+
+// The app's popup opens under iDrive's call screen, or iDrive does not report it: it must not outlive the call.
+static void popupUseless(bool warnings) {
+    upToCall(warnings);
+    startCall(2);
+    runTo(80);
+    call(0);
+    runTo(81);
+    if (hmi::g_popup) hmi::closePopup();
+    runTo(100);
+    CHECK(!hmi::g_ownPopup && dmn::g_overlay && hmi::held());
+}
+static void popupBelow() { hmi::g_popupBelow = true; popupUseless(true); }
+static void popupBelowWarningsOff() { hmi::g_popupBelow = true; popupUseless(false); }
+static void popupNotReported() { hmi::g_popupReported = false; popupUseless(true); }
+
+// The app cannot close its popup: it does not open it either.
+static void popupCannotClose() {
+    sim::g_noValueEvent = true;
+    upToCall(true);
+    startCall(2);
+    runTo(80);
+    CHECK(dmn::g_overlay && hmi::sent(kEvCallPopup) == 0);
+}
+
+// iDrive raises its call screen again and again in one call.
+static void callScreenReturns() {
+    upToCall(true);
+    startCall(2);
+    for (int i = 1; i <= 6; ++i) {
+        runTo(50 + 10 * i);
+        CHECK(hmi::held());
+        hmi::popup(hmi::kCalls);
+    }
+    runTo(120);
+    CHECK(hmi::held());
+}
+
+// Android Auto is not on screen: iDrive's call screen stays.
+static void callWithoutAndroidAuto() {
+    upToCall(true);
+    dmn::g_wanted = false;
+    runTo(55);
+    startCall(2);
+    runTo(80);
+    CHECK(hmi::g_popup == hmi::kCalls);
+    CHECK(hmi::sent(kEvCallPopup) == 0);
+}
+
+// Other popups that come up during the call are left alone.
+static void warningDuringCall() {
+    upToCall(true);
+    startCall(2);
+    runTo(60);
+    CHECK(hmi::held());
+    hmi::popup(hmi::kCheckControl);
+    runTo(75);
+    CHECK(hmi::g_popup == hmi::kCheckControl);
+    CHECK(hmi::sent(kEvCallPopup) == 1);
+}
+
+// On a boot without notices of our states the popup still closes the call screen.
+static void callWithoutNotices() {
+    upToCall(false);
+    hmi::g_notices = false;
+    startCall(2);
+    runTo(80);
+    CHECK(hmi::g_popup != hmi::kCalls && !hmi::g_ownPopup);
+    CHECK(hmi::sent(kEvCallPopup) <= 3);
 }
 
 // The driver opened the menu from the Media/Radio row and waits there, on a boot without notices.
@@ -593,9 +860,29 @@ static void noNoticesOnTheMenu() {
     CHECK(g_leakMs <= 3500);
 }
 
+// Android Auto comes up during a call and the menu was never open: the app's popup, the menu, then state 13.
+static void callBeforeTheMenu() {
+    boot(false);
+    runTo(20);
+    hmi::popup(hmi::kCamera);
+    pressEntry();
+    runTo(25);
+    call(2);
+    hmi::popup(hmi::kCalls);
+    connectPhone();
+    runTo(40);
+    CHECK(dmn::g_overlay && hmi::held() && !hmi::g_ownPopup);
+    CHECK(g_callMs <= 2500);
+    CHECK(g_menuMs <= 200);
+    call(0);
+    runTo(60);
+    CHECK(dmn::g_overlay && hmi::held());
+}
+
 // Android Auto comes up during a call, the menu never opened; iDrive's call screen stays a little longer than the call.
 static void callScreenLingers(double lingers) {
     boot(false, false);
+    hmi::g_popupWorks = false;
     runTo(20);
     hmi::popup(hmi::kCamera);
     pressEntry();
@@ -787,6 +1074,26 @@ int main() {
         { "menu opened by hand before", &menuOpenedByHand },
         { "iDrive sends no notices", &noNotices },
         { "call while connecting", &callWhileConnecting },
+        { "phone rings while connecting", &ringingWhileConnecting },
+        { "Android Auto comes up in a call, iDrive elsewhere", &callOnAnotherScreen },
+        { "call under Android Auto", &callWarningsOn },
+        { "call under Android Auto, warnings off", &callWarningsOff },
+        { "call, event 52 leaves our popup open", &callPopupStays },
+        { "call ends while our popup is up", &callEndsUnderPopup },
+        { "Android Auto steps aside while our popup is up", &asideUnderPopup },
+        { "Android Auto comes up during a call", &callBeforeTheMenu },
+        { "call answered while our popup is up", &answeredUnderPopup },
+        { "outgoing call", &outgoingCall },
+        { "incoming call, second call waiting", &incomingCall },
+        { "call, iDrive refuses our popup", &callPopupRefused },
+        { "call, our popup opens under iDrive's", &popupBelow },
+        { "call, our popup opens under iDrive's, warnings off", &popupBelowWarningsOff },
+        { "call, our popup is not reported", &popupNotReported },
+        { "call, our popup could not be closed", &popupCannotClose },
+        { "call screen returns", &callScreenReturns },
+        { "call while Android Auto is aside", &callWithoutAndroidAuto },
+        { "warning during a call", &warningDuringCall },
+        { "call, iDrive sends no notices", &callWithoutNotices },
         { "no notices, waiting on the menu", &noNoticesOnTheMenu },
         { "call screen lingers 1 s", &callScreenLingers1s },
         { "call screen lingers 2 s", &callScreenLingers2s },
