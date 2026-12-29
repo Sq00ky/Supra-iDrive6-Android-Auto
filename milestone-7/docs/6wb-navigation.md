@@ -43,4 +43,4 @@ Android Auto уступает приборку.
 [Манёвры / Maneuvers](6wb-new-style-maneuvers-preview.png) ·
 [Полосы / Lanes](6wb-new-style-lanes-preview.png) ·
 [HUD](6wb-windscreen-hud-preview.png) ·
-[South African road shields](za-road-shields-preview.png)
+[Road shields](6wb-road-shields-preview.png)
