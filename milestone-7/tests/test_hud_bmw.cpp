@@ -247,6 +247,45 @@ static void testApproachPicture() {
         }
 }
 
+// How far p's outline strays from the circle of radius r around the roundabout's centre.
+static double offCircle(const Poly& p, double r) {
+    double worst = 0;
+    for (size_t i = 0; i < p.pts.size(); ++i) {
+        const Point& a = p.pts[i];
+        const Point& b = p.pts[(i + 1) % p.pts.size()];
+        for (int k = 0; k < 16; ++k) {
+            const double x = a.x + (b.x - a.x) * k / 16.0 - 60, y = a.y + (b.y - a.y) * k / 16.0 - 35;
+            const double off = fabs(sqrt(x * x + y * y) - r);
+            if (off > worst) worst = off;
+        }
+    }
+    return worst;
+}
+
+// The roundabout's circles are round to a third of a pixel, so its edges, its road and the road beside the route keep
+// their width all round; every corner turns the same way and none lies on a straight line.
+static void testRingRound() {
+    Picture roads, route;
+    bmwRoundaboutRoads(true, 90, false, 0, 3, 4, roads);
+    bmwRoundaboutRoute(true, 90, false, 4, route);
+    const Poly* circle[6] = { &roads[0].poly, &roads[5].poly, &roads[6].poly, &roads[7].poly, &route[0].poly, &route[1].poly };
+    const int radius[6] = { 22, 20, 13, 11, 19, 14 };
+    for (int i = 0; i < 6; ++i) {
+        const Poly& p = *circle[i];
+        const int r = radius[i];
+        const Rect e = extent(p);
+        assert(e.x0 == 60 - r && e.x1 == 60 + r && e.y0 == 35 - r && e.y1 == 35 + r);
+        assert(offCircle(p, r) < 1.0 / 3);
+        const size_t n = p.pts.size();
+        for (size_t k = 0; k < n; ++k) {
+            const Point& a = p.pts[k];
+            const Point& b = p.pts[(k + 1) % n];
+            const Point& c = p.pts[(k + 2) % n];
+            assert((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < 0);
+        }
+    }
+}
+
 static void testRoundabout90() {
     Picture roads, route;
     bmwRoundaboutRoads(true, 90, false, 1, 3, 4, roads);
@@ -256,7 +295,7 @@ static void testRoundabout90() {
 
     // Roads with BMW's rim: edge disc (r=22), edge arms, core arms, core disc (r=20), edge disc (r=13), hole (r=11).
     const uint8_t want[8] = { 2, 2, 2, 3, 3, 3, 2, kCut };
-    const size_t pts[8] = { 24, 4, 4, 4, 4, 24, 24, 24 };
+    const size_t pts[8] = { 32, 4, 4, 4, 4, 32, 20, 20 };
     assert(roads.size() == 8);
     for (size_t i = 0; i < 8; ++i) assert(roads[i].colour == want[i] && roads[i].poly.pts.size() == pts[i]);
     const Rect e1 = extent(roads[1].poly), e3 = extent(roads[3].poly), e5 = extent(roads[5].poly);
@@ -273,7 +312,7 @@ static void testRoundabout90() {
     const int head[3][2]  = { {85,29}, {93,35}, {85,41} };
     assert(route.size() == 6);
     assert(route[0].colour == 4 && route[0].poly.pts.size() == 24);
-    assert(route[1].colour == kCut && route[1].poly.pts.size() == 24);
+    assert(route[1].colour == kCut && route[1].poly.pts.size() == 28);
     assert(route[2].colour == kCut); checkPts(route[2].poly, kPolygon, cut, 11);
     assert(route[3].colour == 4 && route[3].poly.pts.size() == 4);
     assert(route[4].colour == 4 && route[4].poly.pts.size() == 4);
@@ -368,6 +407,7 @@ static void testRoundaboutNoAngle() {
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
                 assert(x >= 50 && x <= 70 && y >= 28 && y <= 42);
+                assert((x - 60) * (x - 60) + (y - 35) * (y - 35) < 11 * 11);
             }
         }
         assert(minX < 59 && maxX > 61);
@@ -748,6 +788,7 @@ int main() {
     testSmallRoundabout();
     testSmallFallback();
     testApproachPicture();
+    testRingRound();
     testRoundabout90();
     testRoundaboutAnglesAndMirror();
     testRoundaboutNoAngle();

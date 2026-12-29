@@ -57,6 +57,30 @@ inline void addDisc(Picture& out, uint8_t colour, int cx, int cy, int diam, int 
     out.push_back(it);
 }
 
+// The near roundabout's circles by radius: a quarter of the corners on whole pixels, of the polygon that strays least
+// from the circle.
+static const int kRing22[][2] = { {2,22}, {7,21}, {11,19}, {14,17}, {17,14}, {19,11}, {21,7}, {22,2} };
+static const int kRing20[][2] = { {1,20}, {6,19}, {9,18}, {12,16}, {16,12}, {18,9}, {19,6}, {20,1} };
+static const int kRing19[][2] = { {1,19}, {6,18}, {12,15}, {15,12}, {18,6}, {19,1} };
+static const int kRing14[][2] = { {2,14}, {5,13}, {7,12}, {10,10}, {12,7}, {13,5}, {14,2} };
+static const int kRing13[][2] = { {0,13}, {5,12}, {8,10}, {10,8}, {12,5} };
+static const int kRing11[][2] = { {2,11}, {5,10}, {8,8}, {10,5}, {11,2} };
+
+// One of them, around (60,35).
+template <size_t N>
+inline void addRing(Picture& out, uint8_t colour, const int (&quarter)[N][2], int mirrorX = -1) {
+    int p[4 * N][2];
+    for (size_t i = 0; i < N; ++i) {
+        const int x = quarter[i][0], y = quarter[i][1];
+        const int turned[4][2] = { {x,y}, {y,-x}, {-x,-y}, {-y,x} };
+        for (int k = 0; k < 4; ++k) {
+            p[k * N + i][0] = 60 + turned[k][0];
+            p[k * N + i][1] = 35 + turned[k][1];
+        }
+    }
+    addPoly(out, colour, kNoWidth, kPolygon, p, 4 * N, mirrorX);
+}
+
 inline void addBar(Picture& out, uint8_t colour, int cx, int cy, int deg, int r0, int r1, int halfW,
                    int mirrorX = -1) {
     const int s = isin(deg), c = icos(deg);
@@ -207,14 +231,14 @@ inline void bmwRoundaboutRoads(bool hasAngle, int exitAngle, bool clockwise, int
                                uint8_t road, uint8_t fill, Picture& out) {
     const int mir = clockwise ? 60 : -1;
     const bool exitArm = hasAngle && exitAngle >= 1 && exitAngle <= 360;
-    bmw::addDisc(out, kBmwRoadEdge, 60, 35, 44, 24, mir);
+    bmw::addRing(out, kBmwRoadEdge, bmw::kRing22, mir);
     bmw::addBar(out, kBmwRoadEdge, 60, 35, 0, 16, 36, 5, mir);
     if (exitArm) bmw::addBar(out, kBmwRoadEdge, 60, 35, exitAngle, 16, 22, 5, mir);
     bmw::addBar(out, road, 60, 35, 0, 16, 36, 3, mir);
     if (exitArm) bmw::addBar(out, road, 60, 35, exitAngle, 16, 22, 3, mir);
-    bmw::addDisc(out, road, 60, 35, 40, 24, mir);
-    bmw::addDisc(out, kBmwRoadEdge, 60, 35, 26, 24, mir);
-    bmw::addDisc(out, kCut, 60, 35, 22, 24, mir);
+    bmw::addRing(out, road, bmw::kRing20, mir);
+    bmw::addRing(out, kBmwRoadEdge, bmw::kRing13, mir);
+    bmw::addRing(out, kCut, bmw::kRing11, mir);
     if (!hasAngle && exitNumber >= 1 && exitNumber <= 99) {
         if (exitNumber < 10) {
             bmw::addDigitOuter(out, fill, exitNumber, 57, 30, 63, 40);
@@ -239,8 +263,8 @@ inline void bmwRoundaboutRoute(bool hasAngle, int exitAngle, bool clockwise, uin
         { 60 + mulTrig(33, s),                 35 + mulTrig(33, c)                 },
         { 60 + mulTrig(25, s) - mulTrig(6, c), 35 + mulTrig(25, c) + mulTrig(6, s) }
     };
-    bmw::addDisc(out, fill, 60, 35, 38, 24, mir);
-    bmw::addDisc(out, kCut, 60, 35, 28, 24, mir);
+    bmw::addRing(out, fill, bmw::kRing19, mir);
+    bmw::addRing(out, kCut, bmw::kRing14, mir);
     if (exitAngle == 90) {
         static const int kCut90[11][2] = {
             {38,35}, {41,24}, {50,16}, {60,13}, {71,16}, {79,24}, {82,35},
