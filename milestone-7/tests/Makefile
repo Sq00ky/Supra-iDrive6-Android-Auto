@@ -101,6 +101,7 @@ SRC_test_kombi_nav_msg     :=
 SRC_test_map_guidance      := $(SRC_KOMBI_NAV)
 $(OUT)/test_map_guidance: CXXFLAGS += -DNBT_CLUSTER_VIDEO
 SRC_test_lm_geometry       :=
+SRC_test_lm_client         :=
 SRC_test_media_ack         :=
 SRC_test_media_msgs        :=
 SRC_test_media_state       :=

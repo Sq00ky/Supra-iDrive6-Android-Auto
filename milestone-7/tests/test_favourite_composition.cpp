@@ -27,21 +27,21 @@ static void* fakeSymbol(void*,const char* n) {
 #include "favourite_composition.hpp"
 int main() {
     {
-        nbt::FavouriteComposition c;
-        assert(c.apply(1282,1281,true));
+        nbt::LmClient c;
+        assert(nbt::applyFavouriteComposition(c,1282,1281,true));
         const unsigned expected[]={1281,1283,1282,256};
         assert(ids.size()==4 && !memcmp(&ids[0],expected,sizeof(expected)));
         assert(visible==1 && commits==1);
-        assert(c.apply(1282,1281,false));
+        assert(nbt::applyFavouriteComposition(c,1282,1281,false));
         assert(ids.size()==2 && ids[0]==1281 && ids[1]==1282);
         assert(visible==0 && commits==2);
-        assert(c.apply(1282,0,true));
+        assert(nbt::applyFavouriteComposition(c,1282,0,true));
         assert(ids.size()==3 && ids[0]==1283 && ids[1]==1282 && ids[2]==256);
         failOrder=5;
-        assert(!c.apply(1282,0,false));
+        assert(!nbt::applyFavouriteComposition(c,1282,0,false));
         assert(commits==3 && destroyed==1); // Failed composition is never committed.
         failOrder=0;
-        assert(c.apply(1282,0,false));
+        assert(nbt::applyFavouriteComposition(c,1282,0,false));
         assert(commits==4);
     }
     assert(destroyed==2);
