@@ -1011,6 +1011,24 @@ static void testGuidanceAsksAnew() {
     assert(trace(k, 11000) == "+");
 }
 
+// A cluster that keeps asking: it is told again and again, but the picture is not redrawn at that rate.
+static void testGuidanceAskStorm() {
+    const uint32_t every[] = { 100, 300, 2000 };
+    for (int i = 0; i < 3; ++i) {
+        Core k = shownCore();
+        Wire ask = asksFor(kHost, 0x276);
+        uint32_t e = k.epoch();
+        int told = 0, redraws = 0;
+        for (uint32_t t = 1000; t < 61000; t += 50) {
+            if (t % every[i] == 0) k.onGuidance(ask.v, t);
+            told += (int)trace(k, t).size();
+            if (k.epoch() != e) ++redraws;
+            e = k.epoch();
+        }
+        assert(told >= 25 && redraws == 3);
+    }
+}
+
 static void testGuidanceFactoryDraws() {
     Core k = shownCore();
     Wire on = navGuides(true), off = navGuides(false);
@@ -1027,13 +1045,34 @@ static void testGuidanceFactoryDraws() {
     assert(trace(k, 25100) == "+.");
 }
 
-// Our picture ended while the link was down: taken back once it is up again.
+// Our picture ended while the link was down: taken back once it is up again, unless an iDrive route started meanwhile.
 static void testGuidanceLinkDrop() {
-    Core k = shownCore();
-    k.setLink(false, 0, 1000);
-    assert(trace(k, 5000).empty());
-    k.setLink(true, kSelf, 6000);
-    assert(k.status() == kReady && trace(k, 6000) == "-");
+    for (int route = 0; route < 2; ++route) {
+        Core k = shownCore();
+        k.setLink(false, 0, 1000);
+        assert(trace(k, 5000).empty());
+        k.setLink(true, kSelf, 60000);
+        assert(k.status() == kReady && trace(k, 64000).empty());
+        Wire left = navDistance(4660);
+        if (route) k.onGuidance(left.v, 64000);
+        assert(trace(k, 65000) == (route ? "" : "-"));
+    }
+}
+
+// A call failed and nothing is drawn any more: the cluster is still told that the guidance is over, unless the factory
+// navigation has the terminal.
+static void testGuidanceFailed() {
+    for (int nav = 0; nav < 2; ++nav) {
+        Core k = shownCore();
+        most::Msg m;
+        assert(k.submit(batchOf(1), 1000) == kQueued);
+        assert(k.next(1000, m) && m.fblock == kFBlock);
+        k.notSent(m, 1000);
+        Wire frameOn = navCall(kSetVisibility, setVisibility(kFrame, true));
+        if (nav) k.onMessage(frameOn.v, 1500);
+        assert(k.status() == kFailed && trace(k, 2999).empty());
+        assert(trace(k, 3000) == (nav ? "" : "-") && k.status() == kFailed);
+    }
 }
 
 // The status is not worth the arrows: they are drawn without it, once, and the next picture tries again.
@@ -1413,8 +1452,10 @@ int main() {
     testGuidanceOwnMessage();
     testGuidanceRouteByDistance();
     testGuidanceAsksAnew();
+    testGuidanceAskStorm();
     testGuidanceFactoryDraws();
     testGuidanceLinkDrop();
+    testGuidanceFailed();
     testGuidanceNotSent();
     testGuidanceStatusOff();
     testThreaded();

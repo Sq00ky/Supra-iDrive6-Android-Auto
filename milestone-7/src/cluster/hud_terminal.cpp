@@ -223,6 +223,7 @@ void Core::refresh(const char* why, uint32_t now) {
     printf("[HudTerm] %s -> %s (%s)\n", statusName(status_), statusName(s), why);
     if (status_ == kReady) ++epoch_;          // what we drew may be gone or overdrawn: the driver redraws
     if (s != kReady) dropWork(now);
+    if (s == kReady) guidance_.listen(now);
     if (s == kReady && cfg_.measureHandle && !haveSize_) measureDue_ = true;   // ask the buffer size once we can send
     if (status_ == kReady && s != kReady) {
         guidance_.picture(false, now);
@@ -382,16 +383,18 @@ bool Core::merge(Batch& into, const Batch& b) {
 }
 
 // "Guidance active" goes ahead of the batch that puts our picture up. A status gets no answer, so it is not in flight.
-// Told while the picture is already up, the cluster showed none of it so far: the driver draws it again.
 bool Core::nextGuidanceStatus(uint32_t now, most::Msg& out) {
-    const bool wasUp = guidance_.pictureUp();
+    if (guidance_.redraw(now)) {
+        printf("[HudTerm] the cluster was told anew, after an iDrive route or its own question: drawing it all again\n");
+        ++epoch_;
+    }
+    const bool late = guidance_.pictureUp();
     if (haveCurrent_ && nextCall_ == 0 && !currentNative_ && current_.slot != kSlotAll) guidance_.picture(true, now);
     bool active;
     if (!guidance_.due(now, active)) return false;
     out = guidanceStatusMsg(host_, active);
-    guidance_.sent(active);
-    if (active && wasUp) ++epoch_;
-    printf("[HudTerm] guidance %s told to the cluster %04X\n", active ? "active" : "over", host_);
+    guidance_.sent(active, late);
+    if (!active || !late) printf("[HudTerm] guidance %s told to the cluster %04X\n", active ? "active" : "over", host_);
     return true;
 }
 
@@ -407,8 +410,8 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     // failure (#346 review).
     if (status_ != kReady && restoreDue_ && !haveCurrent_ && inFlight_.empty()) installNativeRestore();
     const bool restoring = currentNative_ && sendingRestore_;
-    if (status_ != kReady && !restoring) return false;
     if (guidanceLive() && nextGuidanceStatus(now, out)) return true;
+    if (status_ != kReady && !restoring) return false;
     if (inFlight_.size() >= cfg_.maxInFlight) return false;
     // The one-shot buffer measurement goes first, ahead of any drawing and outside inFlight_: its answer is captured in
     // onAnswer, also a late one (tick() only notes the timeout), and no answer never fails the terminal. recent_.add so
@@ -476,8 +479,8 @@ void Core::notSent(const most::Msg& m, uint32_t now) {
         sendFailed(now);
         return;
     }
-    printf("[HudTerm] the MOST client did not send the guidance status: drawing without it\n");
-    guidance_.notSent();
+    printf("[HudTerm] the MOST client did not send the guidance status\n");
+    guidance_.notSent(m.data[0] != 0, now);
 }
 
 void Core::finishIfDone(uint32_t now) {
@@ -680,7 +683,6 @@ void Core::onGuidance(const most::View& m, uint32_t now) {
     } else if (m.fkt == kRouteDistanceFkt && m.len >= 4) {
         guidance_.navDistance(rdBe32(m.data) != -1, now);
     } else if (subscribes(m, host_, kGuidanceActiveFkt)) {
-        printf("[HudTerm] the cluster %04X asks for the guidance status anew\n", host_);
         guidance_.subscribed(now);
     }
 }

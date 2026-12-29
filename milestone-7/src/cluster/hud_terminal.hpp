@@ -15,7 +15,7 @@
 //   kOffline    no MOST link, no registered address, or no host of 82/00 in the registry
 //   kReady      batches are sent
 //   kNavActive  the factory navigation is using the terminal: nothing is sent, and queued work is dropped
-//   kFailed     a call got no answer within the reply timeout, or an error answer: nothing is sent until reset(), the
+//   kFailed     a call got no answer within the reply timeout, or an error answer: no call is sent until reset(), the
 //               link comes back, or the host changes
 // Leaving kReady drops the batch in progress and the one queued, so on the way back to kReady the driver redraws its
 // whole state. It is told through the status listener, and epoch() changes whenever work was dropped.
@@ -177,7 +177,10 @@ public:
 private:
     struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
 
-    bool guidanceLive() const { return cfg_.guidanceStatus && status_ == kReady; }
+    // A failed terminal draws nothing any more, but the cluster is still told that the guidance is over.
+    bool guidanceLive() const {
+        return cfg_.guidanceStatus && (status_ == kReady || (status_ == kFailed && !navActive_));
+    }
     bool nextGuidanceStatus(uint32_t now, most::Msg& out);
     bool nativeReady() const;
     bool wantsNativeBars();

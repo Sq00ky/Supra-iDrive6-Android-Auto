@@ -18,7 +18,7 @@ static int due(const GuidanceStatus& g, uint32_t now) {
 static GuidanceStatus shown(uint32_t t) {
     GuidanceStatus g;
     g.picture(true, t);
-    g.sent(true);
+    g.sent(true, false);
     return g;
 }
 
@@ -27,11 +27,11 @@ static void testPicture() {
     assert(due(g, 0) == -1);
     g.picture(true, 100);
     assert(due(g, 100) == 1);
-    g.sent(true);
-    assert(due(g, 100) == -1);
+    g.sent(true, false);
+    assert(due(g, 100) == -1 && !g.redraw(100));
     g.picture(false, 500);
     assert(due(g, 2499) == -1 && due(g, 2500) == 0);
-    g.sent(false);
+    g.sent(false, false);
     assert(due(g, 9000) == -1);
 }
 
@@ -87,6 +87,52 @@ static void testSubscribed() {
     assert(due(g, 5999) == -1 && due(g, 6000) == 1);
 }
 
+// Asked again while ours is still owed: it goes out when it was going to.
+static void testSubscribedAgain() {
+    GuidanceStatus g = shown(100);
+    g.subscribed(5000);
+    g.subscribed(5900);
+    assert(due(g, 6000) == 1);
+    g.subscribed(6000);
+    assert(due(g, 6000) == 1);
+}
+
+// Told late, the picture is drawn again: at once, then with longer and longer gaps, but never forgotten.
+static void testRedraw() {
+    GuidanceStatus g = shown(0);
+    g.subscribed(1000);
+    assert(!g.redraw(2000));                              // not before the cluster was told
+    g.sent(true, true);
+    assert(g.redraw(2000) && !g.redraw(2000));
+    g.subscribed(3000);
+    g.sent(true, true);
+    assert(!g.redraw(11999) && g.redraw(12000));
+    g.subscribed(13000);
+    g.sent(true, true);
+    assert(!g.redraw(31999) && g.redraw(32000));
+    g.picture(false, 40000);
+    g.picture(true, 41000);
+    g.subscribed(42000);
+    g.sent(true, true);
+    assert(g.redraw(43000));                              // a new picture starts over
+
+    GuidanceStatus off = shown(0);
+    off.subscribed(1000);
+    off.sent(true, true);
+    off.picture(false, 1500);
+    assert(!off.redraw(2000));
+}
+
+// After a gap in what we hear, "over" waits until the distance of an iDrive route would have come.
+static void testListen() {
+    GuidanceStatus g = shown(0);
+    g.picture(false, 1000);
+    g.listen(60000);
+    assert(due(g, 64999) == -1 && due(g, 65000) == 0);
+    g.navDistance(true, 64000);
+    assert(due(g, 65000) == -1);
+}
+
 static void testSubscribedWithoutPicture() {
     GuidanceStatus g = shown(100);
     g.picture(false, 4000);
@@ -130,7 +176,7 @@ static void testOver() {
 // Not again for this picture (each time would draw it anew), but for the next one, or once the navigation spoke.
 static void testNotSent() {
     GuidanceStatus g = shown(0);
-    g.notSent();
+    g.notSent(true, 0);
     assert(due(g, 0) == -1 && due(g, 90000) == -1);
     g.picture(false, 90000);
     assert(due(g, 95000) == -1);
@@ -138,18 +184,34 @@ static void testNotSent() {
     assert(due(g, 95000) == 1);
 
     GuidanceStatus route = shown(0);
-    route.notSent();
+    route.notSent(true, 0);
     route.navStatus(true, 100);
     route.navStatus(false, 5000);
     assert(due(route, 6000) == 1);
 
-    GuidanceStatus off = shown(0);
-    off.picture(false, 100);
-    off.sent(false);
-    off.notSent();
-    assert(due(off, 90000) == -1);
-    off.picture(true, 90000);
-    assert(due(off, 90000) == 1);
+    GuidanceStatus late = shown(0);
+    late.subscribed(0);
+    late.sent(true, true);
+    late.notSent(true, 1000);
+    assert(!late.redraw(1000));
+}
+
+// "Over" stays owed, with longer and longer waits; at the stop it is tried once.
+static void testOverNotSent() {
+    GuidanceStatus g = shown(0);
+    g.picture(false, 100);
+    g.sent(false, false);
+    g.notSent(false, 2100);
+    assert(due(g, 6099) == -1 && due(g, 6100) == 0);
+    g.sent(false, false);
+    g.notSent(false, 6100);
+    assert(due(g, 14099) == -1 && due(g, 14100) == 0);
+
+    GuidanceStatus stop = shown(0);
+    stop.over(500);
+    stop.sent(false, false);
+    stop.notSent(false, 500);
+    assert(due(stop, 500) == -1);
 }
 
 static void testClockWrap() {
@@ -166,11 +228,15 @@ int main() {
     testDistanceOnly();
     testDistanceEnds();
     testSubscribed();
+    testSubscribedAgain();
+    testRedraw();
+    testListen();
     testSubscribedWithoutPicture();
     testSubscribedDuringRoute();
     testForget();
     testOver();
     testNotSent();
+    testOverNotSent();
     testClockWrap();
     printf("test_guidance_status: all passed\n");
     return 0;
