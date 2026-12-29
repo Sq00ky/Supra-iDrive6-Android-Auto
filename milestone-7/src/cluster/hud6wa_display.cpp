@@ -863,8 +863,8 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
         t.street.clear();
         what = "far view, next " + describeSpec(spec);
     } else if (bmwRb) {
-        bmwRoundaboutRoads(bmwRbAngle, bmwRbAngle ? (int)v.exit_angle : 0, spec.clockwise, bmwRbExit, p_.edge, p_.road,
-                           p_.fill, pic);
+        bmwRoundaboutRoads(bmwRbAngle, bmwRbAngle ? (int)v.exit_angle : 0, spec.clockwise, bmwRbExit, p_.road, p_.fill,
+                           pic);
         if (!routeInOverlay() && bmwRbAngle)
             bmwRoundaboutRoute(true, (int)v.exit_angle, spec.clockwise, p_.fill, pic);
         what = "junction view, " + describeSpec(spec) + " (bmw)";
@@ -873,7 +873,7 @@ ClusterDisplay::Result Hud6waDisplay::showManeuver(const NavView& v, double, boo
             snprintf(n, sizeof(n), " exit %d", bmwRbExit);
             what += n;
         }
-    } else if (junction && look && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic)) {
+    } else if (junction && look && bmwNearRoads(v.aa_type, v.has_exit_angle, v.exit_angle, p_.road, pic)) {
         bmwTurn = true;
         if (!routeInOverlay()) bmwNearRoute(v.aa_type, v.has_exit_angle, v.exit_angle, colours(), pic);
         what = "junction view, " + describeSpec(spec) + " (bmw)";

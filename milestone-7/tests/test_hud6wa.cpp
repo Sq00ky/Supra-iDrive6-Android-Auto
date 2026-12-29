@@ -3484,7 +3484,7 @@ struct HudPaintWire {
             if(m.fkt==kRemoveAllItems)polygons[h]=0;
             if(m.fkt==kSetFillColor)fill[h]=m.data[2];
             if(m.fkt==kSetLineWidth)width[h]=m.data[2];
-            if(m.fkt==kAddPolygon){++polygons[h];if(h==5||h==6)correct=correct&&(fill[h]==3||fill[h]==4||fill[h]==7)&&width[h]==-1;
+            if(m.fkt==kAddPolygon){++polygons[h];if(h==5||h==6)correct=correct&&(fill[h]==2||fill[h]==3)&&width[h]==-1;
                 if(h==7||h==8)correct=correct&&fill[h]==active&&(!penZero||width[h]==0);}
             if(m.fkt==kSwitchVisibility){uint16_t shown=rdBe16(&m.data[2]);if(shown==5||shown==6)main=shown;if(shown==7||shown==8)route=shown;}
         }
@@ -3505,8 +3505,8 @@ static void testRealWorkerNightPaint() {
         HudPaintWire wire;for(int i=0;i<30;++i)wire.step();assert(wire.measured); // delayed size before guidance -> known F30 guard
         kntest::Bytes status=kntest::status(1),state=kntest::navState(8,"Wire Paint Road"),pos=kntest::curPos(100,"100",1);
         KombiNav::navStatusCallback(0x8003,&status[0],status.size(),&nav);KombiNav::navStatusCallback(0x8006,&state[0],state.size(),&nav);KombiNav::navStatusCallback(0x8007,&pos[0],pos.size(),&nav);
-        // The 6wa's measured field is the one #420's look draws, and its ink is the profile's own (the roads in edge 3,
-        // the route in 4), not a software day/night pair: the first picture paints it and a day/night switch does not
+        // The 6wa's measured field is the one #420's look draws, and its ink is BMW's (the road edges in 2, the roads in
+        // 3, the route in 4), not a software day/night pair: the first picture paints it and a day/night switch does not
         // repaint it. #318's 7/5 night palette belongs to its unified art, drawn where the look is not (covered at unit
         // level by testNightOutlinePolicy and testExplicitF30NearPackets).
         const bool modes[]={true,false,true,false};
@@ -4416,7 +4416,7 @@ static void testBmwRoundabout() {
         const Batch& rt = port.batches[0];
         const Batch& pic = port.batches[1];
         assert(pic.calls.size() <= Config().maxBatch && rt.calls.size() <= Config().maxBatch);
-        assert(!hasAnyWidth(pic) && hasFill(pic, 5, k6wa.edge) && hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut));
+        assert(!hasAnyWidth(pic) && hasFill(pic, 5, kBmwRoadEdge) && hasFill(pic, 5, k6wa.road) && hasFill(pic, 5, kCut));
         assert(rt.label == "route ahead" && !hasAnyWidth(rt) && hasFill(rt, 7, k6wa.fill) && hasFill(rt, 7, kCut));
         assert(pic.label == "maneuver" && switchedTogether(pic, 6, 8));
 
@@ -4497,6 +4497,76 @@ static void testBmwNearTurns() {
         assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
         assert(!logged("(bmw)"));
     }
+}
+
+// b fills with col on one of the picture's or the route's buffers.
+static bool fillsPicture(const Batch& b, uint8_t col) {
+    for (uint16_t h = 5; h <= 8; ++h)
+        if (hasFill(b, h, col)) return true;
+    return false;
+}
+
+// On the HUD's field the look's road edges are BMW's own colour (2), the route's buffers never have it. The cluster's
+// field, the other profiles and a refused look keep the profile's edges.
+static void testLookRoadEdge() {
+    const uint8_t bmwEdge = 2, road = 3, profileEdge = 7;
+    const int types[] = { 5, 8, 10, 11, 22, 25, 34, 35 };
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+        NavView v = timed(types[i], "Sample Road", "90", 1, 90, 8);
+        v.has_exit_angle = types[i] == 35;
+        v.exit_angle = 90;
+        std::vector<Batch> b = drawnOn(v, 126, 77, Settings());
+        assert(hasFill(b.back(), 5, bmwEdge) && hasFill(b.back(), 5, road));
+        for (size_t k = 0; k < b.size(); ++k) assert(!fillsPicture(b[k], profileEdge) && !hasFill(b[k], 7, bmwEdge));
+        b = drawnOn(v, 176, 126, Settings());
+        for (size_t k = 0; k < b.size(); ++k) assert(!fillsPicture(b[k], bmwEdge));
+    }
+
+    NavView turn = timed(8, "Sample Road", "90", 1, 90, 8);
+    {   // the guidance moves to the cluster's field and back
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        Settings s;
+        s.approach = kombinav::kApproachTime;
+        d.setSettings(s);
+        assert(d.showManeuver(turn, 0, true, true) == ClusterDisplay::kOk && fillsPicture(port.batches.back(), bmwEdge));
+        port.mw = 176;
+        port.mh = 126;
+        tick(d, turn, 1);
+        assert(port.batches.size() == 2 && fillsPicture(port.batches[1], profileEdge));
+        assert(!fillsPicture(port.batches[1], bmwEdge));
+        port.mw = 126;
+        port.mh = 77;
+        tick(d, turn, 2);
+        assert(port.batches.size() == 3 && fillsPicture(port.batches[2], bmwEdge));
+        assert(!fillsPicture(port.batches[2], profileEdge));
+    }
+    setenv("NBT_HUD_GLYPHS", "0", 1);   // main's roads, which have edges, where the look does not draw
+    {   // the terminal refused the look's far view
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        port.refuseIn = 1;
+        Hud6waDisplay d(port, k6wa, false);
+        NavView far = timed(8, "Sample Road", "1.4", 2, 1400, 70);
+        assert(d.showManeuver(far, 0, true, true) == ClusterDisplay::kOk);
+        assert(d.showManeuver(far, 1, false, false) == ClusterDisplay::kOk);
+        tick(d, turn, 2);
+        assert(d.nearShown() && fillsPicture(port.batches.back(), profileEdge));
+        assert(!fillsPicture(port.batches.back(), bmwEdge));
+    }
+    const HudProfile* others[2] = { &k6waF15, &k6waF30 };
+    for (int k = 0; k < 2; ++k) {   // the other profiles on the same field
+        FakePort port(*others[k]);
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, *others[k], false);
+        assert(d.showManeuver(turn, 0, true, true) == ClusterDisplay::kOk && d.nearShown());
+        assert(fillsPicture(port.batches.back(), profileEdge) && !fillsPicture(port.batches.back(), bmwEdge));
+    }
+    unsetenv("NBT_HUD_GLYPHS");
 }
 
 // The items the cluster's own arrow for a turn has, in p's box.
@@ -4588,7 +4658,7 @@ static void testLookByField() {
     ring.has_exit_angle = true;
     ring.exit_angle = 90;
     Picture rim;
-    bmwRoundaboutRoads(true, 90, shapeFor(35, true, 90).clockwise, 0, k6wa.edge, k6wa.road, k6wa.fill, rim);
+    bmwRoundaboutRoads(true, 90, shapeFor(35, true, 90).clockwise, 0, k6wa.road, k6wa.fill, rim);
     for (int k = 0; k < 2; ++k) {
         Settings s;
         s.approach = modes[k];
@@ -5530,6 +5600,7 @@ int main() {
     testProfileDeparture();
     testBmwRoundabout();
     testBmwNearTurns();
+    testLookRoadEdge();
     testLookByField();
     testLanesDefault();
     testFieldSwitch();

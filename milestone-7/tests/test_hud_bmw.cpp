@@ -249,13 +249,13 @@ static void testApproachPicture() {
 
 static void testRoundabout90() {
     Picture roads, route;
-    bmwRoundaboutRoads(true, 90, false, 1, 7, 3, 4, roads);
+    bmwRoundaboutRoads(true, 90, false, 1, 3, 4, roads);
     bmwRoundaboutRoute(true, 90, false, 4, route);
     checkInHud(roads);
     checkInHud(route);
 
     // Roads with BMW's rim: edge disc (r=22), edge arms, core arms, core disc (r=20), edge disc (r=13), hole (r=11).
-    const uint8_t want[8] = { 7, 7, 7, 3, 3, 3, 7, kCut };
+    const uint8_t want[8] = { 2, 2, 2, 3, 3, 3, 2, kCut };
     const size_t pts[8] = { 24, 4, 4, 4, 4, 24, 24, 24 };
     assert(roads.size() == 8);
     for (size_t i = 0; i < 8; ++i) assert(roads[i].colour == want[i] && roads[i].poly.pts.size() == pts[i]);
@@ -284,7 +284,7 @@ static void testRoundaboutAnglesAndMirror() {
     // 180 deg: exit straight up, cutout covers the left half (x <= 60).
     {
         Picture roads, route;
-        bmwRoundaboutRoads(true, 180, false, 2, 7, 3, 4, roads);
+        bmwRoundaboutRoads(true, 180, false, 2, 3, 4, roads);
         bmwRoundaboutRoute(true, 180, false, 4, route);
         checkInHud(roads);
         checkInHud(route);
@@ -296,7 +296,7 @@ static void testRoundaboutAnglesAndMirror() {
     // 270 deg: exit left, cutout covers only the bottom-left quadrant (x <= 60, y >= 35).
     {
         Picture roads, route;
-        bmwRoundaboutRoads(true, 270, false, 3, 7, 3, 4, roads);
+        bmwRoundaboutRoads(true, 270, false, 3, 3, 4, roads);
         bmwRoundaboutRoute(true, 270, false, 4, route);
         checkInHud(roads);
         checkInHud(route);
@@ -308,9 +308,9 @@ static void testRoundaboutAnglesAndMirror() {
     // Sweep every 15 deg + clockwise mirror check + ring never below y 67.
     for (int a = 15; a <= 360; a += 15) {
         Picture rCcw, tCcw, rCw, tCw;
-        bmwRoundaboutRoads(true, a, false, 0, 7, 3, 4, rCcw);
+        bmwRoundaboutRoads(true, a, false, 0, 3, 4, rCcw);
         bmwRoundaboutRoute(true, a, false, 4, tCcw);
-        bmwRoundaboutRoads(true, a, true, 0, 7, 3, 4, rCw);
+        bmwRoundaboutRoads(true, a, true, 0, 3, 4, rCw);
         bmwRoundaboutRoute(true, a, true, 4, tCw);
         checkInHud(rCcw); checkInHud(tCcw);
         checkInHud(rCw);  checkInHud(tCw);
@@ -335,7 +335,7 @@ static void testRoundaboutNoAngle() {
 
     // Without exit number: edge disc, edge entry, core entry, core disc, inner edge, hole.
     Picture base;
-    bmwRoundaboutRoads(false, 0, false, 0, 7, 3, 4, base);
+    bmwRoundaboutRoads(false, 0, false, 0, 3, 4, base);
     const size_t nBase = 6;
     assert(base.size() == nBase);
     checkInHud(base);
@@ -343,7 +343,7 @@ static void testRoundaboutNoAngle() {
     // Single digits 1..9: filled polygons centred around (60,35) inside the inner ring hole.
     for (int n = 1; n <= 9; ++n) {
         Picture pic;
-        bmwRoundaboutRoads(false, 0, false, n, 7, 3, 4, pic);
+        bmwRoundaboutRoads(false, 0, false, n, 3, 4, pic);
         assert(pic.size() >= nBase + 1 && pic.size() <= nBase + 3);
         checkInHud(pic);
         for (size_t i = nBase; i < pic.size(); ++i) {
@@ -358,7 +358,7 @@ static void testRoundaboutNoAngle() {
     int two[] = { 10, 12, 48, 88, 99 };
     for (size_t idx = 0; idx < sizeof(two) / sizeof(two[0]); ++idx) {
         Picture pic;
-        bmwRoundaboutRoads(false, 0, false, two[idx], 7, 3, 4, pic);
+        bmwRoundaboutRoads(false, 0, false, two[idx], 3, 4, pic);
         assert(pic.size() >= nBase + 2 && pic.size() <= nBase + 6);
         checkInHud(pic);
         int minX = 200, maxX = 0;
@@ -380,7 +380,7 @@ static void testNearTurns() {
     // Destination keeps its flag (no BMW junction view).
     {
         Picture roads, route;
-        assert(!bmwNearRoads(39, false, 0, col, roads) && roads.empty());
+        assert(!bmwNearRoads(39, false, 0, col.road, roads) && roads.empty());
         bmwNearRoute(39, false, 0, col, route);
         assert(route.empty());
     }
@@ -390,9 +390,9 @@ static void testNearTurns() {
     const int pairs[][2] = { {7, 8}, {5, 6}, {9, 10}, {11, 12}, {21, 22}, {25, 26} };
     for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
         Picture rl, tl, rr, tr;
-        assert(bmwNearRoads(pairs[i][0], false, 0, col, rl));
+        assert(bmwNearRoads(pairs[i][0], false, 0, col.road, rl));
         bmwNearRoute(pairs[i][0], false, 0, col, tl);
-        assert(bmwNearRoads(pairs[i][1], false, 0, col, rr));
+        assert(bmwNearRoads(pairs[i][1], false, 0, col.road, rr));
         bmwNearRoute(pairs[i][1], false, 0, col, tr);
         assert(rl.size() == rr.size() && tl.size() == tr.size());
         assert(rl.size() == 2 || rl.size() == 4);
@@ -409,7 +409,7 @@ static void testNearTurns() {
     // The U-turn stays below the field's top edge.
     {
         Picture ur, ut;
-        assert(bmwNearRoads(11, false, 0, col, ur));
+        assert(bmwNearRoads(11, false, 0, col.road, ur));
         bmwNearRoute(11, false, 0, col, ut);
         ur.push_back(ut[0]);
         for (size_t p = 0; p < ur.size(); ++p) assert(extent(ur[p].poly).y0 >= 1);
@@ -421,7 +421,7 @@ static void testNearTurns() {
         ShapeSpec sp = shapeFor(t, false, 0);
         if (sp.kind == kShapeRoundabout || sp.kind == kShapeFlag) continue;
         Picture roads, route;
-        assert(bmwNearRoads(t, false, 0, col, roads));
+        assert(bmwNearRoads(t, false, 0, col.road, roads));
         bmwNearRoute(t, false, 0, col, route);
         checkInHud(roads, 80);
         checkInHud(route, 80);
@@ -432,9 +432,9 @@ static void testNearTurns() {
 static void testNearStemB() {
     const JunctionColours col = { 7, 3, 4 };
     Picture roads, route;
-    assert(bmwNearRoads(8, false, 0, col, roads));
+    assert(bmwNearRoads(8, false, 0, col.road, roads));
     bmwNearRoute(8, false, 0, col, route);
-    assert(roads.size() == 2 && roads[0].colour == col.edge && roads[1].colour == col.road && route.size() == 1);
+    assert(roads.size() == 2 && roads[0].colour == kBmwRoadEdge && roads[1].colour == col.road && route.size() == 1);
     const Poly& e = roads[0].poly;
     const Poly& c = roads[1].poly;
     const Poly& r = route[0].poly;
@@ -455,15 +455,15 @@ static void testNearPinned() {
     const int exitRoute[11][2] = { {50,80}, {50,49}, {59,31}, {68,22}, {64,17}, {81,13}, {76,30}, {72,25}, {63,34},
                                    {55,50}, {55,80} };
     Picture roads, route;
-    assert(bmwNearRoads(8, false, 0, col, roads));
+    assert(bmwNearRoads(8, false, 0, col.road, roads));
     bmwNearRoute(8, false, 0, col, route);
     checkPts(roads[0].poly, kPolygon, rightEdge, 6);
     checkPts(route[0].poly, kPolygon, rightRoute, 9);
     roads.clear();
     route.clear();
-    assert(bmwNearRoads(22, false, 0, col, roads));
+    assert(bmwNearRoads(22, false, 0, col.road, roads));
     bmwNearRoute(22, false, 0, col, route);
-    assert(roads.size() == 4 && roads[1].colour == col.edge);    // edges through road, slip road; then their cores
+    assert(roads.size() == 4 && roads[1].colour == kBmwRoadEdge);    // edges through road, slip road; then their cores
     checkPts(roads[1].poly, kPolygon, exitEdge, 8);
     checkPts(route[0].poly, kPolygon, exitRoute, 11);
 }
@@ -530,7 +530,7 @@ static void testStripesEven() {
         }
         assert(own < paths.size());
         Picture roads, pic;
-        assert(bmwNearRoads(types[k], false, 0, col, roads));
+        assert(bmwNearRoads(types[k], false, 0, col.road, roads));
         pic.push_back(roads[own]);
         pic.push_back(roads[paths.size() + own]);
         bmwNearRoute(types[k], false, 0, col, pic);
@@ -559,7 +559,7 @@ static void testStripesEven() {
                 if (w > wMax) wMax = w;
                 ++checked;
                 const int before = runOf(g, row, line, lo, col.road, -1), after = runOf(g, row, line, hi, col.road, 1);
-                if (cell(g, row, line, lo) != col.edge || cell(g, row, line, hi) != col.edge) continue;
+                if (cell(g, row, line, lo) != kBmwRoadEdge || cell(g, row, line, hi) != kBmwRoadEdge) continue;
                 assert(before - after <= 1 && after - before <= 1);
                 assert(fabs(before - 2 * across) <= 1 && fabs(after - 2 * across) <= 1);
             }
@@ -575,7 +575,7 @@ static void testRoadPastTip() {
         ShapeSpec sp = shapeFor(t, false, 0);
         if (sp.kind == kShapeRoundabout || sp.kind == kShapeFlag) continue;
         Picture roads, route;
-        assert(bmwNearRoads(t, false, 0, col, roads));
+        assert(bmwNearRoads(t, false, 0, col.road, roads));
         bmwNearRoute(t, false, 0, col, route);
         const std::vector<Point>& q = route[0].poly.pts;
         const size_t m = (q.size() - 3) / 2;
