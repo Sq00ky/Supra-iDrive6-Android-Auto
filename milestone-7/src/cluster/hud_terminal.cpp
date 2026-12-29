@@ -225,6 +225,7 @@ void Core::refresh(const char* why, uint32_t now) {
     if (s != kReady) dropWork(now);
     if (s == kReady && cfg_.measureHandle && !haveSize_) measureDue_ = true;   // ask the buffer size once we can send
     if (status_ == kReady && s != kReady) {
+        guidance_.picture(false, now);
         measureInFlight_ = measureLate_ = false;   // a pending measure is dropped; re-ask later
         if (barsHidden_ && s != kFailed) restoreDue_ = true;   // leaving ready with the strips hidden: give them back
     }
@@ -275,6 +276,7 @@ void Core::setHost(uint16_t host, uint32_t now) {
     if (host) snprintf(why, sizeof(why), "82/00 host %04X%s", host, host_ ? " (changed)" : "");
     else snprintf(why, sizeof(why), "no 82/00 host on a ring node in the registry");
     identityChanged();
+    guidance_.forget();
     host_ = host;
     failed_ = false;
     navActive_ = false;
@@ -379,6 +381,25 @@ bool Core::merge(Batch& into, const Batch& b) {
     return true;
 }
 
+// "Guidance active" goes ahead of the batch that puts our picture up. A status gets no answer, so it is not in flight.
+// Told while the picture is already up, the cluster showed none of it so far: the driver draws it again.
+bool Core::nextGuidanceStatus(uint32_t now, most::Msg& out) {
+    const bool wasUp = guidance_.pictureUp();
+    if (haveCurrent_ && nextCall_ == 0 && !currentNative_ && current_.slot != kSlotAll) guidance_.picture(true, now);
+    bool active;
+    if (!guidance_.due(now, active)) return false;
+    out = guidanceStatusMsg(host_, active);
+    guidance_.sent(active);
+    if (active && wasUp) ++epoch_;
+    printf("[HudTerm] guidance %s told to the cluster %04X\n", active ? "active" : "over", host_);
+    return true;
+}
+
+bool Core::guidancePending(uint32_t now) const {
+    bool active;
+    return guidanceLive() && guidance_.due(now, active);
+}
+
 bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (native) *native = false;
     // A restore we owe (a frame-off, a detach, stop()) is the one batch that also goes out while the terminal is not
@@ -387,6 +408,7 @@ bool Core::next(uint32_t now, most::Msg& out, bool* native) {
     if (status_ != kReady && restoreDue_ && !haveCurrent_ && inFlight_.empty()) installNativeRestore();
     const bool restoring = currentNative_ && sendingRestore_;
     if (status_ != kReady && !restoring) return false;
+    if (guidanceLive() && nextGuidanceStatus(now, out)) return true;
     if (inFlight_.size() >= cfg_.maxInFlight) return false;
     // The one-shot buffer measurement goes first, ahead of any drawing and outside inFlight_: its answer is captured in
     // onAnswer, also a late one (tick() only notes the timeout), and no answer never fails the terminal. recent_.add so
@@ -449,12 +471,22 @@ void Core::sendFailed(uint32_t now) {
     fail("the MOST client did not send a call", now);
 }
 
+void Core::notSent(const most::Msg& m, uint32_t now) {
+    if (m.fblock != kGuidanceFBlock) {
+        sendFailed(now);
+        return;
+    }
+    printf("[HudTerm] the MOST client did not send the guidance status: drawing without it\n");
+    guidance_.notSent();
+}
+
 void Core::finishIfDone(uint32_t now) {
     if (!haveCurrent_ || nextCall_ < current_.calls.size() || !inFlight_.empty()) return;
     ++stats_.batchesDone;
     if (cfg_.logBatches)
         printf("[HudTerm] batch '%s': %u calls answered in %u ms\n", current_.label.c_str(),
                (unsigned)current_.calls.size(), now - batchStartMs_);
+    if (current_.slot == kSlotAll) guidance_.picture(false, now);
     const bool wasRestore = sendingRestore_;
     sendingHide_ = false;
     bool wantsBars = !currentNative_ && !wasRestore && wantsNativeBars();
@@ -637,6 +669,22 @@ void Core::guidanceMoved(const most::View& m) {
     ++stats_.remeasures;
 }
 
+// Both directions between the navigation and the cluster, whoever the navigation is: what we see of its status and its
+// distance are the copies to other head unit addresses, and its answer to the cluster not at all.
+void Core::onGuidance(const most::View& m, uint32_t now) {
+    if (m.src == self_) return;
+    if (m.fkt == kGuidanceActiveFkt && m.len >= 1) {
+        const bool active = m.data[0] != 0;
+        if (guidance_.navStatus(active, now))
+            printf("[HudTerm] factory navigation: guidance %s (%04X->%04X)\n", active ? "active" : "over", m.src, m.dst);
+    } else if (m.fkt == kRouteDistanceFkt && m.len >= 4) {
+        guidance_.navDistance(rdBe32(m.data) != -1, now);
+    } else if (subscribes(m, host_, kGuidanceActiveFkt)) {
+        printf("[HudTerm] the cluster %04X asks for the guidance status anew\n", host_);
+        guidance_.subscribed(now);
+    }
+}
+
 // A navigation we yield to holds the HUD until its frame goes off and it is quiet (tick): a parked route is quiet too,
 // and is not to be drawn over. But a navigation that went without its frame-off would hold it for good: CarPlay
 // Advanced on the same picture buffers, when the CarPlay session ended mid-route (F30, #264), left its last picture on
@@ -731,6 +779,15 @@ bool HudTerminal::attach(most::Client& c, bool sending) {
         sendUser_ = this;
     }
     if (sending && !c.allowSend(kFBlock, kInst)) return false;
+    if (core_.guidanceStatusOn()) {
+        if (sending && !c.allowSend(kGuidanceFBlock, kGuidanceInst)) return false;
+        const uint16_t kStatus[] = { kGuidanceActiveFkt, kRouteDistanceFkt };
+        for (int i = 0; i < 2; ++i)
+            if (!c.addRoute(kGuidanceFBlock, kGuidanceInst, kStatus[i], most::kOpStatus, &HudTerminal::guidanceTramp, this))
+                return false;
+        if (!c.addRoute(kGuidanceFBlock, kGuidanceInst, kNotificationFkt, most::kOpSet, &HudTerminal::guidanceTramp, this))
+            return false;
+    }
     return c.addRoute(kFBlock, kInst, most::kAny, most::kAny, &HudTerminal::msgTramp, this) &&
            c.addRoute(kGuidanceFBlock, kGuidanceInst, kGuidanceMovedFkt, most::kAny, &HudTerminal::movedTramp, this) &&
            c.addLinkListener(&HudTerminal::linkTramp, this) && c.addRegistryListener(&HudTerminal::regTramp, this);
@@ -760,15 +817,16 @@ bool HudTerminal::start() {
 void HudTerminal::stop() {
     if (!running_) return;
     // Put the native speed bars back before the thread goes, so a stopped daemon does not leave the compact F30 HUD
-    // without its own strips (#346 review). Best effort: it goes out through the normal queue while the thread still
-    // runs, and it is given a short window -- the terminal is never failed over it.
+    // without its own strips (#346 review), and take "guidance active" back. Best effort: it goes out through the normal
+    // queue while the thread still runs, and it is given a short window -- the terminal is never failed over it.
     pthread_mutex_lock(&lock_);
     core_.requestNativeRestore(nowMs());
+    core_.guidanceOver(nowMs());
     pthread_mutex_unlock(&lock_);
     wake();
     for (int i = 0; i < 20; ++i) {
         pthread_mutex_lock(&lock_);
-        bool waiting = core_.nativeRestorePending() && core_.busy();
+        bool waiting = (core_.nativeRestorePending() && core_.busy()) || core_.guidancePending(nowMs());
         pthread_mutex_unlock(&lock_);
         if (!waiting) break;
         struct timespec d = { 0, 10 * 1000000 };
@@ -905,6 +963,13 @@ void HudTerminal::onGuidanceMoved(const most::View& m) {
     pthread_mutex_unlock(&lock_);
 }
 
+void HudTerminal::onGuidance(const most::View& m) {
+    pthread_mutex_lock(&lock_);
+    core_.onGuidance(m, nowMs());
+    wake();
+    pthread_mutex_unlock(&lock_);
+}
+
 void HudTerminal::onLink(bool up, uint16_t self) {
     pthread_mutex_lock(&lock_);
     core_.setLink(up, self, nowMs());
@@ -922,6 +987,7 @@ void HudTerminal::onRegistry(const std::vector<most::RegistryEntry>& reg) {
 
 void HudTerminal::msgTramp(const most::View& m, void* self) { static_cast<HudTerminal*>(self)->onMessage(m); }
 void HudTerminal::movedTramp(const most::View& m, void* self) { static_cast<HudTerminal*>(self)->onGuidanceMoved(m); }
+void HudTerminal::guidanceTramp(const most::View& m, void* self) { static_cast<HudTerminal*>(self)->onGuidance(m); }
 
 // On the DSI callback thread, after the client released its lock, so selfAddress() is safe here.
 void HudTerminal::linkTramp(most::LinkState s, void* self) {
@@ -994,7 +1060,7 @@ void HudTerminal::run() {
             now = nowMs();
             bool restore = native && core_.wasRestore(m);
             if (!ok && native) core_.nativeNotSent(m,n.stamp,now);
-            if (!ok && (!native || (n.allowed && !restore))) core_.sendFailed(now);
+            if (!ok && (!native || (n.allowed && !restore))) core_.notSent(m, now);
         }
         Status s;
         if (core_.takeStatusChange(s)) {

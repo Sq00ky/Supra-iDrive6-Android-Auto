@@ -21,20 +21,24 @@ public:
     };
 
     GuidanceStatus()
-        : up_(false), told_(false), navGuiding_(false), haveDistance_(false), held_(false), offMs_(0), distanceMs_(0),
-          heldMs_(0) {}
+        : up_(false), told_(false), givenUp_(false), navGuiding_(false), haveDistance_(false), held_(false), offMs_(0),
+          distanceMs_(0), heldMs_(0) {}
 
     // Our picture goes up (before its drawing is sent), or went off.
     void picture(bool up, uint32_t now) {
-        if (up_ && !up) offMs_ = now;
+        if (up == up_) return;
         up_ = up;
+        if (up) givenUp_ = false;
+        else offMs_ = now;
     }
     bool pictureUp() const { return up_; }
 
-    // The navigation says that its route starts, or ends.
-    void navStatus(bool active, uint32_t now) {
+    // The navigation says that its route starts, or ends. True when that is news.
+    bool navStatus(bool active, uint32_t now) {
+        const bool news = active != navGuiding_;
         navGuiding_ = active;
         navTold(active, now);
+        return news;
     }
     // Its distance to the destination; not valid without a route.
     void navDistance(bool valid, uint32_t now) {
@@ -56,16 +60,20 @@ public:
     // A message to send now, and its value. Then sent(), and notSent() if that failed.
     bool due(uint32_t now, bool& active) const {
         active = up_;
-        if (up_) return !told_ && !held(now);
+        if (up_) return !told_ && !givenUp_ && !held(now);
         return told_ && !navRoute(now) && now - offMs_ >= kReleaseMs;
     }
     void sent(bool active) { told_ = active; }
-    void notSent(uint32_t now) { navTold(false, now); }
+    void notSent() {
+        told_ = false;
+        givenUp_ = true;
+    }
 
 private:
     bool held(uint32_t now) const { return held_ && now - heldMs_ < kNavFirstMs; }
     void navTold(bool active, uint32_t now) {
         told_ = active;
+        givenUp_ = false;
         if (active || held(now)) return;
         held_ = true;
         heldMs_ = now;
@@ -73,6 +81,7 @@ private:
 
     bool up_;            // our picture
     bool told_;          // the cluster's last word is "active": ours to take back unless the navigation's route runs
+    bool givenUp_;       // could not be sent: not again for this picture
     bool navGuiding_, haveDistance_;
     bool held_;          // no "active" of ours for kNavFirstMs from heldMs_
     uint32_t offMs_, distanceMs_, heldMs_;

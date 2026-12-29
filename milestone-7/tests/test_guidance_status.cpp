@@ -127,18 +127,29 @@ static void testOver() {
     assert(due(never, 700) == -1);
 }
 
+// Not again for this picture (each time would draw it anew), but for the next one, or once the navigation spoke.
 static void testNotSent() {
-    GuidanceStatus g;
-    g.picture(true, 0);
-    g.sent(true);
-    g.notSent(100);
-    assert(due(g, 1099) == -1 && due(g, 1100) == 1);
+    GuidanceStatus g = shown(0);
+    g.notSent();
+    assert(due(g, 0) == -1 && due(g, 90000) == -1);
+    g.picture(false, 90000);
+    assert(due(g, 95000) == -1);
+    g.picture(true, 95000);
+    assert(due(g, 95000) == 1);
+
+    GuidanceStatus route = shown(0);
+    route.notSent();
+    route.navStatus(true, 100);
+    route.navStatus(false, 5000);
+    assert(due(route, 6000) == 1);
 
     GuidanceStatus off = shown(0);
     off.picture(false, 100);
     off.sent(false);
-    off.notSent(2100);
-    assert(due(off, 2100) == -1 && due(off, 90000) == -1);
+    off.notSent();
+    assert(due(off, 90000) == -1);
+    off.picture(true, 90000);
+    assert(due(off, 90000) == 1);
 }
 
 static void testClockWrap() {

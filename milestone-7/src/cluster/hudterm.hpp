@@ -49,6 +49,10 @@ const uint8_t kInst = 0x00;
 const uint8_t kGuidanceFBlock = 0x52;
 const uint8_t kGuidanceInst = 0x00;
 const uint16_t kGuidanceMovedFkt = 0xCFF;
+// There the navigation also tells the cluster about its route, and the cluster asks it to (a MOST notification).
+const uint16_t kNotificationFkt = 0x001;
+const uint16_t kGuidanceActiveFkt = 0x276;   // 01 or 00
+const uint16_t kRouteDistanceFkt = 0xD10;    // u32 metres first, FFFFFFFF without a route
 
 enum Fkt {
     kSetVisibility = 0x204, kIsVisible = 0x205, kSwitchVisibility = 0x20E, kTextareaSetText = 0x210,
@@ -365,6 +369,32 @@ inline bool buildCall(uint16_t host, const Call& c, uint32_t tag, const HandleSe
     out.hdrTag = tag;
     out.data = c.payload;
     return true;
+}
+
+// kGuidanceActiveFkt to the cluster, as the navigation sends it.
+inline most::Msg guidanceStatusMsg(uint16_t host, bool active) {
+    most::Msg m;
+    m.txType = 0;
+    m.varTag = 2;
+    m.varVal = 0;
+    m.dst = host;
+    m.src = 0;
+    m.fblock = kGuidanceFBlock;
+    m.inst = kGuidanceInst;
+    m.fkt = kGuidanceActiveFkt;
+    m.opType = most::kOpStatus;
+    m.hdrTag = 0xFFFF;
+    m.data.push_back(active ? 1 : 0);
+    return m;
+}
+
+// Whether `device` asks to be told of `fkt`: control 0 (everything) or 1 (the functions listed), its address, the list.
+inline bool subscribes(const most::View& m, uint16_t device, uint16_t fkt) {
+    if (m.src != device || m.fkt != kNotificationFkt || m.op != most::kOpSet || m.len < 3 || m.data[0] > 1) return false;
+    if (m.data[0] == 0) return true;
+    for (size_t i = 3; i + 1 < m.len; i += 2)
+        if (rdBe16(m.data + i) == fkt) return true;
+    return false;
 }
 
 // One call for the log: "21D ImageAddPolygon h5 #0 polygon 7 pts x 70..130 y 20..120", "210 TextareaSetText h3 '250'".

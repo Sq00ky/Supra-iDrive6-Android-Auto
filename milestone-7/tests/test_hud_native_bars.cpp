@@ -201,6 +201,26 @@ static void testClearRestoresBars() {
     assert(draw(c,50)==2);
     puts("  clear: panel-off puts the hidden strips back, and a later distance without a new panel-on hides nothing");
 }
+// "Guidance active" and the strips: put back after our panel went off, they are not a picture of ours.
+static std::string told(Core& c,uint32_t now) {
+    std::string s;most::Msg m;bool native;
+    while(c.next(now,m,&native)) {
+        if(m.fblock==kGuidanceFBlock) {s+=m.data[0]?'+':'-';continue;}
+        if(native) {m.src=self;assert(c.nativeSendAllowed(m,c.nativeGeneration(),now));}
+        s+=!native?'.':m.data[2]?'s':'h';
+        feed(c,incoming(m.fkt,most::kOpResultAck,m.data),now);
+    }
+    return s;
+}
+static void testGuidanceStatusAndBars() {
+    Config cfg=config();cfg.guidanceStatus=true;
+    Core c(cfg);ready(c);ask(c);feed(c,size(),10);
+    Batch on("draw");on.add(kSetVisibility,setVisibility(1,true));
+    Batch end("clear",true,kSlotAll);end.add(kSetVisibility,setVisibility(1,false));
+    assert(c.submit(on,20)==kQueued);assert(told(c,20)=="+.hh");
+    assert(c.submit(end,100)==kQueued);assert(told(c,100)==".ss");
+    assert(told(c,2100)=="-"&&told(c,9000)=="");
+}
 // #346 review: the bars we hid come back when our own frame goes off, exactly once, and nothing hides them again while
 // the frame stays off.
 static void testFrameOffRestoresBars() {
@@ -367,4 +387,4 @@ static void testStopRestoresBars() {
     fake_dsi::setRequestHook(0,0);
     puts("  stop: the hidden native strips are put back before the send thread goes");
 }
-int main(){testProof();testResetAndWhitelist();testNewIdentityNeedsFrame();testSendWaitClock();testLateNativeCopies();testReplyBarrierWithNativeBars();testF15DoesNotEnableNativeBars();testPinnedRedraw();testClearRestoresBars();testFrameOffRestoresBars();testLeaveReadyRestoresBars();testStopRestoresBars();testLockedSend();testRegistrationProof();puts("native HUD bars: PASS");}
+int main(){testProof();testResetAndWhitelist();testNewIdentityNeedsFrame();testSendWaitClock();testLateNativeCopies();testReplyBarrierWithNativeBars();testF15DoesNotEnableNativeBars();testPinnedRedraw();testClearRestoresBars();testGuidanceStatusAndBars();testFrameOffRestoresBars();testLeaveReadyRestoresBars();testStopRestoresBars();testLockedSend();testRegistrationProof();puts("native HUD bars: PASS");}
