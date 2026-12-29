@@ -8,7 +8,7 @@
 
 int main(int argc, char** argv) {
     const char* out = argc > 1 ? argv[1] : ".";
-    const char* roads[] = {"N1", "N3", "N12", "R21", "R57", "R101", "R512"};
+    const char* roads[] = {"N1", "N3", "N12", "R21", "R57", "R101", "R512", "M5", "M71"};
     const int scale = 8;
     for (size_t i = 0; i < sizeof(roads)/sizeof(*roads); ++i) {
         const nbt::signs::Shield shield = nbt::hudterm::wb::streetShield(roads[i], "ZA");

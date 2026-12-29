@@ -1,16 +1,16 @@
-// South African numbered routes / Южноафриканские нумерованные трассы
+// South African numbered routes (Google Maps-style) / Южноафриканские трассы
 #pragma once
 #include "cluster/road_shield_rules.hpp"
 
 namespace nbt { namespace signs {
 inline bool zaShield(const hudterm::TextUnits& text, bool knownCountry, Shield& shield) {
-    // R routes also collide with the Russian P family, so require NBT_ROAD_COUNTRY=ZA.
+    // R and M also collide with other countries' prefixes, so require NBT_ROAD_COUNTRY=ZA.
     if (!knownCountry) return false;
     for (size_t i = 0; i < text.size(); ++i) {
         if (i && !routeDelimiter(text[i - 1])) continue;
 
         const uint16_t letter = routeLetter(text[i]);
-        if (letter != 'N' && letter != 'R') continue;
+        if (letter != 'N' && letter != 'R' && letter != 'M') continue;
 
         size_t j = i + 1;
         while (j < text.size() && routeSpace(text[j])) ++j;
@@ -26,15 +26,19 @@ inline bool zaShield(const hudterm::TextUnits& text, bool knownCountry, Shield& 
         unsigned number = 0;
         for (size_t k = start; k < j; ++k) number = number * 10 + (text[k] - '0');
 
-        // National N1-N21; provincial R21-R99; regional R101-R799.
+        // National N1-N21; provincial R21-R99; regional R101-R799; metropolitan M routes.
         if (letter == 'N') {
             if (digits > 2 || number < 1 || number > 21) continue;
-        } else if (digits == 2) {
-            if (number < 21 || number > 99) continue;
-        } else if (digits == 3) {
-            if (number < 101 || number > 799) continue;
+        } else if (letter == 'R') {
+            if (digits == 2) {
+                if (number < 21 || number > 99) continue;
+            } else if (digits == 3) {
+                if (number < 101 || number > 799) continue;
+            } else {
+                continue;
+            }
         } else {
-            continue;
+            if (number < 1) continue;
         }
 
         shield.label = std::string(1, (char)letter);
@@ -42,19 +46,15 @@ inline bool zaShield(const hudterm::TextUnits& text, bool knownCountry, Shield& 
         shield.routeBegin = i;
         shield.routeEnd = j;
 
-        // Colours follow common SA practice: blue national, green provincial/regional,
-        // with a white border and yellow legend (SADC RTSM Vol 4 allows blue or green).
+        // Two colour families like Google Maps: blue national pentagons, green
+        // provincial/regional/metropolitan rounded rectangles, white rim, yellow legend.
         shield.border = 0xffffffff;
         if (letter == 'N') {
             shield.shape = SouthAfricaPrimary;
             shield.background = 0xff005eb8;
             shield.ink = 0xffffcd00;
-        } else if (digits == 2) {
-            shield.shape = SouthAfricaSecondary;
-            shield.background = 0xff007b30;
-            shield.ink = 0xffffe200;
         } else {
-            shield.shape = SouthAfricaTertiary;
+            shield.shape = SouthAfricaGreen;
             shield.background = 0xff007b30;
             shield.ink = 0xffffe200;
         }

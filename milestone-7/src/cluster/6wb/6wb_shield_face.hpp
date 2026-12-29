@@ -4,13 +4,30 @@
 #include "cluster/road_shield.hpp"
 
 namespace nbt { namespace hudterm { namespace shieldface {
-template<size_t N>
-inline void paint(Raster& image, const signs::Shield& sign, const Point (&outline)[N]) {
+struct Box { int left, top, right, bottom; };
+
+// South African shields keep their real aspect ratio inside the 62x26 bitmap.
+// N routes: compact pentagon. R/M routes: compact rounded rectangle sized to the label.
+inline Box southAfricaBox(const signs::Shield& sign) {
+    if (sign.shape == signs::SouthAfricaPrimary) return Box{16, 1, 46, 25};
+    const size_t len = sign.label.size();
+    const int width = len <= 2 ? 29 : len == 3 ? 36 : 43;
+    const int left = (62 - width) / 2;
+    return Box{left, 2, left + width, 24};
+}
+inline Box southAfricaTextBox(const signs::Shield& sign) {
+    const Box b = southAfricaBox(sign);
+    if (sign.shape == signs::SouthAfricaPrimary)
+        return Box{b.left + 5, b.top + 7, b.right - 5, b.bottom - 3};
+    return Box{b.left + 4, b.top + 4, b.right - 4, b.bottom - 4};
+}
+
+inline void paintPoly(Raster& image, const signs::Shield& sign, const Point* outline, size_t count) {
     // Supersample the outline and its one-pixel rim. / Сглаживаем контур и однопиксельную рамку.
     const int scale = 4;
     Raster mask(image.width*scale, image.height*scale);
     Poly polygon;
-    for (size_t i = 0; i < N; ++i)
+    for (size_t i = 0; i < count; ++i)
         polygon.pts.push_back(shapes::pt(outline[i].x*mask.width/62, outline[i].y*mask.height/26));
     mask.polygon(polygon, 1);
     const int stride = mask.width;
@@ -41,6 +58,10 @@ inline void paint(Raster& image, const signs::Shield& sign, const Point (&outlin
         }
     }
 }
+template<size_t N>
+inline void paint(Raster& image, const signs::Shield& sign, const Point (&outline)[N]) {
+    paintPoly(image, sign, outline, N);
+}
 
 inline void draw(Raster& image, const signs::Shield& sign) {
     static const Point rectangle[] = {{3,1},{58,1},{60,3},{60,22},{58,25},{3,25},{1,22},{1,3}};
@@ -51,12 +72,9 @@ inline void draw(Raster& image, const signs::Shield& sign) {
         {31,25},{26,23},{21,21},{15,21},{12,20},{10,18},{11,14},{11,10}};
     static const Point autobahn[] = {{5,5},{31,1},{57,5},{57,21},{31,25},{5,21}};
     static const Point autostrada[] = {{12,1},{49,1},{56,7},{56,19},{49,25},{12,25},{5,19},{5,7}};
-    // South African confirmation markers, normalized from SADC RTSM Vol 4:
-    // primary 720x600 pentagon, secondary diamond, tertiary 700x600 rounded rectangle.
-    static const Point southAfricaPrimary[] = {{31,1},{60,10},{51,24},{11,24},{2,10}};
-    static const Point southAfricaSecondary[] = {{31,1},{60,13},{31,25},{2,13}};
-    static const Point southAfricaTertiary[] = {{6,1},{56,1},{59,2},{61,5},{61,21},
-        {59,24},{56,25},{6,25},{3,24},{1,21},{1,5},{3,2}};
+    // South African markers, kept compact instead of stretched across 62x26.
+    // Primary pentagon normalized from the SADC RTSM 720x600 outline.
+    static const Point southAfricaPrimary[] = {{31,1},{46,11},{41,24},{21,24},{16,11}};
     switch (sign.shape) {
         case signs::Rectangle: paint(image, sign, rectangle); break;
         case signs::Interstate: paint(image, sign, interstate); break;
@@ -64,8 +82,21 @@ inline void draw(Raster& image, const signs::Shield& sign) {
         case signs::Autobahn: paint(image, sign, autobahn); break;
         case signs::Autostrada: paint(image, sign, autostrada); break;
         case signs::SouthAfricaPrimary: paint(image, sign, southAfricaPrimary); break;
-        case signs::SouthAfricaSecondary: paint(image, sign, southAfricaSecondary); break;
-        case signs::SouthAfricaTertiary: paint(image, sign, southAfricaTertiary); break;
+        case signs::SouthAfricaGreen: {
+            const Box b = southAfricaBox(sign);
+            const Point rounded[] = {
+                shapes::pt(b.left + 4, b.top), shapes::pt(b.right - 4, b.top),
+                shapes::pt(b.right - 2, b.top + 1), shapes::pt(b.right - 1, b.top + 2),
+                shapes::pt(b.right, b.top + 4), shapes::pt(b.right, b.bottom - 4),
+                shapes::pt(b.right - 1, b.bottom - 2), shapes::pt(b.right - 2, b.bottom - 1),
+                shapes::pt(b.right - 4, b.bottom), shapes::pt(b.left + 4, b.bottom),
+                shapes::pt(b.left + 2, b.bottom - 1), shapes::pt(b.left + 1, b.bottom - 2),
+                shapes::pt(b.left, b.bottom - 4), shapes::pt(b.left, b.top + 4),
+                shapes::pt(b.left + 1, b.top + 2), shapes::pt(b.left + 2, b.top + 1)
+            };
+            paintPoly(image, sign, rounded, sizeof(rounded)/sizeof(*rounded));
+            break;
+        }
         case signs::Russian:
             for (int y = 0; y < image.height; ++y)
                 for (int x = 0; x < image.width; ++x) {

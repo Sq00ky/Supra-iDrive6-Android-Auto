@@ -21,7 +21,7 @@ A new single-step message hides it. Position updates (`0x8007`) retain it. An un
 The street window estimates glyph widths and advances every 0.5 s after a 1.5 s pause. Recognized route numbers
 move to a separate shield. Set `NBT_ROAD_COUNTRY` to RU, US, DE, IT, NO, SE, PL or ZA to disambiguate national routes.
 Polish DK and DW roads are recognized without it; A and S roads need `NBT_ROAD_COUNTRY=PL`.
-South African N and R routes need `NBT_ROAD_COUNTRY=ZA` (N1–N21 pentagon, R21–R99 diamond, R101–R799 rounded rectangle).
+South African N and R/M routes need `NBT_ROAD_COUNTRY=ZA` (N1–N21 blue pentagon; R21–R799 and M routes green rounded rectangles, Google Maps-style).
 If the cluster refuses a bitmap, the number stays in the text. Factory guidance takes priority.
 
 ## Настройка

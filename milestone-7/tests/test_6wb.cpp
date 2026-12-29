@@ -543,10 +543,12 @@ void checkSouthAfricanShields() {
              uint32_t face, ink; const char* rest; } known[] = {
         {"N1", "N1", nbt::signs::SouthAfricaPrimary, blue, yellowN, ""},
         {"N12 North", "N12", nbt::signs::SouthAfricaPrimary, blue, yellowN, "North"},
-        {"R21", "R21", nbt::signs::SouthAfricaSecondary, green, yellowR, ""},
-        {"R57 Main", "R57", nbt::signs::SouthAfricaSecondary, green, yellowR, "Main"},
-        {"R101", "R101", nbt::signs::SouthAfricaTertiary, green, yellowR, ""},
-        {"Main Rd / R512", "R512", nbt::signs::SouthAfricaTertiary, green, yellowR, "Main Rd"},
+        {"R21", "R21", nbt::signs::SouthAfricaGreen, green, yellowR, ""},
+        {"R57 Main", "R57", nbt::signs::SouthAfricaGreen, green, yellowR, "Main"},
+        {"R101", "R101", nbt::signs::SouthAfricaGreen, green, yellowR, ""},
+        {"Main Rd / R512", "R512", nbt::signs::SouthAfricaGreen, green, yellowR, "Main Rd"},
+        {"M5", "M5", nbt::signs::SouthAfricaGreen, green, yellowR, ""},
+        {"M71 North", "M71", nbt::signs::SouthAfricaGreen, green, yellowR, "North"},
     };
     for (const auto& c : known) {
         const nbt::signs::Shield s = wb::streetShield(c.road, "ZA");
@@ -558,7 +560,7 @@ void checkSouthAfricanShields() {
         assert(wb::paintShield(s).pixels != wb::paintShield(blank).pixels);
     }
     const char* plain[] = {"N0", "N22", "N100", "R5", "R20", "R100", "R800",
-                           "R1234", "M10", "N1A", "Main Road 12"};
+                           "R1234", "M0", "M1000", "N1A", "Main Road 12"};
     for (const char* road : plain) assert(wb::streetShield(road, "ZA").label.empty());
     assert(wb::streetShield("N1", NULL).label.empty());
     assert(wb::streetShield("N1", "RU").label.empty());
