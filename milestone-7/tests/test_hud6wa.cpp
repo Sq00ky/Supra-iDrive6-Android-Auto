@@ -5159,6 +5159,27 @@ static void testLanesOffHere() {
     }
 }
 
+// Lanes are up when the factory navigation takes the HUD for a warning, and the phone has none to show when it is ours
+// again: ours leave the HUD, in the near and the far view.
+static void testLanesLeaveAfterYield() {
+    for (int k = 0; k < 4; ++k) {
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        kombinav::Core core(d, Settings(), &logFn, NULL);
+        NavView v = k & 1 ? timed(7, "Sample Road", "787", 1, 787, 60) : timed(7, "Sample Road", "52", 1, 52, 9);
+        v.lanes = threeLanes();
+        core.step(&v, 0);
+        assert(LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+        core.yieldToFactory();
+        v.lanes = k & 2 ? noneRecommended() : std::vector<kombinav::AaLane>();
+        core.step(&v, 1);
+        core.step(&v, 2);
+        assert(core.shown() && LaneLayer(port.batches).holds(Picture()));
+    }
+}
+
 // Guidance cleared in between: the next maneuver's lanes get their own line.
 static void testLanesNotedAfterClear() {
     g_log.clear();
@@ -5715,6 +5736,7 @@ int main() {
     testLanesNotDrawn();
     testLanesLoseRecommendation();
     testLanesOffHere();
+    testLanesLeaveAfterYield();
     testLanesNotedAfterClear();
     testLanesOffWithoutSetting();
     testLanesTooLongForFar();

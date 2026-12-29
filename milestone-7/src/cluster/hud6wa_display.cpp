@@ -1269,9 +1269,8 @@ void Hud6waDisplay::forget() {
     stage_shown_ = 0;
     route_visible_ = p_.routeB;
     route_dirty_ = false;
-    lanes_shown_.clear();
+    lanes_shown_.clear();                             // lanes_dirty_ stays: after a yield ours may still be up
     lane_visible_ = p_.laneB;
-    lanes_dirty_ = false;
     idle_ = false;
 }
 
