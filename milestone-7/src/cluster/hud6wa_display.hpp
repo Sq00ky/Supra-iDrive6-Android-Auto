@@ -182,6 +182,9 @@ private:
     uint16_t hiddenRoute() const { return route_visible_ == p_.routeA ? p_.routeB : p_.routeA; }
     uint16_t hiddenLane() const { return lane_visible_ == p_.laneA ? p_.laneB : p_.laneA; }
     void appendLanesOff(hudterm::Batch& b) const;   // both lane buffers emptied
+    // Draws v's lanes into pic as this field shows them; else why it can't, and pic empty. NULL: drawn.
+    const char* lanesRefused(const NavView& v, hudterm::Picture& pic) const;
+    void noteLanes(const NavView& v);   // logs why v's lanes are not on show, once while that stays the same
     // What the lane layer needs for v (far: under a far view without lanes): kLanesSwitch with pic drawn, kLanesOff,
     // or none.
     LanesMode lanesDue(const NavView& v, bool far, hudterm::Picture& pic) const;
@@ -255,6 +258,7 @@ private:
     uint16_t route_visible_; // the route buffer on show
     bool route_dirty_;       // something of ours may be in the route overlay
     std::vector<AaLane> lanes_shown_;   // the lanes queued
+    std::string lanes_note_;            // what noteLanes said last, empty while v's lanes are on show
     uint16_t lane_visible_;  // the lane buffer on show
     bool lanes_dirty_;       // something of ours may be in the lane layer
     bool idle_;              // the idle text is what we show (no maneuver)

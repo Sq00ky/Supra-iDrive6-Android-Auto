@@ -676,19 +676,40 @@ ClusterDisplay::Result Hud6waDisplay::sendRoute(int type) {
     return kOk;
 }
 
+const char* Hud6waDisplay::lanesRefused(const NavView& v, Picture& pic) const {
+    pic.clear();
+    if (!laneLayer()) return "no lane layer on this profile";
+    if (!lanesOn()) return look_off_ ? "off for this run (a batch was refused)" : "off here (NBT_HUD_LANES)";
+    if (lookOn()) {
+        // BMW's flat road (hud_bmw.hpp) or nothing: the arrows' box lies outside the rows this field shows.
+        if (hudLanes(v.lanes, *far_field_, pic)) return NULL;
+        return recommendedLanes(v.lanes) ? "more than 6" : "none recommended";
+    }
+    // #318's unified lane layer: its own box, so it only draws where that box is the measured one.
+    const bool unifiedBox = !getenv("NBT_HUD_LANES_BOX") && p_.lanes.x0 == 0 && p_.lanes.y0 == 0
+                            && p_.lanes.x1 == 183 && p_.lanes.y1 == 16;
+    if (unifiedArt() && unifiedBox ? unified::lanes(v.lanes, p_.lanes, p_.road, p_.route, pic)
+                                   : drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic))
+        return NULL;
+    return "not drawable here";
+}
+
+void Hud6waDisplay::noteLanes(const NavView& v) {
+    char note[80] = "";
+    if (!v.lanes.empty()) {
+        Picture pic;
+        const char* why = lanesRefused(v, pic);
+        if (!why && farPlainShown()) why = "too long for the far view";
+        if (why) snprintf(note, sizeof(note), "LANES not drawn | %u lanes, %s", (unsigned)v.lanes.size(), why);
+    }
+    if (note[0] && lanes_note_ != note) log("%s", note);
+    lanes_note_ = note;
+}
+
 Hud6waDisplay::LanesMode Hud6waDisplay::lanesDue(const NavView& v, bool far, Picture& pic) const {
-    const bool show = lanesOn() && !far && !v.lanes.empty();
-    if (show && lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) return kLanesNone;   // drawn already
-    if (show) {
-        if (lookOn() && hudLanes(v.lanes, *far_field_, pic)) return kLanesSwitch;   // BMW's flat road (hud_bmw.hpp)
-        // #318's unified lane layer: its own box, so it only draws where that box is the measured one.
-        const bool unifiedBox = !getenv("NBT_HUD_LANES_BOX") && p_.lanes.x0 == 0 && p_.lanes.y0 == 0
-                                && p_.lanes.x1 == 183 && p_.lanes.y1 == 16;
-        if (unifiedArt() && unifiedBox) {
-            if (unified::lanes(v.lanes, p_.lanes, p_.road, p_.route, pic)) return kLanesSwitch;
-        } else if (drawLanes(v.lanes, p_.lanes, p_.laneOther, p_.laneTake, pic)) {
-            return kLanesSwitch;
-        }
+    if (lanesOn() && !far && !v.lanes.empty()) {
+        if (lanes_dirty_ && sameLanes(v.lanes, lanes_shown_)) return kLanesNone;   // drawn already
+        if (!lanesRefused(v, pic)) return kLanesSwitch;
     }
     pic.clear();
     return lanes_dirty_ ? kLanesOff : kLanesNone;
@@ -716,7 +737,9 @@ void Hud6waDisplay::logLanes(LanesMode due, const NavView& v, const char* fmt, .
 }
 
 ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
-    if (!lanesTouched() || redraw_ || held_) return kOk;
+    if (redraw_ || held_) return kOk;
+    noteLanes(v);
+    if (!lanesTouched()) return kOk;
     Picture pic;
     const LanesMode due = lanesDue(v, farPlainShown(), pic);
     if (due == kLanesNone || !lanesFree()) return kOk;
@@ -736,7 +759,7 @@ ClusterDisplay::Result Hud6waDisplay::sendLanes(const NavView& v) {
 // on what they say.
 bool Hud6waDisplay::farLanesDue(const NavView& v, Picture& pic) const {
     Picture lanes;
-    if (v.lanes.empty() || !lanesOn() || !farNow() || close_ || !hudLanes(v.lanes, *far_field_, lanes)) return false;
+    if (v.lanes.empty() || !farNow() || close_ || lanesRefused(v, lanes)) return false;
     bmwApproachPicture(shapeFor(v.aa_type, v.has_exit_angle, v.exit_angle), p_.fill, pic);
     return pictureWithBar("", pic, HudTexts(), route_dirty_, NULL, false, kLanesSwitch, 0).calls.size() <=
            Config().maxBatch;
@@ -1212,6 +1235,7 @@ bool Hud6waDisplay::clear(std::string* detail) {
         lanes_dirty_ = false;
         lanes_shown_.clear();
     }
+    lanes_note_.clear();
     if (shadow_) return true;
     if (port_.waitIdle(kClearWaitMs)) return true;
     if (detail) *detail = std::string("no answer to every call, HUDTerminal ") + statusName(port_.status());
