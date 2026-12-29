@@ -19,7 +19,7 @@ inline signs::Shield streetShield(const std::string& road, const char* country) 
         {"ZA", zaShield}
     };
     Shield shield = recognize(road, country, profiles, sizeof(profiles)/sizeof(*profiles));
-    if (shield.label.empty() && (!country || strcmp(country, "US") != 0)) {
+    if (shield.label.empty() && (!country || (strcmp(country, "US") != 0 && strcmp(country, "ZA") != 0))) {
         static const RouteRule european[] = {{"E", "E", 3, Rectangle, 0xff007541, false}};
         TextUnits text = textUnits(road, 255);
         for (size_t i = 0; i < text.size(); ++i)

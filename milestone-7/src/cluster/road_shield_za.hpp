@@ -46,9 +46,9 @@ inline bool zaShield(const hudterm::TextUnits& text, bool knownCountry, Shield& 
         shield.routeBegin = i;
         shield.routeEnd = j;
 
-        // Same rounded-rectangle silhouette for all ZA routes; colours keep the
-        // Google Maps-style split: blue national, green provincial/regional/metro.
-        shield.shape = SouthAfricaRectangle;
+        // Shared rounded-rectangle silhouette; colours keep the Google Maps-style
+        // split: blue national, green provincial/regional/metro.
+        shield.shape = Rectangle;
         shield.border = 0xffffffff;
         if (letter == 'N') {
             shield.background = 0xff005eb8;

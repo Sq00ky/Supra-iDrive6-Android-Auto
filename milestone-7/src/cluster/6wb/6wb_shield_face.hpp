@@ -4,19 +4,13 @@
 #include "cluster/road_shield.hpp"
 
 namespace nbt { namespace hudterm { namespace shieldface {
-struct Box { int left, top, right, bottom; };
-
-// All South African routes use the same full-grid rounded rectangle; the colour
-// separates blue national routes from green provincial/regional/metro routes.
-inline Box southAfricaBox() { return Box{1, 1, 61, 25}; }
-inline Box southAfricaTextBox() { return Box{5, 5, 57, 21}; }
-
-inline void paintPoly(Raster& image, const signs::Shield& sign, const Point* outline, size_t count) {
+template<size_t N>
+inline void paint(Raster& image, const signs::Shield& sign, const Point (&outline)[N]) {
     // Supersample the outline and its one-pixel rim. / Сглаживаем контур и однопиксельную рамку.
     const int scale = 4;
     Raster mask(image.width*scale, image.height*scale);
     Poly polygon;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < N; ++i)
         polygon.pts.push_back(shapes::pt(outline[i].x*mask.width/62, outline[i].y*mask.height/26));
     mask.polygon(polygon, 1);
     const int stride = mask.width;
@@ -47,13 +41,14 @@ inline void paintPoly(Raster& image, const signs::Shield& sign, const Point* out
         }
     }
 }
-template<size_t N>
-inline void paint(Raster& image, const signs::Shield& sign, const Point (&outline)[N]) {
-    paintPoly(image, sign, outline, N);
-}
 
 inline void draw(Raster& image, const signs::Shield& sign) {
-    static const Point rectangle[] = {{3,1},{58,1},{60,3},{60,22},{58,25},{3,25},{1,22},{1,3}};
+    static const Point rectangle[] = {
+        {5,1}, {57,1}, {59,2}, {60,3},
+        {61,5}, {61,21}, {60,23}, {59,24},
+        {57,25}, {5,25}, {3,24}, {2,23},
+        {1,21}, {1,5}, {2,3}, {3,2}
+    };
     static const Point interstate[] = {{9,2},{16,4},{23,3},{31,1},{39,3},{46,4},{53,2},
         {54,8},{53,13},{50,17},{46,20},{40,23},{31,25},{22,23},{16,20},{12,17},{9,13},{8,8}};
     static const Point usHighway[] = {{8,5},{12,4},{16,1},{21,3},{26,3},{31,1},{36,3},{41,3},
@@ -67,21 +62,6 @@ inline void draw(Raster& image, const signs::Shield& sign) {
         case signs::USHighway: paint(image, sign, usHighway); break;
         case signs::Autobahn: paint(image, sign, autobahn); break;
         case signs::Autostrada: paint(image, sign, autostrada); break;
-        case signs::SouthAfricaRectangle: {
-            const Box b = southAfricaBox();
-            const Point rounded[] = {
-                shapes::pt(b.left + 4, b.top), shapes::pt(b.right - 4, b.top),
-                shapes::pt(b.right - 2, b.top + 1), shapes::pt(b.right - 1, b.top + 2),
-                shapes::pt(b.right, b.top + 4), shapes::pt(b.right, b.bottom - 4),
-                shapes::pt(b.right - 1, b.bottom - 2), shapes::pt(b.right - 2, b.bottom - 1),
-                shapes::pt(b.right - 4, b.bottom), shapes::pt(b.left + 4, b.bottom),
-                shapes::pt(b.left + 2, b.bottom - 1), shapes::pt(b.left + 1, b.bottom - 2),
-                shapes::pt(b.left, b.bottom - 4), shapes::pt(b.left, b.top + 4),
-                shapes::pt(b.left + 1, b.top + 2), shapes::pt(b.left + 2, b.top + 1)
-            };
-            paintPoly(image, sign, rounded, sizeof(rounded)/sizeof(*rounded));
-            break;
-        }
         case signs::Russian:
             for (int y = 0; y < image.height; ++y)
                 for (int x = 0; x < image.width; ++x) {
