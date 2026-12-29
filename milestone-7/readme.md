@@ -1955,7 +1955,8 @@ nbt-aad logs the first 40 C10/C20 messages raw (`[Knob] ... (CCS protocol)`).
   - lanes (0x8006 step field 3, `NavigationLane`): the graph carries a lane model; a lane-only change on the same
     maneuver resends the graph at most every 3 s, and a 0x11 position update follows at most once a second.
   - while the arrows are on, what the phone sends about lanes is logged on every cluster, drawn or not: `LANES IN
-    step 1/1, type 7, 52 m: 3 lanes, 1 recommended` (or `no lanes`), once per change, without road names.
+    step 1/1, type 7, 52 m: 3 lanes, 1 recommended` (or `no lanes`; `2 lanes, no directions` for
+    entries with nothing in them), once per change, without road names.
 - The graph (`cluster/j29_graph.hpp`) is a captured factory route start replayed byte for byte
   (`cluster/j29_graph_template.hpp`, road names replaced by neutral text of the same length). Only fields proven on the
   car are changed: the direction enum in ManeuverDescription (0x0F), the distance text, its unit byte (0x01 mi,

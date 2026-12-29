@@ -60,6 +60,16 @@ static void testLanesInOncePerChange() {
     assert(out.size() == 1 && out[0] == at + ", 10 m: 4 lanes, 2 recommended");
 }
 
+// Entries that say nothing about a lane are not lanes the phone just does not recommend.
+static void testLanesInWithoutDirections() {
+    LanesInLog log;
+    const std::string at = "[  237.317] LANES IN step 1/1, type 7, 59 m: 2 lanes, ";
+    std::vector<std::string> out = linesFor(log, msgs(navStateLanes(7, "ROAD A", std::vector<TLane>(2)), curPos(59, "59", 1)));
+    assert(out.size() == 1 && out[0] == at + "no directions");
+    out = linesFor(log, msgs(navStateLanes(7, "ROAD A", std::vector<TLane>(2, lane(1, false))), curPos(59, "59", 1)));
+    assert(out.size() == 1 && out[0] == at + "0 recommended");
+}
+
 static void testLanesInWhileYielding() {
     LanesInLog log;
     const NavMessages with = msgs(navStateLanes(7, "ROAD A", leftOfThree(true)), curPos(52, "52", 1));
@@ -454,6 +464,7 @@ int main() {
         assert(laneArrow(10) == -1 && laneArrow(-1) == -1);
     }
     testLanesInOncePerChange();
+    testLanesInWithoutDirections();
     testLanesInWhileYielding();
     testLanesInDistance();
     testLanesInLaterStep();

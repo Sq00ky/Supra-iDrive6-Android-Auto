@@ -5107,6 +5107,20 @@ static void testLanesNotDrawn() {
     }
 }
 
+// Entries without a direction, on the HUD's own field.
+static void testLanesWithoutDirections() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(7, "Sample Road", "59", 1, 59, 20);
+    v.lanes = std::vector<kombinav::AaLane>(2);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+    assert(timesLogged("LANES not drawn | 2 lanes, no directions") == 1);
+}
+
 // Lanes on show that lose their recommendation leave the HUD, and come back with it.
 static void testLanesLoseRecommendation() {
     g_log.clear();
@@ -5155,7 +5169,10 @@ static void testLanesOffHere() {
         assert(logged("LANES 3 | ") && timesLogged(off) == 1);
         v.lanes = std::vector<kombinav::AaLane>(2);
         tick(d, v, 3);
-        assert(timesLogged("LANES not drawn | 2 lanes, not drawable here") == 1);
+        assert(timesLogged("LANES not drawn | 2 lanes, no directions") == 1);
+        v.lanes = std::vector<kombinav::AaLane>(9, kombinav::AaLane(3, oneLane(1, true)[0]));   // 27 arrows
+        tick(d, v, 4);
+        assert(timesLogged("LANES not drawn | 9 lanes, not drawable here") == 1);
     }
 }
 
@@ -5734,6 +5751,7 @@ int main() {
     testFarLanesAfterLoss();
     testFarLanesNone();
     testLanesNotDrawn();
+    testLanesWithoutDirections();
     testLanesLoseRecommendation();
     testLanesOffHere();
     testLanesLeaveAfterYield();

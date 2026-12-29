@@ -37,15 +37,17 @@ public:
             int64_t type = 0;
             pbInt(pbMsg(steps[i], 1), 1, type);
             const unsigned n = (unsigned)lanes.size(), take = (unsigned)recommendedLanes(lanes);
+            const bool directions = lanesHaveDirections(lanes);
             char b[96];
-            snprintf(b, sizeof(b), "%u:%d:%u:%u ", (unsigned)i, (int)type, n, take);
+            snprintf(b, sizeof(b), "%u:%d:%u:%u:%d ", (unsigned)i, (int)type, n, take, directions);
             key += b;
             snprintf(b, sizeof(b), "[%9.3f] LANES IN step %u/%u, type %d", up, (unsigned)i + 1, (unsigned)steps.size(),
                      (int)type);
             std::string line = b;
             if (i == 0 && metres) line += ", " + fmtInt(v.step_m) + " m";
-            if (n) snprintf(b, sizeof(b), ": %u lanes, %u recommended", n, take);
-            else snprintf(b, sizeof(b), ": no lanes");
+            if (!n) snprintf(b, sizeof(b), ": no lanes");
+            else if (!directions) snprintf(b, sizeof(b), ": %u lanes, no directions", n);
+            else snprintf(b, sizeof(b), ": %u lanes, %u recommended", n, take);
             line += b;
             if (n && factory) {
                 line += " (the factory navigation has the display: not drawn)";

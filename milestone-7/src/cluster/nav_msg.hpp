@@ -190,6 +190,13 @@ inline size_t recommendedLanes(const std::vector<AaLane>& lanes) {
     return n;
 }
 
+// Some phone apps send an entry per lane and nothing in it.
+inline bool lanesHaveDirections(const std::vector<AaLane>& lanes) {
+    for (size_t i = 0; i < lanes.size(); ++i)
+        if (!lanes[i].empty()) return true;
+    return false;
+}
+
 const int64_t kNoSecondsM = 50;   // a step's seconds of 0 count only this close to the maneuver
 
 // Next-step view, or false when there is nothing to show (guidance off is the caller's decision).

@@ -680,6 +680,7 @@ const char* Hud6waDisplay::lanesRefused(const NavView& v, Picture& pic) const {
     pic.clear();
     if (!laneLayer()) return "no lane layer on this profile";
     if (!lanesOn()) return look_off_ ? "off for this run (a batch was refused)" : "off here (NBT_HUD_LANES)";
+    if (!lanesHaveDirections(v.lanes)) return "no directions";
     if (lookOn()) {
         // BMW's flat road (hud_bmw.hpp) or nothing: the arrows' box lies outside the rows this field shows.
         if (hudLanes(v.lanes, *far_field_, pic)) return NULL;
