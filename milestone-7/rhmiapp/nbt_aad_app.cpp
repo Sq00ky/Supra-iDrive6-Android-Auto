@@ -3793,6 +3793,7 @@ void keysTick(bmw::PluginApp* app) {
     size_t k = fread(t, 1, sizeof(t) - 1, f);
     t[k] = 0;
     fclose(f);
+    if (!strchr(t, '\n')) return;                        // nbt-aad is still writing it: next tick
     unlink(nbt::keys::kLearnDonePath);
     nbt::keys::Done d;
     if (!nbt::keys::parseDone(t, d)) { alog("controller buttons: odd answer '%s'", t); return; }

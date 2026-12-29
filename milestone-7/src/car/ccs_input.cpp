@@ -225,13 +225,11 @@ bool CcsInput::learnTakes(const CcsEvent& ev) {
         saved = saveKeyFile(slot, key);
     }
     const std::string done = keys::doneText(l, slot, key);
-    char next[64];
-    snprintf(next, sizeof(next), "%s.next", keys::kLearnDonePath);
-    FILE* d = fopen(next, "w");
+    // In place: QNX /dev/shmem has no rename(). The app leaves the file alone until its line is complete.
+    FILE* d = fopen(keys::kLearnDonePath, "w");
     if (d) {
         fputs(done.c_str(), d);
         fclose(d);
-        rename(next, keys::kLearnDonePath);
     }
     if (l == keys::kLearnCancel) {
         printf("[Keys] %s pressed on the Controller buttons page: cancelled\n", keys::buttonLabel(slot));
