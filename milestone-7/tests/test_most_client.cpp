@@ -448,6 +448,54 @@ static void testBitmapFlush() {
     assert(!c.send(m));
 }
 
+// The guidance status to the cluster is the only message that leaves on 52/00: no command, no other property.
+static void testGuidanceStatus() {
+    fake_dsi::reset();
+    Client c;
+    assert(c.addRoute(0x52, 0, kAny, kAny, &handler, NULL));
+    assert(c.allowSend(0x52, 0) && c.allowSend(0x52, 1) && c.start("X"));
+    fake_dsi::attach();
+    respond(93, 0x205d);
+    Msg m = command(0x52, 0x0101, kOpStatus);
+    m.varTag = 2; m.fkt = 0x276; m.hdrTag = 0xFFFF; m.data.assign(1, 1);
+    assert(c.send(m));
+    const uint8_t sent[] = { 93, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x01, 0x5d, 0x20,
+                             0x52, 0x00, 0x76, 0x02, 0x0c, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0, 1 };
+    assert(fake_dsi::calls.back().payload == std::vector<uint8_t>(sent, sent + sizeof(sent)));
+    m.data[0] = 0;
+    assert(c.send(m));
+    m.dst = 0x0102;
+    assert(c.send(m));
+
+    for (int i = 0; i < 9; ++i) {
+        Msg bad = m;
+        switch (i) {
+            case 0: bad.data[0] = 2; break;
+            case 1: bad.data.clear(); break;
+            case 2: bad.data.push_back(0); break;
+            case 3: bad.fkt = 0xD10; break;
+            case 4: bad.opType = kOpSet; break;
+            case 5: bad.opType = kOpStartResultAck; break;
+            case 6: bad.txType = 4; break;
+            case 7: bad.inst = 1; break;
+            case 8: bad.dst = 0x2019; break;
+        }
+        assert(!c.send(bad));
+    }
+}
+
+static void testGuidanceStatusNotAllowed() {
+    fake_dsi::reset();
+    Client c;
+    assert(c.addRoute(0x52, 0, kAny, kAny, &handler, NULL));
+    assert(c.allowSend(0x82, 0) && c.start("X"));
+    fake_dsi::attach();
+    respond(93, 0x205d);
+    Msg m = command(0x52, 0x0101, kOpStatus);
+    m.varTag = 2; m.fkt = 0x276; m.data.assign(1, 1);
+    assert(!c.send(m));
+}
+
 static void testSendRefusedRegistration() {
     fake_dsi::reset();
     Client c;
@@ -510,6 +558,8 @@ int main() {
     testSend();
     testSendRefusedRegistration();
     testBitmapFlush();
+    testGuidanceStatus();
+    testGuidanceStatusNotAllowed();
     testRegistryListener();
     testSetupLimits();
     printf("test_most_client OK\n");

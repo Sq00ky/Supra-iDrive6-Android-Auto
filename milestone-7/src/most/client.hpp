@@ -5,8 +5,9 @@
 
 // The daemon's one client on MOSTSubSystem.DSYSMOSTServer 4.5. Mostly it observes: consumers add routes for the messages
 // they want. The one way to send is send(), and only to the function blocks a consumer named with allowSend() before
-// start(): commands only (op 0..8), to a ring node (0x0100..0x0FFF), never to a head-unit app or device address, with
-// the client's own registered address as the sender. Nothing else is ever sent to a function block.
+// start(): commands only (op 0..8) but for the two fixed messages in sendGuarded(), to a ring node (0x0100..0x0FFF),
+// never to a head-unit app or device address, with the client's own registered address as the sender. Nothing else is
+// ever sent to a function block.
 // This folder is the library: no Android Auto code, no environment reads, no consumer names.
 //
 // What reaches a route depends on the message class (most/msg.hpp): normal and noinfo messages as they are, segments only

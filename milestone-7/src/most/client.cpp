@@ -219,7 +219,11 @@ bool Client::sendGuarded(const Msg& m, SendGuard guard, void* user) {
     // The local packetizer flush is the only non-command allowed for a bitmap batch.
     const bool bitmapFlush = m.fblock == 0x82 && (m.inst == 0 || m.inst == 2) && m.fkt == 0xc05 &&
         m.opType == kOpStatus && m.txType == 4 && m.varTag == 1 && m.varVal == 0x100 && m.data.empty();
-    bool shape = (m.opType <= kOpStartAck || bitmapFlush) && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    // On the navigation's block nothing leaves but its "guidance active" status to the cluster.
+    const bool guidanceStatus = m.fblock == 0x52 && m.inst == 0 && m.fkt == 0x276 && m.opType == kOpStatus &&
+        m.txType == 0 && m.data.size() == 1 && m.data[0] <= 1;
+    const bool command = m.opType <= kOpStartAck && m.fblock != 0x52;
+    bool shape = (command || bitmapFlush || guidanceStatus) && m.dst >= 0x0100 && m.dst <= 0x0FFF;
     pthread_mutex_lock(&lock_);
     bool up = started_ && state_ == kUp && clientId_ != kClientRefused && deviceId_ != 0;
     uint32_t client = clientId_;
