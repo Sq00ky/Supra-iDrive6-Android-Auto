@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 // Host test: kombi_nav ch 10 decode + the AA -> KOMBI tables (src/cluster/nav_msg.hpp).
+#include "cluster/lanes_log.hpp"
 #include "cluster/nav_msg.hpp"
 #include "kombi_nav_test_util.hpp"
 #include <assert.h>
@@ -17,6 +18,125 @@ static NavMessages msgs(const Bytes& state, const Bytes& pos, int st = 1) {
     if (!state.empty()) m.store(0x8006, &state[0], state.size());
     if (!pos.empty()) m.store(0x8007, &pos[0], pos.size());
     return m;
+}
+
+// The lines for the newest messages, with their own view of them.
+static std::vector<std::string> linesFor(LanesInLog& log, const NavMessages& m, bool factory = false) {
+    NavView v;
+    assert(viewFromMessages(m, v));
+    return log.lines(m, v, 237.317, factory);
+}
+
+static void store(NavMessages& m, uint16_t id, const Bytes& b) { assert(m.store(id, &b[0], b.size())); }
+
+// Three lanes; take = the left one is recommended.
+static std::vector<TLane> leftOfThree(bool take) {
+    std::vector<TLane> l;
+    l.push_back(lane(4, take));
+    l.push_back(lane(1, false));
+    l.push_back(lane2(1, false, 5, false));
+    return l;
+}
+
+static void testLanesInOncePerChange() {
+    LanesInLog log;
+    const std::string at = "[  237.317] LANES IN step 1/1, type 7";
+    std::vector<std::string> out = linesFor(log, msgs(navStateLanes(7, "ROAD A", leftOfThree(true)), curPos(52, "52", 1)));
+    assert(out.size() == 1 && out[0] == at + ", 52 m: 3 lanes, 1 recommended");
+    // the phone rotates the road's name and counts down on the same lanes
+    assert(linesFor(log, msgs(navStateLanes(7, "ROAD B", leftOfThree(true)), curPos(50, "50", 1))).empty());
+    out = linesFor(log, msgs(navStateLanes(7, "ROAD A", leftOfThree(false)), curPos(40, "40", 1)));
+    assert(out.size() == 1 && out[0] == at + ", 40 m: 3 lanes, 0 recommended");
+    out = linesFor(log, msgs(navState(7, "ROAD A"), curPos(30, "30", 1)));
+    assert(out.size() == 1 && out[0] == at + ", 30 m: no lanes");
+    assert(linesFor(log, msgs(navState(7, "ROAD B"), curPos(20, "20", 1))).empty());
+    log.reset();
+    assert(linesFor(log, msgs(navState(7, "ROAD B"), curPos(20, "20", 1))).size() == 1);
+    // a lane without directions is a lane, and none to take
+    std::vector<TLane> l = leftOfThree(true);
+    l[1] = TLane();
+    l.push_back(lane2(1, true, 5, true));
+    out = linesFor(log, msgs(navStateLanes(7, "ROAD A", l), curPos(10, "10", 1)));
+    assert(out.size() == 1 && out[0] == at + ", 10 m: 4 lanes, 2 recommended");
+}
+
+static void testLanesInWhileYielding() {
+    LanesInLog log;
+    const NavMessages with = msgs(navStateLanes(7, "ROAD A", leftOfThree(true)), curPos(52, "52", 1));
+    const std::string line = "[  237.317] LANES IN step 1/1, type 7, 52 m: 3 lanes, 1 recommended";
+    std::vector<std::string> out = linesFor(log, with, true);
+    assert(out.size() == 1 && out[0] == line + " (the factory navigation has the display: not drawn)");
+    assert(linesFor(log, with, true).empty());
+    out = linesFor(log, with, false);
+    assert(out.size() == 1 && out[0] == line);
+    // without lanes a yield says nothing new
+    const NavMessages none = msgs(navState(7, "ROAD A"), curPos(52, "52", 1));
+    out = linesFor(log, none, true);
+    assert(out.size() == 1 && out[0] == "[  237.317] LANES IN step 1/1, type 7, 52 m: no lanes");
+    assert(linesFor(log, none, false).empty() && linesFor(log, none, true).empty());
+}
+
+// A new step comes before its position: the last step's distance is not the new one's. Lanes that appear on the same
+// step keep the distance.
+static void testLanesInDistance() {
+    LanesInLog log;
+    NavMessages m = msgs(navState(7, "ROAD A"), curPos(4, "4", 1));
+    assert(linesFor(log, m).size() == 1);
+    store(m, 0x8006, navState(8, "ROAD B"));
+    std::vector<std::string> out = linesFor(log, m);
+    assert(out.size() == 1 && out[0] == "[  237.317] LANES IN step 1/1, type 8: no lanes");
+    store(m, 0x8007, curPos(400, "400", 1));
+    assert(linesFor(log, m).empty());
+    store(m, 0x8006, navStateLanes(8, "ROAD B", leftOfThree(true)));
+    out = linesFor(log, m);
+    assert(out.size() == 1 && out[0] == "[  237.317] LANES IN step 1/1, type 8, 400 m: 3 lanes, 1 recommended");
+    // the next maneuver of the same type
+    log.reset();
+    m = msgs(navStateLanes(8, "ROAD A", leftOfThree(true)), curPos(4, "4", 1));
+    assert(linesFor(log, m).size() == 1);
+    store(m, 0x8006, navState(8, "ROAD B"));
+    out = linesFor(log, m);
+    assert(out.size() == 1 && out[0] == "[  237.317] LANES IN step 1/1, type 8: no lanes");
+    // and its lanes, still before its position
+    store(m, 0x8006, navStateLanes(8, "ROAD B", leftOfThree(true)));
+    out = linesFor(log, m);
+    assert(out.size() == 1 && out[0] == "[  237.317] LANES IN step 1/1, type 8: 3 lanes, 1 recommended");
+    // no metres from the phone at all
+    log.reset();
+    out = linesFor(log, msgs(navState(7, "ROAD A"), curPos(0, "0", 6, 30, 5000, false)));
+    assert(out.size() == 1 && out[0] == "[  237.317] LANES IN step 1/1, type 7: no lanes");
+}
+
+// Lanes on a later step (not drawn: only the first step is) still show in the log.
+static void addStep(Bytes& to, const Bytes& oneStepState) {
+    const nbt::proto::PbSpan s = nbt::proto::pbMsg(nbt::proto::PbSpan(&oneStepState[0], oneStepState.size()), 1);
+    fBytes(to, 1, Bytes(s.data, s.data + s.len));
+}
+
+static void testLanesInLaterStep() {
+    Bytes st;
+    addStep(st, navState(1, "ROAD A"));
+    addStep(st, navStateLanes(8, "ROAD B", demoLanes(2)));
+    addStep(st, navState(39, "ROAD C"));
+    LanesInLog log;
+    std::vector<std::string> out = linesFor(log, msgs(st, curPos(400, "400", 1)));
+    assert(out.size() == 2);
+    assert(out[0] == "[  237.317] LANES IN step 1/3, type 1, 400 m: no lanes");
+    assert(out[1] == "[  237.317] LANES IN step 2/3, type 8: 3 lanes, 1 recommended");
+    assert(linesFor(log, msgs(st, curPos(300, "300", 1))).empty());
+    // a whole route with lanes everywhere: the next four steps are enough
+    Bytes route;
+    for (int i = 0; i < 30; ++i) addStep(route, navStateLanes(8, "ROAD", demoLanes(2)));
+    out = linesFor(log, msgs(route, curPos(400, "400", 1)));
+    assert(out.size() == 4 && out[3] == "[  237.317] LANES IN step 4/30, type 8: 3 lanes, 1 recommended");
+}
+
+// Nothing to say without a 0x8006 (older phones send 0x8004, which has no lanes).
+static void testLanesInNoState() {
+    LanesInLog log;
+    NavMessages m;
+    store(m, 0x8003, status(1));
+    assert(log.lines(m, NavView(), 1, false).empty());
 }
 
 int main() {
@@ -333,6 +453,11 @@ int main() {
         assert(describeLanes(k) == "RIGHT* TIGHT_LEFT TIGHT_RIGHT UTURN_LEFT UTURN_RIGHT HALF_RIGHT");
         assert(laneArrow(10) == -1 && laneArrow(-1) == -1);
     }
+    testLanesInOncePerChange();
+    testLanesInWhileYielding();
+    testLanesInDistance();
+    testLanesInLaterStep();
+    testLanesInNoState();
     printf("test_kombi_nav_msg OK\n");
     return 0;
 }

@@ -1052,15 +1052,22 @@ void KombiNav::tick(double now) {
     // The cluster's own transport sees the factory navigation drawing (the 6WA): never optional, and released only by
     // the navigation finishing, not by a new Android Auto route.
     if (display_->factoryActive()) factory = true;
+    NavView v;
+    const bool view = guidance && viewFromMessages(m, v);
+    if (view) {                                       // before anything below decides what is drawn
+        const std::vector<std::string> in = lanes_in_.lines(m, v, now, factory);
+        for (size_t i = 0; i < in.size(); ++i) logLine(in[i].c_str(), NULL);
+    } else if (!guidance) {
+        lanes_in_.reset();
+    }
     if (factory) {
         core_->yieldToFactory();
         markShown(false, true);
         return;
     }
-    NavView v;
     const NavView* pv = NULL;
     const char* why = "guidance ended";
-    if (guidance && viewFromMessages(m, v)) {
+    if (view) {
         if (now - last_msg > settings_.nav_stale_s) why = "navigation status frozen";
         else pv = &v;
     }

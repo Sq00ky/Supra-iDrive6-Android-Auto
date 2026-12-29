@@ -144,6 +144,33 @@ static void waitCount(FakeKombi& k, size_t n, double timeout_s = 5.0) {
     while (k.count() < n && monoS() - t0 < timeout_s) usleep(10000);
 }
 
+// What the daemon prints while this is up.
+struct Captured {
+    FILE* f;
+    int saved;
+    Captured() : f(tmpfile()), saved(dup(1)) {
+        fflush(stdout);
+        assert(f && saved >= 0 && dup2(fileno(f), 1) == 1);
+    }
+    std::string end() {
+        fflush(stdout);
+        assert(dup2(saved, 1) == 1);
+        close(saved);
+        std::string s;
+        char b[4096];
+        rewind(f);
+        for (size_t n; (n = fread(b, 1, sizeof(b), f)) > 0;) s.append(b, n);
+        fclose(f);
+        return s;
+    }
+};
+
+static int countOf(const std::string& s, const char* part) {
+    int n = 0;
+    for (size_t p = s.find(part); p != std::string::npos; p = s.find(part, p + 1)) ++n;
+    return n;
+}
+
 // iDrive-route yield through a real child process: a fake `sloginfo -w` on PATH logs a route start after its
 // backlog; kombi_nav stops writing WITHOUT a cancel, a new Android Auto route takes over again. `skip` forces start
 // methods to fail (KombiNav::kWatchSkip) so each fallback is exercised; `expect` = the method that must run it,
@@ -173,6 +200,7 @@ static void yieldThroughChild(unsigned skip, int expect) {
     setenv("PATH", path.c_str(), 1);
     KombiNav::kWatchSkip = skip;
     {
+        Captured printed;
         KombiNav nav;
         nav.start();
         Bytes s1 = status(1), s2 = status(2), st = navState(7, "TEST ST"), cp = curPos(800, "0.5", 5);
@@ -185,7 +213,15 @@ static void yieldThroughChild(unsigned skip, int expect) {
         assert(nav.watchMethod() == expect);
         Bytes cp2 = curPos(700, "0.4", 5);
         KombiNav::navStatusCallback(0x8007, &cp2[0], cp2.size(), &nav);
+        const Bytes lanes = navStateLanes(7, "TEST ST", demoLanes(2));
+        if (expect >= 0) KombiNav::navStatusCallback(0x8006, &lanes[0], lanes.size(), &nav);   // while we yield
         usleep(800000);
+        const std::string log = printed.end();
+        printf("%s", log.c_str());
+        assert(countOf(log, "LANES IN step 1/1, type 7") == (expect < 0 ? 1 : 2));
+        assert(countOf(log, ": no lanes\n") == 1);
+        assert(countOf(log, ": 3 lanes, 1 recommended (the factory navigation has the display: not drawn)\n") ==
+               (expect < 0 ? 0 : 1));
         if (expect < 0) {                                              // no watch: the update is sent
             assert(k.count() > 97);
             nav.stop();
@@ -195,6 +231,7 @@ static void yieldThroughChild(unsigned skip, int expect) {
             return;
         }
         assert(k.count() == 97);                                       // yielded: no update, no cancel
+        KombiNav::navStatusCallback(0x8006, &st[0], st.size(), &nav);
         KombiNav::navStatusCallback(0x8003, &s2[0], s2.size(), &nav);  // AA route ends ...
         usleep(600000);
         KombiNav::navStatusCallback(0x8003, &s1[0], s1.size(), &nav);  // ... and a new one starts: released

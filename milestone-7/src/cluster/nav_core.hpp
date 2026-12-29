@@ -34,6 +34,7 @@
 #include "cluster/hud6wa_display.hpp"
 #include "cluster/hud_terminal.hpp"
 #include "cluster/j29_display.hpp"
+#include "cluster/lanes_log.hpp"
 #include "cluster/nav_msg.hpp"
 #include "cluster/j29_graph.hpp"
 #include "cluster/j29_client.hpp"
@@ -269,6 +270,7 @@ private:
     int link_failures_;
     bool marked_;
     bool fallback_noted_;        // the "no step seconds" line was printed this session
+    LanesInLog lanes_in_;
 
     // system-log watch
     pthread_mutex_t watch_mu_;
