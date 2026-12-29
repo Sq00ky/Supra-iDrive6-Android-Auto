@@ -11,6 +11,7 @@ test_controls
 plugin/libhmiaad.so
 plugin/plugin_check
 rhmiapp/libNbtAad.so
+rhmiapp/libKeyHookBench.so
 # Host test builds (make check)
 tests/build/
 build/g30/
