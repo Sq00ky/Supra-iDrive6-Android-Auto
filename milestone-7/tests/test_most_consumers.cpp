@@ -31,6 +31,7 @@ static void testFullConfiguration() {
     fake_dsi::reset();
     most::Client c;
     hudterm::Config config;
+    config.guidanceStatus = true;
     hudterm::HudTerminal hud(config);
     car::CcsInput knob;
     car::InputActivity activity;

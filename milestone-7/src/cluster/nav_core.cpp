@@ -622,6 +622,7 @@ bool KombiNav::createDisplay(const char* id, most::Client* most) {
         c.handles = hudterm::handlesOf(p);
         c.navFrame = p.frame;
         c.nativeBars = !shadow_ && hudterm::compactNativeBarProfile(p);
+        c.guidanceStatus = !shadow_ && p.guidanceStatus;
         c.logBatches = !shadow_;
         // 32 unless this terminal opts into a path that builds more calls than that (see hudterm::batchCap)
         c.maxBatch = hudterm::batchCap(p, settings_.hud_lanes == kHudLanesOn || envFlag("NBT_HUD_LANES") == 1);
@@ -838,6 +839,7 @@ void KombiNav::stop() {
     pthread_mutex_unlock(&mu_);
     pthread_join(thread_, NULL);
     started_ = false;
+    if (terminal_) terminal_->stop();   // here, not in the destructor: the daemon leaves with _exit
 }
 
 void KombiNav::navStatusCallback(uint16_t msg_id, const uint8_t* body, size_t len, void* user) {
