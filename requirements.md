@@ -26,6 +26,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_R19144I|BMW 1 Series|F20|2017|
 |NBTevo_Y24073J|BMW 1 Series|F20|2017|
 |NBTevo_S19322I|BMW 1 Series|F20/F21|2018|
+|NBTevo_O18184I|BMW 1 Series|F20|2019|
 |NBTevo_N18032I|BMW M235i|F22|2016 [ID4->ID6]|
 |NBTevo_N18032I|BMW 2 Series|F22|2017 [Retrofit]|
 |NBTevo_Y24073J|BMW M240i|F22|2018|
