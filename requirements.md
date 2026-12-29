@@ -58,6 +58,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_X20511L|BMW M3|F80|2017|
 |NBTevo_X20511I|BMW M6|F06|2018|
 |NBTevo_X20511|BMW i3 LCI|i01|2021|
+|NBTevo_V20153I|BMW i3s|i01|2020|
 |NBTevo_K170521|MINI Clubman|F54|2017|
 |NBTevo_T18501I|Toyota Supra|J29|2020|
 |NBTevo_T214241I|Toyota Supra|J29|2022|
