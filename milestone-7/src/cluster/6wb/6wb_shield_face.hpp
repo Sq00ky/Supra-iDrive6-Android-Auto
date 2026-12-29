@@ -6,19 +6,10 @@
 namespace nbt { namespace hudterm { namespace shieldface {
 struct Box { int left, top, right, bottom; };
 
-// South African shields keep their real aspect ratio inside the 62x26 bitmap.
-// N routes: compact pentagon. R/M routes: compact rounded rectangle sized to the label.
-inline Box southAfricaBox(const signs::Shield& sign) {
-    if (sign.shape == signs::SouthAfricaPrimary) return Box{16, 1, 46, 25};
-    // Green R/M rectangles use the full 62x26 shield grid for maximum size and legibility.
-    return Box{1, 1, 61, 25};
-}
-inline Box southAfricaTextBox(const signs::Shield& sign) {
-    const Box b = southAfricaBox(sign);
-    if (sign.shape == signs::SouthAfricaPrimary)
-        return Box{b.left + 5, b.top + 7, b.right - 5, b.bottom - 3};
-    return Box{b.left + 4, b.top + 4, b.right - 4, b.bottom - 4};
-}
+// All South African routes use the same full-grid rounded rectangle; the colour
+// separates blue national routes from green provincial/regional/metro routes.
+inline Box southAfricaBox() { return Box{1, 1, 61, 25}; }
+inline Box southAfricaTextBox() { return Box{5, 5, 57, 21}; }
 
 inline void paintPoly(Raster& image, const signs::Shield& sign, const Point* outline, size_t count) {
     // Supersample the outline and its one-pixel rim. / Сглаживаем контур и однопиксельную рамку.
@@ -70,18 +61,14 @@ inline void draw(Raster& image, const signs::Shield& sign) {
         {31,25},{26,23},{21,21},{15,21},{12,20},{10,18},{11,14},{11,10}};
     static const Point autobahn[] = {{5,5},{31,1},{57,5},{57,21},{31,25},{5,21}};
     static const Point autostrada[] = {{12,1},{49,1},{56,7},{56,19},{49,25},{12,25},{5,19},{5,7}};
-    // South African markers, kept compact instead of stretched across 62x26.
-    // Primary pentagon normalized from the SADC RTSM 720x600 outline.
-    static const Point southAfricaPrimary[] = {{31,1},{46,11},{41,24},{21,24},{16,11}};
     switch (sign.shape) {
         case signs::Rectangle: paint(image, sign, rectangle); break;
         case signs::Interstate: paint(image, sign, interstate); break;
         case signs::USHighway: paint(image, sign, usHighway); break;
         case signs::Autobahn: paint(image, sign, autobahn); break;
         case signs::Autostrada: paint(image, sign, autostrada); break;
-        case signs::SouthAfricaPrimary: paint(image, sign, southAfricaPrimary); break;
-        case signs::SouthAfricaGreen: {
-            const Box b = southAfricaBox(sign);
+        case signs::SouthAfricaRectangle: {
+            const Box b = southAfricaBox();
             const Point rounded[] = {
                 shapes::pt(b.left + 4, b.top), shapes::pt(b.right - 4, b.top),
                 shapes::pt(b.right - 2, b.top + 1), shapes::pt(b.right - 1, b.top + 2),

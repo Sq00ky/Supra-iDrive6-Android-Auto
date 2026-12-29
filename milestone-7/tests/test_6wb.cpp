@@ -541,14 +541,14 @@ void checkSouthAfricanShields() {
     const uint32_t yellowN = 0xffffcd00, yellowR = 0xffffe200;
     struct { const char* road; const char* label; nbt::signs::Silhouette shape;
              uint32_t face, ink; const char* rest; } known[] = {
-        {"N1", "N1", nbt::signs::SouthAfricaPrimary, blue, yellowN, ""},
-        {"N12 North", "N12", nbt::signs::SouthAfricaPrimary, blue, yellowN, "North"},
-        {"R21", "R21", nbt::signs::SouthAfricaGreen, green, yellowR, ""},
-        {"R57 Main", "R57", nbt::signs::SouthAfricaGreen, green, yellowR, "Main"},
-        {"R101", "R101", nbt::signs::SouthAfricaGreen, green, yellowR, ""},
-        {"Main Rd / R512", "R512", nbt::signs::SouthAfricaGreen, green, yellowR, "Main Rd"},
-        {"M5", "M5", nbt::signs::SouthAfricaGreen, green, yellowR, ""},
-        {"M71 North", "M71", nbt::signs::SouthAfricaGreen, green, yellowR, "North"},
+        {"N1", "N1", nbt::signs::SouthAfricaRectangle, blue, yellowN, ""},
+        {"N12 North", "N12", nbt::signs::SouthAfricaRectangle, blue, yellowN, "North"},
+        {"R21", "R21", nbt::signs::SouthAfricaRectangle, green, yellowR, ""},
+        {"R57 Main", "R57", nbt::signs::SouthAfricaRectangle, green, yellowR, "Main"},
+        {"R101", "R101", nbt::signs::SouthAfricaRectangle, green, yellowR, ""},
+        {"Main Rd / R512", "R512", nbt::signs::SouthAfricaRectangle, green, yellowR, "Main Rd"},
+        {"M5", "M5", nbt::signs::SouthAfricaRectangle, green, yellowR, ""},
+        {"M71 North", "M71", nbt::signs::SouthAfricaRectangle, green, yellowR, "North"},
     };
     for (const auto& c : known) {
         const nbt::signs::Shield s = wb::streetShield(c.road, "ZA");

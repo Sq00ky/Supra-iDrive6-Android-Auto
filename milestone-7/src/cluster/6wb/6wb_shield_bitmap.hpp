@@ -12,8 +12,8 @@ enum { ShieldA = 0x18, ShieldB = 0x19 };
 inline Raster paintShield(const signs::Shield& shield) {
     Raster image(ShieldWidth, ShieldHeight);
     shieldface::draw(image, shield);
-    if (shield.shape == signs::SouthAfricaPrimary || shield.shape == signs::SouthAfricaGreen) {
-        const shieldface::Box box = shieldface::southAfricaTextBox(shield);
+    if (shield.shape == signs::SouthAfricaRectangle) {
+        const shieldface::Box box = shieldface::southAfricaTextBox();
         shieldtext::drawFit(image, shield.label, shield.ink, box.left, box.top, box.right, box.bottom);
     } else {
         shieldtext::draw(image, shield.label, shield.ink, shield.shape == signs::Interstate ? 2 : 0);

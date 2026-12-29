@@ -46,15 +46,14 @@ inline bool zaShield(const hudterm::TextUnits& text, bool knownCountry, Shield& 
         shield.routeBegin = i;
         shield.routeEnd = j;
 
-        // Two colour families like Google Maps: blue national pentagons, green
-        // provincial/regional/metropolitan rounded rectangles, white rim, yellow legend.
+        // Same rounded-rectangle silhouette for all ZA routes; colours keep the
+        // Google Maps-style split: blue national, green provincial/regional/metro.
+        shield.shape = SouthAfricaRectangle;
         shield.border = 0xffffffff;
         if (letter == 'N') {
-            shield.shape = SouthAfricaPrimary;
             shield.background = 0xff005eb8;
             shield.ink = 0xffffcd00;
         } else {
-            shield.shape = SouthAfricaGreen;
             shield.background = 0xff007b30;
             shield.ink = 0xffffe200;
         }
