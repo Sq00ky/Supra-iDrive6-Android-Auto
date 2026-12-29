@@ -204,9 +204,10 @@ private:
 // above skips it and the hold's OPTIONS fallback put Android Auto back over the camera within ~2 s, six times in a
 // row); 692 is the Supra's Top View (widget TopViewCamera); 835 is Night Vision on a G31 (#412: GFXIDENTIFIER_INVALID,
 // no title, once per NiVi button press; NBT_AA_CAMERA_CTX=835 fixed it on two cars). NBT_AA_CAMERA_CTX in nbt-aad.env replaces the list.
+// 693 is the button row of 692 (tilt left; LT_Button_Controlbar): still the camera (car 2026-12-28).
 // Pure (host-tested): parses "692,1023,835" (any separators) into out[], returns the count; NULL/empty = the default.
 namespace nbt {
-static const char* const kDefaultCameraCtx = "692,1023,835";
+static const char* const kDefaultCameraCtx = "692,693,1023,835";
 inline int parseCameraContexts(const char* s, int* out, int max) {
     if (!s || !*s) s = kDefaultCameraCtx;
     int n = 0;

@@ -1158,6 +1158,30 @@ underneath the overlay, so this stops a stray press from killing the session.
 
 Change them in the car: Settings > Screen & controls > **Controller buttons** (pick a function, press the button).
 
+#### Keeping the controller from iDrive (experimental)
+
+iDrive gets its own copy of every controller input and acts on it underneath Android Auto. With `NBT_KEY_BLOCK=2` in
+`nbt-aad.env` the iDrive app stops the inputs that are Android Auto's before iDrive sees them. Off by default.
+
+| Input | Goes to |
+|---|---|
+| COM, MEDIA, NAV, MAP | Android Auto whenever a phone is connected, also from an iDrive screen and during a call; they bring Android Auto to the front |
+| BACK, tilts, push, turns | Android Auto while it is on screen, otherwise iDrive. BACK held 2.5 s still minimizes Android Auto |
+| MENU | the same; with **MENU key opens iDrive** ticked always iDrive |
+| OPTION | opens our Settings page while Android Auto is on screen, unless it has a function on the Controller buttons page |
+| everything | iDrive while a reverse, camera or park-assist view is up, or CarPlay has the screen |
+
+- Tested on one iDrive version (HmiMain3D of 007_051_002, NBTevo_Y24073J) with the older controller, parked. Other
+  versions are refused unless `NBT_KEY_BLOCK_ALLOW_UNTESTED_FIRMWARE_VERSIONS=1` is set. The newer controller
+  (CCS35up) is supported but was never tested on a car.
+- When nbt-aad crashes, or it or our part of the iDrive app stalls for 2.5 s, iDrive gets every input again. A complete
+  freeze is not covered: the hook runs inside iDrive and hangs with it, and while the whole nbt-aad process is frozen iDrive
+  gets no controller input until it is killed (the MOST server waits for it; the same without the hook).
+- If iDrive stops within 5 minutes of the hook going in, with the phone still connected (a crash, a restart, or switching
+  the car off), the hook stays off until `keyhook-off` in the data dir (`/var/opt/aa`) is deleted. `nbt-aad-app.log` says so.
+- During a call COM sends the phone page key (65540): Android Auto ignores the call key then.
+- Log lines: `key hook: ...` in `nbt-aad-app.log`, `[KeyHook] ...` in `nbt-aad.log`.
+
 ### Turn arrows in the cluster and HUD (J29)
 
 With **Show navigation in HUD/gauge cluster** ticked, the daemon turns Android Auto's navigation status (channel 10: next
@@ -1260,6 +1284,8 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_BACK_HOLD_MS` | 2500 | BACK hold time to minimize; `0` = off (BACK forwarded at once) |
 | `NBT_KNOB_INVERT` | off | `1` reverses the rotary direction |
 | `NBT_KEY_<SLOT>` | see above | Android keycode for a hard key, `0` = ignore. SLOT = `MENU BACK OPTIONS COM MEDIA NAV MAP`. Defaults 3 HOME, 4 BACK, 0, 5 CALL, 65537 MEDIA, 65538 NAV, 65538 NAV. The Controller buttons page (Settings > Screen & controls) sets the same slots from the car, in `/var/opt/aa/keys`; this variable wins over it |
+| `NBT_KEY_BLOCK` | `0` | Experimental: keep Android Auto's controller inputs from iDrive ([below](#keeping-the-controller-from-idrive-experimental)). `1` = only log what would be kept, `2` = keep it |
+| `NBT_KEY_BLOCK_ALLOW_UNTESTED_FIRMWARE_VERSIONS` | `0` | `1` = `NBT_KEY_BLOCK` also on an iDrive version it was never tested on. A mistake there can restart the head unit |
 | `NBT_KNOB_INST` | 03 | CCS35up controller instance (hex) |
 | `NBT_KNOB_CCS_INST` | 01 | Older CCS controller instance (hex) |
 | `NBT_VEHICLE` | from `carplay.ini` (CarPlay logo, then Manufacturer) | `toyota`, `bmw`, `mini` or `rollsroyce`: the car make Android Auto shows (exit icon) |
@@ -1278,7 +1304,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_MIC` | `0` | Car microphone (also `/opt/aa/mic.disable`) |
 | `NBT_KNOB` | `0` | iDrive controller to the phone |
 | `NBT_CAR_GPS` | `0` | The car's GPS position to the phone (LOCATION sensor). See also `NBT_PHONE_GPS` / **Use Phone GPS** |
-| `NBT_AA_CAMERA_CTX` | `692,1023,835` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
+| `NBT_AA_CAMERA_CTX` | `692,693,1023,835` | iDrive contexts (`hmi.graphicalContext` visibleContext, logged in `nbt-aad-app.log`) that are camera views: Android Auto steps aside while one is up and comes back when iDrive leaves it, whatever the checkboxes. For the button-opened 360 / Top View, which neither reverse nor park assist reports. 1023 = an F-series NBTevo_Y24073J, 692 = the Supra's Top View, 693 its button row. A widgetless untitled screen over Android Auto that is not listed is logged as `camera: context N ... add it to NBT_AA_CAMERA_CTX` |
 | `NBT_AA_CAR_KEEP` | `1013,2026` | iDrive contexts that come up by themselves and go again, so Android Auto keeps the screen over them when nothing was pressed: iDrive goes straight back to Android Auto (at most 4 times in 10 s), instead of Android Auto stepping aside as for a camera or warning screen. 1013 is the `Bluetooth: <phone>` notice NBTevo_K shows each time the phone's Bluetooth SPP request completes (#426); 2026 is the same page, untitled, on an i3 I01 with NBTevo_Y21432J (#418). A list replaces the default, `none` empties it. The radio pages an FM frequency switch raises (523, 1325, `LT_Button_Ent_*`, #234) are always kept. |
 | `NBT_AA_OWN_SOURCE` | on | IDrive's own screen right after nbt-aad asks for its audio source is not a car screen: when iDrive opens a screen (Media/Radio, context 20, or `Note`) within 2 s of the daemon's `audioconn -b` (state record field 6), Android Auto puts state 13 back once instead of stepping aside. Still up after that = a car screen, and it steps aside as usual. `0` = old behaviour (#466) |
 | `NBT_LCI_MEDIA` | native audio | Only matters when set: `1` = **Native Functionality Media Controls Restore** on, `0` = off, whatever the Settings checkbox says (and even in native audio, where it is otherwise always on). On = the steering wheel's previous / next (`NBT_MFL_*`) become Android media keys in a non-Bluetooth audio mode. Default: **on whenever native audio is active** (browser mode - the Settings row is hidden then, because in browser mode iDrive's own keys command the Bluetooth source and are lost), otherwise on only with the Settings checkbox or the flag file |
@@ -1524,7 +1550,7 @@ Finding the values on another car, over SSH:
 | Daemon | `<stick>/nbt-aad.log` with **Save logs to USB** ticked in the Android Auto menu (since v1.8.23 nothing is logged otherwise, and nothing goes to RAM); older ones in `nbt-aad.old.log`, `nbt-aad.old2.log` ... (`NBT_USB_LOG_KEEP`) |
 | Daemon, fixed file | `NBT_LOG_FILE=/mnt/umass01200t7/nbt-aad-NN.log` in the env file (overrides the checkbox) |
 | iDrive app | `<stick>/nbt-aad-app.log` with **Save logs to USB** ticked; always in slog (`slog2info \| grep NbtAadApp`) |
-| Daemon state for the app | `/dev/shmem/nbt-aad-state`: `idle\|connecting\|connected <pid> <overlay>` |
+| Daemon state for the app | `/dev/shmem/nbt-aad-state`: `idle\|connecting\|connected <pid> <overlay> ...`; the seventh field is `NBT_KEY_BLOCK` |
 | Gear seen by the app | `/dev/shmem/nbt-aad-gear` |
 | System log | `slog2info > /mnt/umass01200t7/slog.txt` (no Bluetooth stack messages; those aren't in slog) |
 

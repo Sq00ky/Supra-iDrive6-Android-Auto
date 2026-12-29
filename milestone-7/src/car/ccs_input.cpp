@@ -32,7 +32,7 @@ CcsEvent makeMflCcsEvent(const MflEvent& e) {
     ev.down = e.down;
     ev.delta = e.turn;
     ev.what = e.what;
-    ev.cancel = 0;
+    ev.cancel = 0; ev.rolled = 0;
     return ev;
 }
 
@@ -127,7 +127,7 @@ void CcsInput::onPtt(const most::View& m) {
            lng ? (pttAssistant_ ? ": Google Assistant" : ": nothing sent (NBT_PTT_ASSISTANT=0)") : ": iDrive voice");
     if (lng && pttAssistant_ && cb_) {
         CcsEvent ev;
-        ev.kind = 1; ev.keycode = AAK_SEARCH; ev.delta = 0; ev.what = "PTT"; ev.cancel = 0;
+        ev.kind = 1; ev.keycode = AAK_SEARCH; ev.delta = 0; ev.what = "PTT"; ev.cancel = 0; ev.rolled = 0;
         ev.down = 1; cb_(ev, user_);
         ev.down = 0; cb_(ev, user_);
     }
@@ -154,6 +154,7 @@ void CcsInput::onMfl(const most::View& m) {
         if (cb_) {
             CcsEvent r;
             r.kind = 2; r.keycode = 0; r.down = 0; r.delta = (int)m.data[0] - 0x7F; r.what = "MFL_ROTARY"; r.cancel = 0;
+            r.rolled = 0;
             cb_(r, user_);
         }
     }
