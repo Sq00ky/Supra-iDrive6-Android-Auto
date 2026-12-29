@@ -10,10 +10,8 @@ struct Box { int left, top, right, bottom; };
 // N routes: compact pentagon. R/M routes: compact rounded rectangle sized to the label.
 inline Box southAfricaBox(const signs::Shield& sign) {
     if (sign.shape == signs::SouthAfricaPrimary) return Box{16, 1, 46, 25};
-    const size_t len = sign.label.size();
-    const int width = len <= 2 ? 29 : len == 3 ? 36 : 43;
-    const int left = (62 - width) / 2;
-    return Box{left, 2, left + width, 24};
+    // Green R/M rectangles use the full 62x26 shield grid for maximum size and legibility.
+    return Box{1, 1, 61, 25};
 }
 inline Box southAfricaTextBox(const signs::Shield& sign) {
     const Box b = southAfricaBox(sign);
