@@ -536,6 +536,60 @@ void checkPolishShields() {
     assert(wb::streetShield("A2", "DE").shape == nbt::signs::Autobahn);
 }
 
+void checkSouthAfricanShields() {
+    const uint32_t blue = 0xff005eb8, green = 0xff007b30, white = 0xffffffff;
+    const uint32_t yellowN = 0xffffcd00, yellowR = 0xffffe200;
+    struct { const char* road; const char* label; nbt::signs::Silhouette shape;
+             uint32_t face, ink; const char* rest; } known[] = {
+        {"N1", "N1", nbt::signs::Rectangle, blue, yellowN, ""},
+        {"N12 North", "N12", nbt::signs::Rectangle, blue, yellowN, "North"},
+        {"N21", "N21", nbt::signs::Rectangle, blue, yellowN, ""},
+        {"R21", "R21", nbt::signs::Rectangle, green, yellowR, ""},
+        {"R57 Main", "R57", nbt::signs::Rectangle, green, yellowR, "Main"},
+        {"R101", "R101", nbt::signs::Rectangle, green, yellowR, ""},
+        {"Main Rd / R512", "R512", nbt::signs::Rectangle, green, yellowR, "Main Rd"},
+        {"R799", "R799", nbt::signs::Rectangle, green, yellowR, ""},
+        {"M5", "M5", nbt::signs::Rectangle, green, yellowR, ""},
+        {"M71 North", "M71", nbt::signs::Rectangle, green, yellowR, "North"},
+        {"M999", "M999", nbt::signs::Rectangle, green, yellowR, ""},
+    };
+    for (const auto& c : known) {
+        const nbt::signs::Shield s = wb::streetShield(c.road, "ZA");
+        assert(s.label == c.label && s.shape == c.shape);
+        assert(s.background == c.face && s.ink == c.ink && s.border == white);
+        assert(wb::streetWithoutShield(c.road, s) == c.rest);
+        nbt::signs::Shield blank = s;
+        blank.label.clear();
+        assert(wb::paintShield(s).pixels != wb::paintShield(blank).pixels);
+        Batch batch;
+        assert(wb::drawRoadShield(batch, 0, s) == wb::ShieldA);
+        for (const Call& call : batch.calls)
+            if (call.fkt == kAddBitmap)
+                assert(call.payload.size() <= 10 + kBitmapDataLimit);
+    }
+    const nbt::signs::Shield combined = wb::streetShield("N1 / R21", "ZA");
+    assert(combined.label == "N1" && combined.background == blue);
+    assert(wb::streetWithoutShield("N1 / R21", combined) == "R21");
+    const char* plain[] = {"N0", "N22", "N100", "R5", "R20", "R100", "R800",
+                           "R1234", "M0", "M1000", "N1A", "Main Road 12"};
+    for (const char* road : plain) assert(wb::streetShield(road, "ZA").label.empty());
+    assert(wb::streetShield("N1", NULL).label.empty());
+    assert(wb::streetShield("N1", "RU").label.empty());
+    assert(wb::streetShield("R21", "DE").label.empty());
+    assert(wb::streetShield("M11", "RU").shape == nbt::signs::Russian);
+    assert(wb::streetShield("M11", "ZA").shape == nbt::signs::Rectangle);
+    assert(wb::streetShield("M11", "ZA").label == "M11");
+    assert(wb::streetShield("R21", "RU").shape == nbt::signs::Russian);
+    assert(wb::streetShield("R21", "ZA").shape == nbt::signs::Rectangle);
+    assert(wb::streetShield("R21", "ZA").label == "R21");
+    assert(wb::streetShield("E40", "ZA").label.empty());
+    assert(wb::streetShield("I-95", "US").shape == nbt::signs::Interstate);
+    assert(wb::streetShield("US-66", "US").shape == nbt::signs::USHighway);
+    assert(wb::streetShield("A7", "DE").shape == nbt::signs::Autobahn);
+    assert(wb::streetShield("A1", "IT").shape == nbt::signs::Autostrada);
+    assert(wb::streetShield("М-11", "RU").shape == nbt::signs::Russian);
+}
+
 void checkBitmapRefusal() {
     nbt::hudterm::Core core(Display6wb::config());
     const uint16_t host = 0x0102, self = 0x2077;
@@ -611,6 +665,7 @@ int main() {
     checkTextWindow();
     checkStreetLayout();
     checkPolishShields();
+    checkSouthAfricanShields();
     checkLatinClusterText();
     checkBitmapRefusal();
     checkHudProjection();

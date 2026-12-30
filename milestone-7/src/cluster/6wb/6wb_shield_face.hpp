@@ -43,7 +43,12 @@ inline void paint(Raster& image, const signs::Shield& sign, const Point (&outlin
 }
 
 inline void draw(Raster& image, const signs::Shield& sign) {
-    static const Point rectangle[] = {{3,1},{58,1},{60,3},{60,22},{58,25},{3,25},{1,22},{1,3}};
+    static const Point rectangle[] = {
+        {5,1}, {57,1}, {59,2}, {60,3},
+        {61,5}, {61,21}, {60,23}, {59,24},
+        {57,25}, {5,25}, {3,24}, {2,23},
+        {1,21}, {1,5}, {2,3}, {3,2}
+    };
     static const Point interstate[] = {{9,2},{16,4},{23,3},{31,1},{39,3},{46,4},{53,2},
         {54,8},{53,13},{50,17},{46,20},{40,23},{31,25},{22,23},{16,20},{12,17},{9,13},{8,8}};
     static const Point usHighway[] = {{8,5},{12,4},{16,1},{21,3},{26,3},{31,1},{36,3},{41,3},

@@ -19,8 +19,9 @@ cluster only. Select the layout manually if needed. Off keeps cluster guidance.
 The first step in AA `0x8006` supplies the maneuver, street and lanes. A second step adds a small arrow.
 A new single-step message hides it. Position updates (`0x8007`) retain it. An unnamed street clears the text.
 The street window estimates glyph widths and advances every 0.5 s after a 1.5 s pause. Recognized route numbers
-move to a separate shield. Set `NBT_ROAD_COUNTRY` to RU, US, DE, IT, NO, SE or PL to disambiguate national routes.
+move to a separate shield. Set `NBT_ROAD_COUNTRY` to RU, US, DE, IT, NO, SE, PL or ZA to disambiguate national routes.
 Polish DK and DW roads are recognized without it; A and S roads need `NBT_ROAD_COUNTRY=PL`.
+South African N, R and M routes need `NBT_ROAD_COUNTRY=ZA` (rounded rectangles: blue for N routes, green for R and M routes, Google Maps-style colours).
 If the cluster refuses a bitmap, the number stays in the text. Factory guidance takes priority.
 
 ## Настройка
@@ -36,8 +37,10 @@ If the cluster refuses a bitmap, the number stays in the text. Factory guidance 
 длинная строка сдвигается каждые 0,5 с. Номер дороги выводится слева отдельно. При отказе приборки
 принять щиток номер остаётся в тексте. Для неоднозначных номеров можно задать `NBT_ROAD_COUNTRY`
 (RU, US, DE, IT, NO, SE, PL). Польские DK и DW распознаются и без него, а для A и S нужен
-`NBT_ROAD_COUNTRY=PL`. При запуске штатного ведения Android Auto уступает приборку.
+`NBT_ROAD_COUNTRY=PL`. Для южноафриканских трасс нужен `NBT_ROAD_COUNTRY=ZA`. При запуске штатного ведения
+Android Auto уступает приборку.
 
 [Манёвры / Maneuvers](6wb-new-style-maneuvers-preview.png) ·
 [Полосы / Lanes](6wb-new-style-lanes-preview.png) ·
-[HUD](6wb-windscreen-hud-preview.png)
+[HUD](6wb-windscreen-hud-preview.png) ·
+[Road shields](6wb-road-shields-preview.png)

@@ -8,16 +8,18 @@
 #include "cluster/road_shield_ru.hpp"
 #include "cluster/road_shield_se.hpp"
 #include "cluster/road_shield_us.hpp"
+#include "cluster/road_shield_za.hpp"
 
 namespace nbt { namespace hudterm { namespace wb {
 inline signs::Shield streetShield(const std::string& road, const char* country) {
     using namespace signs;
     static const CountryProfile profiles[] = {
         {"RU", russianShield}, {"US", usShield}, {"DE", deShield},
-        {"IT", itShield}, {"NO", noShield}, {"SE", seShield}, {"PL", plShield}
+        {"IT", itShield}, {"NO", noShield}, {"SE", seShield}, {"PL", plShield},
+        {"ZA", zaShield}
     };
     Shield shield = recognize(road, country, profiles, sizeof(profiles)/sizeof(*profiles));
-    if (shield.label.empty() && (!country || strcmp(country, "US") != 0)) {
+    if (shield.label.empty() && (!country || (strcmp(country, "US") != 0 && strcmp(country, "ZA") != 0))) {
         static const RouteRule european[] = {{"E", "E", 3, Rectangle, 0xff007541, false}};
         TextUnits text = textUnits(road, 255);
         for (size_t i = 0; i < text.size(); ++i)
