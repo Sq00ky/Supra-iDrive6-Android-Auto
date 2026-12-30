@@ -9,6 +9,7 @@
 #include <map>
 #include <pthread.h>
 #include "aa_cryptor.hpp"
+#include "aa_phone_status.hpp"
 #include "aa_sensor_msg.hpp"
 #include "audio/audio_acks.hpp"
 #include "radio/radio_tile.hpp"
@@ -40,7 +41,7 @@ typedef void (*NavStatusCallback)(uint16_t msg_id, const uint8_t* body, size_t l
 // its protobuf body (after the 2-byte message id). Session thread: copy what you need and return, never block.
 typedef void (*MediaStatusCallback)(uint16_t msg_id, const uint8_t* body, size_t len, void* user_data);
 // Phone status channel (ch 11): whether a call rings or is active (aa_phone_status.hpp). Session thread.
-typedef void (*PhoneCallCallback)(bool inCall, void* user_data);
+typedef void (*PhoneCallCallback)(PhoneCall call, void* user_data);
 
 class AASession {
 public:

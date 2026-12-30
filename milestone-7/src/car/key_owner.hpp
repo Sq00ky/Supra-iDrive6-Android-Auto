@@ -46,8 +46,8 @@ enum { kOptionOpensSettings = 1 };
 
 // The key the phone gets for a hard key. During a call Android Auto did nothing with CALL (four COM presses, car
 // 2026-12-28), while MEDIA switched pages; so then it gets TEL, the "open the phone page" key next to MEDIA and NAVIGATION.
-// Android Auto then opens its phone page, but does nothing while the call is still ringing (car 2026-12-29). A release always
-// matches its press.
+// Android Auto then opens its phone page. While a call only rings, it does nothing with TEL (car 2026-12-29), so it gets CALL
+// there, as without a call: inCall is false then. A release always matches its press.
 class CallKey {
 public:
     CallKey() { for (int s = 0; s < kSlots; ++s) sent_[s] = 0; }

@@ -1908,10 +1908,11 @@ static double g_sessionStartS = 0;   // upSec() of the last onClientConnected
 static int g_shortSessions = 0;      // sessions in a row that ended within kShortSessionS of connecting
 static const double kShortSessionS = 15.0;
 // Android Auto reports a call (phone status channel): the knob then sets the call volume. Session thread writes.
-static volatile bool g_phoneInCall = false;
-static void onPhoneCall(bool inCall, void*) {
-    if (inCall != g_phoneInCall) printf("[Phone] %s\n", inCall ? "call active" : "no call");
-    g_phoneInCall = inCall;
+static volatile int g_phoneCall = nbt::kPhoneNoCall;   // nbt::PhoneCall
+static void onPhoneCall(nbt::PhoneCall call, void*) {
+    if (call != g_phoneCall)
+        printf("[Phone] %s\n", call == nbt::kPhoneInCall ? "call active" : call == nbt::kPhoneRinging ? "call ringing" : "no call");
+    g_phoneCall = call;
 }
 
 static void onSessionEnded(void* user_data) {
@@ -1939,7 +1940,7 @@ static void onSessionEnded(void* user_data) {
     if (g_audioBackend) g_audioBackend->onSessionEnded();
     g_kombiNav.onSessionEnded();   // the worker clears a cluster/HUD arrow
     resetMedia("session ended");   // the iDrive app must not show the last track of a session that is over
-    g_phoneInCall = false;
+    g_phoneCall = nbt::kPhoneNoCall;
 }
 
 // UsbAccessory: no new USB session (and no accessory switch) while a phone is already connected, and a USB bridge
@@ -2141,7 +2142,7 @@ static void onCarVolume(const nbt::car::CarVolume& v, void*) {
         return;
     }
     g_carInputMs = monoMs() | 1u;   // iDrive draws its own volume bar: that is the driver, not the car
-    volumeApply(pct, false, nbt::pillLabelFor(nbt::focusVolumeQuiet().routed(), g_phoneInCall));
+    volumeApply(pct, false, nbt::pillLabelFor(nbt::focusVolumeQuiet().routed(), g_phoneCall != nbt::kPhoneNoCall));
 }
 
 static uint32_t g_idrWaitMs = 0;   // decoder rebuilt on the way back: waiting for the phone's keyframe since
@@ -2531,7 +2532,8 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
                 if (!g_inputToPhone) { g_showReq = 1; g_mainWake = 1; }
             }
             static nbt::keyown::CallKey s_callKey;       // MOST client thread only
-            const uint32_t key = s_callKey.toSend(group, ev.keycode, ev.down != 0, g_phoneInCall);
+            const uint32_t key = s_callKey.toSend(group, ev.keycode, ev.down != 0,
+                                                  g_phoneCall == nbt::kPhoneInCall);
             if (ev.down && key != ev.keycode) printf("[Knob] %s: in a call, so the phone page key (%u)\n", ev.what, (unsigned)key);
             s->postKeyEvent(key, ev.down != 0);
             return;
