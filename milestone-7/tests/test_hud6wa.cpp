@@ -1005,6 +1005,17 @@ static std::vector<kombinav::AaLane> threeLanes() {
     l.push_back(oneLane(5, true));
     return l;
 }
+static std::vector<kombinav::AaLane> noneRecommended() {
+    std::vector<kombinav::AaLane> l = threeLanes();
+    l[2][0].highlighted = false;
+    return l;
+}
+// One more than BMW's drawing takes.
+static std::vector<kombinav::AaLane> sevenLanes() {
+    std::vector<kombinav::AaLane> l(7, oneLane(1, false));
+    l[3][0].highlighted = true;
+    return l;
+}
 
 // Read the actual wire polygons so caption checks do not depend on the production layout helper.
 static Shape packetPolygons(const Batch& batch) {
@@ -5032,10 +5043,7 @@ static void testFarLanes() {
 // No far view with lanes: lanes without a recommended lane, more lanes than BMW draws, lanes switched off, and any
 // approach rule but idrive.
 static void testFarLanesNone() {
-    std::vector<kombinav::AaLane> none = threeLanes();
-    none[2][0].highlighted = false;
-    std::vector<kombinav::AaLane> seven(7, oneLane(1, false));
-    seven[3][0].highlighted = true;
+    const std::vector<kombinav::AaLane> none = noneRecommended(), seven = sevenLanes();
     const std::vector<kombinav::AaLane>* sets[] = { &none, &seven, NULL };
     for (int k = 0; k < 3; ++k) {
         FakePort port;
@@ -5062,6 +5070,200 @@ static void testFarLanesNone() {
     assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && !d.farLanes() && !d.farShown());
     const Batch& b = port.batches.back();
     assert(!drawsPicture(b, 5, approachPicture(6)) && callAt(b, kSwitchVisibility, 11) < 0);
+}
+
+static int timesLogged(const char* line) {
+    int n = 0;
+    for (size_t i = 0; i < g_log.size(); ++i) n += g_log[i] == line;
+    return n;
+}
+
+static const char* const kNoneRecommended = "LANES not drawn | 3 lanes, none recommended";
+
+// Lanes BMW's drawing does not cover, in the near and the far view on the HUD's field: nothing on the lane layer, and
+// the reason in the log, once while it stays the same.
+static void testLanesNotDrawn() {
+    for (int far = 0; far < 2; ++far) {
+        g_log.clear();
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        d.setLog(&logFn, NULL);
+        NavView v = far ? timed(7, "Sample Road", "787", 1, 787, 60) : timed(7, "Sample Road", "52", 1, 52, 20);
+        v.lanes = noneRecommended();
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+        assert(d.farPanel() == (far == 1) && callsOn(port.batches[0], 9) == 0 && callsOn(port.batches[0], 10) == 0);
+        assert(timesLogged(kNoneRecommended) == 1 && !logged("LANES 3"));
+        tick(d, v, 1);
+        v.road = "Sample Way";                                       // the next maneuver, or a rotating road name
+        assert(d.showManeuver(v, 2, true, false) == ClusterDisplay::kOk);
+        tick(d, v, 3);
+        assert(timesLogged(kNoneRecommended) == 1);
+        v.lanes = sevenLanes();
+        tick(d, v, 4);
+        assert(timesLogged("LANES not drawn | 7 lanes, more than 6") == 1 && !logged("LANES 7"));
+        assert(LaneLayer(port.batches).holds(Picture()));
+    }
+}
+
+// Entries without a direction, on the HUD's own field.
+static void testLanesWithoutDirections() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(7, "Sample Road", "59", 1, 59, 20);
+    v.lanes = std::vector<kombinav::AaLane>(2);
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && port.batches.size() == 1);
+    assert(timesLogged("LANES not drawn | 2 lanes, no directions") == 1);
+}
+
+// Lanes on show that lose their recommendation leave the HUD, and come back with it.
+static void testLanesLoseRecommendation() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(7, "Sample Road", "52", 1, 52, 20);
+    v.lanes = threeLanes();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(LaneLayer(port.batches).holds(hudLanePicture(v.lanes)) && timesLogged(kNoneRecommended) == 0);
+    v.lanes = noneRecommended();
+    tick(d, v, 1);
+    assert(LaneLayer(port.batches).holds(Picture()) && logged("LANES 0 (off)") && timesLogged(kNoneRecommended) == 1);
+    v.lanes = threeLanes();
+    tick(d, v, 2);
+    assert(LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+    v.lanes = noneRecommended();
+    tick(d, v, 3);
+    assert(LaneLayer(port.batches).holds(Picture()) && timesLogged(kNoneRecommended) == 2);
+}
+
+// Lanes that could be drawn, but not here: switched off, or in the cluster by default.
+static void testLanesOffHere() {
+    const char* const off = "LANES not drawn | 3 lanes, off here (NBT_HUD_LANES)";
+    for (int cluster = 0; cluster < 2; ++cluster) {
+        g_log.clear();
+        FakePort port;
+        port.mw = cluster ? 176 : 126;
+        port.mh = cluster ? 126 : 77;
+        Hud6waDisplay d(port, k6wa, false);
+        d.setLog(&logFn, NULL);
+        Settings s;
+        if (!cluster) s.hud_lanes = kombinav::kHudLanesOff;
+        d.setSettings(s);
+        NavView v = timed(7, "Sample Road", "52", 1, 52, 20);
+        v.lanes = threeLanes();
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+        tick(d, v, 1);
+        assert(timesLogged(off) == 1 && LaneLayer(port.batches).holds(Picture()));
+        if (!cluster) continue;
+        s.hud_lanes = kombinav::kHudLanesOn;                         // on in the cluster: drawn, unless there is no arrow
+        d.setSettings(s);
+        tick(d, v, 2);
+        assert(logged("LANES 3 | ") && timesLogged(off) == 1);
+        v.lanes = std::vector<kombinav::AaLane>(2);
+        tick(d, v, 3);
+        assert(timesLogged("LANES not drawn | 2 lanes, no directions") == 1);
+        v.lanes = std::vector<kombinav::AaLane>(9, kombinav::AaLane(3, oneLane(1, true)[0]));   // 27 arrows
+        tick(d, v, 4);
+        assert(timesLogged("LANES not drawn | 9 lanes, not drawable here") == 1);
+    }
+}
+
+// Lanes are up when the factory navigation takes the HUD for a warning, and the phone has none to show when it is ours
+// again: ours leave the HUD, in the near and the far view.
+static void testLanesLeaveAfterYield() {
+    for (int k = 0; k < 4; ++k) {
+        FakePort port;
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, k6wa, false);
+        kombinav::Core core(d, Settings(), &logFn, NULL);
+        NavView v = k & 1 ? timed(7, "Sample Road", "787", 1, 787, 60) : timed(7, "Sample Road", "52", 1, 52, 9);
+        v.lanes = threeLanes();
+        core.step(&v, 0);
+        assert(LaneLayer(port.batches).holds(hudLanePicture(v.lanes)));
+        core.yieldToFactory();
+        v.lanes = k & 2 ? noneRecommended() : std::vector<kombinav::AaLane>();
+        core.step(&v, 1);
+        core.step(&v, 2);
+        assert(core.shown() && LaneLayer(port.batches).holds(Picture()));
+    }
+}
+
+// Guidance cleared in between: the next maneuver's lanes get their own line.
+static void testLanesNotedAfterClear() {
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    NavView v = timed(7, "Sample Road", "52", 1, 52, 20);
+    v.lanes = noneRecommended();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && timesLogged(kNoneRecommended) == 1);
+    assert(d.clear(NULL));
+    d.forget();
+    assert(d.showManeuver(v, 1, true, true) == ClusterDisplay::kOk && timesLogged(kNoneRecommended) == 2);
+}
+
+// No setting helps here, so the line does not name one: a profile without lane handles, or the look given up after a
+// refused batch.
+static void testLanesOffWithoutSetting() {
+    g_log.clear();
+    FakePort pf(k6waF15);
+    pf.mw = 126;
+    pf.mh = 77;
+    Hud6waDisplay df(pf, k6waF15, false);
+    df.setLog(&logFn, NULL);
+    Settings s;
+    s.hud_lanes = kombinav::kHudLanesOn;
+    df.setSettings(s);
+    NavView v = timed(8, "Sample Road", "1.4", 2, 1400, 70);
+    v.lanes = threeLanes();
+    assert(df.showManeuver(v, 0, true, true) == ClusterDisplay::kOk);
+    assert(timesLogged("LANES not drawn | 3 lanes, no lane layer on this profile") == 1);
+
+    g_log.clear();
+    FakePort port;
+    port.mw = 126;
+    port.mh = 77;
+    port.refuseIn = 1;
+    Hud6waDisplay d(port, k6wa, false);
+    d.setLog(&logFn, NULL);
+    v.lanes.clear();
+    assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && logged("are off for this run"));
+    v.lanes = threeLanes();
+    tick(d, v, 1);
+    assert(timesLogged("LANES not drawn | 3 lanes, off for this run (a batch was refused)") == 1);
+}
+
+// With eight hides on top, some maneuvers' far view has no room for its lanes in one batch.
+static void testLanesTooLongForFar() {
+    HudProfile many = k6wa;
+    many.nHide = 8;
+    for (int i = 0; i < 8; ++i) many.hide[i] = (uint16_t)(30 + i);
+    int tooLong = 0;
+    for (int t = 0; t <= 60; ++t) {
+        g_log.clear();
+        FakePort port(many);
+        port.mw = 126;
+        port.mh = 77;
+        Hud6waDisplay d(port, many, false);
+        d.setLog(&logFn, NULL);
+        NavView v = timed(t, "Sample Way", "5.0", 3, 5000, 300);
+        v.lanes = threeLanes();
+        assert(d.showManeuver(v, 0, true, true) == ClusterDisplay::kOk && d.farShown());
+        tooLong += d.farPanel();
+        assert(timesLogged("LANES not drawn | 3 lanes, too long for the far view") == (d.farPanel() ? 1 : 0));
+    }
+    assert(tooLong > 0);
 }
 
 // Under the far view: the far view with lanes and its lanes on show, or panel 11 and none; no redraw due.
@@ -5548,6 +5750,14 @@ int main() {
     testFarLanes();
     testFarLanesAfterLoss();
     testFarLanesNone();
+    testLanesNotDrawn();
+    testLanesWithoutDirections();
+    testLanesLoseRecommendation();
+    testLanesOffHere();
+    testLanesLeaveAfterYield();
+    testLanesNotedAfterClear();
+    testLanesOffWithoutSetting();
+    testLanesTooLongForFar();
     testFarLanesBatchLimit();
     testStates();
     testClaim();

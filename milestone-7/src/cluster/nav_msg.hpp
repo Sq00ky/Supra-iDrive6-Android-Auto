@@ -158,6 +158,45 @@ inline std::string fmt1(double v) {
     return b;
 }
 
+// A step's lanes, left to right: field 3, repeated NavigationLane {1 repeated LaneDirection {1 shape, 2 is_highlighted}}.
+inline std::vector<AaLane> stepLanes(const PbSpan& step) {
+    std::vector<AaLane> lanes;
+    PbReader lr(step.data, step.len);
+    PbField lf;
+    while (lr.next(lf)) {
+        if (lf.num != 3 || lf.wire != 2) continue;
+        AaLane lane;
+        PbReader dr(lf.data, lf.len);
+        PbField df;
+        while (dr.next(df)) {
+            if (df.num != 1 || df.wire != 2) continue;
+            PbSpan d(df.data, df.len);
+            int64_t sh = 0, hl = 0;
+            pbInt(d, 1, sh);
+            pbInt(d, 2, hl);
+            lane.push_back(LaneDirection((int)sh, hl != 0));
+        }
+        lanes.push_back(lane);
+    }
+    return lanes;
+}
+
+// How many of them the phone recommends (a highlighted direction).
+inline size_t recommendedLanes(const std::vector<AaLane>& lanes) {
+    size_t n = 0;
+    for (size_t i = 0; i < lanes.size(); ++i)
+        for (size_t k = 0; k < lanes[i].size(); ++k)
+            if (lanes[i][k].highlighted) { ++n; break; }
+    return n;
+}
+
+// Some phone apps send an entry per lane and nothing in it.
+inline bool lanesHaveDirections(const std::vector<AaLane>& lanes) {
+    for (size_t i = 0; i < lanes.size(); ++i)
+        if (!lanes[i].empty()) return true;
+    return false;
+}
+
 const int64_t kNoSecondsM = 50;   // a step's seconds of 0 count only this close to the maneuver
 
 // Next-step view, or false when there is nothing to show (guidance off is the caller's decision).
@@ -173,24 +212,7 @@ inline bool viewFromMessages(const NavMessages& m, NavView& v) {
         if (pbInt(man, 2, x)) { v.has_exit_number = true; v.exit_number = x; }
         if (pbInt(man, 3, x)) { v.has_exit_angle = true; v.exit_angle = x; }
         v.road = pbText(pbMsg(step, 2), 1);
-        // step field 3: repeated NavigationLane {1 repeated LaneDirection {1 shape, 2 is_highlighted}}
-        PbReader lr(step.data, step.len);
-        PbField lf;
-        while (lr.next(lf)) {
-            if (lf.num != 3 || lf.wire != 2) continue;
-            AaLane lane;
-            PbReader dr(lf.data, lf.len);
-            PbField df;
-            while (dr.next(df)) {
-                if (df.num != 1 || df.wire != 2) continue;
-                PbSpan d(df.data, df.len);
-                int64_t sh = 0, hl = 0;
-                pbInt(d, 1, sh);
-                pbInt(d, 2, hl);
-                lane.push_back(LaneDirection((int)sh, hl != 0));
-            }
-            v.lanes.push_back(lane);
-        }
+        v.lanes = stepLanes(step);
     } else if (m.has_turn && ev.len) {
         // NextTurnEvent {1 road, 2 turn_side (1 L / 2 R), 3 event, 5 exit number, 6 exit angle}: event -> type pair
         static const int kLegacy[][3] = { {1, 1, 1}, {2, 2, 2}, {3, 5, 6}, {4, 7, 8}, {5, 9, 10}, {6, 11, 12},
