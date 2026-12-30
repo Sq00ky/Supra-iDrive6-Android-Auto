@@ -31,8 +31,20 @@ int main() {
     CHECK(inCall(call(4)));    // ringing
     CHECK(inCall(call(1)));    // in call
     CHECK(inCall(call(2)));    // on hold
+    CHECK(inCall(call(5)));    // conference
+    CHECK(inCall(call(6)));    // muted
+    CHECK(!inCall(call(0)));   // unknown
     CHECK(!inCall(call(3)));   // inactive
     CHECK(!inCall(Bytes()));   // no calls
+
+    nbt::proto::ProtoWriter noState, status;
+    noState.integer(2, 0);     // duration only
+    status.message(1, noState);
+    Bytes pending = status.bytes();
+    CHECK(!inCall(pending));
+    Bytes ringing = call(4);
+    pending.insert(pending.end(), ringing.begin(), ringing.end());
+    CHECK(inCall(pending));
 
     Bytes two = call(3);       // one inactive, one on hold
     Bytes held = call(2);
