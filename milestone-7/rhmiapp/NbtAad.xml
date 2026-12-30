@@ -67,6 +67,12 @@
       <raAction id="413"/>
       <raAction id="415"/>
       <raAction id="482"/>
+      <raAction id="508"/>
+      <hmiAction id="1800" target="56"/>
+      <raAction id="1803"/>
+      <raAction id="1804"/>
+      <raAction id="1805"/>
+      <raAction id="1806"/>
       <raAction id="83"/>
       <raAction id="87"/>
       <raAction id="91"/>
@@ -149,6 +155,17 @@
       </textIdModel>
       <raBoolModel id="483"/>
       <textIdModel id="484" textId="409"><synonyms/></textIdModel>
+      <raBoolModel id="509"/>
+      <textIdModel id="510" textId="410"><synonyms/></textIdModel>
+      <textIdModel id="1802" textId="411"><synonyms/></textIdModel>
+      <raBoolModel id="1807"/>
+      <raBoolModel id="1808"/>
+      <raBoolModel id="1809"/>
+      <raBoolModel id="1810"/>
+      <textIdModel id="1811" textId="412"><synonyms/></textIdModel>
+      <textIdModel id="1812" textId="413"><synonyms/></textIdModel>
+      <textIdModel id="1813" textId="414"><synonyms/></textIdModel>
+      <textIdModel id="1814" textId="415"><synonyms/></textIdModel>
       <raBoolModel id="455"/>
       <textIdModel id="417" textId="408">
         <synonyms/>
@@ -522,6 +539,20 @@
           <radiobutton action="415" id="416" model="455" text="F-Series (6WA-F15)" textModel="417"/>
           <radiobutton action="482" id="485" model="483" text="F-Series (6WA-F30)" textModel="484"/>
           <radiobutton action="413" id="410" model="403" text="..." textModel="406"/>
+          <checkbox action="508" id="511" model="509" text="Scroll long street names" textModel="510">
+            <properties><property id="3" value="false"/></properties>
+          </checkbox>
+          <button action="1800" id="1801" model="1802" text="6WB windscreen HUD">
+            <properties><property id="3" value="false"/></properties>
+          </button>
+        </components>
+      </hmiState>
+      <hmiState id="56" parentId="54" text="6WB windscreen HUD" textModel="1802">
+        <components>
+          <radiobutton action="1803" id="1815" model="1807" text="Automatic" textModel="1811"/>
+          <radiobutton action="1804" id="1816" model="1808" text="F30/F31" textModel="1812"/>
+          <radiobutton action="1805" id="1817" model="1809" text="F10/F11" textModel="1813"/>
+          <radiobutton action="1806" id="1818" model="1810" text="Off" textModel="1814"/>
         </components>
       </hmiState>
 

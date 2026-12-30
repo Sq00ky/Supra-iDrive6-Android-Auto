@@ -53,10 +53,12 @@ const uint16_t kGuidanceMovedFkt = 0xCFF;
 enum Fkt {
     kSetVisibility = 0x204, kIsVisible = 0x205, kSwitchVisibility = 0x20E, kTextareaSetText = 0x210,
     kSetLineColor = 0x218, kSetLineWidth = 0x219, kSetFillColor = 0x21B, kSetFillMode = 0x21C, kAddPolygon = 0x21D,
-    kAddCircle = 0x21E, kRemoveAllItems = 0x220, kPotentiometerSetValue = 0x227, kGetSize = 0xC04, kAddCircleDiameter = 0xC09
+    kAddCircle = 0x21E, kRemoveAllItems = 0x220, kPotentiometerSetValue = 0x227, kGetSize = 0xC04,
+    kAddBitmap = 0xC05, kAddCircleDiameter = 0xC09
 };
 enum PolyType { kPolyline = 2, kPolygon = 3 };
 enum { kMaxPoints = 99, kMaxTextChars = 32, kMaxHandle = 255 };
+enum { kBitmapDataLimit = 4096 };
 const int32_t kMaxAngle = 7200;   // tenths of a degree; the cluster wraps modulo 3600
 
 inline bool isRingNode(uint16_t a) { return a >= 0x0100 && a <= 0x0FFF; }
@@ -87,7 +89,7 @@ inline const char* fktName(uint16_t f) {
         case 0x300: return "TerminalInterface";
         case 0xC03: return "ImageSetTextareaFormat";
         case kGetSize: return "ImageGetSize";
-        case 0xC05: return "ImageAddBitmap";
+        case kAddBitmap: return "ImageAddBitmap";
         case 0xC06: return "ImageSetPositionRotation";
         case 0xC07: return "AnimationSetGuidingStep";
         case 0xC08: return "CurrentGuidingStep";
@@ -107,19 +109,25 @@ inline void putBe32(std::vector<uint8_t>& v, int32_t x) {
 }
 
 // The host of 82/00 in a registry, or 0 if there is none or it is not a ring node.
-inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg) {
-    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, kInst));
+inline uint16_t terminalHost(const std::vector<most::RegistryEntry>& reg, uint8_t instance = kInst) {
+    const most::RegistryEntry* e = most::findRegistryEntry(reg, most::registryKey(kFBlock, instance));
     return (e && isRingNode(e->address)) ? e->address : 0;
 }
 
 // The handles (instances) a cluster's profile lets us use. Handle 0 is never allowed.
 class HandleSet {
 public:
-    HandleSet() { memset(on_, 0, sizeof(on_)); }
+    HandleSet() { memset(on_, 0, sizeof(on_)); memset(bitmap_, 0, sizeof(bitmap_)); }
     void allow(int h) { if (h > 0 && h <= kMaxHandle) on_[h] = true; }
+    void allowBitmap(int h) {
+        allow(h);
+        if (has(h)) bitmap_[h] = true;
+    }
     bool has(int h) const { return h > 0 && h <= kMaxHandle && on_[h]; }
+    bool hasBitmap(int h) const { return has(h) && bitmap_[h]; }
 private:
     bool on_[kMaxHandle + 1];
+    bool bitmap_[kMaxHandle + 1];
 };
 
 // ---- payloads ----
@@ -198,18 +206,25 @@ inline std::vector<uint8_t> setText(uint16_t h, const char* s) {
     return p;
 }
 
-// Which scripts toClusterText lets through besides ASCII (Latin letters with an ASCII form are always reduced to it).
+// Which scripts toClusterText lets through besides ASCII. kTextLatin and kTextCyrillic reduce Latin letters with
+// an ASCII form to plain letters (German umlauts as ae/oe/ue, sharp s as ss); kTextAll keeps them as they are.
 enum TextScripts {
     kTextLatin = 0,      // ASCII only: every other letter becomes a space (the old default)
     kTextCyrillic = 1,   // + Cyrillic (U+0400..U+04FF): extended set off, NBT_HUD_CYRILLIC=1
-    kTextAll = 2         // + the letters of every script that has no ASCII form (Hangul, CJK, Cyrillic, Greek, Thai, ...)
+    kTextAll = 2         // Latin-1 / Latin Extended-A letters kept, plus every script that has no ASCII form
 };
+
+// kTextAll: Latin-1 and Latin Extended-A letters (for example Polish ą ć ę ł ń ó ś ź ż) are kept as they are.
+// U+00D7 (multiplication sign) and U+00F7 (division sign) in that range are symbols, not letters.
+inline bool keepLatinLetter(uint32_t cp) {
+    return cp >= 0x00C0 && cp <= 0x017F && cp != 0x00D7 && cp != 0x00F7;
+}
 
 // kTextAll: a BMP code point from U+0370 up that is a letter of a script with no ASCII form, sent as it is. Left out
 // (a space): punctuation and symbols (U+2000..U+2BFF, U+3000..U+303F), combining marks, surrogates and private use,
 // variation selectors and specials, and the right-to-left scripts (Hebrew, Arabic, ...), which need a bidi and shaping
 // pass the cluster is not known to do. Whether the cluster's font has a glyph is not known here: a text it refuses
-// comes back as an error, and the 6WA display then falls back to kTextLatin (hud6wa_display.cpp).
+// comes back as an error, and the 6WA/6WB displays then fall back to kTextLatin (hud6wa_display.cpp, 6wb_display.cpp).
 inline bool keepScriptLetter(uint32_t cp) {
     if (cp < 0x0370 || cp > 0xFFEF) return false;
     if (cp >= 0x0590 && cp <= 0x08FF) return false;   // Hebrew, Arabic, Syriac, Thaana, NKo, ...: right to left
@@ -224,11 +239,23 @@ inline bool keepScriptLetter(uint32_t cp) {
     return true;
 }
 
-// UTF-8 -> text setText() takes and the cluster's font can show. Letters, digits and spaces are kept; Latin-1 and
-// Latin Extended-A letters become their plain letters (German umlauts and sharp s the German way: ae, oe, ue, ss);
-// fullwidth ASCII becomes ASCII; the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal
-// comma in a distance); letters of the scripts `scripts` lets through are kept as they are; anything else becomes a
-// space. Runs of spaces become one, the ends are trimmed, and the result is cut to maxChars code points.
+// Append a BMP code point as UTF-8 (setText decodes it back to UTF-16BE).
+inline void appendClusterCodePoint(std::string& out, uint32_t cp) {
+    if (cp < 0x800) {
+        out.push_back((char)(0xC0 | (cp >> 6)));
+    } else {
+        out.push_back((char)(0xE0 | (cp >> 12)));
+        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+    }
+    out.push_back((char)(0x80 | (cp & 0x3F)));
+}
+
+// UTF-8 -> text setText() takes and the cluster's font can show. Letters, digits and spaces are kept; fullwidth ASCII
+// becomes ASCII; the characters in `punct` are kept; a comma becomes a dot when commaToDot (a decimal comma in a
+// distance); kTextAll keeps Latin-1 and Latin Extended-A letters (Polish diacritics etc.) and the letters of every
+// script with no ASCII form; in the other modes Latin-1 and Latin Extended-A letters become their plain letters
+// (German umlauts and sharp s the German way: ae, oe, ue, ss); anything else becomes a space. Runs of spaces become
+// one, the ends are trimmed, and the result is cut to maxChars code points.
 // Which characters a cluster's font has is its profile's business: a comma made the 6WA show nothing at all.
 inline std::string toClusterText(const std::string& utf8, const char* punct, size_t maxChars, bool commaToDot,
                                  int scripts = kTextLatin) {
@@ -259,19 +286,15 @@ inline std::string toClusterText(const std::string& utf8, const char* punct, siz
             raw.push_back('.');
         } else if (cp > ' ' && cp < 0x7F && punct && strchr(punct, (int)cp)) {
             raw.push_back((char)cp);
+        } else if (scripts == kTextAll && keepLatinLetter(cp)) {
+            appendClusterCodePoint(raw, cp);
         } else if (cp >= 0xC0 && cp <= 0x17F) {
             const char* p = kLatin;
             for (uint32_t n = cp - 0xC0; n; --n) p = strchr(p, '|') + 1;
             while (*p && *p != '|') raw.push_back(*p++);
         } else if ((scripts == kTextCyrillic && cp >= 0x0400 && cp <= 0x04FF) ||
                    (scripts == kTextAll && keepScriptLetter(cp))) {
-            if (cp < 0x800) {                                          // kept as UTF-8, re-decoded to UTF-16BE in
-                raw.push_back((char)(0xC0 | (cp >> 6)));               // setText: 2 bytes (Cyrillic, Greek, ...)
-            } else {
-                raw.push_back((char)(0xE0 | (cp >> 12)));              // or 3 (Hangul, CJK, Thai, ...)
-                raw.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
-            }
-            raw.push_back((char)(0x80 | (cp & 0x3F)));
+            appendClusterCodePoint(raw, cp);
         } else {
             raw.push_back(' ');
         }
@@ -309,6 +332,9 @@ inline std::string decodeText(const uint8_t* p, size_t n) {
 inline bool payloadShapeOk(uint16_t fkt, const std::vector<uint8_t>& p) {
     size_t n = p.size();
     switch (fkt) {
+        case kAddBitmap:
+            return n > 14 && n <= 10 + kBitmapDataLimit && p[6] == 0x81 && p[7] == 1 && p[8] == 1 &&
+                   rdBe16(&p[10]) && rdBe16(&p[12]);
         case kSetVisibility: return n == 3 && p[2] <= 1;
         case kRemoveAllItems: case kGetSize: return n == 2;
         case kSwitchVisibility: return n == 4;
@@ -335,7 +361,7 @@ struct Call {
     uint16_t fkt;
     std::vector<uint8_t> payload;
     bool afterReplies;
-    bool allowTimeout;       // an idle media label can be skipped if the HUD ignores it
+    bool allowTimeout;       // an optional media label or bitmap call can be skipped if the HUD ignores it
     Call() : fkt(0), afterReplies(false), allowTimeout(false) {}
     Call(uint16_t f, const std::vector<uint8_t>& p, bool barrier = false, bool optional = false)
         : fkt(f), payload(p), afterReplies(barrier), allowTimeout(optional) {}
@@ -345,6 +371,7 @@ struct Call {
 // Whether a call keeps every limit: the shape, its handle, and for SwitchVisibility the second handle too.
 inline bool callOk(const Call& c, const HandleSet& allowed) {
     if (!payloadShapeOk(c.fkt, c.payload) || !allowed.has(c.handle())) return false;
+    if (c.fkt == kAddBitmap && !allowed.hasBitmap(c.handle())) return false;
     if (c.fkt == kSwitchVisibility && !allowed.has(rdBe16(&c.payload[2]))) return false;
     return true;
 }

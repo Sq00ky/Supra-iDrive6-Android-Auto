@@ -57,6 +57,17 @@ for choice, profile in zip(choices, ['MapOff', 'MapAutomatic', 'MapJ29', 'MapG30
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None
     assert f"updateModel({choice.get('model')}, selected == aa_cluster::{profile})" in source
 
+profiles = next(s for s in main.find('hmiStates') if s.get('id') == '54')
+street_scroll = next(c for c in profiles.iter('checkbox') if c.get('text') == 'Scroll long street names')
+assert street_scroll.find("properties/property[@id='3']").get('value') == 'false'
+assert handlers[street_scroll.get('action')] == 'on6wbStreetScrollToggle'
+wb_hud = next(c for c in profiles.iter('button') if c.get('text') == '6WB windscreen HUD')
+assert wb_hud.find("properties/property[@id='3']").get('value') == 'false'
+wb_hud_page = next(s for s in main.find('hmiStates') if s.get('id') == '56')
+assert wb_hud_page.get('parentId') == '54'
+assert [handlers[c.get('action')] for c in wb_hud_page.iter('radiobutton')] == [
+    'on6wbHudPick<0>', 'on6wbHudPick<1>', 'on6wbHudPick<2>', 'on6wbHudPick<3>']
+
 # Show directions (NBT_KOMBI_NAV_APPROACH): a page of its own under Cluster & HUD, one radio button per value, in
 # place of the old "Show directions at any distance" checkbox.
 row = next(c for c in main.iter('button') if c.get('text') == 'Show directions')
@@ -85,7 +96,7 @@ assert hud.get('parentId') == '25' and english[text_models[hud.get('textModel')]
 hud_choices = list(hud.iter('radiobutton'))
 assert [english[text_models[c.get('textModel')]] for c in hud_choices] == [
     'Toyota Supra (J29)', 'BMW G-series', 'F-series (6WA)', 'F-Series (6WA-F15)', 'F-Series (6WA-F30)',
-    '6WB (no driver yet)']
+    '6WB']
 cluster_values = re.findall(r'"([\w-]+)"', re.search(r'kClusterValues\[\]\s*=\s*\{([^}]*)\}', source).group(1))
 cluster_models = re.findall(r'\d+', re.search(r'kClusterModels\[\]\s*=\s*\{([^}]*)\}', source).group(1))
 # The stored choice is found by its position: the older profiles keep theirs, new ones go at the end.
@@ -96,7 +107,7 @@ for choice, value in zip(hud_choices, ['j29', 'g30', '6wa', '6wa-f15', '6wa-f30'
     handler = handlers[choice.get('action')]
     body = source.split(f'bool {handler}(void*, const bmw::Parcel&) {{', 1)[1].split('}', 1)[0]
     index = re.search(r'onClusterPick\((\w+)\)', body).group(1)
-    index = 3 if index == 'kF15Choice' else int(index)
+    index = 3 if index == 'kF15Choice' else 2 if index == 'k6wbChoice' else int(index)
     assert cluster_values[index] == value, (handler, index, value)
     assert cluster_models[index] == choice.get('model'), (handler, cluster_models[index], choice.get('model'))
     assert main.find(f"models/raBoolModel[@id='{choice.get('model')}']") is not None

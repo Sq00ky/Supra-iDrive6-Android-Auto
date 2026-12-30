@@ -148,7 +148,7 @@ ClusterDisplay::Result Hud6waDisplay::health(uint32_t* epoch) {
         refusals_seen_ = refusals;
         if (scripts_ != kTextLatin && refusedHandle == p_.street && hasNonAscii(shown_.street)) {   // maneuver or idle
             scripts_ = kTextLatin;
-            log("the cluster refused a street text with non-Latin letters: Latin letters only from now on");
+            log("the cluster refused a street text with non-ASCII letters: Latin letters only from now on");
             if (sent_any_ && !shadow_) {
                 redraw_ = true;
                 fresh_ = true;
