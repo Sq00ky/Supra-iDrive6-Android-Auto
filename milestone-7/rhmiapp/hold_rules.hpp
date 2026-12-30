@@ -65,6 +65,123 @@ inline bool ownSourceScreen(const OwnSourceScreenIn& in) {
     return in.lagMs >= -kOwnSourceEarlyMs && in.lagMs < kOwnSourceLateMs;
 }
 
+// iDrive opens state 13 only below our menu (its parentId), and only once the menu itself has been opened since the head
+// unit started; until then event 52 does nothing on any screen. Event 53 opens the menu, but is refused while one of
+// iDrive's own popups is up (driving-mode display, camera view).
+class MenuFirst {
+public:
+    enum Ask { ASK_NONE, ASK_MENU, ASK_STATE };
+
+    MenuFirst() : opened_(false), focused_(false), vc_(0), tries_(0), last_(ASK_NONE), stateMs_(0), stateAsked_(false) {}
+
+    bool opened() const { return opened_; }
+    int screen() const { return vc_; }                   // iDrive's last reported screen, 0 = none yet
+    // True for the first focus notice only.
+    bool onMenuFocus() {
+        const bool first = !focused_;
+        opened_ = focused_ = true;
+        return first;
+    }
+
+    // What to ask iDrive for while !opened(), at most kTries times per screen. On some boots iDrive sends no focus
+    // notice of our states: a plugin state on screen (50000 and up) may then be the menu, so state 13 is tried from it.
+    Ask next() const {
+        if (tries_ >= kTries) return ASK_NONE;
+        return vc_ >= 50000 && last_ == ASK_MENU ? ASK_STATE : ASK_MENU;
+    }
+    void asked(Ask what, uint32_t now) {
+        ++tries_;
+        last_ = what;
+        if (what == ASK_STATE) { stateAsked_ = true; stateMs_ = now; }
+    }
+    void onAndroidAutoUp() { tries_ = 0; }
+
+    // hmi.graphicalContext, also called when only the screen's widget changed. True for another screen.
+    // callPopup: an app screen may be our popup (CallPopup) instead of state 13.
+    bool onScreen(int vc, uint32_t now, bool callPopup = false) {
+        if (vc <= 0 || vc == vc_) return false;
+        vc_ = vc;
+        tries_ = 0;
+        if (vc >= 50000 && !callPopup && stateAsked_ && now - stateMs_ < kShownMs) opened_ = true;
+        return true;
+    }
+
+    static const int kTries = 3;
+    static const uint32_t kShownMs = 2500;
+
+private:
+    bool opened_;
+    bool focused_;
+    int vc_;
+    int tries_;
+    Ask last_;
+    uint32_t stateMs_;
+    bool stateAsked_;
+};
+
+// Connected or dialing, and nothing ringing or waiting on either line (states: cds_parse.hpp).
+inline bool callTaken(int line0, int line1) {
+    const bool ok0 = line0 == 0 || line0 == 2 || line0 == 3;
+    const bool ok1 = line1 == 0 || line1 == 2 || line1 == 3;
+    return ok0 && ok1 && (line0 || line1);
+}
+
+// iDrive's "Active calls" (context 508) comes up under Android Auto with the focus on "End call", and as a popup it
+// refuses event 52. A popup of our own closes it, and iDrive takes event 52 while an app's popup is on top.
+class CallPopup {
+public:
+    enum Step { STEP_NONE, STEP_OPEN, STEP_HOLD, STEP_CLOSE, STEP_GIVE_UP };
+
+    CallPopup() : last_(STEP_NONE), ms_(0), tries_(0), mayBeOpen_(false), line0_(0), line1_(0) {}
+
+    // wanted: Android Auto is up in a call that is taken. focused: state 13 has the focus. vc: iDrive's screen.
+    // STEP_GIVE_UP also means: close our popup.
+    Step next(bool wanted, bool focused, int vc, int line0, int line1, uint32_t now) {
+        if (!wanted) {
+            const bool close = mayBeOpen_;
+            *this = CallPopup();
+            return close ? STEP_CLOSE : STEP_NONE;
+        }
+        if (line0 != line0_ || line1 != line1_) {
+            if (last_ == STEP_GIVE_UP) last_ = STEP_NONE;
+            tries_ = 0;
+            line0_ = line0;
+            line1_ = line1;
+        }
+        const bool waited = last_ == STEP_NONE || now - ms_ >= kStepMs;
+        if (vc == kActiveCalls) {
+            if (!waited || last_ == STEP_GIVE_UP) return STEP_NONE;
+            mayBeOpen_ = tries_ < kTries;
+            return done(tries_++ < kTries ? STEP_OPEN : STEP_GIVE_UP, now);
+        }
+        if (vc < 50000) return STEP_NONE;
+        if (last_ == STEP_OPEN) return done(STEP_HOLD, now);
+        if (last_ != STEP_HOLD || !waited) return STEP_NONE;
+        mayBeOpen_ = false;
+        if (focused) tries_ = 0;
+        return done(focused ? STEP_NONE : STEP_CLOSE, now);
+    }
+    bool mayBeOpen() const { return mayBeOpen_; }        // an app screen may be our popup
+
+    static const int kActiveCalls = 508;
+    static const int kTries = 3;
+    static const uint32_t kStepMs = 900;
+
+private:
+    Step done(Step s, uint32_t now) {
+        last_ = s;
+        ms_ = now;
+        return s;
+    }
+
+    Step last_;
+    uint32_t ms_;
+    int tries_;
+    bool mayBeOpen_;
+    int line0_;
+    int line1_;
+};
+
 }  // namespace nbt
 
 #endif

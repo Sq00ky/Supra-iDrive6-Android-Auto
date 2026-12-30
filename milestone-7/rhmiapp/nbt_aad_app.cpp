@@ -330,6 +330,7 @@ const int         kHomeWindowS    = 180;     // after Start, go home on "connect
 // NBT_MENU_RETURN).
 const unsigned    kAaState        = 13;      // <hmiState id="13">
 const unsigned    kEvHoldAa       = 52;      // <focusEvent id="52" target="13"/>
+const unsigned    kEvCallPopup    = 57;      // <popupEvent id="57" target="56"/>: our popup over iDrive's "Active calls"
 const unsigned    kHandlerFocus   = 1;       // addHandler(stateId, kind): FOCUS (Parcel bool)
 const unsigned    kHandlerVisible = 11;      // VISIBLE (Parcel bool), as ActiveSeating registers it
 const int         kReverseGear    = 2;       // CDS driving.gear value for R (daemon default NBT_GEAR_REVERSE)
@@ -816,6 +817,9 @@ DaemonIdentityResult queryDaemonIdentity(int pid, DaemonIdentity& out, const Dae
         stat(nbt::daemonPath(), &expected) != 0 || stat(executable, &actual) != 0) return IDENTITY_UNAVAILABLE;
     if (expected.st_dev != actual.st_dev || expected.st_ino != actual.st_ino) return IDENTITY_OTHER;
     return IDENTITY_VERIFIED;
+#elif defined(NBT_HOST_DAEMON_IDENTITY)              // host tests: the simulated daemon answers
+    (void)captured;
+    return NBT_HOST_DAEMON_IDENTITY(pid, out) ? IDENTITY_VERIFIED : IDENTITY_UNAVAILABLE;
 #else
     (void)captured;
     return IDENTITY_UNAVAILABLE;
@@ -957,10 +961,10 @@ bool onGearChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value)
 // "in a call" while "state" is not 0 (cds_parse.hpp). rhmiapp-10 and older read the first number instead, i.e. the
 // line id, so callStatus1 (id 1) counted as a permanent call and the BACK / OPTIONS re-hold never fired.
 const char* const kCallProps[2] = { "communication.callStatus0", "communication.callStatus1" };
-bool g_callLine[2] = { false, false };
+int g_callState[2] = { 0, 0 };
 time_t g_callEnd = 0;          // when the last call ended
 
-bool callActive() { return g_callLine[0] || g_callLine[1]; }
+bool callActive() { return g_callState[0] || g_callState[1]; }
 
 bool onCallStatus(int line, const bmw::BasicString<unsigned short>& value) {
     char text[200];
@@ -970,7 +974,7 @@ bool onCallStatus(int line, const bmw::BasicString<unsigned short>& value) {
     text[n] = 0;
     bool active = nbt::cdsCallActive(text);
     bool was = callActive();
-    g_callLine[line] = active;
+    g_callState[line] = nbt::cdsCallState(text);
     if (was && !callActive()) g_callEnd = time(NULL);
     alog("CDS %s = '%s' -> %s", kCallProps[line], text, active ? "in a call" : "idle");
     return true;
@@ -1523,6 +1527,8 @@ int  g_holdTries = 0;          // fired without iDrive showing the state yet (it
 bool g_aaSeen = false;         // state 13 was shown since we last fired event 52
 bool g_holdGaveUp = false;
 bool g_popupAside = false;     // stepped aside for an iDrive context (warning/camera/...): stays aside, no re-hold
+nbt::MenuFirst g_menuFirst;    // our menu has to be opened once before iDrive takes event 52
+nbt::CallPopup g_callPopup;    // closes iDrive's "Active calls" under Android Auto
 nbt::OverlayWatch g_ow;        // "Show iDrive warnings": hmi.graphicalContext -> step aside / come back (overlay_watch.hpp)
 bool driverInputNow(const DaemonState& d);
 bool knobInputNow(const DaemonState& d);
@@ -1700,6 +1706,7 @@ void onCameraContext(int vc, const char* widget, const char* title) {
     }
 }
 
+void serviceCallPopup(bmw::PluginApp* app, const DaemonState& d);
 bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value);
 bool onGraphicalContext(void*, const bmw::BasicString<unsigned short>& value) {
     const uint32_t t0 = nowMs();
@@ -1737,6 +1744,13 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     // 2026-11-05 - so the old "popup widget while state 13 is visible" rule waited ~25 s for another path). The step-aside
     // itself is decided on the next status poll (>= 300 ms later), once a hard key's input has reached the state file.
     if (!holdEnabled()) return true;
+    // Another screen: the popup that made iDrive refuse event 52 may be gone. Only where iDrive reports the focus of our
+    // states; without that g_aaVisible stays false on state 13 too.
+    if (g_menuFirst.onScreen(vc, nowMs(), g_callPopup.mayBeOpen()) && g_focusKnown && g_holding && !g_aaVisible) {
+        g_holdTries = 0;
+        g_holdGaveUp = false;
+    }
+    if (vc >= 50000 && g_runApp && g_callPopup.mayBeOpen()) serviceCallPopup(g_runApp, readDaemonState());
     const bool radio = nbt::radioFollowPage(vc, widget) || carKeep().has(vc);   // radio page or kept notice (#426)
     if (radio) { g_keepSeenMs = nowMs() ? nowMs() : 1; g_keepSeenVc = vc; }
     else if (vc > 0 && vc < 50000) g_keepSeenMs = 0;     // another iDrive screen came after it
@@ -1788,6 +1802,7 @@ bool onAaFocus(void*, const bmw::Parcel& p) {
     if (g_aaFocused && !f) g_aaFocusLostMs = nowMs();
     if (g_aaFocused != f) g_menuLeave.onFocus(f, nowMs());
     g_aaFocused = f;
+    if (f && g_aaVisible) g_aaSeen = true;               // event 52 on a visible state 13 only brings the focus back
     alog("hold: state %u focus -> %d", kAaState, (int)f);
     // iDrive is on our blank state again. The overlay watch only learns that here (hmi.graphicalContext reports state 13
     // as GFXIDENTIFIER_INVALID 50002), so the same iDrive screen opened again counts as a new one.
@@ -1844,7 +1859,33 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
     return true;
 }
 
+void openMenu(bmw::PluginApp* app) {
+    app->triggerEvent(kEvOpenMenu);
+    g_menuFirst.asked(nbt::MenuFirst::ASK_MENU, nowMs());
+}
+
 void fireHold(bmw::PluginApp* app, const char* why) {
+    if (!g_menuFirst.opened()) {                         // event 52 follows from the menu's focus (onMenuFocus)
+        const nbt::MenuFirst::Ask ask = g_menuFirst.next();
+        g_aaSeen = false;
+        if (ask == nbt::MenuFirst::ASK_NONE) {
+            if (!g_holdGaveUp) alog("hold: iDrive did not open our menu: knob/touch may reach iDrive until its screen changes");
+            g_holdGaveUp = true;
+            return;
+        }
+        g_holdGaveUp = false;
+        g_holdTime = time(NULL);
+        if (ask == nbt::MenuFirst::ASK_MENU) {
+            openMenu(app);
+        } else {
+            app->triggerEvent(kEvHoldAa);
+            g_menuFirst.asked(ask, nowMs());
+        }
+        g_ow.own(nowMs());
+        alog("hold: event %u -> %s (%s)", ask == nbt::MenuFirst::ASK_MENU ? kEvOpenMenu : kEvHoldAa,
+             ask == nbt::MenuFirst::ASK_MENU ? "our menu, needed before state 13" : "state 13, the menu may be open", why);
+        return;
+    }
     if (g_holdTries >= 8) { alog("hold: not entering state %u (%s): already tried %d times", kAaState, why, g_holdTries); return; }
     ++g_holdTries;
     g_aaSeen = false;
@@ -1852,6 +1893,57 @@ void fireHold(bmw::PluginApp* app, const char* why) {
     app->triggerEvent(kEvHoldAa);
     g_ow.own(nowMs());
     alog("hold: event %u -> state %u (%s, try %d)", kEvHoldAa, kAaState, why, g_holdTries);
+}
+
+// PluginApp::triggerEvent(unsigned, const Parcel&), looked up so that the app also loads on frameworks without it.
+typedef void (*TriggerValueEvent)(bmw::PluginApp*, unsigned, const bmw::Parcel&);
+TriggerValueEvent triggerValueEvent() {
+    static TriggerValueEvent s_trigger = NULL;
+    static bool s_done = false;
+    if (!s_done) {
+        s_done = true;
+        s_trigger = reinterpret_cast<TriggerValueEvent>(dlsym(RTLD_DEFAULT, "_ZN3bmw9PluginApp12triggerEventEjRKNS_6ParcelE"));
+        if (!s_trigger) alog("hold: call: no way to close a popup on this unit: iDrive's call screen stays");
+    }
+    return s_trigger;
+}
+
+void closeCallPopup(bmw::PluginApp* app) {
+    triggerValueEvent()(app, kEvCallPopup, bmw::Parcel(false));   // a popupEvent with false closes the popup
+    alog("hold: call: event %u closes our popup (iDrive screen %d, state %u focused %d)", kEvCallPopup,
+         g_menuFirst.screen(), kAaState, (int)g_aaFocused);
+}
+
+// iDrive's "Active calls" is over state 13 while Android Auto shows the call: a knob push there ends the call.
+void serviceCallPopup(bmw::PluginApp* app, const DaemonState& d) {
+    const bool wanted = d.pid > 0 && d.overlay && !strcmp(d.state, "connected") && g_holding && !g_popupAside &&
+                        nbt::callTaken(g_callState[0], g_callState[1]) && g_lastGear != kReverseGear && !pdcOwnsScreen() &&
+                        triggerValueEvent();
+    switch (g_callPopup.next(wanted, g_aaFocused, g_menuFirst.screen(), g_callState[0], g_callState[1], nowMs())) {
+    case nbt::CallPopup::STEP_OPEN:
+        app->triggerEvent(kEvCallPopup);
+        alog("hold: call: event %u -> our popup, to close iDrive's call screen", kEvCallPopup);
+        break;
+    case nbt::CallPopup::STEP_HOLD:
+        g_holdTries = 0;
+        g_holdGaveUp = false;
+        if (g_menuFirst.opened()) {
+            fireHold(app, "call: iDrive's call screen is closed");
+        } else {                                         // event 52 follows from the menu's focus (onMenuFocus)
+            openMenu(app);
+            alog("hold: call: iDrive's call screen is closed: event %u -> our menu, needed before state 13", kEvOpenMenu);
+        }
+        break;
+    case nbt::CallPopup::STEP_CLOSE:
+        closeCallPopup(app);
+        break;
+    case nbt::CallPopup::STEP_GIVE_UP:
+        closeCallPopup(app);
+        alog("hold: call: iDrive kept its call screen after %d tries: a knob push may end the call", nbt::CallPopup::kTries);
+        break;
+    default:
+        break;
+    }
 }
 
 // From the status poll (1 s). d.overlay = Android Auto is on screen.
@@ -2025,6 +2117,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         g_holdGaveUp = false;
         g_popupAside = false;                            // Android Auto is on screen again: normal holding resumes
         g_holding = true;
+        g_menuFirst.onAndroidAutoUp();
         if (!g_aaVisible) fireHold(app, "Android Auto came on screen");
         return;
     }
@@ -2049,6 +2142,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         g_holding = false;
         return;
     }
+    serviceCallPopup(app, d);
     if (g_aaVisible) g_callEnd = 0;                      // back on our state after a call: nothing to restore
     // Stepped aside for an iDrive warning (Check Control, collision, camera...): stay aside. Re-holding here is what
     // hid those warnings in the first place; the Android Auto entry (or state 13 becoming visible) brings it back.
@@ -2140,7 +2234,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
     }
     if (callActive()) {
         // A call: Android Auto shows it, so it stays on screen even though iDrive switched to its own call screen
-        // (that is not a hard key). Do not pull iDrive away from the call either; we come back when it ends.
+        // (that is not a hard key). serviceCallPopup() closes that one; any other iDrive screen stays until the call ends.
         static time_t s_logged = 0;
         if (s_logged != g_holdTime) { s_logged = g_holdTime; alog("hold: call in progress: Android Auto stays up, state %u released", kAaState); }
         g_aaSeen = true;                                 // the state was ours before the call: re-enter afterwards
@@ -3280,13 +3374,15 @@ bool serviceAutostartHandoff(bmw::PluginApp* app, const DaemonState& d, bool con
         return false;
     }
     if (d.pid != g_autostartPid || !connected || !d.overlay ||
-        g_lastGear == kReverseGear || pdcOwnsScreen() || callActive()) return true;
+        g_lastGear == kReverseGear || pdcOwnsScreen()) return true;
+    const bool taken = nbt::callTaken(g_callState[0], g_callState[1]);   // serviceCallPopup() takes over
+    if (callActive() && !taken) return true;
 
-    if (!inOurMenu() && !g_aaFocused) {
+    if (!inOurMenu() && !g_aaFocused && !taken) {
         // Event 53 opens our app. Give iDrive a poll to report menu focus before asking for state 13.
         if (g_autostartMenuTries < 3) {
             ++g_autostartMenuTries;
-            app->triggerEvent(kEvOpenMenu);
+            openMenu(app);
             alog("autostart: connected, event %u -> our menu (try %u)", kEvOpenMenu, g_autostartMenuTries);
             return true;
         }
@@ -4057,7 +4153,7 @@ bool onEntryAction(void* self, const bmw::Parcel& /*args*/) {
         break;
     }
     if (app) {                                           // NbtAad_Direct.xml has no menu / event 53: iDrive ignores it
-        app->triggerEvent(kEvOpenMenu);
+        openMenu(app);
         alog("entry: event %u -> our menu (%s)", kEvOpenMenu, a == nbt::entrykey::kStartAndMenu ? "starting" : d.state);
     }
     return true;
@@ -4227,21 +4323,24 @@ bool onMenuFocus(void*, const bmw::Parcel& p) {
     g_menuFocused = f;
     if (f) { g_settingsFocused = false; g_colourFocused = false; }
     alog("menu state %u focus -> %d", kMenuState, (int)f);
+    const bool first = f && g_menuFirst.onMenuFocus();
     if (f) g_ow.onOwnState(nbt::OverlayWatch::kMenuState, nowMs());   // iDrive is on our menu (CDS: 50000)
     if (f) settingsBackOnMainPage();                     // back from Settings: restart if a checkbox changed
     // BACK and tilt-left also reach iDrive and pop it from the blank state 13 to its parent, our menu. Until the 1 s
     // status poll put it back, knob turns / pushes drove our menu rows under the Android Auto picture (car
     // 2026-10-28, nbt-aad-app-11: ten pops in 10 s). Put iDrive back on state 13 right here instead.
-    if (f && g_app && holdEnabled() && g_holding && g_aaSeen && !callActive()) {
+    // The first time the menu is open, state 13 can follow it at once.
+    if (f && g_app && holdEnabled() && g_holding && (first || (g_aaSeen && !callActive()))) {
         DaemonState d = readDaemonState();
-        if (d.pid > 0 && d.overlay == 1) {               // 2 = BACK held: the hold may be about to minimize
+        // 2 = BACK held: the hold may be about to minimize
+        if (d.pid > 0 && (d.overlay == 1 || (first && d.overlay > 2))) {
             struct timespec ts;
             clock_gettime(CLOCK_MONOTONIC, &ts);
             long long now = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
             static long long s_last = 0;
             if (now - s_last >= 300) {
                 s_last = now;
-                fireHold(g_app, "BACK/tilt popped to our menu (immediate)");
+                fireHold(g_app, first ? "our menu is open" : "BACK/tilt popped to our menu (immediate)");
             }
         }
     }

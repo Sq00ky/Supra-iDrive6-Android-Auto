@@ -58,6 +58,7 @@ SRC_test_bidi              :=
 SRC_test_boot_guard        :=
 SRC_test_overlay_watch     :=
 SRC_test_hold_rules        :=
+SRC_test_menu_first        :=
 SRC_test_vid_dpi           :=
 SRC_test_speller_input     :=
 SRC_test_favourite_hold    :=
@@ -291,6 +292,9 @@ $(OUT)/test_session_radio_tile: $(SESSION_DEPS) stub_cryptor.hpp radio_fixtures.
 $(OUT)/test_session_bye: $(SESSION_DEPS) stub_cryptor.hpp
 $(OUT)/test_session_control $(OUT)/test_session_fragments $(OUT)/test_session_lifecycle: $(SESSION_DEPS)
 $(OUT)/test_session_lifecycle.tsan: $(SESSION_DEPS)
+
+# Compiles the iDrive app itself and runs it against a model of iDrive.
+$(OUT)/test_menu_first: $(ROOT)/rhmiapp/nbt_aad_app.cpp $(wildcard $(ROOT)/rhmiapp/*.hpp)
 
 # Frames are not really encrypted in this one, so it can script the phone without a TLS handshake.
 $(OUT)/test_session_bye: CXXFLAGS += -include stub_cryptor.hpp

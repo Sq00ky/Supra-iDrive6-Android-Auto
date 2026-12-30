@@ -93,9 +93,10 @@ inline void cdsTunerMeta(CdsTunerMerge& m, const char* json) {
            cdsStrField(json, "artist"));
 }
 
-// A phone line is in a call when its "state" is not 0. Unknown text (no "state") counts as no call, so a
-// layout change can never pin the screen hold in "call in progress".
-inline bool cdsCallActive(const char* text) { return cdsIntField(text, "state", 0) != 0; }
+// A phone line's "state": 0 idle, 1 ringing, 2 connected, 3 dialing, 9 a second call waiting. Unknown text (no "state")
+// counts as no call, so a layout change can never pin the screen hold in "call in progress".
+inline int cdsCallState(const char* text) { return cdsIntField(text, "state", 0); }
+inline bool cdsCallActive(const char* text) { return cdsCallState(text) != 0; }
 
 } // namespace nbt
 

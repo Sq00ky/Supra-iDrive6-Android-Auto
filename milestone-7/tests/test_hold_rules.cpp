@@ -161,6 +161,70 @@ int main() {
         assert(!ownSourceScreen(none));
         printf("#466 outside the window / no build: unchanged\n");
     }
+    // 10. State 13 opens only once our menu has been opened: asked for at most kTries times per iDrive screen.
+    {
+        MenuFirst m;
+        assert(!m.opened());
+        assert(m.onScreen(1695, 500));
+        for (int i = 0; i < MenuFirst::kTries; ++i) {
+            assert(m.next() == MenuFirst::ASK_MENU);
+            m.asked(MenuFirst::ASK_MENU, 1000u + 1000u * i);
+        }
+        assert(m.next() == MenuFirst::ASK_NONE);
+        assert(!m.onScreen(1695, 8000));     // only its widget changed
+        assert(m.next() == MenuFirst::ASK_NONE);
+        m.onScreen(3, 9000);                 // the popup closed
+        assert(m.next() == MenuFirst::ASK_MENU);
+        assert(m.onMenuFocus());             // the first focus notice of the menu
+        assert(m.opened());
+        assert(!m.onMenuFocus());
+    }
+    // 11. No focus notice: with a plugin state on screen after the menu was asked for, state 13 is tried; that it came
+    //     up proves the menu has been open.
+    {
+        MenuFirst m;
+        m.asked(MenuFirst::ASK_MENU, 1000);
+        m.onScreen(50000, 1030);
+        assert(!m.opened() && m.next() == MenuFirst::ASK_STATE);
+        m.asked(MenuFirst::ASK_STATE, 2000);
+        m.onScreen(50002, 2030);
+        assert(m.opened());
+        // A slow head unit: the state comes up after the next request.
+        MenuFirst slow;
+        slow.asked(MenuFirst::ASK_MENU, 1000);
+        slow.onScreen(50000, 1900);
+        slow.asked(MenuFirst::ASK_STATE, 2000);
+        slow.asked(MenuFirst::ASK_MENU, 3000);
+        MenuFirst popup = slow;
+        popup.onScreen(50030, 3100, true);   // the app's popup in a call proves nothing
+        assert(!popup.opened());
+        slow.onScreen(50002, 3100);
+        assert(slow.opened());
+        MenuFirst wrap;                      // nowMs() wraps after 49 days
+        wrap.asked(MenuFirst::ASK_STATE, 0xFFFFFFF0u);
+        wrap.onScreen(50002, 10u);
+        assert(wrap.opened());
+    }
+    // 12. Another plugin's screen is not our menu.
+    {
+        MenuFirst m;
+        m.onScreen(1695, 500);
+        m.asked(MenuFirst::ASK_MENU, 1000);
+        m.onScreen(50009, 1500);             // the popup closed onto it right after the refused request
+        assert(!m.opened() && m.next() == MenuFirst::ASK_STATE);
+        m.asked(MenuFirst::ASK_STATE, 2000);
+        assert(m.next() == MenuFirst::ASK_MENU);
+        assert(!m.opened());
+    }
+    // 13. Android Auto coming on screen is a new attempt.
+    {
+        MenuFirst m;
+        for (int i = 0; i < MenuFirst::kTries; ++i) m.asked(MenuFirst::ASK_MENU, 1000);
+        assert(m.next() == MenuFirst::ASK_NONE);
+        m.onAndroidAutoUp();
+        assert(m.next() == MenuFirst::ASK_MENU);
+        printf("menu before state 13 OK\n");
+    }
     printf("[PASS] test_hold_rules\n");
     return 0;
 }
