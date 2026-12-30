@@ -3079,6 +3079,18 @@ static size_t hudRequests() {
     return n;
 }
 
+static bool guidanceStatusOf(HudProfile p) { applyHudEnv(p); return p.guidanceStatus; }
+
+static void testGuidanceStatusSwitch() {
+    unsetenv("NBT_HUD_GUIDANCE_ACTIVE");
+    assert(guidanceStatusOf(k6wa) && guidanceStatusOf(k6waF30) && !guidanceStatusOf(k6waF15));
+    setenv("NBT_HUD_GUIDANCE_ACTIVE", "0", 1);
+    assert(!guidanceStatusOf(k6wa) && !guidanceStatusOf(k6waF30) && !guidanceStatusOf(k6waF15));
+    setenv("NBT_HUD_GUIDANCE_ACTIVE", "1", 1);
+    assert(guidanceStatusOf(k6wa) && guidanceStatusOf(k6waF30) && guidanceStatusOf(k6waF15));
+    unsetenv("NBT_HUD_GUIDANCE_ACTIVE");
+}
+
 static void runKombiNav(bool shadow) {
     char dir[] = "/tmp/hud6wa_testXXXXXX";
     assert(mkdtemp(dir));
@@ -3492,12 +3504,26 @@ struct HudPaintWire {
     }
 };
 
-static void testRealWorkerNightPaint() {
+// What went to the cluster, in order: '.' a drawing call, '+' "guidance active", '-' "over".
+static std::string toCluster() {
+    std::string s;
+    std::vector<fake_dsi::Call> calls=fake_dsi::snapshot();
+    for(size_t i=0;i<calls.size();++i){
+        most::View v;if(calls[i].kind!=fake_dsi::Call::kRequest || calls[i].id!=most::kReqProcessMessage)continue;
+        assert(most::parseView(&calls[i].payload[4],calls[i].payload.size()-4,v));
+        if(v.fblock==kGuidanceFBlock)s+=v.data[0]?'+':'-';
+        else if(v.fkt!=kGetSize)s+='.';
+    }
+    return s;
+}
+
+static void testRealWorkerNightPaint(bool guidanceStatus) {
     const char* oldFlag=KombiNav::kFlagFile;const char* oldManual=KombiNav::kManualFile;const char* oldShown=KombiNav::kShownFile;
     char dir[]="/tmp/hudpaint_workerXXXXXX";assert(mkdtemp(dir));std::string shown=std::string(dir)+"/shown";
     KombiNav::kFlagFile=KombiNav::kManualFile="/nonexistent/hudpaint";KombiNav::kShownFile=shown.c_str();
     setenv("NBT_CLUSTER","6wa",1);setenv("NBT_KOMBI_NAV","1",1);setenv("NBT_KOMBI_NAV_YIELD","0",1);setenv("NBT_KOMBI_MEDIA","0",1);
     unsetenv("NBT_HUDTERM");unsetenv("NBT_HUD_CANVAS");unsetenv("NBT_HUD_GLYPH");unsetenv("NBT_HUD_FILL");fake_dsi::reset();
+    if(!guidanceStatus)setenv("NBT_HUD_GUIDANCE_ACTIVE","0",1);
     {
         most::Client client;KombiNav nav;nav.postNightMode(true);nav.start(&client);assert(client.start("PAINTTEST"));fake_dsi::attach();
         std::vector<uint8_t> r;most::putLe32(r,77);most::putLe16(r,0x2077);fake_dsi::data(most::kInfoClientResponse,&r[0],r.size());
@@ -3510,7 +3536,7 @@ static void testRealWorkerNightPaint() {
         // repaint it. #318's 7/5 night palette belongs to its unified art, drawn where the look is not (covered at unit
         // level by testNightOutlinePolicy and testExplicitF30NearPackets).
         const bool modes[]={true,false,true,false};
-        for(size_t mode=0;mode<4;++mode){
+        for(size_t mode=0;mode<(guidanceStatus?4u:1u);++mode){
             size_t first=wire.sent.size();nav.postNightMode(modes[mode]);bool found=false;
             for(int i=0;i<250 && !found;++i){wire.step();found=wire.nearFrame(first,4,2,1,false);}
             if (mode==0) assert(found);
@@ -3518,7 +3544,11 @@ static void testRealWorkerNightPaint() {
             for(int i=0;i<8;++i)wire.step(); // retire all ACKs before taking the next mode's packet slice
         }
         nav.onSessionEnded();for(int i=0;i<50;++i)wire.step();nav.stop();fake_dsi::detach();
+        // "Guidance active" once, ahead of the first picture, and "over" as the daemon stops; without the setting neither.
+        const std::string s=toCluster(),drawn(wire.sent.size()-1,'.');   // all but the ImageGetSize
+        assert(s==(guidanceStatus?"+"+drawn+"-":drawn));
     }
+    unsetenv("NBT_HUD_GUIDANCE_ACTIVE");
     unsetenv("NBT_CLUSTER");unsetenv("NBT_KOMBI_NAV");unsetenv("NBT_KOMBI_NAV_YIELD");unsetenv("NBT_KOMBI_MEDIA");
     KombiNav::kFlagFile=oldFlag;KombiNav::kManualFile=oldManual;KombiNav::kShownFile=oldShown;unlink(shown.c_str());rmdir(dir);
 }
@@ -5464,7 +5494,8 @@ static void testBatchCapPerTerminal() {
 int main() {
     testRoundaboutDeparturePhase();
     testExplicitF30NearPackets();
-    testRealWorkerNightPaint();
+    testRealWorkerNightPaint(true);
+    testRealWorkerNightPaint(false);
     testNativeOverlayPen();
     testMeasuredF30ColourRoles();
     testNightOutlinePolicy();
@@ -5555,6 +5586,7 @@ int main() {
     testCore();
     testIdleText();
     testCoreIdle();
+    testGuidanceStatusSwitch();
     runKombiNav(true);
     runKombiNav(false);
     assert(runKombiMedia(false) == 0);

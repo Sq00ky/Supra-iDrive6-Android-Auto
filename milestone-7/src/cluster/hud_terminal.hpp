@@ -15,7 +15,7 @@
 //   kOffline    no MOST link, no registered address, or no host of 82/00 in the registry
 //   kReady      batches are sent
 //   kNavActive  the factory navigation is using the terminal: nothing is sent, and queued work is dropped
-//   kFailed     a call got no answer within the reply timeout, or an error answer: nothing is sent until reset(), the
+//   kFailed     a call got no answer within the reply timeout, or an error answer: no call is sent until reset(), the
 //               link comes back, or the host changes
 // Leaving kReady drops the batch in progress and the one queued, so on the way back to kReady the driver redraws its
 // whole state. It is told through the status listener, and epoch() changes whenever work was dropped.
@@ -54,7 +54,10 @@
 // Answers to calls the terminal dropped (leaving kReady drops the calls in flight) can still arrive. Within replyMs of
 // the drop, a success is a stray and an error is counted (lateErrors) and does not fail the terminal: a navigation
 // taking over the instances can make a call of ours fail that was fine when it was sent.
+//
+// Some clusters show a drawing only while they are told of an active guidance: cluster/guidance_status.hpp.
 
+#include "cluster/guidance_status.hpp"
 #include "cluster/hudterm.hpp"
 #include "most/client.hpp"
 #include <pthread.h>
@@ -81,8 +84,9 @@ struct Config {
     uint16_t measureHandle;  // ImageGetSize is asked for this handle once the terminal is ready, for the driver to fit
                              // its box to the cluster's real buffer (0 = don't; the shadow mode leaves it 0)
     bool nativeBars;         // fixed compact 6WA roles: optional guarded hides after a main drawing batch
+    bool guidanceStatus;     // tell the cluster "guidance active" while our picture is up
     Config() : navFrame(-1), replyMs(10000), copyMs(1500), navQuietMs(5000), maxInFlight(8), maxBatch(32),
-               logBatches(false), measureHandle(0), nativeBars(false) {}
+               logBatches(false), measureHandle(0), nativeBars(false), guidanceStatus(false) {}
 };
 
 // What a batch draws: its own slot's waiting batch is the only one it may take the place of or merge into.
@@ -126,6 +130,7 @@ public:
     void onMessage(const most::View& m, uint32_t now);
     void tick(uint32_t now);                  // timeouts and the end of the navigation's route
     void guidanceMoved(const most::View& m);  // the cluster's kGuidanceMovedFkt: on a new place, measure again
+    void onGuidance(const most::View& m, uint32_t now);   // the navigation's route, or the cluster asking for it
     bool claim(uint32_t now);                 // a new guidance of ours: a quiet navigation's HUD is ours (Port)
     void reset(uint32_t now);                 // leave kFailed
 
@@ -144,6 +149,11 @@ public:
     }
     void nativeNotSent(const most::Msg& m, uint32_t stamp, uint32_t now);
     void sendFailed(uint32_t now);
+    void notSent(const most::Msg& m, uint32_t now);            // sendFailed(), unless the message was only the status
+
+    bool guidanceStatusOn() const { return cfg_.guidanceStatus; }
+    void guidanceOver(uint32_t now) { guidance_.over(now); }   // stop(): take "guidance active" back at once
+    bool guidancePending(uint32_t now) const;
 
     Status status() const { return status_; }
     bool busy() const { return haveCurrent_ || !pending_.empty(); }
@@ -167,6 +177,11 @@ public:
 private:
     struct InFlight { uint16_t fkt, handle; uint32_t sentMs; bool allowTimeout; };
 
+    // A failed terminal draws nothing any more, but the cluster is still told that the guidance is over.
+    bool guidanceLive() const {
+        return cfg_.guidanceStatus && (status_ == kReady || (status_ == kFailed && !navActive_));
+    }
+    bool nextGuidanceStatus(uint32_t now, most::Msg& out);
     bool nativeReady() const;
     bool wantsNativeBars();
     void onAnswer(const most::View& m, uint32_t now);
@@ -224,6 +239,7 @@ private:
     uint32_t nativeGeneration_;
     uint32_t textRefusals_;          // TextareaSetText answered with an error, since the start
     uint16_t lastRefusedText_;       // the handle of the last one
+    GuidanceStatus guidance_;
 };
 
 // What a HUDTerminal cluster driver needs from the transport: HudTerminal, or a test's fake.
@@ -290,6 +306,7 @@ public:
     void onLink(bool up, uint16_t self);
     void onRegistry(const std::vector<most::RegistryEntry>& reg);
     void onGuidanceMoved(const most::View& m);    // the cluster's kGuidanceMovedFkt to the navigation
+    void onGuidance(const most::View& m);         // the other functions on that block
 
 private:
     static void* threadMain(void* self);
@@ -297,6 +314,7 @@ private:
     static void linkTramp(most::LinkState s, void* self);
     static void regTramp(const std::vector<most::RegistryEntry>& reg, void* self);
     static void movedTramp(const most::View& m, void* self);
+    static void guidanceTramp(const most::View& m, void* self);
     static bool clientSend(const most::Msg& m, void* self);
     struct NativeSend {
         HudTerminal* terminal; uint32_t generation, stamp; bool allowed;

@@ -6,6 +6,7 @@
 // most::Client over the fake DsiClient. Addresses are invented: host 0123, us 2077, the factory navigation 2033.
 #include "cluster/hud_terminal.hpp"
 #include "fake_dsi_client.hpp"
+#include "most_fixture.hpp"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -852,14 +853,266 @@ static void testLateAnswerAfterLinkDrop() {
     assert(k.status() == kReady && k.stats().navMsgs == 0);
 }
 
+// ---- "guidance active" told to the cluster -------------------------------------------------------------------------
+
+static const uint16_t kNavCopy = 0x201A;   // where the copy goes that we see of the navigation's status
+
+static Config guidanceConfig() {
+    Config c = config();
+    c.guidanceStatus = true;
+    return c;
+}
+
+static Batch clearOf(int n) { return slotBatch("clear", kSlotAll, 5, n); }
+
+static Wire navGuides(bool on) {
+    return Wire(kNav, kNavCopy, 0x276, most::kOpStatus, std::vector<uint8_t>(1, on ? 1 : 0), 0x52);
+}
+
+static Wire navDistance(uint32_t metres) {
+    std::vector<uint8_t> p;
+    putBe32(p, (int32_t)metres);
+    const uint8_t rest[] = { 0x02, 0x0a, 0x1e, 0x00, 0x02 };
+    p.insert(p.end(), rest, rest + sizeof(rest));
+    return Wire(kNav, kNavCopy, 0xD10, most::kOpStatus, p, 0x52);
+}
+
+// src asks the navigation for a property; control 1 names it, 0 means all, 3 takes the request back.
+static Wire asksFor(uint16_t src, uint16_t fkt, uint8_t control = 1) {
+    std::vector<uint8_t> p(1, control);
+    putBe16(p, src);
+    if (control) putBe16(p, fkt);
+    return Wire(src, kNav, 0x001, most::kOpSet, p, 0x52);
+}
+
+// Everything next() offers now, each drawing call answered: '.' a call, '+' "guidance active", '-' "over".
+static std::string trace(Core& k, uint32_t now) {
+    std::string s;
+    most::Msg m;
+    while (k.next(now, m)) {
+        if (m.fblock == kFBlock) {
+            Wire a(k.host(), kSelf, m.fkt, most::kOpResultAck, answerPayload(m));
+            k.onMessage(a.v, now);
+            s += '.';
+            continue;
+        }
+        assert(m.dst == k.host() && m.fblock == 0x52 && m.inst == 0 && m.fkt == 0x276 && m.opType == most::kOpStatus);
+        assert(m.txType == 0 && m.varTag == 2 && m.varVal == 0 && m.hdrTag == 0xFFFF);
+        assert(m.data.size() == 1 && m.data[0] <= 1);
+        s += m.data[0] ? '+' : '-';
+    }
+    return s;
+}
+
+static Core shownCore() {
+    Core k = readyCore(guidanceConfig());
+    assert(k.submit(batchOf(1), 0) == kQueued);
+    assert(trace(k, 0) == "+.");
+    return k;
+}
+
+static void testGuidanceOrder() {
+    Core k = readyCore(guidanceConfig());
+    const uint32_t e = k.epoch();
+    assert(k.submit(batchOf(3), 0) == kQueued);
+    assert(trace(k, 0) == "+...");
+    assert(k.submit(batchOf(2), 100) == kQueued);
+    assert(trace(k, 100) == "..");
+    assert(k.submit(clearOf(2), 200) == kQueued);
+    assert(trace(k, 200) == ".." && trace(k, 2199).empty());
+    assert(trace(k, 2200) == "-" && trace(k, 9000).empty());
+    assert(k.stats().batchesDone == 3 && k.status() == kReady);
+    assert(k.epoch() == e);                               // a picture announced in time is not drawn twice
+}
+
+// Clearing what a killed run may have left is no picture, and there is nothing of ours to take back.
+static void testGuidanceClearAlone() {
+    Core k = readyCore(guidanceConfig());
+    assert(k.submit(clearOf(1), 0) == kQueued);
+    assert(trace(k, 0) == "." && trace(k, 9000).empty());
+}
+
+static void testGuidanceNextPictureWaits() {
+    Core k = shownCore();
+    assert(k.submit(batchOf(1), 10) == kQueued && k.submit(clearOf(1), 10) == kQueued);
+    assert(k.submit(batchOf(2), 10) == kQueued);
+    assert(trace(k, 10) == "...." && trace(k, 9000).empty());
+}
+
+static void testGuidanceHost() {
+    Core k = readyCore(guidanceConfig());
+    k.setHost(0x0102, 0);
+    assert(k.submit(batchOf(1), 0) == kQueued);
+    assert(trace(k, 0) == "+.");
+    k.setHost(0x0101, 10);
+    assert(trace(k, 10) == "+");
+}
+
+// An iDrive route is why our picture goes: nothing of ours follows its "active", and its end is its own message.
+static void testGuidanceRouteStarts() {
+    Core k = shownCore();
+    assert(k.submit(clearOf(1), 1000) == kQueued);
+    assert(trace(k, 1000) == ".");
+    Wire on = navGuides(true), off = navGuides(false);
+    k.onGuidance(on.v, 1200);
+    assert(trace(k, 60000).empty());
+    k.onGuidance(off.v, 61000);
+    assert(trace(k, 90000).empty());
+}
+
+// It ends under our picture: the cluster went dark, so it is told again and the driver draws everything anew.
+static void testGuidanceRouteEnds() {
+    Core k = shownCore();
+    Wire on = navGuides(true), off = navGuides(false);
+    k.onGuidance(on.v, 1000);
+    k.onGuidance(off.v, 5000);
+    const uint32_t e = k.epoch();
+    assert(trace(k, 5999).empty() && k.epoch() == e);
+    assert(trace(k, 6000) == "+" && k.epoch() != e);
+    assert(k.submit(batchOf(1), 6100) == kQueued);
+    assert(trace(k, 6100) == ".");
+}
+
+// Should the server show us our own status: it is not an iDrive route.
+static void testGuidanceOwnMessage() {
+    Core k = shownCore();
+    Wire own(kSelf, kHost, 0x276, most::kOpStatus, std::vector<uint8_t>(1, 1), 0x52);
+    k.onGuidance(own.v, 10);
+    assert(k.submit(clearOf(1), 1000) == kQueued);
+    assert(trace(k, 1000) == "." && trace(k, 3000) == "-");
+}
+
+// The daemon started during an iDrive route: only the navigation's distance tells.
+static void testGuidanceRouteByDistance() {
+    Core k = shownCore();
+    assert(k.submit(clearOf(1), 1000) == kQueued);
+    assert(trace(k, 1000) == ".");
+    Wire left = navDistance(4660), none = navDistance(0xFFFFFFFFu);
+    k.onGuidance(left.v, 2500);
+    assert(trace(k, 4000).empty());
+    k.onGuidance(none.v, 4100);
+    assert(trace(k, 4100) == "-");
+}
+
+static void testGuidanceAsksAnew() {
+    Core k = shownCore();
+    Wire other = asksFor(kHost, 0xD10), stranger = asksFor(0x0140, 0x276), back = asksFor(kHost, 0x276, 3);
+    k.onGuidance(other.v, 1000);
+    k.onGuidance(stranger.v, 1000);
+    k.onGuidance(back.v, 1000);
+    assert(trace(k, 4000).empty());
+
+    Wire ask = asksFor(kHost, 0x276), all = asksFor(kHost, 0, 0);
+    const uint32_t e = k.epoch();
+    k.onGuidance(ask.v, 5000);
+    assert(trace(k, 5999).empty() && k.epoch() == e);
+    assert(trace(k, 6000) == "+" && k.epoch() != e);
+    k.onGuidance(all.v, 10000);
+    assert(trace(k, 11000) == "+");
+}
+
+// A cluster that keeps asking: it is told again and again, but the picture is not redrawn at that rate.
+static void testGuidanceAskStorm() {
+    const uint32_t every[] = { 100, 300, 2000 };
+    for (int i = 0; i < 3; ++i) {
+        Core k = shownCore();
+        Wire ask = asksFor(kHost, 0x276);
+        uint32_t e = k.epoch();
+        int told = 0, redraws = 0;
+        for (uint32_t t = 1000; t < 61000; t += 50) {
+            if (t % every[i] == 0) k.onGuidance(ask.v, t);
+            told += (int)trace(k, t).size();
+            if (k.epoch() != e) ++redraws;
+            e = k.epoch();
+        }
+        assert(told >= 25 && redraws == 3);
+    }
+}
+
+static void testGuidanceFactoryDraws() {
+    Core k = shownCore();
+    Wire on = navGuides(true), off = navGuides(false);
+    Wire frameOn = navCall(kSetVisibility, setVisibility(kFrame, true));
+    Wire frameOff = navCall(kSetVisibility, setVisibility(kFrame, false));
+    k.onGuidance(on.v, 900);
+    k.onMessage(frameOn.v, 1000);
+    assert(k.status() == kNavActive && trace(k, 9000).empty());
+    k.onMessage(frameOff.v, 20000);
+    k.onGuidance(off.v, 20100);
+    k.tick(25000);
+    assert(k.status() == kReady && trace(k, 25000).empty());
+    assert(k.submit(batchOf(1), 25100) == kQueued);
+    assert(trace(k, 25100) == "+.");
+}
+
+// Our picture ended while the link was down: taken back once it is up again, unless an iDrive route started meanwhile.
+static void testGuidanceLinkDrop() {
+    for (int route = 0; route < 2; ++route) {
+        Core k = shownCore();
+        k.setLink(false, 0, 1000);
+        assert(trace(k, 5000).empty());
+        k.setLink(true, kSelf, 60000);
+        assert(k.status() == kReady && trace(k, 64000).empty());
+        Wire left = navDistance(4660);
+        if (route) k.onGuidance(left.v, 64000);
+        assert(trace(k, 65000) == (route ? "" : "-"));
+    }
+}
+
+// A call failed and nothing is drawn any more: the cluster is still told that the guidance is over, unless the factory
+// navigation has the terminal.
+static void testGuidanceFailed() {
+    for (int nav = 0; nav < 2; ++nav) {
+        Core k = shownCore();
+        most::Msg m;
+        assert(k.submit(batchOf(1), 1000) == kQueued);
+        assert(k.next(1000, m) && m.fblock == kFBlock);
+        k.notSent(m, 1000);
+        Wire frameOn = navCall(kSetVisibility, setVisibility(kFrame, true));
+        if (nav) k.onMessage(frameOn.v, 1500);
+        assert(k.status() == kFailed && trace(k, 2999).empty());
+        assert(trace(k, 3000) == (nav ? "" : "-") && k.status() == kFailed);
+    }
+}
+
+// The status is not worth the arrows: they are drawn without it, once, and the next picture tries again.
+static void testGuidanceNotSent() {
+    Core k = readyCore(guidanceConfig());
+    const uint32_t e = k.epoch();
+    assert(k.submit(batchOf(1), 0) == kQueued);
+    most::Msg m;
+    assert(k.next(0, m) && m.fblock == 0x52);
+    k.notSent(m, 0);
+    assert(k.status() == kReady && trace(k, 0) == ".");
+    assert(trace(k, 90000).empty() && k.epoch() == e);
+    assert(k.submit(clearOf(1), 90100) == kQueued);
+    assert(trace(k, 90100) == ".");
+    assert(k.submit(batchOf(1), 90200) == kQueued);
+    assert(trace(k, 90200) == "+.");
+    assert(k.submit(batchOf(1), 90300) == kQueued);
+    assert(k.next(90300, m) && m.fblock == kFBlock);
+    k.notSent(m, 90300);
+    assert(k.status() == kFailed);                        // a drawing call that does not go out still fails the terminal
+}
+
+static void testGuidanceStatusOff() {
+    Core k = readyCore();
+    Wire ask = asksFor(kHost, 0x276);
+    assert(k.submit(batchOf(2), 0) == kQueued);
+    assert(trace(k, 0) == "..");
+    k.onGuidance(ask.v, 100);
+    assert(k.submit(clearOf(1), 5000) == kQueued);
+    assert(trace(k, 5000) == "." && trace(k, 90000).empty());
+}
+
 // ---- HudTerminal, threaded -----------------------------------------------------------------------------------------
 
 struct FakeCluster {
     pthread_mutex_t lock;
     pthread_cond_t cond;
     std::vector<most::Msg> sent;
-    bool refuse;
-    FakeCluster() : refuse(false) { pthread_mutex_init(&lock, NULL); pthread_cond_init(&cond, NULL); }
+    bool refuse, refuseStatus;
+    FakeCluster() : refuse(false), refuseStatus(false) { pthread_mutex_init(&lock, NULL); pthread_cond_init(&cond, NULL); }
     bool waitSent(size_t n) {
         for (int i = 0; i < 200; ++i) {
             pthread_mutex_lock(&lock);
@@ -881,8 +1134,8 @@ struct FakeCluster {
 static bool fakeSend(const most::Msg& m, void* user) {
     FakeCluster* f = static_cast<FakeCluster*>(user);
     pthread_mutex_lock(&f->lock);
-    if (!f->refuse) f->sent.push_back(m);
-    bool ok = !f->refuse;
+    bool ok = !f->refuse && !(f->refuseStatus && m.fblock == 0x52);
+    if (ok) f->sent.push_back(m);
     pthread_mutex_unlock(&f->lock);
     return ok;
 }
@@ -977,6 +1230,33 @@ static void testThreaded() {
     t2.stop();
 }
 
+static void testGuidanceStatusRefused() {
+    FakeCluster fc;
+    fc.refuseStatus = true;
+    HudTerminal t(guidanceConfig());
+    t.setSender(&fakeSend, &fc);
+    assert(t.start());
+    t.onLink(true, kSelf);
+    t.onRegistry(registry(kHost));
+    assert(t.submit(batchOf(2)) == kQueued);
+    assert(fc.waitSent(2) && t.status() == kReady);
+    t.stop();
+}
+
+// Also with the window full of calls the cluster has not answered yet.
+static void testGuidanceStop() {
+    FakeCluster fc;
+    HudTerminal t(guidanceConfig());
+    t.setSender(&fakeSend, &fc);
+    assert(t.start());
+    t.onLink(true, kSelf);
+    t.onRegistry(registry(kHost));
+    assert(t.submit(batchOf(9)) == kQueued);
+    assert(fc.waitSent(9) && fc.at(0).fblock == 0x52 && fc.at(0).data[0] == 1);
+    t.stop();
+    assert(fc.sent.size() == 10 && fc.sent[9].fblock == 0x52 && fc.sent[9].data[0] == 0);
+}
+
 // ---- HudTerminal on a most::Client --------------------------------------------------------------------------------
 
 static void deliver(const most::Msg& m) {
@@ -1061,6 +1341,48 @@ static void testGuidanceMovedOnClient() {
     fake_dsi::detach();
 }
 
+// The values of the guidance status the client sent, in order.
+static std::vector<int> statusSent() {
+    std::vector<int> r;
+    std::vector<fake_dsi::Call> calls = fake_dsi::snapshot();
+    for (size_t i = 0; i < calls.size(); ++i) {
+        most::View v;
+        if (calls[i].kind != fake_dsi::Call::kRequest || calls[i].id != most::kReqProcessMessage) continue;
+        assert(most::parseView(&calls[i].payload[4], calls[i].payload.size() - 4, v));
+        if (v.fblock == 0x52 && v.fkt == 0x276) r.push_back(v.data[0]);
+    }
+    return r;
+}
+
+// Through the client: the status goes out ahead of the picture, and stop() takes it back - unless one of the messages
+// on the navigation's block says that this is not ours to do, so each of them has to arrive.
+static void testGuidanceOnClient() {
+    for (int heard = 0; heard < 4; ++heard) {
+        fake_dsi::reset();
+        most::Client client;
+        HudTerminal t(guidanceConfig());
+        assert(t.attach(client) && client.start("T") && t.start());
+        fake_dsi::attach();
+        most_fixture::registered(77, kSelf);
+        std::vector<uint8_t> reg;
+        most::putLe32(reg, 1);
+        most::putLe16(reg, kHost); most::putLe16(reg, most::registryKey(0x82, 0));
+        fake_dsi::data(most::kAttrRegistry, &reg[0], (uint32_t)reg.size());
+        assert(t.submit(batchOf(1)) == kQueued);
+        for (int i = 0; i < 200 && t.stats().calls == 0; ++i) usleep(10 * 1000);
+        assert(statusSent() == std::vector<int>(1, 1));
+
+        Wire w = heard == 1 ? navGuides(true) : heard == 2 ? navDistance(4660) : asksFor(kHost, 0x276);
+        most::Msg m;
+        m.txType = 0; m.varTag = 2; m.varVal = 0; m.dst = w.v.dst; m.src = w.v.src; m.fblock = 0x52; m.inst = 0;
+        m.fkt = w.v.fkt; m.opType = w.v.op; m.hdrTag = 0; m.data = w.data;
+        if (heard) deliver(m);
+        t.stop();
+        assert(statusSent().size() == (heard ? 1u : 2u) && statusSent().back() == (heard ? 1 : 0));
+        fake_dsi::detach();
+    }
+}
+
 // Attached without sending (the shadow mode): the terminal watches, and the client refuses any call to 82/00.
 static void testWatchOnly() {
     fake_dsi::reset();
@@ -1121,7 +1443,25 @@ int main() {
     testErrorAnswers();
     testLinkDropKeepsNav();
     testLateAnswerAfterLinkDrop();
+    testGuidanceOrder();
+    testGuidanceClearAlone();
+    testGuidanceNextPictureWaits();
+    testGuidanceHost();
+    testGuidanceRouteStarts();
+    testGuidanceRouteEnds();
+    testGuidanceOwnMessage();
+    testGuidanceRouteByDistance();
+    testGuidanceAsksAnew();
+    testGuidanceAskStorm();
+    testGuidanceFactoryDraws();
+    testGuidanceLinkDrop();
+    testGuidanceFailed();
+    testGuidanceNotSent();
+    testGuidanceStatusOff();
     testThreaded();
+    testGuidanceStatusRefused();
+    testGuidanceStop();
+    testGuidanceOnClient();
     testOnClient();
     testWatchOnly();
     testGuidanceMovedOnClient();
