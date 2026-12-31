@@ -74,6 +74,7 @@ SRC_test_ccs_config        :=
 SRC_test_key_assign        :=
 SRC_test_settings_report   :=
 SRC_test_ccs_decoder       :=
+SRC_test_menu_hold         :=
 SRC_test_ccs_input         := src/car/ccs_input.cpp src/most/client.cpp tests/fake_dsi_client.cpp
 SRC_test_tile_process      :=
 SRC_test_favourite_preview :=

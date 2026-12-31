@@ -1140,6 +1140,7 @@ underneath the overlay, so this stops a stray press from killing the session.
 | Manual gearbox: reverse, then neutral + handbrake | Android Auto returns after 5 s in neutral (`NBT_NEUTRAL_RESUME_S`, `0` = off) (park assist would otherwise keep iDrive's parking view up) |
 | BACK (short press) | Back in Android Auto |
 | BACK held 2.5 s | Minimizes Android Auto like the exit icon (`NBT_BACK_HOLD_MS`) |
+| MENU held (with `NBT_MENU_HOLD_MS`) | Minimizes Android Auto and opens the iDrive main menu; a short press stays Android Auto's Home |
 | Phone out of range / Wi-Fi drops | After 2 s without data iDrive gets the screen back |
 
 ### Controller (Supra defaults)
@@ -1258,6 +1259,7 @@ On/off settings accept `1`/`0`; most also accept `on`/`off`, `yes`/`no` and `tru
 | `NBT_VIDEO_QUEUE` | 15 | Maximum queued video frames (`1`-`60`). Lower it to reduce memory use and backlog on slower head units |
 | `NBT_VID_FPS` | (unset) | `30` or `60`: the frame rate asked of the phone and the decoder's rate. Unset: the phone is asked for 30 fps (what it delivers over Wi-Fi anyway) and the decoder is declared at 60, as before. `30` declares the decoder at 30 too (smoother on a slower head unit, car-verified on an F22); `60` asks the phone for 60 |
 | `NBT_BACK_HOLD_MS` | 2500 | BACK hold time to minimize; `0` = off (BACK forwarded at once) |
+| `NBT_MENU_HOLD_MS` | 0 | MENU hold time (ms) that minimizes Android Auto and opens the iDrive main menu; a shorter press is Android Auto's Home, sent when MENU is let go. `0` = off (MENU as before). "MENU key opens iDrive" wins over it. Try `1000` |
 | `NBT_KNOB_INVERT` | off | `1` reverses the rotary direction |
 | `NBT_KEY_<SLOT>` | see above | Android keycode for a hard key, `0` = ignore. SLOT = `MENU BACK OPTIONS COM MEDIA NAV MAP`. Defaults 3 HOME, 4 BACK, 0, 5 CALL, 65537 MEDIA, 65538 NAV, 65538 NAV. The Controller buttons page (Settings > Screen & controls) sets the same slots from the car, in `/var/opt/aa/keys`; this variable wins over it |
 | `NBT_KNOB_INST` | 03 | CCS35up controller instance (hex) |

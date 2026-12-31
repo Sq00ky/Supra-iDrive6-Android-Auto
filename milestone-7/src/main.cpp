@@ -111,6 +111,7 @@
 #include "aa_keys.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
+#include "car/menu_hold.hpp"
 #include "car/favourite_preview.hpp"
 #include "car/volume_input.hpp"
 #include "car/input_activity.hpp"
@@ -2321,6 +2322,18 @@ static uint32_t backHoldMs() {
 static const char* const kMenuIdriveFlag   = "menu-idrive";   // nbt_paths.hpp flagSet()
 static volatile uint32_t g_keyToPhoneMs = 0;   // monoMs() of the last MENU / COM / MEDIA / NAV / MAP press sent to the phone
 static bool menuOpensIdrive() { return nbt::flagSet(kMenuIdriveFlag); }
+// NBT_MENU_HOLD_MS (#545, default 0 = off): a short MENU press stays Android Auto's Home, holding it that long minimizes
+// Android Auto and iDrive opens its main menu (car/menu_hold.hpp). "MENU key opens iDrive" wins over it.
+static uint32_t menuHoldMs() {
+    static int v = -1;
+    if (v < 0) {
+        const char* e = getenv("NBT_MENU_HOLD_MS");
+        v = (e && *e) ? atoi(e) : 0;
+        if (v < 0) v = 0;
+    }
+    return (uint32_t)v;
+}
+static nbt::car::MenuHold g_menuHold;
 
 // The car's GPS fix (DSI callback thread, about 1 Hz) -> AA LOCATION sensor. Kept between sessions, age-checked at sending.
 static void onCarLocation(const nbt::LocationFix& fix, void* user) {
@@ -2374,6 +2387,31 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
             s->postKeyEvent(ev.keycode, false);
         }
         return;                                   // st == 2: the hold already minimized AA, swallow the release
+    }
+    // MENU with NBT_MENU_HOLD_MS: the press below only started the timer; a short one reaches the phone here.
+    const bool menu_hold = ev.kind == 1 && ev.what && !strcmp(ev.what, "MENU") && menuHoldMs() > 0 && !menuOpensIdrive();
+    if (menu_hold && !ev.down) {
+        const uint32_t held = g_menuHold.heldMs(monoMs());
+        switch (g_menuHold.up(ev.cancel != 0)) {
+        case nbt::car::MenuHold::kNotHeld:            // the press went to iDrive (it owned the screen)
+            return;
+        case nbt::car::MenuHold::kCancelled:
+            printf("[Knob] MENU hold cancelled: MOST link lost\n");
+            return;
+        case nbt::car::MenuHold::kAfterHold:          // the hold already minimized Android Auto
+            printf("[Knob] MENU released after %u ms (hold already fired)\n", (unsigned)held);
+            return;
+        case nbt::car::MenuHold::kShort:
+            printf("[Knob] MENU released after %u ms (%s)\n", (unsigned)held,
+                   g_inputToPhone ? "short press -> Android Auto's menu" : "short press, iDrive owns the screen");
+            if (g_inputToPhone) {
+                g_keyToPhoneMs = monoMs() | 1u;       // iDrive saw MENU too: the iDrive app puts it back on the blank state
+                s->postKeyEvent(ev.keycode, true);
+                s->postKeyEvent(ev.keycode, false);
+            }
+            return;
+        }
+        return;
     }
     if (ev.what && !strcmp(ev.what, "MFL_ROTARY")) {   // thumb-wheel turn (fkt C30, rest 7f)
         g_wheelTurns.turn((uint8_t)(ev.delta + 0x7F), monoMs());
@@ -2449,6 +2487,12 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
             s_offerPush = true;
             return;
         }
+    }
+    if (menu_hold && ev.down) {
+        if (g_menuHold.down(monoMs()))            // auto-repeat downs do not restart the timer
+            printf("[Knob] MENU down: hold timer started (%u ms: shorter = Android Auto's menu, held = iDrive's)\n",
+                   menuHoldMs());
+        return;
     }
     if (ev.kind == 1 && ev.keycode == nbt::AAK_HOME) {
         if (menuOpensIdrive()) {
@@ -3242,7 +3286,7 @@ int main(int argc, char* argv[]) {
             if (ki && !knobRecent) g_knobInputMs = 0;
             // A pending hide is handled further down this tick: report it now (0) rather than as car input (4).
             int ov = (g_inputToPhone && !g_hideReq)
-                         ? (g_backState == 1 ? 2 : (menuRecent ? 3 : (inputRecent ? 4 : (knobRecent ? 5 : 1)))) : 0;
+                         ? ((g_backState == 1 || g_menuHold.timing()) ? 2 : (menuRecent ? 3 : (inputRecent ? 4 : (knobRecent ? 5 : 1)))) : 0;
             // The hint (refused links, Bluetooth state, no-join) changes without a menu state change: refresh the
             // status and hint files once a second so the iDrive row follows (v1.9.115).
             if (++s_statusTick >= 4) { s_statusTick = 0; writeStatus(st); }
@@ -3309,6 +3353,13 @@ int main(int argc, char* argv[]) {
             g_carExit = 1;
             if (act && nbt::envFlag("NBT_BACK_HOLD_FOCUS") == 1) g_session.postVideoFocus(false);
             printf("[Focus] BACK held %u ms: minimizing Android Auto, iDrive gets the screen\n", backHoldMs());
+        }
+        if (g_menuHold.tick(monoMs(), menuHoldMs())) {
+            // The same minimize as the BACK hold. The iDrive app sees Android Auto step aside and sends iDrive to its main
+            // menu, whether or not iDrive saw the press itself.
+            g_userExit = 1;
+            g_carExit = 1;
+            printf("[Focus] MENU held %u ms: minimizing Android Auto, iDrive opens its main menu\n", menuHoldMs());
         }
         int ff = 0;
         if (popSlot(g_focusQ, &g_focusN, &ff)) {
