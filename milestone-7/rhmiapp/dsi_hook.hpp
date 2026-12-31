@@ -106,7 +106,7 @@ inline int parse(const View& v, Msg* m) {
     if (!r.read(&n, 4, 4)) return kShort;
     m->dataLen = n;
     if (n > 0) {
-        if (v.bound < r.pos() + n) return kShort;
+        if (n > v.bound - r.pos()) return kShort;     // not pos + n: a huge n would overflow
         m->data = r.at();
     }
     return kOk;

@@ -139,6 +139,12 @@ int main() {
         // one byte short of the data: refused, not read past the bound
         View s = { w.buf, end - 1, 0 };
         assert(parse(s, &m) == kShort);
+        // A length near INT32_MAX must not overflow the check (63110 with UBSan, #561). Refused without data to read.
+        const int32_t huge[3] = { 8, 0x7FFFFFF0, 0x7FFFFFFF };
+        for (int i = 0; i < 3; ++i) {
+            memcpy(w.buf + 44, &huge[i], 4);
+            assert(parse(v, &m) == kShort && !m.data);
+        }
     }
 
     // 1b. A C20 exactly as the IDEmu bench logged it (raw from the header, 2026-12-18).
