@@ -52,6 +52,7 @@ The following versions have been tested and confirmed working:
 |NBTevo_T20454I|BMW X3|G01|2018|
 |NBTevo_X20511I|BMW X3|G01|2018|
 |NBTevo_Y24073J|BMW X5|F15|2016|
+|NBTevo_O18184I|BMW X5|F15|2018|
 |NBTEVO_v20153l|BMW M2|F87|2017|
 |NBTevo_Y21432J|BMW M2|F87|2020|
 |NBTevo_Nxxxxxx|BMW M3|F80|2015|
