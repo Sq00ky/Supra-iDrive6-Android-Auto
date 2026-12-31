@@ -30,6 +30,17 @@ public:
     // Before the client's start(). False: the client has no room for the routes or keys, and the controller stays silent.
     bool attach(most::Client& client, const CcsConfig& cfg, CcsEventCb cb, void* user);
 
+    // Hard-key slots whose presses go to the phone (bit n = slot n, CcsDecoder order), 0 before attach(). For the iDrive
+    // app's key hook (car/key_owner.hpp).
+    uint32_t phoneKeyMask() const {
+        uint32_t m = 0;
+        if (!cb_) return 0;
+        for (int s = 0; s < CCS_SLOTS; ++s) if (dec_.slotKey(s)) m |= 1u << s;
+        return m;
+    }
+    bool attached() const { return cb_ != NULL; }
+    int hookProtocol() const { return dec_.hookProtocol(); }
+
 private:
     static void controllerTramp(const most::View& m, void* self);
     static void pttTramp(const most::View& m, void* self);

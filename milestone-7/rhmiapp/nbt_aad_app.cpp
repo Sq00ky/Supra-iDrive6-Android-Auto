@@ -55,6 +55,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <new>
 #include <sys/stat.h>
@@ -73,7 +74,12 @@
 #include "../src/usb_log.hpp"
 #include "cds_parse.hpp"
 #include "boot_guard.hpp"
+#include "key_hook.hpp"     // key hook decisions (host-tested); the iDrive side is key_hook_idrive.hpp below
+#include "dsi_hook.hpp"     // its DSI layer (host-tested); also included at file scope, before the namespace below
+#include "../src/car/key_owner.hpp"   // whose keys: nbt-aad's record, read by the hook (host-tested); file scope for the same reason
+#include "elf_got.hpp"      // how the hook finds its place on any firmware (host-tested); file scope as well
 #include "overlay_watch.hpp"
+#include "view_left.hpp"    // BACK out of the reverse / camera / park-assist view (host-tested)
 #include "favourite_hold.hpp"   // favourite keys over Android Auto (host-tested)
 #include "speller_input.hpp"   // the DPI page's speller (host-tested)
 #include "hold_rules.hpp"     // focus loss under the driving-mode display (#400), iDrive's screen after our own
@@ -237,6 +243,9 @@ private:
     unsigned char m_storage[kPluginAppStorage];
 };
 } // namespace bmw
+
+// Key hook: its own library is found by this symbol and kept loaded (key_hook_idrive.hpp pinLibrary).
+extern "C" { __attribute__((visibility("default"))) int nbtKeyHookAnchor = 0; }
 
 namespace {
 
@@ -508,6 +517,7 @@ const unsigned    kKeysNowModel  = 1714;   // raDataModel: the buttons that do t
 const unsigned    kKeysTextModel = 1723;   // raListModel: the press text (100045) or Saved (100046)
 const unsigned    kKeysPressText = 100045;
 const unsigned    kKeysSavedText = 100046;
+const unsigned    kEvSettings    = 1749;   // <focusEvent id="1749" target="14"/>: the Settings page (OPTION key)
 const unsigned    kEvKeysPage    = 1724;   // <focusEvent id="1724" target="30"/>
 const unsigned    kEvKeysFn0     = 1725;   // 1725..1732 -> states 31..38
 // "Song title in gauge cluster", off by default: <checkbox action="470" id="473" model="471" textModel="472">. Flag
@@ -929,6 +939,8 @@ void sendToDaemon(const char* msg) {
     close(fd);
 }
 
+void viewStateChanged();
+bool g_reverseDismissed = false;    // the driver left the reverse view for Android Auto: until the gear changes
 bool onGearChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
     char text[160];
     size_t n = 0;
@@ -942,6 +954,8 @@ bool onGearChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value)
     if (gear != g_lastGear) {
         alog("CDS %s = '%s' -> gear %d", kGearProperty, text, gear);
         g_lastGear = gear;
+        g_reverseDismissed = false;
+        viewStateChanged();
         FILE* f = fopen(kGearFile, "w");
         if (f) { fprintf(f, "gear %d\n", gear); fclose(f); }
         char msg[32];
@@ -991,7 +1005,11 @@ bool g_pdcDismissed = false;
 int g_cameraCtx = 0;              // the camera context that is up, 0 = none
 bool g_cameraDismissed = false;
 bool cameraOwnsScreen() { return g_cameraCtx > 0 && !g_cameraDismissed; }
-bool pdcOwnsScreen() { return (g_lastPdc == kPdcActive && !g_pdcDismissed) || cameraOwnsScreen(); }
+bool reverseOwnsScreen() { return g_lastGear == kReverseGear && !g_reverseDismissed; }
+// Any of the three: Android Auto stays away and nothing is held over the view.
+bool pdcOwnsScreen() { return reverseOwnsScreen() || (g_lastPdc == kPdcActive && !g_pdcDismissed) || cameraOwnsScreen(); }
+nbt::ViewLeft g_viewLeft;         // BACK out of such a view
+void viewStateChanged() { g_viewLeft.onState(pdcOwnsScreen(), g_cameraCtx > 0); }
 
 bool onPdcChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
     char text[160];
@@ -1007,6 +1025,7 @@ bool onPdcChanged(void* /*app*/, const bmw::BasicString<unsigned short>& value) 
         alog("CDS %s = '%s' -> pdc %d", kPdcProperty, text, pdc);
         g_lastPdc = pdc;
         g_pdcDismissed = false;                          // park assist starts or ends: a new episode
+        viewStateChanged();
         FILE* f = fopen(kPdcFile, "w");
         if (f) { fprintf(f, "pdc %d\n", pdc); fclose(f); }
         char msg[32];
@@ -1046,7 +1065,9 @@ bool onTunerMeta(void* /*app*/, const bmw::BasicString<unsigned short>& value) {
 }
 
 // Every "show" goes through here: the daemon takes it as the driver choosing Android Auto, over park assist too.
-void sendShow() {
+// fromView: iDrive itself went back from the reverse / camera / park-assist view to our page, so over reverse as well.
+void sendShow(bool fromView = false) {
+    if (fromView && g_lastGear == kReverseGear) g_reverseDismissed = true;
     if (cameraOwnsScreen()) {
         g_cameraDismissed = true;
         alog("camera: Android Auto chosen over iDrive's camera view (context %d): kept until that view closes", g_cameraCtx);
@@ -1055,7 +1076,8 @@ void sendShow() {
         g_pdcDismissed = true;
         alog("park assist on: Android Auto chosen over it, so iDrive screens make it step aside again until park assist ends");
     }
-    sendToDaemon("show");
+    viewStateChanged();
+    sendToDaemon(fromView ? "show view" : "show");
 }
 
 int g_lastDayNight = -1000;
@@ -1336,6 +1358,8 @@ struct DaemonState {
     bool favouritePeek; // optional fourth field: temporarily reveal the native favourite preview
     uint32_t srcBuildMs; // optional sixth field (v1.9.124+): nbt-aad's last audio source build, nowMs() clock; 0 = none
     DaemonIdentity identity; // verified executable + kernel start time, never inferred from the UDP port
+    int keyHook;        // optional seventh field (key_hook.hpp): 0 off, 1 log only, 2 block, +8 bench (no phone needed),
+                        // +32 untested firmware allowed
 };
 
 bool pidAlive(int pid) {
@@ -1416,6 +1440,7 @@ DaemonState readDaemonState(bool fresh = false) {
     d.overlay = 0;
     d.favouritePeek = false;
     d.srcBuildMs = 0;
+    d.keyHook = 0;
     d.identity.pid = 0;
     d.identity.started = 0;
     FILE* f = fopen(kStateFile, "r");
@@ -1423,7 +1448,8 @@ DaemonState readDaemonState(bool fresh = false) {
         char st[24] = "";
         int pid = 0, ov = 0, favourite = 0;
         unsigned mask = 0, srcBuild = 0;
-        int n = fscanf(f, "%23s %d %d %d %u %u", st, &pid, &ov, &favourite, &mask, &srcBuild);
+        int keyHook = 0;
+        int n = fscanf(f, "%23s %d %d %d %u %u %d", st, &pid, &ov, &favourite, &mask, &srcBuild, &keyHook);
         fclose(f);
         if (n >= 2 && readDaemonIdentity(pid, d.identity)) {
             strcpy(d.state, st);
@@ -1431,6 +1457,7 @@ DaemonState readDaemonState(bool fresh = false) {
             d.overlay = (n >= 3) ? ov : 0;
             d.favouritePeek = n >= 4 && favourite == 1;
             d.srcBuildMs = n >= 6 ? (uint32_t)srcBuild : 0u;
+            d.keyHook = n >= 7 ? keyHook : 0;
             return d;
         }
     }
@@ -1514,6 +1541,7 @@ bool envFlagOn(const char* name, bool def) {
 int  g_holdOn = -1;            // NBT_AA_HOLD, read once
 bool g_aaVisible = false;      // iDrive reports our state 13 visible / focused
 bool g_aaFocused = false;
+volatile int g_aaBlankPage = 0;   // visible and focused; the key hook reads it on iDrive's MOST thread
 uint32_t g_aaFocusLostMs = 0;  // nowMs() when state 13 last lost the focus
 bool g_holding = false;        // we put iDrive on state 13 for the current Android Auto overlay
 bool g_hideSent = false;       // we asked the daemon to step aside (a hard key took iDrive elsewhere)
@@ -1608,7 +1636,7 @@ const nbt::KeepList& carKeep() {
 const char* keepKind(int vc) { return nbt::radioFollowPage(vc, "") ? "radio page" : "notice"; }
 
 bool radioReholdOk(const DaemonState& d) {
-    return g_runApp && g_holding && !g_popupAside && !callActive() && g_lastGear != kReverseGear && !pdcOwnsScreen() &&
+    return g_runApp && g_holding && !g_popupAside && !callActive() && !pdcOwnsScreen() &&
            d.pid > 0 && d.overlay && !d.favouritePeek && !strcmp(d.state, "connected");
 }
 
@@ -1687,12 +1715,14 @@ void onCameraContext(int vc, const char* widget, const char* title) {
         char msg[32];
         snprintf(msg, sizeof(msg), "camera %d", vc);
         sendToDaemon(msg);
+        viewStateChanged();
     } else if (!cam && g_cameraCtx > 0) {
         alog("camera: iDrive left the camera view (context %d -> %d): Android Auto comes back%s", g_cameraCtx, vc,
              g_cameraDismissed ? " (it was already chosen over the camera)" : "");
         g_cameraCtx = 0;
         g_cameraDismissed = false;
         sendToDaemon("camera 0");
+        viewStateChanged();
     } else if (!cam && !title[0] && !strcmp(widget, "GFXIDENTIFIER_INVALID") && vc < 50000 && vc != 3 &&
                g_aaVisible) {
         alog("camera: context %d (no widget, no title) came up over Android Auto: if this was a camera view, add it to "
@@ -1700,6 +1730,7 @@ void onCameraContext(int vc, const char* widget, const char* title) {
     }
 }
 
+int g_lastVc = -1000;              // the last reported context; an equal report is not news
 bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value);
 bool onGraphicalContext(void*, const bmw::BasicString<unsigned short>& value) {
     const uint32_t t0 = nowMs();
@@ -1720,10 +1751,9 @@ bool onGraphicalContextBody(const bmw::BasicString<unsigned short>& value) {
     char widget[48], title[80];
     jsonStr(text, "widgetType", widget, sizeof(widget));
     jsonStr(text, "menuTitle", title, sizeof(title));
-    static int s_lastVc = -1000;
     static char s_lastWidget[48] = "";
-    if (vc == s_lastVc && !strcmp(widget, s_lastWidget)) return true;
-    s_lastVc = vc;
+    if (vc == g_lastVc && !strcmp(widget, s_lastWidget)) return true;
+    g_lastVc = vc;
     snprintf(s_lastWidget, sizeof(s_lastWidget), "%s", widget);
     alog("CDS %s: visibleContext %d widget '%s' title '%s'%s", kGctxProperty, vc, widget, title,
          warningsOn() ? "" : " (Show iDrive warnings is off)");
@@ -1782,16 +1812,37 @@ void fireHold(bmw::PluginApp* app, const char* why);
 DaemonState readDaemonState(bool fresh);
 void settingsBackOnMainPage();
 
+// iDrive went from the reverse / camera / park-assist view back to our page (BACK) while the gear or the sensors still
+// say that view should be up: Android Auto comes to the front, as CarPlay does. The next view takes it down again.
+void leftViewForOurPage() {
+    alog("hold: iDrive left the %s view for the Android Auto screen: Android Auto comes to the front",
+         g_cameraCtx > 0 ? "camera" : g_lastGear == kReverseGear ? "reverse" : "park-assist");
+    if (g_cameraCtx > 0) {                               // iDrive does not always report our page then (car 2026-12-28)
+        g_cameraCtx = 0;
+        g_cameraDismissed = false;
+        sendToDaemon("camera 0");
+    }
+    g_lastVc = -1000;                                    // the same camera view opened again must count
+    g_ow.reset(nowMs());
+    sendShow(true);
+    g_prevOverlay = 0;                                   // serviceHold() takes the coming overlay as new (holding)
+}
+
 bool onAaFocus(void*, const bmw::Parcel& p) {
     bool f = false;
     p.readBool(f);
     if (g_aaFocused && !f) g_aaFocusLostMs = nowMs();
     if (g_aaFocused != f) g_menuLeave.onFocus(f, nowMs());
     g_aaFocused = f;
+    g_aaBlankPage = f && g_aaVisible;
     alog("hold: state %u focus -> %d", kAaState, (int)f);
     // iDrive is on our blank state again. The overlay watch only learns that here (hmi.graphicalContext reports state 13
     // as GFXIDENTIFIER_INVALID 50002), so the same iDrive screen opened again counts as a new one.
     if (f) g_ow.onOwnState(nbt::OverlayWatch::kAaState, nowMs());
+    if (g_viewLeft.onFocus(f, pdcOwnsScreen()) && holdEnabled() && !callActive()) {
+        const DaemonState d = readDaemonState();
+        if (d.pid > 0 && !d.overlay && !strcmp(d.state, "connected")) leftViewForOurPage();
+    }
     if (f) settingsBackOnMainPage();                     // Android Auto chosen straight from Settings: restart now too
     if (!f && g_radioPendingMs) {                        // radio page just before this focus loss (onRadioPage)
         const bool recent = (uint32_t)(nowMs() - g_radioPendingMs) < 1000u;
@@ -1814,6 +1865,7 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
     bool v = false;
     p.readBool(v);
     g_aaVisible = v;
+    g_aaBlankPage = v && g_aaFocused;
     if (v) { g_aaSeen = true; g_holdTries = 0; g_popupAside = false; }
     alog("hold: state %u visible -> %d", kAaState, (int)v);
     // A favourite key took iDrive to its screen (state 13 left during the key's strip): step aside now, not after the
@@ -1832,7 +1884,7 @@ bool onAaVisible(void*, const bmw::Parcel& p) {
     // iDrive came back to our blank state by itself while Android Auto is minimized (BACK in iDrive walks its history
     // back to the Android Auto screen; car 2026-10-29: blank screen for 3 s). That is the driver going back to Android
     // Auto, as with CarPlay: bring it to the front. Not in reverse / park assist / a call.
-    if (v && !g_holding && holdEnabled() && !callActive() && g_lastGear != kReverseGear && !pdcOwnsScreen()) {
+    if (v && !g_holding && holdEnabled() && !callActive() && !pdcOwnsScreen()) {
         DaemonState d = readDaemonState();
         if (d.pid > 0 && !d.overlay && !d.favouritePeek && !strcmp(d.state, "connected")) {
             alog("hold: iDrive went back to the Android Auto screen: asking nbt-aad to come to the front");
@@ -1984,7 +2036,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
     if (warningsOn()) {
         owInit();
         bool aa = overlay && !strcmp(d.state, "connected");
-        bool reverse = g_lastGear == kReverseGear, pdc = pdcOwnsScreen(), call = callActive();
+        bool reverse = reverseOwnsScreen(), pdc = pdcOwnsScreen(), call = callActive();
         int ctx = g_ow.current();
         g_ow.ownSource(d.pid > 0 ? d.srcBuildMs : 0u);
         switch (g_ow.poll(nowMs(), aa, aa && driverInputNow(d), reverse || pdc || call, aa && knobInputNow(d))) {
@@ -2032,7 +2084,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         // Android Auto stepped aside by itself (phone's exit icon, BACK hold, signal lost) while iDrive still shows our
         // blank state: give the driver the iDrive main menu. Not in reverse (the camera returns to us, then the
         // overlay comes back) and not when a hard key already took iDrive somewhere else.
-        bool reverse = g_lastGear == kReverseGear, pdc = pdcOwnsScreen();
+        bool reverse = reverseOwnsScreen(), pdc = pdcOwnsScreen();
         // Driving mode or DSC/DTC just changed with "Show driving mode changes" ticked: the daemon steps aside for
         // iDrive's display and comes back by itself, so stay on the blank state (like reverse). Before rhmiapp-37 a DSC
         // change sent iDrive to its main menu here (car 2026-11-05, twice in one drive).
@@ -2044,7 +2096,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             alog("hold: Android Auto stepped aside: event %u -> iDrive main menu", kEvGoHome);
         } else {
             alog("hold: Android Auto stepped aside (state %u visible %d, hard key %d, reverse %d, park assist %d)", kAaState,
-                 (int)g_aaVisible, (int)g_hideSent, (int)reverse, (int)pdc);
+                 (int)g_aaVisible, (int)g_hideSent, (int)reverse, (int)(g_lastPdc == kPdcActive && !g_pdcDismissed));
         }
         g_holding = false;
         return;
@@ -2073,7 +2125,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
             s_unfocused = 0;
             bool input = s_unfocusedInput;
             s_unfocusedInput = false;
-            bool blocked = g_lastGear == kReverseGear || pdcOwnsScreen();
+            bool blocked = pdcOwnsScreen();
             nbt::FocusLossIn in;
             in.input = input;
             in.blocked = blocked;
@@ -2172,7 +2224,7 @@ void serviceHold(bmw::PluginApp* app, const DaemonState& d) {
         // Confirmed on the next poll, so an incoming call's status (CDS) can arrive first.
         // Except MENU by default (daemon overlay 3): it opened Android Auto's own menu, so iDrive goes back to state 13.
         if (d.overlay == 3) { fireHold(app, "a hard key went to Android Auto"); return; }
-        if (g_lastGear == kReverseGear || pdcOwnsScreen()) return;   // camera / PDC view: the daemon steps aside itself
+        if (pdcOwnsScreen()) return;   // camera / PDC view: the daemon steps aside itself
         // Confirmed over two polls, and only if neither saw driver input (the 3 s input window can run out while iDrive
         // is still on the screen the driver opened).
         static time_t s_carLeft = 0;
@@ -3280,7 +3332,7 @@ bool serviceAutostartHandoff(bmw::PluginApp* app, const DaemonState& d, bool con
         return false;
     }
     if (d.pid != g_autostartPid || !connected || !d.overlay ||
-        g_lastGear == kReverseGear || pdcOwnsScreen() || callActive()) return true;
+        pdcOwnsScreen() || callActive()) return true;
 
     if (!inOurMenu() && !g_aaFocused) {
         // Event 53 opens our app. Give iDrive a poll to report menu focus before asking for state 13.
@@ -3679,6 +3731,7 @@ bool onDpiFocus(void*, const bmw::Parcel& p) {
 // ---- Controller buttons page (#474) ----
 int g_keysListening = -1;   // function whose press-a-button page is up and asking nbt-aad (-1 none)
 int g_keysSaved = -1;       // function whose page shows "Saved" when it comes back
+int g_keysFocused = -1;     // function whose page has the focus (-1 none)
 int g_keysEnvSlot = -1;     // last press hit a button that nbt-aad.env sets: the page says so once
 std::string keysFileText() {
     char t[256];
@@ -3739,8 +3792,10 @@ bool onKeysFnFocus(void*, const bmw::Parcel& p) {
         // Not cancelled here: the press that leaves this page (iDrive opens that button's screen) must still find the
         // request; it goes stale by itself once the app stops rewriting it.
         if (g_keysListening == Fn) g_keysListening = -1;
+        if (g_keysFocused == Fn) g_keysFocused = -1;
         return true;
     }
+    g_keysFocused = Fn;
     if (!g_app) return true;
     if (g_keysSaved == Fn) {
         g_keysSaved = -1;
@@ -3785,7 +3840,15 @@ bool onKeysPreset(void*, const bmw::Parcel&) {
     return true;
 }
 // Status tick: keep the request fresh while a press-a-button page is up, and act on nbt-aad's answer.
+// The page's focus event normally shows the answer: iDrive opened the pressed button's screen, and the event brings the page
+// back. With the key hook iDrive never saw the press, so the page may simply still be there, with no focus event to come:
+// then the text changes here as well. The answer is kept for one more tick, in case iDrive leaves the page only now.
 void keysTick(bmw::PluginApp* app) {
+    static int s_shownHere = -1;                         // function whose answer the last tick put on the page itself
+    if (s_shownHere >= 0) {
+        if (g_keysFocused == s_shownHere) { g_keysSaved = -1; g_keysEnvSlot = -1; }   // still there: seen, not for the next visit
+        s_shownHere = -1;
+    }
     if (g_keysListening >= 0) keysAsk(g_keysListening);
     FILE* f = fopen(nbt::keys::kLearnDonePath, "r");
     if (!f) return;
@@ -3807,6 +3870,15 @@ void keysTick(bmw::PluginApp* app) {
     g_keysListening = -1;
     alog("controller buttons: %s -> key %u (%s), bringing the page back", nbt::keys::buttonLabel(d.slot), (unsigned)d.key,
          d.what == nbt::keys::kLearnAssign ? "saved by nbt-aad" : "NBT_KEY_ in nbt-aad.env sets it");
+    if (fn >= 0 && g_keysFocused == fn) {
+        const int envSlot = g_keysEnvSlot;
+        if (d.what == nbt::keys::kLearnAssign) showKeysText(app, kKeysSavedText);
+        else { g_keysListening = fn; keysAsk(fn); }      // nothing changed: the page still asks for a button
+        showKeysNow(app, fn);
+        g_keysEnvSlot = envSlot;
+        s_shownHere = fn;
+        alog("controller buttons: page %d is still on screen: answer shown there", fn);
+    }
     if (fn >= 0) app->triggerEvent(kEvKeysFn0 + (unsigned)fn);
 }
 
@@ -3861,6 +3933,73 @@ bool onVersionFocus(void* /*app*/, const bmw::Parcel& /*p*/) { showVersions(g_ru
 
 bool g_hudCyrillicShown = false;
 void showHudCyrillic(bmw::PluginApp* app);
+
+#include "key_hook_idrive.hpp"   // keep the phone's keys from iDrive
+
+// ---- key hook (key_hook_idrive.hpp) ------------------------------------------------------------------------------
+// nbt-aad acts on a hard key alone only while the hook really keeps it from iDrive, so it hears that every second while
+// the hook is in, and at once on a change.
+bool g_keyHookTold = false;
+void tellKeyHook() {
+    const uint32_t beat = keyhookimpl::heartbeatMs();
+    const bool on = keyhookimpl::blocking() && beat;
+    if (!on && !g_keyHookTold) return;
+    g_keyHookTold = on;
+    char cmd[32];                                        // with the heartbeat: nbt-aad stops trusting it when the hook does
+    if (on) snprintf(cmd, sizeof(cmd), "keyhook %d %u", (int)(nbt::keyown::kKeepsCcs | nbt::keyown::kKeepsCcs35), (unsigned)beat);
+    else snprintf(cmd, sizeof(cmd), "keyhook 0");
+    sendToDaemon(cmd);
+}
+
+// OPTION while Android Auto is on screen: iDrive never got the press; our Settings page opens and Android Auto goes to the
+// background. The press arrives on iDrive's MOST thread, which must not wait on iDrive's own UI, so it only wakes this
+// thread. The library is kept loaded once the hook goes in (pinLibrary), so the thread can stay.
+sem_t g_optionSem;
+void onOptionKey() { sem_post(&g_optionSem); }           // iDrive's MOST thread
+
+void* optionKeyThread(void*) {
+    for (;;) {
+        if (sem_wait(&g_optionSem) != 0) continue;       // EINTR
+        bmw::PluginApp* app = g_runApp;
+        if (!app) continue;
+        // Off the hold first: leaving the blank state is wanted here, so nothing may put iDrive back on it, and Android
+        // Auto going down must not send iDrive to its main menu (serviceHold).
+        g_holding = false;
+        g_hideSent = true;
+        g_popupAside = false;
+        app->triggerEvent(kEvSettings);                  // the page first, then the picture: no blank page in between
+        sendToDaemon("hide option");
+        alog("OPTION: event %u -> our Settings page, Android Auto to the background", kEvSettings);
+    }
+    return NULL;
+}
+
+void startOptionKeyThread() {
+    static bool s_done = false;
+    if (s_done) return;
+    s_done = true;
+    pthread_t th;
+    if (sem_init(&g_optionSem, 0, 0) != 0 || pthread_create(&th, NULL, optionKeyThread, NULL) != 0) {
+        alog("OPTION: no thread for the Settings page: the key only stays away from iDrive");
+        return;
+    }
+    pthread_detach(th);
+    keyhookimpl::g_onOptionKey = &onOptionKey;
+    keyhookimpl::g_blankPage = &g_aaBlankPage;
+}
+
+// Once a second from the status poll: what nbt-aad asks for. Whose key a press is, the hook reads at the press itself
+// (src/car/key_owner.hpp).
+void keyHookTick(const DaemonState& d) {
+    keyhookimpl::TickIn t;
+    t.daemonAlive = d.pid > 0;
+    t.modeField = d.keyHook;
+    t.connected = !strcmp(d.state, "connected");
+    keyhookimpl::tick(t);
+    if (keyhookimpl::blocking()) startOptionKeyThread(); // only once the library is pinned
+    tellKeyHook();
+}
+
 
 void statusRunBody(bmw::PluginApp* app);
 
@@ -3981,6 +4120,7 @@ void statusRunBody(bmw::PluginApp* app) {
         g_shownRow = row;
     }
     if (!serviceAutostartHandoff(app, d, connected)) serviceHold(app, d);
+    keyHookTick(d);                                      // after the hold: it reads whether Android Auto owns the screen
     if (connected && strcmp(g_prevState, "connected") != 0 && g_entryStart) {
         g_entryStart = false;                            // one shot, before the return-to-menu step below moves iDrive
         if (time(NULL) - g_startTime <= kHomeWindowS &&
@@ -4021,6 +4161,7 @@ void startStatusPolling(bmw::PluginApp* app) {
     g_statusVtbl[3] = reinterpret_cast<void*>(&runnableNoop);
     g_statusVtbl[4] = reinterpret_cast<void*>(&statusRun);
     g_statusRunnable.vptr = g_statusVtbl + 2;
+    keyhookimpl::start();
     g_runApp = app;
     app->post(reinterpret_cast<bmw::Runnable*>(&g_statusRunnable), 2000);
     alog("status polling posted (%s every %u ms)", kStateFile, kStatusPollMs);
@@ -4588,7 +4729,9 @@ void appOnError(bmw::PluginApp* /*self*/, unsigned code, const bmw::BasicString<
 
 void appOnFinalize(bmw::PluginApp* self) {
     alog("onFinalize");
-    g_runApp = NULL;
+    g_runApp = NULL;                                     // no new status tick; one already running finds the hook shut down
+    keyhookimpl::shutdown();
+    tellKeyHook();
     self->onFinalize();
 }
 

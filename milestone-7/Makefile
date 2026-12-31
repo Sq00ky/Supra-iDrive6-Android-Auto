@@ -155,11 +155,17 @@ rhmiapp: rhmiapp/libNbtAad.so
 rhmiapp/libNbtAad.so: $(CLUSTER_OUT)/libNbtAad.so
 	@cmp -s $< $@ || cp $< $@
 
-$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
+$(CLUSTER_OUT)/libNbtAad.so: Makefile src/cluster/video_settings.hpp $(wildcard rhmiapp/*.hpp src/*.hpp src/car/*.hpp) rhmiapp/nbt_aad_app.cpp rhmiapp/overlay_watch.hpp src/radio/cds_tuner.hpp src/favourite_colour.hpp src/favourite_picker.hpp
 	@echo [BUILD] PluginApp $@
 	@$(call mkdirp,$(@D))
 	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) $(CLUSTER_DEFINES) -shared -Wl,-soname,libNbtAad.so -o $@ rhmiapp/nbt_aad_app.cpp $(RHMI_LIBS) -Wl,--allow-shlib-undefined -lang-c++
 	@echo [DONE] Built $@ - install with NbtAad.manifest, NbtAad.xml, NbtAad_ALL_*.zip into Plugins/NbtAad
+
+# IDEmu bench for the key hook (rhmiapp/key_hook_bench.cpp): LD_PRELOAD into HmiMain3D. Never part of `all`.
+rhmiapp/libKeyHookBench.so: rhmiapp/key_hook_bench.cpp rhmiapp/elf_got.hpp rhmiapp/key_hook_idrive.hpp rhmiapp/key_hook.hpp rhmiapp/dsi_hook.hpp src/car/key_owner.hpp src/nbt_paths.hpp
+	@echo [BUILD] key hook bench $@
+	$(PLUGIN_CXX) $(PLUGIN_CXXFLAGS) -DNBT_KEYHOOK_PROVEN_MS=40000 -shared -Wl,-soname,libKeyHookBench.so -o $@ rhmiapp/key_hook_bench.cpp -lang-c++
+	@echo [DONE] Built $@ - IDEmu only: LD_PRELOAD into HmiMain3D
 
 .PHONY: plugin
 plugin: plugin/libhmiaad.so plugin/plugin_check rhmiapp/libNbtAad.so

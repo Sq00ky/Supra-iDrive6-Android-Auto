@@ -1675,8 +1675,8 @@ void AASession::sessionLoop() {
             } else if (channel == AA_CH_PHONE_STATUS && msg_id >= 0x8000) {
                 // Phone status: calls and their state. Not an AV channel, so its 0x8001 must not reach the AV start below.
                 if (msg_id == 0x8001 && phone_cb_)
-                    phone_cb_(aaPhoneInCall(frame_data.size() > 2 ? &frame_data[2] : NULL,
-                                            frame_data.size() > 2 ? frame_data.size() - 2 : 0),
+                    phone_cb_(aaPhoneCall(frame_data.size() > 2 ? &frame_data[2] : NULL,
+                                          frame_data.size() > 2 ? frame_data.size() - 2 : 0),
                               phone_user_data_);
             } else if (channel == AA_CH_MEDIA_BROWSER) {
                 // Media browser probe (NBT_AA_BROWSE=1, sdr_builder addMediaBrowserProbe): the phone only opens this

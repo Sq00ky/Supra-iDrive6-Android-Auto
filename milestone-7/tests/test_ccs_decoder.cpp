@@ -59,10 +59,14 @@ int main(int argc, char** argv) {
     }
     // wrap-around and inversion
     CcsDecoder w; CcsEvent e[4];
+    assert(w.hookProtocol() == 0);
     const uint8_t a[8] = { 1, 0xff, 0xff, 0, 0, 0, 0, 0xff }, c[8] = { 2, 0x00, 0x01, 0, 0, 0, 0, 0xff };
     assert(w.feed(0xE5, 3, 0xC46, 0xC, a, 8, e, 4) == 0);
     assert(w.feed(0xE5, 3, 0xC46, 0xC, c, 8, e, 4) == 1 && e[0].delta == 2);
     assert(w.feed(0xE5, 5, 0xC46, 0xC, a, 8, e, 4) == 0);   // other instance ignored
+    assert(w.hookProtocol() == 2);
+    { CcsDecoder x; x.setInstance(5); x.feed(0xE5, 5, 0xC46, 0xC, a, 8, e, 4); assert(x.hookProtocol() == 0); }   // not read by the hook
+    { const uint8_t k[7] = { 1, 0x1D, 1, 1, 0, 0, 2 }; CcsDecoder x; x.feed(0xE5, 1, 0xC20, 0xC, k, 7, e, 4); assert(x.hookProtocol() == 1); }
     w.setInvert(true);
     assert(w.feed(0xE5, 3, 0xC46, 0xC, a, 8, e, 4) == 1 && e[0].delta == 2);
     // Older CCS protocol (E5/01 fkt C10 knob, C20 key events; layout from the firmware).
@@ -94,6 +98,24 @@ int main(int argc, char** argv) {
         assert(c.feed(0xE5, 1, 0xC20, 0xC, tilt, 7, ev, 8) == 1 && ev[0].keycode == nbt::AAK_DPAD_RIGHT && ev[0].down == 1);
         tilt[3] = 0; tilt[4] = 0;                                             // release
         assert(c.feed(0xE5, 1, 0xC20, 0xC, tilt, 7, ev, 8) == 1 && ev[0].keycode == nbt::AAK_DPAD_RIGHT && ev[0].down == 0);
+        {   // rolled on to another direction, also through a diagonal without a key: one gesture until the lever is centred
+            CcsDecoder r;
+            uint8_t t[7] = { 0x01, 0x1d, 0x05, 1, 2, 0x1d, 0 };
+            assert(r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8) == 1 && ev[0].down && !ev[0].rolled);
+            t[4] = 1; assert(r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8) == 2 && !ev[0].down && ev[1].down && ev[1].rolled);
+            t[4] = 9; assert(r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8) == 1 && !ev[0].down);
+            t[4] = 8; assert(r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8) == 1 && ev[0].down && ev[0].rolled);
+            t[3] = t[4] = 0; r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8);
+            t[3] = 1; t[4] = 8; assert(r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8) == 1 && ev[0].down && !ev[0].rolled);
+            r.reset(ev, 8);
+            assert(r.feed(0xE5, 1, 0xC20, 0xC, t, 7, ev, 8) == 1 && !ev[0].rolled);
+            CcsDecoder n;                                                     // the newer controller
+            uint8_t k[8] = { 1, 0x80, 0, 0, 1, 0, 0, 0xff };
+            assert(n.feed(0xE5, 3, 0xC46, 0xC, k, 8, ev, 8) == 1 && ev[0].down && !ev[0].rolled);
+            k[4] = 4; assert(n.feed(0xE5, 3, 0xC46, 0xC, k, 8, ev, 8) == 2 && ev[1].down && ev[1].rolled);
+            k[4] = 0; assert(n.feed(0xE5, 3, 0xC46, 0xC, k, 8, ev, 8) == 1);
+            k[4] = 4; assert(n.feed(0xE5, 3, 0xC46, 0xC, k, 8, ev, 8) == 1 && ev[0].down && !ev[0].rolled);
+        }
         uint8_t back[7] = { 0x01, 0x1d, 0x05, 1, 0, 0x00, 0x02 };            // sensor bit 1 = slot 1 BACK
         assert(c.feed(0xE5, 1, 0xC20, 0xC, back, 7, ev, 8) == 1 && ev[0].keycode == nbt::AAK_BACK && ev[0].down == 1);
         back[3] = 0;
@@ -103,6 +125,16 @@ int main(int argc, char** argv) {
         c.setSlotKey(nbt::car::CcsDecoder::slotByName("MEDIA"), 85);               // NBT_KEY_MEDIA override applies too
         uint8_t media[7] = { 0x01, 0x1d, 0x05, 1, 0, 0x00, 0x10 };
         assert(c.feed(0xE5, 1, 0xC20, 0xC, media, 7, ev, 8) == 1 && ev[0].keycode == 85);
+        {   // MENU: iDrive restarts the encoder at 7fff (car 2026-12-28: 7f fd, C30 status, 80 00 = one detent, not three)
+            nbt::car::CcsDecoder k;
+            const uint8_t p1[7] = { 1, 0x1d, 0x9d, 0x7f, 0xfe, 0x1e, 0 }, p2[7] = { 1, 0x1d, 0x9e, 0x7f, 0xfd, 0x1e, 0 };
+            const uint8_t cfg[4] = { 1, 0x1d, 3, 0 }, p3[7] = { 1, 0x1d, 0x9f, 0x80, 0x00, 0x1e, 0 };
+            assert(k.feed(0xE5, 1, 0xC10, 0xC, p1, 7, ev, 8) == 0);
+            assert(k.feed(0xE5, 1, 0xC10, 0xC, p2, 7, ev, 8) == 1 && ev[0].delta == -1);
+            assert(k.feed(0xE5, 1, 0xC30, 0x0, cfg, 4, ev, 8) == 0);              // iDrive's Set: not yet
+            assert(k.feed(0xE5, 1, 0xC30, 0xC, cfg, 4, ev, 8) == 0);
+            assert(k.feed(0xE5, 1, 0xC10, 0xC, p3, 7, ev, 8) == 1 && ev[0].delta == 1);
+        }
         printf("test_ccs_decoder CCS (C10/C20) OK\n");
     }
     {   // G30 NBT EVO ID6 capture 2026-10-26 (v1.8.2 knob.log, issue #3): every C10 arrives twice, [2] counts up.

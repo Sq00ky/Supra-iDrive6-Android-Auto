@@ -13,17 +13,22 @@
 
 namespace nbt {
 
-// body: the message without its id. True while any call is in a state other than inactive.
-inline bool aaPhoneInCall(const uint8_t* body, size_t len) {
-    if (!body) return false;
+enum PhoneCall { kPhoneNoCall = 0, kPhoneRinging, kPhoneInCall };
+
+// body: the message without its id. Ringing only if no other call is up: a second caller during a call is still kPhoneInCall.
+inline PhoneCall aaPhoneCall(const uint8_t* body, size_t len) {
+    PhoneCall call = kPhoneNoCall;
+    if (!body) return call;
     proto::PbReader r(body, len);
     proto::PbField f;
     while (r.next(f)) {
         if (f.num != 1 || f.wire != proto::WIRE_LENGTH) continue;
         int64_t state = 0;
-        if (proto::pbInt(proto::PbSpan(f.data, f.len), 1, state) && state != 0 && state != 3) return true;
+        if (!proto::pbInt(proto::PbSpan(f.data, f.len), 1, state) || state == 0 || state == 3) continue;
+        if (state != 4) return kPhoneInCall;
+        call = kPhoneRinging;
     }
-    return false;
+    return call;
 }
 
 } // namespace nbt

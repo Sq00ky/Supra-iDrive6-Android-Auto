@@ -111,6 +111,7 @@
 #include "aa_keys.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
+#include "car/key_owner.hpp"
 #include "car/favourite_preview.hpp"
 #include "car/volume_input.hpp"
 #include "car/input_activity.hpp"
@@ -267,6 +268,7 @@ static void onFavouriteTouch(const nbt::most::View& m, void*) {
 // instance owns UDP 127.0.0.1:52790; a later instance finds the port taken, sends "show" to the running daemon
 // and exits before touching the screen, firewall or Bluetooth. "show" puts the overlay back on top, "quit" stops.
 static volatile sig_atomic_t g_showReq = 0;
+static volatile sig_atomic_t g_showFromView = 0;    // ... because iDrive left the reverse / camera / park-assist view for it
 static volatile sig_atomic_t g_hideReq = 0;   // iDrive app: a hard key took iDrive away from our held state (Fork F)
 static int g_ctlFd = -1;
 
@@ -489,6 +491,25 @@ static void readGearFile() {
     fclose(f);
 }
 
+// Key ownership (car/key_owner.hpp; keyOwner() and publishKeyOwner() further down): what the control port feeds.
+static uint32_t monoMs();
+static void publishKeyOwner(bool stopping = false);
+static volatile uint32_t g_hookBlockMs = 0;            // the hook's heartbeat in the app's last "keyhook N", every second
+static volatile int g_hookKinds = 0;                   // its N: the controllers it handles (key_owner.hpp kKeeps...)
+static volatile int g_viewReverse = -2;                // gear value of reverse, -2 = the gear is not used (main loop)
+static volatile int g_viewPdc = 0;                     // park assist hides Android Auto (main loop)
+static volatile sig_atomic_t g_cameraChosen = 0;       // Android Auto was picked over the camera / park-assist view that
+static volatile sig_atomic_t g_parkChosen = 0;         // is still up (main loop)
+static volatile sig_atomic_t g_reverseChosen = 0;
+static volatile sig_atomic_t g_carPlayShown = 0;       // CarPlay took the screen from a connected phone (main loop)
+// The hook really keeps Android Auto's keys from iDrive (hookKeeps() asks about this controller too).
+// The hook passes everything once its heartbeat is this old (the app's poll is stuck, or iDrive restarted): the same value
+// on the same clock with the same limit, so both sides change over together.
+static bool hookBlocks() {
+    const uint32_t t = g_hookBlockMs;
+    return t && (int32_t)(monoMs() - t) < (int32_t)nbt::keyown::kFreshMs;
+}
+
 static uint16_t ctlPort() {
     const char* p = getenv("NBT_CTL_PORT");
     int v = (p && *p) ? atoi(p) : 52790;
@@ -512,17 +533,37 @@ static void* ctlThread(void*) {
             sendto(g_ctlFd, pong, 4, 0, (struct sockaddr*)&from, flen);
             continue;
         }
-        if (!strncmp(buf, "show", 4)) { printf("[Ctl] 'show' from a second launch (iDrive menu): overlay to front.\n"); g_showReq = 1; }
+        if (!strncmp(buf, "show view", 9)) {
+            printf("[Ctl] 'show' from the iDrive app: iDrive left the reverse / camera / park-assist view for Android Auto.\n");
+            g_showFromView = 1;
+            g_showReq = 1;
+            g_mainWake = 1;
+        }
+        else if (!strncmp(buf, "show", 4)) { printf("[Ctl] 'show' from a second launch (iDrive menu): overlay to front.\n"); g_showReq = 1; }
         else if (!strncmp(buf, "gear ", 5)) {
             int g = atoi(buf + 5);
             if (g != g_gear) printf("[Gear] gear %d -> %d (from iDrive app)\n", (int)g_gear, g);
             g_gear = g;
             g_vehicle.gearFromApp(g);
+            publishKeyOwner();
+        }
+        else if (!strncmp(buf, "keyhook ", 8)) {         // the iDrive app's key hook keeps keys from iDrive
+            int on = 0;
+            unsigned beat = 0;                           // an older app does not send it: the time of arrival, then
+            if (sscanf(buf + 8, "%d %u", &on, &beat) >= 1) {
+                const bool was = hookBlocks();
+                g_hookKinds = on;
+                g_hookBlockMs = !on ? 0 : beat ? (uint32_t)beat : (monoMs() | 1u);
+                if (was != (on != 0))
+                    printf("[KeyHook] the iDrive app %s Android Auto's keys from iDrive\n", on ? "now keeps" : "no longer keeps");
+                publishKeyOwner();
+            }
         }
         else if (!strncmp(buf, "pdc ", 4)) {
             int v = atoi(buf + 4);
             if (v != g_pdc) printf("[Park] park-assist state %d -> %d (from iDrive app)\n", (int)g_pdc, v);
             g_pdc = v;
+            publishKeyOwner();
         }
         else if (!strncmp(buf, "daynight ", 9)) {
             int v = atoi(buf + 9);
@@ -543,6 +584,7 @@ static void* ctlThread(void*) {
             int v = atoi(buf + 7);
             if (v != g_camera) printf("[Camera] iDrive camera view %d -> %d (from iDrive app)\n", (int)g_camera, v);
             g_camera = v;
+            publishKeyOwner();
         }
         else if (!strncmp(buf, "quit", 4)) { printf("[Ctl] [%9.3f] 'quit' received.\n", upSec()); g_running = 0; }
         else if (!strncmp(buf, "hide", 4)) {
@@ -556,6 +598,8 @@ static void* ctlThread(void*) {
                 printf("[Ctl] 'hide' from the iDrive app: iDrive context %d took the focus with no driver input: Android Auto steps aside.\n", atoi(why + 3));
             else if (!strncmp(why, "key", 3))
                 printf("[Ctl] 'hide' from the iDrive app: a hard key took iDrive elsewhere.\n");
+            else if (!strncmp(why, "option", 6))
+                printf("[Ctl] 'hide' from the iDrive app: OPTION opened our Settings page.\n");
             else if (!strncmp(why, "settings", 8))
                 printf("[Ctl] 'hide' from the iDrive app: the driver opened iDrive Settings.\n");
             else if (!strncmp(why, "favourite", 9))
@@ -563,6 +607,8 @@ static void* ctlThread(void*) {
             else
                 printf("[Ctl] 'hide' from the iDrive app (no reason given: older app).\n");
             g_hideReq = 1;
+            g_mainWake = 1;
+            publishKeyOwner();
         }
         else printf("[Ctl] unknown request '%s' ignored.\n", buf);
     }
@@ -674,6 +720,103 @@ static const char* const kBootGuardName = "bootguard";
 // Sixth record field: BrowserAudio::lastBuildMs() (0 = none / not browser mode), so the iDrive app can tell the
 // Media/Radio screen iDrive opens for our own audio source build from an iDrive popup (v1.9.124).
 static volatile uint32_t g_srcBuildMs = 0;
+// Seventh record field: the iDrive app's key hook (rhmiapp/key_hook.hpp), which keeps Android Auto's hard keys from
+// reaching iDrive. NBT_KEY_BLOCK in nbt-aad.env: 0 / unset = off, 1 = install it and only log what it would do, 2 = block.
+// NBT_KEY_HOOK_BENCH=1 (IDEmu): also with no phone, as if one were connected and on screen.
+// NBT_KEY_BLOCK_ALLOW_UNTESTED_FIRMWARE_VERSIONS=1: also on an iDrive the hook was never tested on (key_hook.hpp). Whose key
+// is whose: keyOwner() below.
+static bool menuOpensIdrive();
+static uint32_t monoMs();
+static int keyHookField() {
+    static int s_mode = -1, s_value = 0;
+    if (s_mode < 0) {
+        const char* e = getenv("NBT_KEY_BLOCK");
+        s_mode = (e && *e) ? atoi(e) : 0;
+        if (s_mode < 0 || s_mode > 2) s_mode = 0;
+        const int bench = nbt::envFlag("NBT_KEY_HOOK_BENCH") == 1 ? 8 : 0;
+        const int untested = nbt::envFlag("NBT_KEY_BLOCK_ALLOW_UNTESTED_FIRMWARE_VERSIONS") == 1 ? 32 : 0;
+        if (s_mode) {
+            s_value = s_mode | bench | untested;
+            printf("[KeyHook] asking the iDrive app for its key hook (%s%s%s)\n",
+                   s_mode == 2 ? "keep Android Auto's keys from iDrive" : "log only",
+                   untested ? ", also on an untested firmware" : "", bench ? ", bench: also with no phone" : "");
+        }
+    }
+    return s_value;
+}
+// ---- whose key is it (car/key_owner.hpp) ----------------------------------------------------------------------------
+// One answer for both sides: the hook in iDrive reads the published record at a key press, onKnobEvent() asks keptKeys()
+// for its own copy of the same press. The record is rewritten on every main-loop pass and at once when an input changes.
+// Both go by the published record (keptKeys()), its age included: once it is too old the hook passes everything.
+static bool sessionActiveNow();
+static bool pdcActive(int v);
+static nbt::keyown::Owner keyOwner() {
+    static const bool bench = nbt::envFlag("NBT_KEY_HOOK_BENCH") == 1;
+    nbt::keyown::In in;
+    in.connected = bench || sessionActiveNow();
+    in.shown = bench || (g_inputToPhone && !g_hideReq);
+    // A view Android Auto was picked over no longer counts, but only while Android Auto is really there.
+    in.carView = (g_gear == g_viewReverse && !(g_reverseChosen && in.shown)) ||
+                 (g_viewPdc && pdcActive(g_pdc) && !(g_parkChosen && in.shown)) ||
+                 (g_camera > 0 && !(g_cameraChosen && in.shown));
+    in.carPlay = g_carPlayShown != 0;
+    in.knob = g_ccs.attached();
+    in.menuIdrive = menuOpensIdrive();
+    in.phoneMask = g_ccs.phoneKeyMask();
+    return nbt::keyown::decide(in);
+}
+// The app says which controllers its hook handles (an app from before CCS35up support: the older one only). With any other
+// one iDrive still gets everything, so the rules for that apply.
+static bool hookKeeps() {
+    if (!hookBlocks()) return false;
+    const int proto = g_ccs.hookProtocol();
+    if (g_hookKinds & proto) return true;
+    static bool s_told = false;
+    if (!s_told) printf("[KeyHook] the hook does not handle this controller (kind %d, the app handles %d): iDrive gets its keys "
+                        "too\n", proto, (int)g_hookKinds);
+    s_told = true;
+    return false;
+}
+static volatile uint32_t g_ownPubMask = 0, g_ownPubMs = 0;   // the record as last written (publishKeyOwner)
+static volatile bool g_ownPubbed = false;
+// False: the hook passes every key to iDrive now. Otherwise *mask is what it keeps from iDrive.
+static bool keptKeys(uint32_t* mask) {
+    if (!hookKeeps() || !g_ownPubbed || (int32_t)(monoMs() - g_ownPubMs) > (int32_t)nbt::keyown::kFreshMs) return false;
+    *mask = g_ownPubMask;
+    return true;
+}
+// Which of key_owner.hpp's inputs an event is about, -1 for the steering wheel and the voice button.
+static int ownerGroup(const char* what) {
+    if (!what) return -1;
+    if (!strcmp(what, "ROTARY")) return nbt::keyown::kTurn;
+    if (!strcmp(what, "PUSH")) return nbt::keyown::kPush;
+    if (!strncmp(what, "TILT_", 5)) return nbt::keyown::kTilt;
+    return nbt::car::CcsDecoder::slotByName(what);
+}
+static void publishKeyOwner(bool stopping) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static int fd = -1;
+    static uint32_t last = 0xFFFFFFFFu;
+    pthread_mutex_lock(&mu);
+    if (fd < 0) fd = open(nbt::keyown::kPath, O_WRONLY | O_CREAT, 0666);   // never truncated: the hook holds it open
+    if (fd >= 0) {
+        static bool s_stopped = false;                   // for good: the control thread still publishes during the shutdown
+        if (stopping || !g_running) s_stopped = true;
+        nbt::keyown::Owner o = { 0, 0 };
+        if (!s_stopped) o = keyOwner();
+        const nbt::keyown::Rec r = nbt::keyown::pack(o, monoMs());
+        const bool ok = pwrite(fd, &r, sizeof(r), 0) == (ssize_t)sizeof(r);
+        if (ok) { g_ownPubMask = o.mask; g_ownPubMs = r.ms; g_ownPubbed = true; }
+        if ((o.mask | o.flags << 16) != last && hookBlocks()) {
+            last = o.mask | o.flags << 16;
+            printf("[KeyHook] [%9.3f] Android Auto's keys:", upSec());
+            for (int s = 0; s < nbt::keyown::kGroups; ++s)
+                if (o.mask & (1u << s)) printf(" %s", nbt::keyown::groupName(s));
+            printf("%s%s\n", o.mask ? "" : " none", ok ? "" : " (record NOT written)");
+        }
+    }
+    pthread_mutex_unlock(&mu);
+}
 // The record alone (writeUiState adds the status/hint files). Returns whether the record went in.
 static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // One fixed record, written over the previous bytes before the file is shortened. QNX /dev/shmem
@@ -684,9 +827,10 @@ static bool writeUiRecord(const char* state, int overlay, bool favouritePeek) {
     // The overlay is 0 hidden, 1 on screen, 2 BACK held, 3 menu key, 4 car
     // control, 5 knob turn / push only).
     // fscanf("%23s %d %d") still matches.
-    char rec[64];
-    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u %u\n", state ? state : "idle", (int)getpid(), overlay,
-                     favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask, (unsigned)g_srcBuildMs);
+    char rec[80];
+    int n = snprintf(rec, sizeof(rec), "%-11.11s %10d %d %d %u %u %d\n", state ? state : "idle", (int)getpid(),
+                     overlay, favouritePeek ? 1 : 0, (unsigned)g_favouriteTouchMask, (unsigned)g_srcBuildMs,
+                     keyHookField());
     if (n < 0) return false;
     int fd = open(kUiStateFile, O_WRONLY | O_CREAT, 0666);
     static bool s_warned = false;
@@ -717,6 +861,7 @@ static nbt::UsbOffer g_usbOffer;
 // watcher switch the phone while a Wi-Fi session is still there (the phone did not answer the goodbye in time).
 static volatile bool g_offerByeDone = false;
 static pthread_mutex_t g_connectMutex = PTHREAD_MUTEX_INITIALIZER;   // serializes startSession() (TCP and USB)
+static bool sessionActiveNow() { return g_session.isActive(); }
 static bool wirelessSessionActive() { return g_owner.get() == nbt::kTransportTcp; }
 static nbt::VideoManager* g_video = NULL;       // for the session callbacks (valid between init and teardown)
 // The audio mode (NBT_AUDIO_MODE=bt|browser|a2i, audio/backend.hpp): BtAudio, BrowserAudio or A2iAudio, picked once
@@ -1763,10 +1908,11 @@ static double g_sessionStartS = 0;   // upSec() of the last onClientConnected
 static int g_shortSessions = 0;      // sessions in a row that ended within kShortSessionS of connecting
 static const double kShortSessionS = 15.0;
 // Android Auto reports a call (phone status channel): the knob then sets the call volume. Session thread writes.
-static volatile bool g_phoneInCall = false;
-static void onPhoneCall(bool inCall, void*) {
-    if (inCall != g_phoneInCall) printf("[Phone] %s\n", inCall ? "call active" : "no call");
-    g_phoneInCall = inCall;
+static volatile int g_phoneCall = nbt::kPhoneNoCall;   // nbt::PhoneCall
+static void onPhoneCall(nbt::PhoneCall call, void*) {
+    if (call != g_phoneCall)
+        printf("[Phone] %s\n", call == nbt::kPhoneInCall ? "call active" : call == nbt::kPhoneRinging ? "call ringing" : "no call");
+    g_phoneCall = call;
 }
 
 static void onSessionEnded(void* user_data) {
@@ -1794,7 +1940,7 @@ static void onSessionEnded(void* user_data) {
     if (g_audioBackend) g_audioBackend->onSessionEnded();
     g_kombiNav.onSessionEnded();   // the worker clears a cluster/HUD arrow
     resetMedia("session ended");   // the iDrive app must not show the last track of a session that is over
-    g_phoneInCall = false;
+    g_phoneCall = nbt::kPhoneNoCall;
 }
 
 // UsbAccessory: no new USB session (and no accessory switch) while a phone is already connected, and a USB bridge
@@ -1973,6 +2119,10 @@ static volatile uint32_t g_carInputMs = 0;
 static volatile uint32_t g_knobInputMs = 0;
 static bool knobOnlyInput(const char* what) { return what && (!strcmp(what, "ROTARY") || !strcmp(what, "PUSH")); }
 static void onCarInput(const char* what, void*) {
+    // Kept from iDrive: whatever iDrive shows next, this input did not open it.
+    const int group = ownerGroup(what);
+    uint32_t keptMask = 0;
+    if (group >= 0 && keptKeys(&keptMask) && (keptMask & (1u << group))) return;
     if (knobOnlyInput(what)) g_knobInputMs = monoMs() | 1u;
     else g_carInputMs = monoMs() | 1u;
     static uint32_t s_logged = 0;
@@ -1992,7 +2142,7 @@ static void onCarVolume(const nbt::car::CarVolume& v, void*) {
         return;
     }
     g_carInputMs = monoMs() | 1u;   // iDrive draws its own volume bar: that is the driver, not the car
-    volumeApply(pct, false, nbt::pillLabelFor(nbt::focusVolumeQuiet().routed(), g_phoneInCall));
+    volumeApply(pct, false, nbt::pillLabelFor(nbt::focusVolumeQuiet().routed(), g_phoneCall != nbt::kPhoneNoCall));
 }
 
 static uint32_t g_idrWaitMs = 0;   // decoder rebuilt on the way back: waiting for the phone's keyframe since
@@ -2357,6 +2507,39 @@ static void onCarParkingBrake(bool on, void* user) {
 
 static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
     nbt::AASession* s = static_cast<nbt::AASession*>(user);
+    // While the iDrive app's hook keeps Android Auto's inputs from iDrive, the owner decides, not the screen. iDrive never
+    // saw a kept one, so there is no iDrive screen to undo afterwards (no overlay 3 / 5). A release goes where its press
+    // went. MENU that opens iDrive is left to the code further down: it minimizes Android Auto.
+    enum { kOld = 0, kOurs, kCars };
+    int route = kOld;
+    const int group = ownerGroup(ev.what);
+    if (group >= 0 && !(group == nbt::keyown::kMenu && menuOpensIdrive())) {
+        static int s_route[nbt::keyown::kGroups];        // MOST client thread only
+        // A tilt that goes on to another direction without being let go stays where it began, as in the hook.
+        if (ev.kind == 2 || (ev.down && !ev.rolled)) {
+            uint32_t keptMask = 0;
+            s_route[group] = !keptKeys(&keptMask) ? kOld : (keptMask & (1u << group)) ? kOurs : kCars;
+            if (ev.kind == 1 && s_route[group] == kCars) printf("[Knob] %s: iDrive's key now\n", ev.what);
+        }
+        route = s_route[group];
+        if (route == kCars) return;
+        if (route == kOurs && group >= nbt::keyown::kOption && group < nbt::keyown::kSlots) {
+            // COM / MEDIA / NAV / MAP (and OPTION with a function): Android Auto's from any screen, and they bring it to the
+            // front.
+            if (ev.down) {
+                printf("[Knob] %s: Android Auto's key%s\n", ev.what,
+                       !g_inputToPhone ? ", bringing Android Auto to the front" : "");
+                if (!g_inputToPhone) { g_showReq = 1; g_mainWake = 1; }
+            }
+            static nbt::keyown::CallKey s_callKey;       // MOST client thread only
+            const uint32_t key = s_callKey.toSend(group, ev.keycode, ev.down != 0,
+                                                  g_phoneCall == nbt::kPhoneInCall);
+            if (ev.down && key != ev.keycode) printf("[Knob] %s: in a call, so the phone page key (%u)\n", ev.what, (unsigned)key);
+            s->postKeyEvent(key, ev.down != 0);
+            return;
+        }
+    }
+    const bool kept = route == kOurs;
     const bool back_hold = (ev.kind == 1 && ev.keycode == nbt::AAK_BACK && backHoldMs() > 0);
     if (back_hold && !ev.down) {
         int st = g_backState;
@@ -2369,7 +2552,7 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         printf("[Knob] BACK released after %u ms (%s)\n", (unsigned)(monoMs() - g_backDownMs),
                st == 2 ? "hold already fired" : g_inputToPhone ? "short press -> phone" : "short press, iDrive owns the screen");
         if (st == 1 && g_inputToPhone) {        // short press: deliver it now
-            g_keyToPhoneMs = monoMs() | 1u;       // iDrive popped back a state too: the iDrive app re-holds
+            if (!kept) g_keyToPhoneMs = monoMs() | 1u;   // iDrive popped back a state too: the iDrive app re-holds
             s->postKeyEvent(ev.keycode, true);
             s->postKeyEvent(ev.keycode, false);
         }
@@ -2435,7 +2618,8 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         s->postKeyEvent(ev.keycode, ev.down != 0);
         return;
     }
-    if (!g_inputToPhone) return;   // knob drives iDrive while it owns the screen
+    // Knob drives iDrive while it owns the screen. The phone still gets the release of a press that was its own.
+    if (!g_inputToPhone && !(kept && ev.kind == 1 && !ev.down)) return;
     // NBT_USB_OFFER: a knob push while the "switch to USB?" popup is up answers it; that push (down, repeats and up)
     // never reaches the phone.
     if (ev.kind == 1 && ev.keycode == nbt::AAK_DPAD_CENTER) {
@@ -2460,10 +2644,11 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
                 g_keyToPhoneMs = 0;
                 g_hideReq = 1;
                 g_mainWake = 1;
+                publishKeyOwner();                // the knob is iDrive's from here on
             }
             return;                               // never reaches the phone in this mode
         }
-        if (ev.down) {
+        if (ev.down && !kept) {
             g_keyToPhoneMs = monoMs() | 1u;        // | 1: never 0
             printf("[Knob] MENU: Android Auto's menu (iDrive app puts iDrive back on the blank state)\n");
         }
@@ -2486,14 +2671,14 @@ static void onKnobEvent(const nbt::car::CcsEvent& ev, void* user) {
         return;
     }
     if (ev.kind == 2) {
-        g_knobInputMs = monoMs() | 1u;            // a turn: overlay 5, iDrive does nothing with it on the blank state
+        if (!kept) g_knobInputMs = monoMs() | 1u; // a turn: overlay 5, iDrive does nothing with it on the blank state
         s->postRelativeEvent(ev.keycode, ev.delta);
     } else {
         // Every key that reaches the phone: iDrive got the same key and may have left the blank state (BACK pops its
         // history, which after a MENU / hard-key re-hold is the iDrive main menu, not our menu: car 2026-10-29 short
         // BACK minimized Android Auto). Overlay 3 makes the iDrive app put it back instead of minimizing. Not the
         // knob's push: on the blank state iDrive does nothing with it (overlay 5, g_knobInputMs).
-        if (ev.down) {
+        if (ev.down && !kept) {
             if (ev.keycode == nbt::AAK_DPAD_CENTER) g_knobInputMs = monoMs() | 1u;
             else g_keyToPhoneMs = monoMs() | 1u;
         }
@@ -3152,6 +3337,8 @@ int main(int argc, char* argv[]) {
     readPdcFile();
     readDayNightFile();
     const bool pdc_action = nbt::envFlag("NBT_PDC_ACTION") != 0;       // default on; NBT_PDC_ACTION=0 ignores park assist
+    g_viewReverse = gear_action ? gear_reverse : -2;
+    g_viewPdc = pdc_action;
     bool was_park = false;
     bool was_camera = false;
     bool camera_dismissed = false; // iDrive Android Auto entry chosen over a camera view: AA until that view closes
@@ -3173,6 +3360,7 @@ int main(int argc, char* argv[]) {
     bool was_active = false;
     bool was_reverse = false;
     bool was_dm_peek = false;
+    bool reverse_dismissed = false; // the driver left the reverse view for Android Auto: AA until the gear changes
     bool force_show = false;
     int reassert_ticks = -1;     // >= 0: ticks since the overlay came back up from the iDrive entry / park / reverse
     int active_ticks = 0;
@@ -3300,6 +3488,7 @@ int main(int argc, char* argv[]) {
         // 10 min up: not part of a bootloop
         if (log_sync_ticks == 2400 && unlink(nbt::dataFile(kBootGuardName).c_str()) == 0)
             printf("[Main] running for 10 min: autostart bootloop guard cleared\n");
+        if (act != was_active) g_carPlayShown = 0;
         if (act && !was_active) { g_userExit = 0; g_carExit = 0; }   // a new phone session comes up in Android Auto
         if (g_backState == 1 && (uint32_t)(monoMs() - g_backDownMs) >= backHoldMs()) {
             // Car-side minimize, like reverse: only the overlay goes down. Telling the phone (unrequested UNFOCUSED,
@@ -3330,13 +3519,22 @@ int main(int argc, char* argv[]) {
             g_showReq = 0;
             g_userExit = 0;
             g_carExit = 0;
+            g_carPlayShown = 0;
             if (act) g_session.postVideoFocus(true);     // phone resumes projecting (it may have paused while native)
             printf("[Focus] iDrive entry selected: back to Android Auto%s\n", act ? "" : " (no phone session yet)");
             force_show = true;                           // re-assert even if we think it is up (HMI may have reordered layers)
+            if (g_showFromView) {                        // whatever is still active, iDrive shows our page now
+                g_showFromView = 0;
+                if (gear_action && g_gear == gear_reverse) reverse_dismissed = true;
+                if (pdc_action && pdcActive(g_pdc)) park_dismissed = true;
+                printf("[Focus] the view was left with BACK: Android Auto stays until the next one\n");
+            }
             if (was_park) { park_dismissed = true; printf("[Park] Android Auto chosen during park assist: kept until it ends\n"); }
             if (was_camera) { camera_dismissed = true; printf("[Camera] Android Auto chosen over the camera view: kept until it closes\n"); }
         }
-        bool reverse = gear_action && g_gear == gear_reverse;
+        const bool reverse_raw = gear_action && g_gear == gear_reverse;
+        if (!reverse_raw) reverse_dismissed = false;
+        bool reverse = reverse_raw && !reverse_dismissed;
         if (reverse != was_reverse) {
             printf("[Gear] %s\n", reverse ? "REVERSE: overlay down for the camera" : "out of reverse: restoring");
             if (reverse_focus && act && !g_userExit) g_session.postVideoFocus(!reverse);
@@ -3409,6 +3607,7 @@ int main(int argc, char* argv[]) {
                    "settings (the Android Auto entry brings Android Auto back)\n");
             g_userExit = 1;
             g_carExit = 1;                               // the phone asking for the screen must not cover CarPlay
+            g_carPlayShown = 1;                          // nor do COM / MEDIA / NAV / MAP: they are iDrive's until then
             g_session.postVideoFocus(false);             // phone stops streaming; FOCUSED on return makes it restart
             video.retuneForCarPlay();
         }
@@ -3473,6 +3672,10 @@ int main(int argc, char* argv[]) {
             }
         }
         g_inputToPhone = (want && act) ? 1 : 0;
+        g_cameraChosen = camera_dismissed;
+        g_parkChosen = park_dismissed;
+        g_reverseChosen = reverse_dismissed;
+        publishKeyOwner();
         serviceUsbOffer(video, want && act);   // NBT_USB_OFFER: the "switch to USB?" popup
         nbt::setTouchOwned(g_inputToPhone != 0);      // UDP 30567 goes back to the HMI whenever iDrive has the screen
         const bool previewGeometryChanged = video.setFavouritePreview(want && favouritePeek);
@@ -3547,6 +3750,7 @@ int main(int argc, char* argv[]) {
     // the tester logs (2026-10-29) needed SIGTERM on every Force Stop, so the slow step has to show in the log.
     const double t0 = upSec();
     printf("[Main] [%9.3f] Shutdown requested, stopping subsystems...\n", t0);
+    publishKeyOwner(true);     // every key is iDrive's from here on
     nbt::alog::urgentFlush();   // USB copy + fsync now: SIGKILL (or the power) may come before the teardown ends
     if (g_favInProc) {
         nbt::favouriteOverlayStop();

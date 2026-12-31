@@ -25,8 +25,8 @@ static void navigation(uint16_t id, const uint8_t* body, size_t n, void* user) {
     pthread_mutex_unlock(&received.mutex);
 }
 
-static void phoneCall(bool inCall, void* user) {
-    assert(inCall);
+static void phoneCall(nbt::PhoneCall call, void* user) {
+    assert(call == nbt::kPhoneRinging);
     Received& received = *static_cast<Received*>(user);
     pthread_mutex_lock(&received.mutex);
     ++received.count;

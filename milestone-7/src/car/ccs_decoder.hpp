@@ -28,6 +28,9 @@
 //       message is dropped and the next one re-bases; the capture never reaches 0xFF.
 //       [3..4] BE16 detent position (higher = clockwise) [5] cluster 0x1E [6] overflow (non-zero: position re-based).
 //       Instance 2 (rear) has one more byte before the cluster.
+//   fkt 0xC30 RotaryEncoderConfig: iDrive sets the encoder's range (start 0x7FFF) when it opens its main menu; the Status
+//       that answers it means the position restarts at 0x7FFF without an overflow flag (car logs up to 2026-12-28: the
+//       next C10 was one detent off 0x7FFF after 76 of 79 of them; counted from the old position it was wrong 73 times).
 //   fkt 0xC20 PushButton, 7 bytes, one key event per message: [0] sender [1] receiver [2] message counter (0xFF ignore)
 //       [3] status 0 released / 1 pressed / 2 held / 3 no change  [4] tilt 1 up 2 right 4 down 8 left (0 = release)
 //       [5] cluster 0x00 hard keys / 0x1D tilt / 0x1E knob (sensor 1 = centre push)  [6] sensor: hard-key bit n = the
@@ -49,6 +52,7 @@ struct CcsEvent {
     int delta;
     const char* what;    // human readable source ("MEDIA", "ROTARY", "TILT_UP", ...)
     int cancel;          // a release made up by CcsDecoder::reset, not a key the driver let go: never a key press
+    int rolled;          // a tilt press that began without the lever centred since the last one: still the same gesture
 };
 
 enum { CCS_SLOTS = 7, CCS_MAX_RESET_EVENTS = 2 * CCS_SLOTS + 4 };    // both protocols: hard keys, tilt, push
@@ -56,7 +60,7 @@ enum { CCS_SLOTS = 7, CCS_MAX_RESET_EVENTS = 2 * CCS_SLOTS + 4 };    // both pro
 class CcsDecoder {
 public:
     CcsDecoder() : inst_(0x03), ccsInst_(0x01), invert_(false), lastPos_(-1), tiltKey_(0), pushDown_(false),
-                   ccsLastPos_(-1), ccsTilt_(0), ccsPush_(false) {
+                   ccsLastPos_(-1), ccsTilt_(0), ccsPush_(false), tilted_(false), ccsTilted_(false), spoken_(0) {
         memset(slot_, 0, sizeof(slot_));
         memset(ccsSlot_, 0, sizeof(ccsSlot_));
         static const char* const names[CCS_SLOTS] = { "MENU", "BACK", "OPTIONS", "COM", "MEDIA", "NAV", "MAP" };
@@ -64,6 +68,9 @@ public:
         for (int i = 0; i < CCS_SLOTS; ++i) { slotName_[i] = names[i]; slotKey_[i] = keys[i]; }
     }
 
+    // Which protocol the last input came in, as the iDrive app's key hook counts them (key_owner.hpp kKeeps...): 1 the
+    // older CCS (C10 / C20), 2 CCS35up (C46 / C47 / C4F), 0 none yet or a controller instance the hook does not read.
+    int hookProtocol() const { return spoken_ == 1 && ccsInst_ == 0x01 ? 1 : spoken_ == 2 && inst_ == 0x03 ? 2 : 0; }
     void setInstance(uint8_t inst) { inst_ = inst; }
     void setCcsInstance(uint8_t inst) { ccsInst_ = inst; }       // older CCS protocol (fkt C10/C20), default 0x01
     void setInvert(bool inv) { invert_ = inv; }
@@ -100,8 +107,9 @@ public:
              CcsEvent* out, int max) {
         int k = 0;
         if (fblock != 0xE5 || op != 0xC || !d) return 0;
-        if ((fkt == 0xC10 || fkt == 0xC20) && inst == ccsInst_) return feedCcs(inst, fkt, d, n, out, max);
+        if ((fkt == 0xC10 || fkt == 0xC20 || fkt == 0xC30) && inst == ccsInst_) return feedCcs(inst, fkt, d, n, out, max);
         if (inst != inst_) return 0;
+        if (fkt == 0xC46 || fkt == 0xC47 || fkt == 0xC4F) spoken_ = 2;
         if (fkt == 0xC46 && n >= 5) {
             int pos = (d[1] << 8) | d[2];
             if (lastPos_ >= 0 && pos != lastPos_) {
@@ -113,9 +121,10 @@ public:
             uint32_t tk = tiltKey(d[4]);
             if (tk != tiltKey_) {
                 if (tiltKey_) add(out, max, k, 1, tiltKey_, 0, 0, tiltName(tiltKey_));
-                if (tk) add(out, max, k, 1, tk, 1, 0, tiltName(tk));
+                if (tk) { add(out, max, k, 1, tk, 1, 0, tiltName(tk)); if (k && tilted_) out[k - 1].rolled = 1; }
                 tiltKey_ = tk;
             }
+            tilted_ = d[4] != 0;                         // also in between two directions, where there is no key
             bool push = d[3] != 0;
             if (push != pushDown_) {
                 add(out, max, k, 1, AAK_DPAD_CENTER, push ? 1 : 0, 0, "PUSH");
@@ -143,6 +152,7 @@ public:
         ccsLastPos_ = -1;
         if (tiltKey_) add(out, max, k, 1, tiltKey_, 0, 0, tiltName(tiltKey_));
         tiltKey_ = 0;
+        tilted_ = ccsTilted_ = false;
         if (pushDown_) add(out, max, k, 1, AAK_DPAD_CENTER, 0, 0, "PUSH");
         pushDown_ = false;
         if (ccsTilt_) add(out, max, k, 1, ccsTilt_, 0, 0, tiltName(ccsTilt_));
@@ -171,7 +181,10 @@ public:
 private:
     int feedCcs(uint8_t inst, uint16_t fkt, const uint8_t* d, size_t n, CcsEvent* out, int max) {
         int k = 0;
-        if (fkt == 0xC10) {
+        if (fkt != 0xC30) spoken_ = 1;
+        if (fkt == 0xC30) {
+            if (inst == 1) ccsLastPos_ = 0x7FFF;
+        } else if (fkt == 0xC10) {
             size_t need = (inst == 1) ? 7 : 8;
             if (n < need) return 0;
             int pos = (d[3] << 8) | d[4];
@@ -195,9 +208,10 @@ private:
                 uint32_t tk = (down && dir) ? ccsTiltKey(dir) : 0;
                 if (tk != ccsTilt_) {
                     if (ccsTilt_) add(out, max, k, 1, ccsTilt_, 0, 0, tiltName(ccsTilt_));
-                    if (tk) add(out, max, k, 1, tk, 1, 0, tiltName(tk));
+                    if (tk) { add(out, max, k, 1, tk, 1, 0, tiltName(tk)); if (k && ccsTilted_) out[k - 1].rolled = 1; }
                     ccsTilt_ = tk;
                 }
+                ccsTilted_ = down;
             } else if (clus == 0x00) {
                 for (int b = 0; b < CCS_SLOTS; ++b) {
                     if (sens != (1u << b) || down == ccsSlot_[b]) continue;
@@ -212,6 +226,7 @@ private:
     static void add(CcsEvent* out, int max, int& k, int kind, uint32_t key, int down, int delta, const char* what) {
         if (!out || k >= max) return;
         out[k].kind = kind; out[k].keycode = key; out[k].down = down; out[k].delta = delta; out[k].what = what; out[k].cancel = 0;
+        out[k].rolled = 0;
         ++k;
     }
 
@@ -228,6 +243,8 @@ private:
     int ccsLastPos_;
     uint32_t ccsTilt_;
     bool ccsPush_;
+    bool tilted_, ccsTilted_;    // the lever is off centre, any direction (CCS35up / older CCS)
+    volatile int spoken_;        // hookProtocol(); read by nbt-aad's main loop
 };
 
 } // namespace car
