@@ -9,6 +9,8 @@
 
 namespace nbt {
 
+namespace most { class Client; }
+
 // Wireless Android Auto service UUID the phone searches for in SDP.
 static const char* const AA_SPP_NAME = "AndroidAuto";
 static const char* const AA_BT_UUID = "4DE17A00-52CB-11E6-BDF4-0800200C9A66";
@@ -42,6 +44,17 @@ public:
     // the Wi-Fi start. Uses the same deregister-then-register path as reregister(), on the caller
     // (the wireless thread), and is skipped while a registration is already in flight.
     void requestSppBounce();
+    // Opt-in NBT_BT_DROP_A2DP=1 (Issues #277 + #480): in Native Audio (browser) mode only, disconnect A2DP_SOURCE
+    // via Connectivity's MOST FBlock 0x54 BTDDisconnectAs (0x0C12) shortly after an AA session settles (leaving
+    // HFPGW untouched and setting UserInitiatedDisconnect=1 so Connectivity does not auto-reconnect), then
+    // reconnect via BTDConnectAs (0x0C11) when the session or daemon ends.
+    void configureA2dpDrop(bool optIn, bool nativeAudio, uint32_t settleDelaySec = 3u);
+    // Must be called before most.start() when NBT_BT_DROP_A2DP=1 is active in Native Audio mode.
+    bool attachMostA2dp(most::Client& most);
+    void onAaSessionStarted();
+    void tickA2dpDrop();
+    void onAaSessionEnded();
+    void onShutdown();
     void stop();
 
 private:

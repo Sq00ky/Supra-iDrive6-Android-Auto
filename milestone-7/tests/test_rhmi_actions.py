@@ -215,4 +215,12 @@ assert handlers[bt.get('action')] == 'onBtAutoSourceToggle'
 assert main.find("models/textIdModel[@id='183']").get('textId') == '59'
 assert bt.get('textModel') == '183' and bt.get('model') == '182'
 assert 'kNoBtAutoSourceFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0]
+drop = audio.find("checkbox[@action='504']")
+assert drop is not None and drop.get('text') == 'Disconnect Bluetooth audio (Native Audio)'
+assert handlers[drop.get('action')] == 'onBtDropA2dpToggle'
+assert main.find("models/textIdModel[@id='506']").get('textId') == '60'
+assert english['60'] == drop.get('text')
+assert drop.get('textModel') == '506' and drop.get('model') == '505'
+assert main.find("models/raBoolModel[@id='505']") is not None
+assert 'kBtDropA2dpFlag' in source.split('kSettingsFlags[] = {', 1)[1].split('};', 1)[0]
 print('test_rhmi_actions: all passed')

@@ -1792,6 +1792,7 @@ static void onSessionEnded(void* user_data) {
     if (g_video) g_video->endSession();
     // Browser: mixer stopped, source released. Bluetooth: queued audioconn requests dropped, NBT_BT_RELEASE.
     if (g_audioBackend) g_audioBackend->onSessionEnded();
+    if (g_btMgr) g_btMgr->onAaSessionEnded();   // NBT_BT_DROP_A2DP=1: reconnect A2DP_SOURCE so wireless AA can reconnect (#480)
     g_kombiNav.onSessionEnded();   // the worker clears a cluster/HUD arrow
     resetMedia("session ended");   // the iDrive app must not show the last track of a session that is over
     g_phoneInCall = false;
@@ -1865,6 +1866,7 @@ static void startSession(int client_fd, nbt::TcpServer* server, nbt::Transport t
         return;
     }
     if (g_audioBackend) g_audioBackend->onSessionStarted();   // Bluetooth mode: request the car's BT source
+    if (g_btMgr) g_btMgr->onAaSessionStarted();               // NBT_BT_DROP_A2DP=1: arm delayed A2DP disconnect in Native Audio
     pthread_mutex_unlock(&g_connectMutex);
 }
 
@@ -3015,6 +3017,16 @@ int main(int argc, char* argv[]) {
     if (nbt::wirelessEnabledForTransport() && bluetooth.init()) {
         if (bluetooth.registerAndroidAutoSdp()) g_btMgr = &bluetooth;
     }
+    const bool dropA2dp = nbt::btDropA2dpEnabled();
+    const char* dropDelayEnv = getenv("NBT_BT_DROP_A2DP_DELAY_S");
+    int dropDelayVal = (dropDelayEnv && *dropDelayEnv) ? atoi(dropDelayEnv) : 3;
+    if (dropDelayVal < 0) dropDelayVal = 0;
+    if (dropDelayVal > 30) dropDelayVal = 30;
+    if (g_btMgr) {
+        g_btMgr->configureA2dpDrop(dropA2dp, audio_mode == nbt::AUDIO_MODE_BROWSER, (uint32_t)dropDelayVal);
+    } else if (dropA2dp) {
+        printf("[Main] bt-drop-a2dp / NBT_BT_DROP_A2DP ignored: Bluetooth GAP client is not active (USB-only or wireless off)\n");
+    }
 
     if (nbt::envFlag("NBT_TOUCH_FWD") != 0 && !getenv("NBT_TOUCH_PROBE")) {   // default: forward touches to the phone
         const char* tp = getenv("NBT_TOUCH_PORT");
@@ -3115,6 +3127,8 @@ int main(int argc, char* argv[]) {
         printf("[Main] NBT_CCS_DEBUG / NBT_CCS_ALL are replaced by NBT_MOST_LOG=1: turning that on.\n");
     if ((nbt::envFlag("NBT_MOST_LOG") == 1 || ccsLogCompat) && !g_mostTrace.attach(g_most))
         printf("[Main] NBT_MOST_LOG: could not attach to the MOST client.\n");
+    if (g_btMgr && dropA2dp && audio_mode == nbt::AUDIO_MODE_BROWSER)
+        g_btMgr->attachMostA2dp(g_most);
     g_most.setRawLog(getenv("NBT_KNOB_RAW") != NULL);
     if (!g_most.start("NBTAAD_MOST"))
         printf("[Main] MOST unavailable: continuing Android Auto without MOST features.\n");
@@ -3525,6 +3539,7 @@ int main(int argc, char* argv[]) {
                 }
             }
             ++active_ticks;
+            if (g_btMgr) g_btMgr->tickA2dpDrop();
             if (active_ticks == 20 && want) {   // ~5 s in: again, in case the HMI reacted to the new source
                 printf("[Main] Re-asserting overlay (5 s into the session).\n");
                 video.setVisible(true);
@@ -3552,6 +3567,7 @@ int main(int argc, char* argv[]) {
         nbt::favouriteOverlayStop();
         if (g_favOverlayRunning) pthread_join(g_favOverlayThread, NULL);
     }
+    if (g_btMgr) g_btMgr->onShutdown();   // NBT_BT_DROP_A2DP=1: restore A2DP_SOURCE before teardown if dropped
     g_btMgr = NULL;            // no Bluetooth service re-registration from the wireless thread while shutting down
     g_audioBackend->cancelPending();   // no queued audioconn starts while we tear down
     video.setVisible(false);   // give iDrive back first: any of the stop() calls below may block

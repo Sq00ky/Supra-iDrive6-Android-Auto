@@ -219,7 +219,13 @@ bool Client::sendGuarded(const Msg& m, SendGuard guard, void* user) {
     // The local packetizer flush is the only non-command allowed for a bitmap batch.
     const bool bitmapFlush = m.fblock == 0x82 && (m.inst == 0 || m.inst == 2) && m.fkt == 0xc05 &&
         m.opType == kOpStatus && m.txType == 4 && m.varTag == 1 && m.varVal == 0x100 && m.data.empty();
-    bool shape = (m.opType <= kOpStartAck || bitmapFlush) && m.dst >= 0x0100 && m.dst <= 0x0FFF;
+    // Opt-in NBT_BT_DROP_A2DP=1 (Native Audio only): Connectivity's Bluetooth FBlock 0x54/00 lives on a head-unit
+    // internal MOST address (0x2000..0x2FFF, discovered via registry key 0x5400). Allow only BTDConnectAs (0x0C11)
+    // and BTDDisconnectAs (0x0C12) StartResultAck with the exact 9-byte payload, still gated by allowSend(0x54, 0x00).
+    const bool btA2dpCmd = m.fblock == 0x54 && m.inst == 0x00 &&
+        (m.fkt == 0x0c11 || m.fkt == 0x0c12) && m.opType == kOpStartResultAck &&
+        m.data.size() == 9 && m.dst >= 0x2000 && m.dst <= 0x2FFF;
+    bool shape = ((m.opType <= kOpStartAck || bitmapFlush) && m.dst >= 0x0100 && m.dst <= 0x0FFF) || btA2dpCmd;
     pthread_mutex_lock(&lock_);
     bool up = started_ && state_ == kUp && clientId_ != kClientRefused && deviceId_ != 0;
     uint32_t client = clientId_;
