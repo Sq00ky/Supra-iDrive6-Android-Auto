@@ -592,6 +592,14 @@ const char* const kSpeechBtFlag     = "speech-bt";
 const unsigned    kActBtAutoSource = 181;
 const unsigned    kBtAutoSourceModel = 182;
 const char* const kNoBtAutoSourceFlag = "no-bt-auto-source";
+// "Disconnect Bluetooth audio (Native Audio)", off by default: <checkbox action="504" id="507" model="505" textModel="506">.
+// Ticked = the flag file exists = in Native Audio (browser) mode, nbt-aad disconnects Bluetooth A2DP via MOST FBlock
+// 0x54 BTDDisconnectAs after an AA session settles (leaving HFP calls untouched) and reconnects via BTDConnectAs when
+// the session or daemon ends (Issues #277 + #480). NBT_BT_DROP_A2DP=1 / 0 in nbt-aad.env wins either way. Read once at
+// daemon start, so leaving Settings restarts nbt-aad (kSettingsFlags).
+const unsigned    kActBtDropA2dp   = 504;
+const unsigned    kBtDropA2dpModel = 505;
+const char* const kBtDropA2dpFlag  = "bt-drop-a2dp";
 const char* const kNoLogFlag        = "no-log";
 const unsigned    kPfRowButton[3]  = { 135, 140, 141 };
 const unsigned    kPfRowLabel[3]   = { 29, 30, 31 };      // Install / Check / Uninstall PF Rules
@@ -3370,6 +3378,19 @@ bool onBtAutoSourceToggle(void*, const bmw::Parcel&) {
     return true;
 }
 
+bool btDropA2dpOn() { return nbt::flagSet(kBtDropA2dpFlag); }
+bool g_btDropA2dpShown = false;
+void showBtDropA2dp(bmw::PluginApp* app) {
+    app->updateModel(kBtDropA2dpModel, btDropA2dpOn());
+    g_btDropA2dpShown = true;
+}
+bool onBtDropA2dpToggle(void* /*app*/, const bmw::Parcel& /*args*/) {
+    toggleFlagFile(kBtDropA2dpFlag,
+                   "Disconnect Bluetooth audio (Native Audio: MOST BTDDisconnectAs/BTDConnectAs; NBT_BT_DROP_A2DP in nbt-aad.env wins)");
+    if (g_runApp) showBtDropA2dp(g_runApp);
+    return true;
+}
+
 bool speechBtOn() { return nbt::flagSet(kSpeechBtFlag); }
 bool g_speechBtShown = false;
 void showSpeechBt(bmw::PluginApp* app) {
@@ -3913,6 +3934,7 @@ void statusRunBody(bmw::PluginApp* app) {
     if (!g_navPromptOwnShown) showNavPromptOwn(app);
     if (!g_browserEntShown) showBrowserEnt(app);
     if (!g_ent48kShown) showEnt48k(app);
+    if (!g_btDropA2dpShown) showBtDropA2dp(app);
     if (!g_radioTileShown) showRadioTile(app);
     if (!g_noLogShown) showNoLog(app);
     if (!g_autostartShown) showAutostart(app);
@@ -4106,7 +4128,7 @@ bool onRestartRow(void*, const bmw::Parcel&) {
 // restarts nbt-aad exactly once, on the way out to the menu.
 const char* const kSettingsFlags[] = {
     kAutostartFlag, nbt::usblog::kFlagName, kMenuIdriveFlag, kDriveModeFlag, kKombiNavFlag, kNoLogFlag,
-    kSpeechBtFlag, kNoBtAutoSourceFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
+    kSpeechBtFlag, kNoBtAutoSourceFlag, kBtDropA2dpFlag, kWarnFlag, kUsbAaFlag, kPhoneGpsFlag, kWfdOnlyFlag, kNativeAudioFlag, kLciMediaFlag, kCpCompatFlag,
     nbt::kHudAsciiFlagName,   // the 6WA HUD reads it at start: leaving Settings restarts nbt-aad so the change applies
     kKombiMediaFlag, kGestureMuteFlag, kNavPromptMixFlag, kBrowserEntFlag, kEnt48kFlag, kRadioTileFlag,
     kKombiClockFlag, kKombiCardFlag, kKombiCardSquareFlag,   // Cluster panel / Media card style: restart too
@@ -4314,6 +4336,7 @@ void refreshSettingsPage(unsigned state, bmw::PluginApp* app) {
         showBrowserEnt(app);
         showEnt48k(app);
         showBtAutoSource(app);
+        showBtDropA2dp(app);
         showRadioTile(app);
         break;
     case kVolumeStyleState:
@@ -4497,6 +4520,7 @@ bool appOnInit(bmw::PluginApp* self) {
     addAction(self, 1514, &onMapProfilePick<MapRollsHud>);
     addAction(self, kActSpeechBt, &onSpeechBtToggle);
     addAction(self, kActBtAutoSource, &onBtAutoSourceToggle);
+    addAction(self, kActBtDropA2dp, &onBtDropA2dpToggle);
     addAction(self, kActPfInstall, &onPfInstallRow);
     addAction(self, kActPfCheck, &onPfCheckRow);
     addAction(self, kActIreboot, &onIrebootRow);

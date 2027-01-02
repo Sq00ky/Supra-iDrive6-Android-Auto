@@ -416,6 +416,26 @@ TEXTS[59] = BT_AUTO_SOURCE_TEXTS["en-UK"]
 for lang in LANGS:
     LANG_TEXTS.setdefault(lang, {})[59] = BT_AUTO_SOURCE_TEXTS[lang]
 
+BT_DROP_A2DP_TEXTS = {
+    "de": "Bluetooth-Audio trennen (Natives Audio)",
+    "en-UK": "Disconnect Bluetooth audio (Native Audio)",
+    "en-US": "Disconnect Bluetooth audio (Native Audio)",
+    "es-ES": "Desconectar audio Bluetooth (Audio nativo)",
+    "es-US": "Desconectar audio Bluetooth (Audio nativo)",
+    "fr-FR": "Déconnecter l'audio Bluetooth (Audio natif)",
+    "fr-CA": "Déconnecter l'audio Bluetooth (Audio natif)",
+    "it": "Disconnetti audio Bluetooth (Audio nativo)",
+    "pt": "Desligar áudio Bluetooth (Áudio nativo)",
+    "ru": "Отключать Bluetooth-аудио (штатный звук)",
+    "hu": "Bluetooth-hang bontása (Natív hang)",
+    "pl": "Rozłącz dźwięk Bluetooth (Natywne audio)",
+    "tr": "Bluetooth sesini kes (Yerel Ses)",
+}
+
+TEXTS[60] = BT_DROP_A2DP_TEXTS["en-UK"]
+for lang in LANGS:
+    LANG_TEXTS.setdefault(lang, {})[60] = BT_DROP_A2DP_TEXTS[lang]
+
 MEDIA_CARD = {"de": "Medienkarte statt Karte (Kartenprofil im Kombi noetig)",
               "es-ES": "Tarjeta multimedia sin ruta (requiere perfil de mapa)",
               "fr-FR": "Carte media sans itineraire (profil de carte requis)",

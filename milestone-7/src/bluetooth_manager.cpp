@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "bluetooth_manager.hpp"
+#include "bt_a2dp_policy.hpp"
+#include "bt_most_a2dp.hpp"
+#include "most/client.hpp"
 #include "log_privacy.hpp"
 #include "dsi_client.hpp"
 #include "gap_parse.hpp"
@@ -44,9 +47,16 @@ volatile SppState g_spp = SPP_IDLE;
 volatile bool g_periodic = false;      // current deregister/register pair was started by reregister()
 volatile bool g_bounce = false;
 volatile uint32_t g_lastDeregErr = 0xFFFFFFFFu;   // GapErrorCode of the deregister in the current round (none = ~0)        // ... and by requestSppBounce() (handshake failed), not the periodic loop
-volatile bool g_txBusy = false;        // reregister() is inside sendRequest on the wireless thread
+volatile bool g_txBusy = false;        // an off-callback sendRequest is in flight
 uint32_t g_stateSec = 0;               // when g_spp last changed (monotonic s)
 pthread_mutex_t g_stateMx = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_txMx = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_a2dpMx = PTHREAD_MUTEX_INITIALIZER;
+BtA2dpPolicy g_a2dp;
+most::Client* g_mostBt = NULL;
+uint16_t g_mostBtDst = 0;
+uint16_t g_mostBtHandle = 0x0100;
+uint32_t g_mostBtTag = 0;
 
 uint32_t monoSec() {
     struct timespec ts;
@@ -169,8 +179,10 @@ void updateDevices(DsiClient* c, const std::vector<GapDevice>& d, const char* fr
     std::string addr = best < d.size() ? d[best].address : std::string();
     uint32_t conn = best < d.size() ? d[best].connection : 0;
     if (addr == g_phoneAddr && conn == g_phoneConn) return;
+    pthread_mutex_lock(&g_a2dpMx);
     g_phoneAddr = addr;
     g_phoneConn = conn;
+    pthread_mutex_unlock(&g_a2dpMx);
     if (addr.empty())
         printf("[BluetoothManager] [%9.3f] %s: no phone connected over Bluetooth (%u paired)\n", upSecBt(), from,
                (unsigned)d.size());
@@ -182,6 +194,100 @@ void updateDevices(DsiClient* c, const std::vector<GapDevice>& d, const char* fr
         DsiClient::putString(p, addr.c_str());
         waitTxIdle();
         c->sendRequest(kReqServiceListGet, p);
+    }
+}
+
+bool sendMostA2dpCmd(uint16_t fkt, const std::string& addr, const char* opName) {
+    uint8_t mac[6];
+    if (!btParseMacBytes(addr, mac)) {
+        printf("[BluetoothManager] [%9.3f] MOST %s: invalid BT MAC '%s'\n", upSecBt(), opName, logMac(addr).c_str());
+        fflush(stdout);
+        return false;
+    }
+    most::Client* mc = NULL;
+    uint16_t dst = 0, handle = 0;
+    uint32_t tag = 0;
+    pthread_mutex_lock(&g_a2dpMx);
+    mc = g_mostBt;
+    dst = g_mostBtDst;
+    handle = g_mostBtHandle++;
+    if (g_mostBtHandle == 0) g_mostBtHandle = 0x0100;
+    tag = ++g_mostBtTag;
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (!mc || dst == 0) {
+        printf("[BluetoothManager] [%9.3f] MOST %s skipped: FBlock 0x54/00 not in registry yet\n", upSecBt(), opName);
+        fflush(stdout);
+        return false;
+    }
+    most::Msg msg = buildBtMostA2dpCmd(dst, fkt, handle, tag, mac);
+    bool ok = mc->send(msg);
+    printf("[BluetoothManager] [%9.3f] MOST %s(dst=0x%04X, addr=%s, svc=0x%02X A2DP, handle=0x%04X) -> %s\n",
+           upSecBt(), opName, (unsigned)dst, logMac(addr).c_str(), (unsigned)kBtMostSvcA2dp, (unsigned)handle,
+           ok ? "sent" : "FAILED");
+    fflush(stdout);
+    return ok;
+}
+
+void onMostBtRegistry(const std::vector<most::RegistryEntry>& reg, void*) {
+    const most::RegistryEntry* e = most::findRegistryEntry(reg, kBtMostRegKey);
+    uint16_t dst = e ? e->address : 0;
+    bool changed = false;
+    pthread_mutex_lock(&g_a2dpMx);
+    if (dst != g_mostBtDst) {
+        g_mostBtDst = dst;
+        changed = true;
+    }
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (changed) {
+        if (dst) printf("[BluetoothManager] MOST FBlock 0x54/00 (Bluetooth) discovered at 0x%04X\n", (unsigned)dst);
+        else printf("[BluetoothManager] MOST FBlock 0x54/00 (Bluetooth) left registry\n");
+        fflush(stdout);
+    }
+}
+
+void onMostBtReply(const most::View& m, void*) {
+    if (m.fblock != kBtMostFBlock || m.inst != kBtMostInst) return;
+    if (m.op != most::kOpResultAck && m.op != most::kOpErrorAck) return;
+    most::Client* mc = NULL;
+    pthread_mutex_lock(&g_a2dpMx);
+    mc = g_mostBt;
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (!mc || m.dst != mc->selfAddress()) return; // ignore replies to iDrive HMI (e.g. 0x201A)
+
+    uint16_t handle = 0;
+    uint8_t err = 0xff;
+    bool parsed = (m.op == most::kOpResultAck)
+        ? parseBtMostA2dpResultAck(m.data, m.len, &handle, &err)
+        : parseBtMostA2dpErrorAck(m.data, m.len, &handle, &err);
+    if (m.op == most::kOpErrorAck && err == 0) err = 0xff;
+
+    if (m.fkt == kBtMostFktDisconnectAs) {
+        printf("[BluetoothManager] [%9.3f] MOST BTDDisconnectAs %s: handle=0x%04X err=0x%02X (%s)%s\n",
+               upSecBt(), m.op == most::kOpResultAck ? "ResultAck" : "ErrorAck", (unsigned)handle, (unsigned)err,
+               (m.op == most::kOpResultAck && err == 0) ? "OK" : "FAILED", parsed ? "" : " [short]");
+        std::string reconnAddr;
+        BtA2dpPolicy::Action act = BtA2dpPolicy::ACTION_NONE;
+        pthread_mutex_lock(&g_a2dpMx);
+        act = g_a2dp.onDisconnectResponse(err, &reconnAddr);
+        pthread_mutex_unlock(&g_a2dpMx);
+        if (act == BtA2dpPolicy::ACTION_RECONNECT) {
+            if (!sendMostA2dpCmd(kBtMostFktConnectAs, reconnAddr, "BTDConnectAs (session already ended)")) {
+                pthread_mutex_lock(&g_a2dpMx);
+                g_a2dp.onConnectResponse(1u);
+                pthread_mutex_unlock(&g_a2dpMx);
+            }
+        }
+        fflush(stdout);
+    } else if (m.fkt == kBtMostFktConnectAs) {
+        printf("[BluetoothManager] [%9.3f] MOST BTDConnectAs %s: handle=0x%04X err=0x%02X (%s)%s\n",
+               upSecBt(), m.op == most::kOpResultAck ? "ResultAck" : "ErrorAck", (unsigned)handle, (unsigned)err,
+               (m.op == most::kOpResultAck && err == 0) ? "OK" : "FAILED", parsed ? "" : " [short]");
+        pthread_mutex_lock(&g_a2dpMx);
+        g_a2dp.onConnectResponse(err);
+        pthread_mutex_unlock(&g_a2dpMx);
+        g_reqErrRun = 0;
+        g_reqErrListAsked = false;
+        fflush(stdout);
     }
 }
 
@@ -230,7 +336,13 @@ void onGapData(DsiClient* c, uint32_t type, uint32_t id, uint32_t, const uint8_t
         if (id != kInfServiceRequestError && g_dirMode != 0) g_dir.onPhoneRequest(svc, nowSec);
         pthread_mutex_unlock(&g_dirMx);
         if (id == kInfServiceRequestComplete) g_reqErrRun = 0;
-        if (id == kInfServiceRequestError && ++g_reqErrRun % 60 == 5) {
+        bool a2dpSuppressed = false;
+        if (id == kInfServiceRequestError) {
+            pthread_mutex_lock(&g_a2dpMx);
+            a2dpSuppressed = g_a2dp.a2dpDroppedByUs();
+            pthread_mutex_unlock(&g_a2dpMx);
+        }
+        if (id == kInfServiceRequestError && !a2dpSuppressed && ++g_reqErrRun % 60 == 5) {
             // The car's Bluetooth manager (Connectivity) refused the phone's link. One or two right after the phone
             // connects are normal: it asks before its Bluetooth audio is up, and the next request completes (seen on
             // three cars). A run of them is not about Bluetooth audio: a Z Fold8 on a Toyota (bugreport 2026-11-14) had
@@ -448,19 +560,104 @@ bool BluetoothManager::reregister(const char* why, bool bounce) {
     g_periodic = true;
     g_bounce = bounce;
     g_lastDeregErr = 0xFFFFFFFFu;
-    g_txBusy = true;
     pthread_mutex_unlock(&g_stateMx);
 
     printf("[BluetoothManager] [%9.3f] %s: re-registering the Android Auto Bluetooth service (what Restart does)\n",
            upSecBt(), why);
+    pthread_mutex_lock(&g_txMx);
+    g_txBusy = true;
     sendDeregister(&g_gap, "removing the registration, then registering again");
     g_txBusy = false;
+    pthread_mutex_unlock(&g_txMx);
     fflush(stdout);
     return true;
 }
 
 void BluetoothManager::requestSppBounce() {
     reregister("handshake failed before the phone accepted the Wi-Fi start", true);
+}
+
+void BluetoothManager::configureA2dpDrop(bool optIn, bool nativeAudio, uint32_t settleDelaySec) {
+    pthread_mutex_lock(&g_a2dpMx);
+    g_a2dp.configure(optIn, nativeAudio, settleDelaySec);
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (!optIn) return;
+    if (!nativeAudio) {
+        printf("[BluetoothManager] bt-drop-a2dp / NBT_BT_DROP_A2DP ignored: only permitted in Native Audio (browser) mode\n");
+    } else {
+        printf("[BluetoothManager] bt-drop-a2dp / NBT_BT_DROP_A2DP active (Native Audio): will disconnect A2DP via MOST FBlock 0x54 "
+               "BTDDisconnectAs %u s after AA starts (HFPGW untouched) and reconnect via BTDConnectAs when AA ends\n",
+               (unsigned)settleDelaySec);
+    }
+    fflush(stdout);
+}
+
+bool BluetoothManager::attachMostA2dp(most::Client& most) {
+    bool ok = most.allowSend(kBtMostFBlock, kBtMostInst) &&
+              most.addRegistryListener(&onMostBtRegistry, NULL) &&
+              most.addRoute(kBtMostFBlock, kBtMostInst, kBtMostFktDisconnectAs, -1, &onMostBtReply, NULL) &&
+              most.addRoute(kBtMostFBlock, kBtMostInst, kBtMostFktConnectAs, -1, &onMostBtReply, NULL);
+    if (ok) {
+        pthread_mutex_lock(&g_a2dpMx);
+        g_mostBt = &most;
+        pthread_mutex_unlock(&g_a2dpMx);
+        printf("[BluetoothManager] NBT_BT_DROP_A2DP attached to MOST FBlock 0x54/00 (BTDDisconnectAs/BTDConnectAs)\n");
+    } else {
+        pthread_mutex_lock(&g_a2dpMx);
+        g_a2dp.onRejected();
+        pthread_mutex_unlock(&g_a2dpMx);
+        printf("[BluetoothManager] NBT_BT_DROP_A2DP failed to attach to MOST: disabled for this run\n");
+    }
+    fflush(stdout);
+    return ok;
+}
+
+void BluetoothManager::onAaSessionStarted() {
+    pthread_mutex_lock(&g_a2dpMx);
+    g_a2dp.onSessionStarted(monoSec());
+    pthread_mutex_unlock(&g_a2dpMx);
+}
+
+void BluetoothManager::tickA2dpDrop() {
+    std::string addr;
+    BtA2dpPolicy::Action act = BtA2dpPolicy::ACTION_NONE;
+    pthread_mutex_lock(&g_a2dpMx);
+    if (g_mostBt && g_mostBtDst != 0)
+        act = g_a2dp.tick(monoSec(), g_phoneAddr, g_phoneConn, g_a2dpState, &addr);
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (act == BtA2dpPolicy::ACTION_DISCONNECT) {
+        if (!sendMostA2dpCmd(kBtMostFktDisconnectAs, addr, "BTDDisconnectAs (AA active)")) {
+            pthread_mutex_lock(&g_a2dpMx);
+            g_a2dp.onDisconnectResponse(1u, NULL);
+            pthread_mutex_unlock(&g_a2dpMx);
+        }
+    }
+}
+
+void BluetoothManager::onAaSessionEnded() {
+    std::string addr;
+    BtA2dpPolicy::Action act = BtA2dpPolicy::ACTION_NONE;
+    pthread_mutex_lock(&g_a2dpMx);
+    act = g_a2dp.onSessionEnded(&addr);
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (act == BtA2dpPolicy::ACTION_RECONNECT) {
+        if (!sendMostA2dpCmd(kBtMostFktConnectAs, addr, "BTDConnectAs (AA ended)")) {
+            pthread_mutex_lock(&g_a2dpMx);
+            g_a2dp.onConnectResponse(1u);
+            pthread_mutex_unlock(&g_a2dpMx);
+        }
+    }
+}
+
+void BluetoothManager::onShutdown() {
+    std::string addr;
+    BtA2dpPolicy::Action act = BtA2dpPolicy::ACTION_NONE;
+    pthread_mutex_lock(&g_a2dpMx);
+    act = g_a2dp.onShutdown(&addr);
+    pthread_mutex_unlock(&g_a2dpMx);
+    if (act == BtA2dpPolicy::ACTION_RECONNECT) {
+        sendMostA2dpCmd(kBtMostFktConnectAs, addr, "BTDConnectAs (shutdown)");
+    }
 }
 
 void BluetoothManager::stop() {

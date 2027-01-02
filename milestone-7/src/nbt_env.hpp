@@ -140,6 +140,17 @@ inline bool btAutoSourceEnabled() {
     return btAutoSourceSetting(envFlag("NBT_BT_AUTO_SOURCE"), flagSet(kNoBtAutoSourceFlagName));
 }
 
+// "Disconnect Bluetooth audio (Native Audio)" (iDrive Settings > Audio checkbox, off by default; flag
+// kBtDropA2dpFlagName = "bt-drop-a2dp", resolved by nbt_paths.hpp; NBT_BT_DROP_A2DP=1 / 0 in nbt-aad.env wins either
+// way). Native Audio (browser) mode only (Issues #277 + #480): disconnects A2DP via MOST FBlock 0x54 BTDDisconnectAs
+// after an AA session settles (leaving HFP phone calls and the persisted iDrive Audio checkbox untouched) and
+// reconnects via BTDConnectAs when AA ends or the daemon shuts down. Read once at daemon start.
+static const char* const kBtDropA2dpFlagName = "bt-drop-a2dp";
+inline bool btDropA2dpSetting(int env, bool flag) { return env < 0 ? flag : env != 0; }
+inline bool btDropA2dpEnabled() {
+    return btDropA2dpSetting(envFlag("NBT_BT_DROP_A2DP"), flagSet(kBtDropA2dpFlagName));
+}
+
 // "Prompts on car radio (BT, beta)" (iDrive Settings checkbox; the "speech-bt" flag, resolved by nbt_paths.hpp so a
 // package install keeps it in its own data dir; NBT_SPEECH_BT=1 / 0 wins either way, same words as NBT_USB). Only
 // meaningful in Bluetooth audio mode, where it turns the speech path on with the nav prompter defaults and keeps the
