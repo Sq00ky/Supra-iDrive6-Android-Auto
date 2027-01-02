@@ -209,8 +209,9 @@ public:
     static const char* kClockFlagFile;    // <data dir>/kombi-clock
     static const char* kClockManualFile;  // /opt/aa/kombi-clock
     static const char* kShownFile;    // /dev/shmem/nbt-aad-kombi-nav.shown: an arrow may be up (survives a SIGKILL)
-    // How `sloginfo -w` is started, tried in this order until one works (the HU's posix_spawn refused all paths on
-    // the car, 2026-11-01): posix_spawn with file actions, QNX spawn() with an fd map (QNX only), popen.
+    // How `sloginfo -w` is started, tried until one works: on QNX, native spawn() with a 3-entry fd_map first
+    // (so sloginfo -w never inherits daemon sockets such as TCP 5277), then posix_spawn, then popen; on host
+    // tests, posix_spawn -> spawn (QNX only) -> popen.
     enum WatchMethod { kWatchPosixSpawn = 0, kWatchQnxSpawn = 1, kWatchPopen = 2, kWatchMethods = 3 };
     // Host tests: bit (1 << method) set = that method is treated as failing.
     static unsigned kWatchSkip;

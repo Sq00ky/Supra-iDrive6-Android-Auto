@@ -263,11 +263,12 @@ static size_t g_rxLen = 0;
 static bool g_foreign = false;   // the link turned out to be BMW Connected (BCL/Etch), not Android Auto
 
 static bool g_spokeWpp = false;  // a valid Android Auto wireless frame came back on this link
+static bool g_wrote = false;     // runWirelessHandshake() got past the peek window and wrote to the peer
 static int g_peekMs = 0;         // setSppPeekMs()
 
 void setSppPeekMs(int ms) { g_peekMs = ms < 0 ? 0 : (ms > 3000 ? 3000 : ms); }
 
-static void rxReset() { g_rxLen = 0; g_lastReadEnd = 0; g_foreign = false; g_spokeWpp = false; }
+static void rxReset() { g_rxLen = 0; g_lastReadEnd = 0; g_foreign = false; g_spokeWpp = false; g_wrote = false; }
 
 // BMW Connected / MyBMW talks BCL over its own SPP link: an 8-byte header (u16 command, u16 src port,
 // u16 dst port, u16 length) carrying Apache Etch packets that start with the 0xDEADBEEF signature
@@ -299,6 +300,7 @@ bool looksLikeBmwBcl(const uint8_t* p, size_t n) {
 
 bool lastLinkForeign() { return g_foreign; }
 bool lastLinkSpokeWpp() { return g_spokeWpp; }
+bool lastLinkWrote() { return g_wrote; }
 
 // 1 = bytes added, 0 = timeout / nothing, -1 = link closed or broken
 static int rxFill(int fd, int timeout_ms) {
@@ -437,12 +439,14 @@ bool runWirelessHandshake(int fd, const ApInfo& ap, uint16_t port, int timeout_m
             printf("[Wireless] write WifiVersionRequest failed: %s\n", strerror(errno));
             return false;
         }
+        g_wrote = true;
     }
     hexdump("TX WifiStartRequest", &req[0], req.size());
     if (!writeAll(fd, req)) {
         printf("[Wireless] write WifiStartRequest failed: %s\n", strerror(errno));
         return false;
     }
+    g_wrote = true;
     bool sentInfo = false;
     if (mode == 2) {
         printf("[Wireless] TX WifiInfoResponse (proactive) ssid='%s' bssid='%s' security=%d\n",

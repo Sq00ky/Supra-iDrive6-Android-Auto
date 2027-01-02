@@ -54,6 +54,19 @@ int main() {
     bool ok = runWirelessHandshake(sv[0], ap, 52770, 2000);
     pthread_join(t, NULL);
     assert(ok);
+    assert(lastLinkWrote());
+    close(sv[0]);
+    close(sv[1]);
+
+    // Closing during the initial peek window must not mark lastLinkWrote() (so main.cpp keeps mode 2).
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    close(sv[1]);
+    setSppPeekMs(300);
+    assert(!runWirelessHandshake(sv[0], ap, 52770, 2000, 2));
+    assert(!lastLinkWrote());
+    setSppPeekMs(0);
+    close(sv[0]);
+
     printf("test_wpp OK\n");
     return 0;
 }
