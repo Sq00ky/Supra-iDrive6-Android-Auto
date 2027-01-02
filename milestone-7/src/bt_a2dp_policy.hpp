@@ -8,9 +8,10 @@
 // hold BT media routing on the phone and deafen Gemini / Google Assistant (#277).
 //
 // Ring-fenced opt-in behaviour (only active when bt-drop-a2dp / NBT_BT_DROP_A2DP=1 AND audio mode is browser/native):
-//   - Wait `settleDelaySec` (default 3 s) after an AA session starts, then disconnect ONLY A2DP via Connectivity's MOST
-//     FBlock 0x54 BTDDisconnectAs (HFPGW stays up, UserInitiatedDisconnect=1 stops auto-reconnect, persisted iDrive
-//     Audio checkbox is untouched).
+//   - Wait `settleDelaySec` (default 0 s, so A2DP disconnects before Android Auto media autoplay starts and Android's
+//     ACTION_AUDIO_BECOMING_NOISY does not pause playback) after an AA session starts, then disconnect ONLY A2DP via
+//     Connectivity's MOST FBlock 0x54 BTDDisconnectAs (HFPGW stays up, UserInitiatedDisconnect=1 stops auto-reconnect,
+//     persisted iDrive Audio checkbox is untouched).
 //   - At most one disconnect attempt per AA session (never fight Connectivity or the user if A2DP reconnects mid-session).
 //   - Reconnect A2DP via BTDConnectAs when the AA session ends or the daemon shuts down cleanly, so wireless AA can
 //     reconnect (#480).
@@ -46,12 +47,12 @@ public:
     static const uint32_t kGapErrInvalidParam = 10u;
 
     BtA2dpPolicy()
-        : state_(DISABLED), settleDelaySec_(3u), sessionStartSec_(0),
+        : state_(DISABLED), settleDelaySec_(0u), sessionStartSec_(0),
           sessionActive_(false), attemptedThisSession_(false), reconnectPending_(false) {}
 
     // Configure once at startup. Hard-gated to Native Audio (browser) mode: enabling in Bluetooth Audio mode would
     // silence Android Auto audio.
-    void configure(bool optIn, bool nativeAudio, uint32_t settleDelaySec = 3u) {
+    void configure(bool optIn, bool nativeAudio, uint32_t settleDelaySec = 0u) {
         settleDelaySec_ = settleDelaySec;
         state_ = (optIn && nativeAudio) ? IDLE : DISABLED;
         sessionStartSec_ = 0;

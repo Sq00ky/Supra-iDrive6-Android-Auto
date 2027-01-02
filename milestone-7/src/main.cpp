@@ -3019,7 +3019,7 @@ int main(int argc, char* argv[]) {
     }
     const bool dropA2dp = nbt::btDropA2dpEnabled();
     const char* dropDelayEnv = getenv("NBT_BT_DROP_A2DP_DELAY_S");
-    int dropDelayVal = (dropDelayEnv && *dropDelayEnv) ? atoi(dropDelayEnv) : 3;
+    int dropDelayVal = (dropDelayEnv && *dropDelayEnv) ? atoi(dropDelayEnv) : 0;
     if (dropDelayVal < 0) dropDelayVal = 0;
     if (dropDelayVal > 30) dropDelayVal = 30;
     if (g_btMgr) {

@@ -45,10 +45,11 @@ public:
     // (the wireless thread), and is skipped while a registration is already in flight.
     void requestSppBounce();
     // Opt-in NBT_BT_DROP_A2DP=1 (Issues #277 + #480): in Native Audio (browser) mode only, disconnect A2DP_SOURCE
-    // via Connectivity's MOST FBlock 0x54 BTDDisconnectAs (0x0C12) shortly after an AA session settles (leaving
-    // HFPGW untouched and setting UserInitiatedDisconnect=1 so Connectivity does not auto-reconnect), then
-    // reconnect via BTDConnectAs (0x0C11) when the session or daemon ends.
-    void configureA2dpDrop(bool optIn, bool nativeAudio, uint32_t settleDelaySec = 3u);
+    // via Connectivity's MOST FBlock 0x54 BTDDisconnectAs (0x0C12) once an AA session starts (default 0 s so A2DP
+    // drops before AA media autoplay starts and Android's AUDIO_BECOMING_NOISY does not pause playback; leaves HFPGW
+    // untouched and sets UserInitiatedDisconnect=1 so Connectivity does not auto-reconnect), then reconnect via
+    // BTDConnectAs (0x0C11) when the session or daemon ends.
+    void configureA2dpDrop(bool optIn, bool nativeAudio, uint32_t settleDelaySec = 0u);
     // Must be called before most.start() when NBT_BT_DROP_A2DP=1 is active in Native Audio mode.
     bool attachMostA2dp(most::Client& most);
     void onAaSessionStarted();

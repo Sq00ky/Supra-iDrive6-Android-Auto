@@ -32,7 +32,26 @@ int main() {
         CHECK(p.onSessionEnded(&addr) == BtA2dpPolicy::ACTION_NONE);
     }
 
-    // 2. Happy path across two consecutive sessions: settle delay, single attempt/session, reconnect on end.
+    // 2. Default settleDelaySec = 0: disconnects immediately on the first tick once AA starts (before autoplay).
+    {
+        BtA2dpPolicy p;
+        std::string addr;
+        p.configure(true, true);
+        CHECK(p.enabled() && p.state() == BtA2dpPolicy::IDLE);
+        p.onSessionStarted(100);
+        CHECK(p.state() == BtA2dpPolicy::ARMED);
+        CHECK(p.tick(100, kPhone, 3, -1, &addr) == BtA2dpPolicy::ACTION_DISCONNECT);
+        CHECK(addr == kPhone && p.state() == BtA2dpPolicy::DISCONNECT_SENT);
+        CHECK(p.onDisconnectResponse(0, &addr) == BtA2dpPolicy::ACTION_NONE);
+        CHECK(p.state() == BtA2dpPolicy::DROPPED);
+        addr.clear();
+        CHECK(p.onSessionEnded(&addr) == BtA2dpPolicy::ACTION_RECONNECT);
+        CHECK(addr == kPhone && p.state() == BtA2dpPolicy::RECONNECT_SENT);
+        p.onConnectResponse(0);
+        CHECK(p.state() == BtA2dpPolicy::IDLE);
+    }
+
+    // 2b. Explicit non-zero settle delay across two consecutive sessions: single attempt/session, reconnect on end.
     {
         BtA2dpPolicy p;
         std::string addr;
