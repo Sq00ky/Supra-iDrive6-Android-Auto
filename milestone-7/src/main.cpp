@@ -1635,7 +1635,9 @@ static void* wirelessThread(void*) {
         } else {
             g_btLink = 0;
             close(fd);
-            ++s_fails;
+            // Only rotate handshake modes (2 -> 0 -> 1) when we actually sent frames to the peer; a link that
+            // closed during the initial peek window never tested mode 2 (proactive-info).
+            if (nbt::lastLinkWrote()) ++s_fails;
             // The phone closed a link that was already open without accepting the Wi-Fi start.
             // Drop and re-add the Android Auto Bluetooth service so the next try is a fresh registration.
             if (g_btMgr) g_btMgr->requestSppBounce();

@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 extern char** environ;
 namespace nbt {
@@ -47,20 +48,34 @@ public:
             printf("[TileProcess] cannot open helper log\n");
             return;
         }
+        char owner[24]; snprintf(owner, sizeof(owner), "%d", (int)getpid());
+        char* args[] = { const_cast<char*>(path), const_cast<char*>("follow"),
+                         const_cast<char*>("0"), owner, NULL };
+        int error = 0;
+#ifdef __QNX__
+        // Explicit 3-entry fd_map so the child never inherits daemon sockets (e.g. TCP 5277) on QNX 6.5.0.
+        int fdMap[3] = { input, output, output };
+        struct inheritance inh;
+        memset(&inh, 0, sizeof(inh));
+        inh.flags = SPAWN_SETSIGDEF | SPAWN_SETSIGMASK;
+        sigfillset(&inh.sigdefault);
+        sigemptyset(&inh.sigmask);
+        pid_t child = spawn(path, 3, fdMap, &inh, args, environ);
+        if (child >= 0) pid_ = child;
+        else error = errno ? errno : EIO;
+#else
         posix_spawn_file_actions_t actions;
-        int error = posix_spawn_file_actions_init(&actions);
+        error = posix_spawn_file_actions_init(&actions);
         if (!error) {
             error = posix_spawn_file_actions_adddup2(&actions, input, 0);
             if (!error) error = posix_spawn_file_actions_adddup2(&actions, output, 1);
             if (!error) error = posix_spawn_file_actions_adddup2(&actions, output, 2);
-            char owner[24]; snprintf(owner, sizeof(owner), "%d", (int)getpid());
-            char* args[] = { const_cast<char*>(path), const_cast<char*>("follow"),
-                             const_cast<char*>("0"), owner, NULL };
             pid_t child = -1;
             if (!error) error = posix_spawn(&child, path, &actions, NULL, args, environ);
             posix_spawn_file_actions_destroy(&actions);
             if (!error) pid_ = child;
         }
+#endif
         close(input); close(output);
         if (error) printf("[TileProcess] launch failed (%d); Android Auto continues normally\n", error);
         else printf("[TileProcess] helper pid %d: follow mode, no time limit\n", (int)pid_);

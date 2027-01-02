@@ -1299,12 +1299,12 @@ int main() {
         for (size_t i = 0; i < s.size(); ++i) assert(methodAllowed(s[i].method));
         rmdir(dir);
     }
-    yieldThroughChild(0, KombiNav::kWatchPosixSpawn);                       // the normal path
-    yieldThroughChild(1u << KombiNav::kWatchPosixSpawn,                      // posix_spawn refused (car 2026-11-01)
 #ifdef __QNX__
-                      KombiNav::kWatchQnxSpawn);
+    yieldThroughChild(0, KombiNav::kWatchQnxSpawn);                          // QNX prefers spawn() with a 3-slot fd_map
+    yieldThroughChild(1u << KombiNav::kWatchQnxSpawn, KombiNav::kWatchPosixSpawn);
 #else
-                      KombiNav::kWatchPopen);                                // no QNX spawn() on a host: popen
+    yieldThroughChild(0, KombiNav::kWatchPosixSpawn);                        // the normal path on non-QNX hosts
+    yieldThroughChild(1u << KombiNav::kWatchPosixSpawn, KombiNav::kWatchPopen); // no QNX spawn() on a host: popen
 #endif
     yieldThroughChild((1u << KombiNav::kWatchPosixSpawn) | (1u << KombiNav::kWatchQnxSpawn), KombiNav::kWatchPopen);
     yieldThroughChild(7u, -1);                                               // nothing starts: no yield, AA carries on

@@ -95,6 +95,9 @@ bool lastLinkForeign();
 // True when the peer of the last link sent at least one well-formed Android Auto wireless frame (on a working
 // phone: WifiStartResponse 00 02 00 07 .. right after our WifiStartRequest).
 bool lastLinkSpokeWpp();
+// True when the last runWirelessHandshake() wrote at least one handshake frame to the peer (false if the link
+// closed during the initial peek window before we wrote anything, so the caller shouldn't rotate handshake modes).
+bool lastLinkWrote();
 // Listen this long on a fresh link before writing (0 = write at once). BMW/MINI default 300 ms: a MyBMW link that
 // already sent its BCL startup magic gets nothing written into it.
 void setSppPeekMs(int ms);

@@ -1133,14 +1133,19 @@ pid_t spawnPosix(int rd, int wr, char* const* argv, char* const* envp, std::stri
 }
 
 #ifdef __QNX__
-// QNX spawn() with an fd map, the call the HU's own popen() is built on: the child gets exactly stdin closed,
-// stdout = the pipe, stderr = /dev/null (fds not in the map are not inherited).
+// QNX spawn() with an explicit 3-entry fd map: the child gets only stdin=/dev/null, stdout=pipe, stderr=/dev/null
+// (fds outside the map are never inherited). Preferred over posix_spawn on QNX 6.5.0 because posix_spawn with
+// file_actions leaks open sockets marked FD_CLOEXEC (including the TCP 5277 listener) into sloginfo -w.
 pid_t spawnQnx(int wr, char* const* argv, char* const* envp, std::string& why) {
-    int nul = open("/dev/null", O_WRONLY);
-    int map[3] = { SPAWN_FDCLOSED, wr, nul >= 0 ? nul : SPAWN_FDCLOSED };
+    int nul = open("/dev/null", O_RDWR);
+    int nulFd = nul >= 0 ? nul : SPAWN_FDCLOSED;
+    int map[3] = { nulFd, wr, nulFd };
     struct inheritance inh;
     memset(&inh, 0, sizeof(inh));
-    static const char* const kPaths[] = { "/usr/bin/sloginfo", "/bin/sloginfo" };
+    inh.flags = SPAWN_SETSIGDEF | SPAWN_SETSIGMASK;
+    sigfillset(&inh.sigdefault);
+    sigemptyset(&inh.sigmask);
+    static const char* const kPaths[] = { "/bin/sloginfo", "/usr/bin/sloginfo", "/proc/boot/sloginfo" };
     pid_t pid = -1;
     for (size_t i = 0; i < sizeof(kPaths) / sizeof(kPaths[0]) && pid == -1; ++i) {
         pid = spawn(kPaths[i], 3, map, &inh, argv, envp);
@@ -1208,7 +1213,17 @@ void KombiNav::startWatch(double now) {
     pid_t pid = -1;
     int fd = -1, method = -1;
     FILE* fp = NULL;
-    for (int m = 0; m < kWatchMethods && pid <= 0; ++m) {
+    static const int kOrder[kWatchMethods] = {
+#ifdef __QNX__
+        // Prefer QNX native spawn() with a 3-entry fd_map: on QNX 6.5.0 posix_spawn() with file_actions ignores
+        // FD_CLOEXEC on sockets and lets sloginfo -w keep TCP 5277 bound after TcpServer::rebindNow().
+        kWatchQnxSpawn, kWatchPosixSpawn, kWatchPopen
+#else
+        kWatchPosixSpawn, kWatchQnxSpawn, kWatchPopen
+#endif
+    };
+    for (int i = 0; i < kWatchMethods && pid <= 0; ++i) {
+        int m = kOrder[i];
         std::string err;
         if (kWatchSkip & (1u << m)) {
             err = "skipped (test)";
